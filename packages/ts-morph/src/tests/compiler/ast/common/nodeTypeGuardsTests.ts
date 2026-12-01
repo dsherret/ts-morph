@@ -1,7 +1,7 @@
 import { nameof } from "@ts-morph/common";
 import { expect } from "chai";
 import { assert, IsExact } from "conditional-type-checks";
-import { ClassDeclaration, ExpressionStatement, Node } from "../../../../compiler";
+import { ClassDeclaration, ExpressionStatement, FunctionDeclaration, Node } from "../../../../compiler";
 import { Structures } from "../../../../structures";
 import { getInfoFromText } from "../../testHelpers";
 
@@ -63,6 +63,28 @@ describe("Node", () => {
     it("should not have a structure when it doesn't", () => {
       const { firstChild } = getInfoFromText<ExpressionStatement>("func();");
       expect(Node.hasStructure(firstChild.getExpression().getChildren()[0])).to.be.false;
+    });
+
+    it("should not have a structure for an expression statement", () => {
+      const { firstChild } = getInfoFromText<ExpressionStatement>(`console.log("Hello World");`);
+      expect(Node.hasStructure(firstChild)).to.be.false;
+    });
+
+    it("should have a structure for a jsdoc tag", () => {
+      const { firstChild } = getInfoFromText<FunctionDeclaration>("/** @param a - Desc. */\nfunction f(a) {}");
+      const tag = firstChild.getJsDocs()[0].getTags()[0];
+      expect(Node.hasStructure(tag)).to.be.true;
+    });
+
+    it("should only have a structure when it has a kind", () => {
+      const { sourceFile } = getInfoFromText(
+        "label: for (;;) {}\nswitch (a) { case 1: break; }\n"
+          + "const f = function() {}, g = () => {}, C = class {};\ntype T = [a: string];\nimport x = require('x');",
+      );
+      const kindNames = sourceFile.getDescendants()
+        .filter(n => Node.hasStructure(n) && n.getStructure().kind == null)
+        .map(n => n.getKindName());
+      expect(kindNames).to.deep.equal([]);
     });
   });
 
