@@ -2223,7 +2223,9 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    */
   static hasStructure<T extends compiler.Node>(node: T): node is T & { getStructure(): Structures } {
     // this method is manually maintained
-    return typeof (node as any).getStructure === "function";
+    // mixins like JSDocableNode add a partial getStructure() to nodes that have no structure,
+    // so check the kinds that declare one (and the jsdoc tags that inherit it) instead
+    return Node._hasStructure(node) || Node.isJSDocTag(node);
   }
 
   /** Creates a type guard for syntax kinds. */
