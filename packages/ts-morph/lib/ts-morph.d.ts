@@ -8040,8 +8040,6 @@ export declare class IfStatement extends IfStatementBase<ts.IfStatement> {
   getThenStatement(): Statement;
   /** Gets this if statement's else statement. */
   getElseStatement(): Statement | undefined;
-  /** @inheritdoc */
-  remove(): void;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.IfStatement>;
   /** @inheritdoc **/
@@ -8087,7 +8085,11 @@ export declare class ReturnStatement extends ReturnStatementBase<ts.ReturnStatem
 declare const StatementBase: Constructor<ChildOrderableNode> & typeof Node;
 
 export declare class Statement<T extends ts.Statement = ts.Statement> extends StatementBase<T> {
-  /** Removes the statement. */
+  /**
+   * Removes the statement.
+   * @throws InvalidOperationError when the statement is an if statement's then statement, or an else statement
+   * whose removal would cause an outer else to belong to its if statement.
+   */
   remove(): void;
 }
 
