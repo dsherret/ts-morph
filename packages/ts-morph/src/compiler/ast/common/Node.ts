@@ -1,4 +1,4 @@
-import { ArrayUtils, errors, getSyntaxKindName, nameof, StoredComparer, StringUtils, SymbolFlags, SyntaxKind, ts } from "@ts-morph/common";
+import { ArrayUtils, EditorSettings, errors, getSyntaxKindName, nameof, StoredComparer, StringUtils, SymbolFlags, SyntaxKind, ts } from "@ts-morph/common";
 import { CodeBlockWriter } from "../../../codeBlockWriter";
 import * as compiler from "../../../compiler";
 import {
@@ -1312,7 +1312,16 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    */
   getIndentationLevel() {
     const indentationText = this._context.manipulationSettings.getIndentationText();
-    return this._context.languageService.getIdentationAtPosition(this._sourceFile, this.getStart()) / indentationText.length;
+    const start = this.getStart();
+    const fullStart = this.getPos();
+    const sourceText = this._sourceFile.compilerNode.text;
+    let settings: EditorSettings | undefined;
+    if (sourceText[fullStart - 1] === ";" && hasNewLineInRange(sourceText, [fullStart, start])) {
+      const previous = this._getCompilerPreviousSibling(node => node.end <= fullStart);
+      if (previous != null && ts.isExportDeclaration(previous) && previous.moduleSpecifier == null)
+        settings = { indentStyle: ts.IndentStyle.Block };
+    }
+    return this._context.languageService.getIdentationAtPosition(this._sourceFile, start, settings) / indentationText.length;
   }
 
   /**
