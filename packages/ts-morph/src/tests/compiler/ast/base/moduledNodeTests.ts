@@ -324,6 +324,15 @@ describe("ModuledNode", () => {
     it("should always add at the end of the file", () => {
       doTest(`export class MyClass {}\n`, { moduleSpecifier: "./file" }, `export class MyClass {}\n\nexport * from "./file";\n`);
     });
+
+    it("should preserve indentation when adding class members after a local type export", () => {
+      const { sourceFile } = getInfoFromText("type T = string;\n");
+      sourceFile.addExportDeclaration({ isTypeOnly: true, namedExports: ["T"] });
+      const classDeclaration = sourceFile.addClass({ isDefaultExport: true });
+      classDeclaration.addProperty({ name: "value", type: "T" });
+
+      expect(classDeclaration.getText()).to.equal("export default class {\n    value: T;\n}");
+    });
   });
 
   describe(nameof<ModuledNode>("addExportDeclarations"), () => {
