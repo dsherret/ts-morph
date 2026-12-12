@@ -2320,9 +2320,13 @@ class MyClass {
     });
 
     it("should handle nested same-start transformations on a child node", () => {
+      let targetNode: Node;
       doTest(
         `export default fetch("http://example.com").json().data.x;`,
-        sourceFile => sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.PropertyAccessExpression),
+        sourceFile => {
+          targetNode = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.PropertyAccessExpression);
+          return targetNode;
+        },
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isCallExpression(node))
@@ -2330,6 +2334,9 @@ class MyClass {
           return node;
         },
         `export default (await (await fetch("http://example.com")).json()).data.x;`,
+        () => {
+          expect(targetNode!.wasForgotten()).to.be.false;
+        },
       );
     });
   });
