@@ -1,7 +1,7 @@
-import { nameof } from "@ts-morph/common";
+import { nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
 import { assert, IsExact } from "conditional-type-checks";
-import { ClassDeclaration, ExpressionStatement, Node } from "../../../../compiler";
+import { ClassDeclaration, ExpressionStatement, Node, TypeAliasDeclaration } from "../../../../compiler";
 import { Structures } from "../../../../structures";
 import { getInfoFromText } from "../../testHelpers";
 
@@ -75,6 +75,25 @@ describe("Node", () => {
 
     it("should get when it's not", () => {
       expect(Node.isNode(project)).to.be.false;
+    });
+  });
+
+  describe(nameof(Node, "isTypeNode"), () => {
+    it("should recognise keyword types from a type declaration", () => {
+      const { firstChild } = getInfoFromText<TypeAliasDeclaration>(
+        "type T = any | bigint | boolean | intrinsic | never | number | object | string | symbol | undefined | unknown | void;",
+      );
+      const type = firstChild.getTypeNodeOrThrow().asKindOrThrow(SyntaxKind.UnionType);
+
+      for (const typeNode of type.getTypeNodes())
+        expect(Node.isTypeNode(typeNode), typeNode.getText()).to.be.true;
+    });
+
+    it("should not recognise the void operator token as a type node", () => {
+      const { firstChild } = getInfoFromText<ExpressionStatement>("void 0;");
+      const token = firstChild.getExpression().getFirstChildByKindOrThrow(SyntaxKind.VoidKeyword);
+
+      expect(Node.isTypeNode(token)).to.be.false;
     });
   });
 });
