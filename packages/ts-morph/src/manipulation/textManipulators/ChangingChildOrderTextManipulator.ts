@@ -24,8 +24,8 @@ export class ChangingChildOrderTextManipulator<TParentNode extends Node> impleme
     const newLineKind = parent._context.manipulationSettings.getNewLineKindAsString();
     const movingNode = children[oldIndex];
     const fullText = parent._sourceFile.getFullText();
-    const movingNodeStart = getPosAtNextNonBlankLine(fullText, movingNode.getPos());
-    const movingNodeText = fullText.substring(movingNodeStart, movingNode.getEnd());
+    const movingNodeStart = getPosAtNextNonBlankLine(fullText, getBoundary(oldIndex));
+    const movingNodeText = fullText.substring(movingNodeStart, getBoundary(oldIndex + 1));
     const lowerIndex = Math.min(newIndex, oldIndex);
     const upperIndex = Math.max(newIndex, oldIndex);
     const childrenInNewOrder = getChildrenInNewOrder();
@@ -39,6 +39,18 @@ export class ChangingChildOrderTextManipulator<TParentNode extends Node> impleme
     fillSuffixText();
     return finalText;
 
+    // A declaration's pos can include standalone comment nodes and the previous sibling's trailing comment.
+    function getBoundary(index: number) {
+      if (index === 0)
+        return parent.getPos();
+      const previous = children[index - 1];
+      const trailing = previous.getTrailingCommentRanges().at(-1);
+      // TypeScript directives apply to the next line, even after code.
+      if (trailing == null || /^[/*]+\s*@ts-(?:expect-error|ignore)/m.test(trailing.getText()))
+        return previous.getEnd();
+      return trailing.getEnd();
+    }
+
     function getChildrenInNewOrder() {
       const result = [...children];
       result.splice(oldIndex, 1);
@@ -47,7 +59,7 @@ export class ChangingChildOrderTextManipulator<TParentNode extends Node> impleme
     }
 
     function fillPrefixText() {
-      finalText += fullText.substring(0, children[lowerIndex].getPos());
+      finalText += fullText.substring(0, getBoundary(lowerIndex));
 
       if (lowerIndex === 0 && !isParentSourceFile)
         finalText += newLineKind;
@@ -57,11 +69,11 @@ export class ChangingChildOrderTextManipulator<TParentNode extends Node> impleme
       let startPos: number;
       let endPos: number;
       if (lowerIndex === oldIndex) {
-        startPos = getPosAtNextNonBlankLine(fullText, children[lowerIndex].getEnd());
-        endPos = children[upperIndex].getEnd();
+        startPos = getPosAtNextNonBlankLine(fullText, getBoundary(lowerIndex + 1));
+        endPos = getBoundary(upperIndex + 1);
       } else {
-        startPos = getPosAtNextNonBlankLine(fullText, children[lowerIndex].getPos());
-        endPos = children[upperIndex].getPos();
+        startPos = getPosAtNextNonBlankLine(fullText, getBoundary(lowerIndex));
+        endPos = getBoundary(upperIndex);
       }
       finalText += fullText.substring(startPos, endPos);
     }
@@ -69,7 +81,7 @@ export class ChangingChildOrderTextManipulator<TParentNode extends Node> impleme
     function fillSuffixText() {
       if (children.length - 1 === upperIndex && !isParentSourceFile)
         finalText += newLineKind;
-      finalText += fullText.substring(getPosAtNextNonBlankLine(fullText, children[upperIndex].getEnd()));
+      finalText += fullText.substring(getPosAtNextNonBlankLine(fullText, getBoundary(upperIndex + 1)));
     }
 
     function fillTextForIndex(index: number) {

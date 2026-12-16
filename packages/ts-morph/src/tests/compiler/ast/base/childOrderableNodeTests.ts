@@ -98,6 +98,34 @@ describe("ChildOrderableNode", () => {
         expect(sourceFile.getFullText()).to.equal(expectedCode);
       }
 
+      it("should keep a standalone comment in the syntax list when moving an accessor with JSDoc", () => {
+        const { sourceFile } = getInfoFromText("class C {\n    constructor() {}\n    // note\n\n    /** docs */\n    get value() { return 1; }\n}");
+        const classDec = sourceFile.getClassOrThrow("C");
+        const accessor = classDec.getGetAccessorOrThrow("value");
+        const comment = classDec.getMembersWithComments()[1];
+        accessor.setOrder(0);
+        expect(sourceFile.getFullText()).to.equal("class C {\n    /** docs */\n    get value() { return 1; }\n\n    constructor() {}\n    // note\n}");
+        expect(classDec.getMembersWithComments()[0]).to.equal(accessor);
+        expect(classDec.getMembersWithComments()[2]).to.equal(comment);
+      });
+
+      it("should move a member with its trailing comment", () => {
+        doTest("class C {\n    a = 1; // note  \n    b = 2;\n}", 0, 1, "class C {\n    b = 2;\n    a = 1; // note  \n}");
+      });
+
+      it("should leave a trailing TypeScript directive with the following declaration", () => {
+        doTest(
+          "class C {\n    a = 1; /** @ts-expect-error */\n    b: number = \"s\";\n    c = 3;\n}",
+          1,
+          2,
+          "class C {\n    a = 1;\n    c = 3;\n /** @ts-expect-error */\n    b: number = \"s\";\n}",
+        );
+      });
+
+      it("should preserve the indentation of a leading block comment", () => {
+        doTest("class C {\n    /* note */\n    a = 1;\n    b = 2;\n}", 2, 0, "class C {\n    b = 2;\n    /* note */\n    a = 1;\n}");
+      });
+
       it("should change the order of the members when there's two, moving first to last", () => {
         doTest("class C {\n    prop: string;\n\n    method() {}\n}", 0, 1, "class C {\n    method() {}\n\n    prop: string;\n}");
       });
