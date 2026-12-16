@@ -122,6 +122,26 @@ describe("ChildOrderableNode", () => {
         );
       });
 
+      it("should recognize a directive on the last line of a trailing block comment", () => {
+        doTest(
+          "class C {\n    a = 1; /** note\n     * @ts-expect-error */\n    b: number = \"s\";\n    c = 3;\n}",
+          1,
+          2,
+          "class C {\n    a = 1;\n    c = 3;\n /** note\n     * @ts-expect-error */\n    b: number = \"s\";\n}",
+        );
+      });
+
+      it("should keep ordinary trailing comments that look like directives with their member", () => {
+        for (const comment of ["//// @ts-ignore", "/* @ts-ignore\n     ordinary */"]) {
+          doTest(
+            `class C {\n    a = 1; ${comment}\n    b = 2;\n}`,
+            0,
+            1,
+            `class C {\n    b = 2;\n    a = 1; ${comment}\n}`,
+          );
+        }
+      });
+
       it("should preserve the indentation of a leading block comment", () => {
         doTest("class C {\n    /* note */\n    a = 1;\n    b = 2;\n}", 2, 0, "class C {\n    b = 2;\n    /* note */\n    a = 1;\n}");
       });

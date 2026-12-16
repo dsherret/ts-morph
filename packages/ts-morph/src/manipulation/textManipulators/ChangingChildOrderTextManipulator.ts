@@ -1,4 +1,5 @@
-import { Node } from "../../compiler";
+import { SyntaxKind } from "@ts-morph/common";
+import { CommentRange, Node } from "../../compiler";
 import { FormattingKind } from "../formatting";
 import { getPosAtNextNonBlankLine } from "../textSeek";
 import { getSpacingBetweenNodes } from "./getSpacingBetweenNodes";
@@ -45,10 +46,20 @@ export class ChangingChildOrderTextManipulator<TParentNode extends Node> impleme
         return parent.getPos();
       const previous = children[index - 1];
       const trailing = previous.getTrailingCommentRanges().at(-1);
-      // TypeScript directives apply to the next line, even after code.
-      if (trailing == null || /^[/*]+\s*@ts-(?:expect-error|ignore)/m.test(trailing.getText()))
+      if (trailing == null || isCommentDirective(trailing))
         return previous.getEnd();
       return trailing.getEnd();
+    }
+
+    function isCommentDirective(comment: CommentRange) {
+      if (comment.getKind() === SyntaxKind.SingleLineCommentTrivia)
+        return /^\/\/\/?\s*@ts-(?:expect-error|ignore)/.test(comment.getText());
+
+      // TypeScript only scans the last line of a block comment for a directive.
+      const end = comment.getEnd();
+      const { character } = parent._sourceFile.compilerNode.getLineAndCharacterOfPosition(end);
+      const lastLine = fullText.slice(Math.max(comment.getPos(), end - character), end).trimStart();
+      return /^[/*]*\s*@ts-(?:expect-error|ignore)/.test(lastLine);
     }
 
     function getChildrenInNewOrder() {
