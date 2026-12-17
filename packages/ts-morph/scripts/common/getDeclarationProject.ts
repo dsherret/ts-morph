@@ -2,7 +2,7 @@ import { createDeclarationProject as scriptsCreateDeclarationProject, folders, p
 
 export function getDeclarationProject() {
   const project = new tsMorph.Project({
-    tsConfigFilePath: path.join(folders.tsMorph, "tsconfig.json"),
+    tsConfigFilePath: path.join(folders.tsMorph, "tsconfig.declarations.json"),
     manipulationSettings: {
       newLineKind: tsMorph.NewLineKind.LineFeed,
     },

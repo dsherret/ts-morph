@@ -29,7 +29,7 @@ const mainFile = project.createSourceFile(
 // ts.Program
 const program = project.createProgram();
 // ts.TypeChecker
-const typeChecker = program.getTypeChecker();
+const typeChecker = project.getTypeChecker();
 // ts.LanguageService
 const languageService = project.getLanguageService();
 // ts.ModuleResolutionHost

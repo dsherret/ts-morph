@@ -1,8 +1,7 @@
 import { expect } from "chai";
 import { readFileSync } from "node:fs";
-import { createVirtualFileSystem } from "../../../../../submodules/typescript-go/packages/typescript/dist/api/fs.js";
-import { createWasmAPI, getDefaultWasmModule } from "../../../../../submodules/typescript-go/packages/typescript/dist/api/wasm/api.js";
-import { initializeWasm } from "../../tsgo/wasmModule";
+import { createVirtualFileSystem } from "../../tsgo/fileSystemAdapter";
+import { createWasmAPI, defaultInitialHeapSize, getDefaultWasmModule, initializeWasm } from "../../tsgo/wasmModule";
 
 /**
  * Declared locally for the same reason the source does it: this package's `lib`
@@ -108,6 +107,11 @@ describe("initializeWasm", () => {
     expect(message).to.contain("A file path is not one of them");
     expect(getDefaultWasmModule()).to.equal(unchanged);
   });
+
+  it("should default initialHeapSize to 512 MiB and accept 0", () => {
+    expect(defaultInitialHeapSize).to.equal(512 * 1024 * 1024);
+    expectCompilerWorks(0);
+  });
 });
 
 /** Where the reactor sits in the tsgo client this package builds against. */
@@ -116,16 +120,17 @@ function wasmPath() {
 }
 
 /** That whatever `initializeWasm` last supplied is what a new session runs on. */
-function expectCompilerWorks() {
+function expectCompilerWorks(initialHeapSize?: number) {
   const api = createWasmAPI({
     cwd: "/",
+    initialHeapSize,
     fs: createVirtualFileSystem({
       "/tsconfig.json": "{}",
       "/main.ts": "export const value: number = 1;\n",
     }),
   });
   try {
-    const project = api.createSnapshot({ openProject: "/tsconfig.json" }).getConfiguredProject("/tsconfig.json")!;
+    const project = api.createSnapshot({ openProjects: ["/tsconfig.json"], ensurePrograms: true }).getConfiguredProject("/tsconfig.json")!;
     expect(project.program.getSemanticDiagnostics("/main.ts").length).to.equal(0);
   } finally {
     api.close();

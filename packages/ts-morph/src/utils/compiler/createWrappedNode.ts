@@ -37,6 +37,8 @@ export function createWrappedNode<T extends ts.Node = ts.Node>(node: T, opts: Cr
     configFileParsingDiagnostics: [],
     skipLoadingLibFiles: true,
     libFolderPath: undefined,
+    // wrapped nodes never open a compiler program, so skip the 512 MiB heap reserve
+    initialHeapSize: 0,
   });
   const wrappedSourceFile = projectContext.compilerFactory.getSourceFile(getSourceFileNode(), { markInProject: true });
 

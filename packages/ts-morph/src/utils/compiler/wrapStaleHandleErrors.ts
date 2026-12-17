@@ -43,14 +43,15 @@ function wrapMethod<T extends (...args: any[]) => any>(method: T): T {
 // which kind it was. The second form is what any request carrying a dead snapshot
 // gets, not only a handle lookup — but only these classes hold onto one, so
 // reaching it means the caller kept a type, symbol or signature too long.
-const staleHandleRegExp = /\b(?:(type|symbol|signature) handle|snapshot) \d+ not found/;
+const staleHandleRegExp = /\b(?:(type|symbol|signature) handle|snapshot) \d+ not found|(source file is not part of the requested program)/;
 
 function toStaleHandleError(err: unknown): errors.InvalidOperationError | undefined {
   const message = (err as { message?: unknown } | undefined)?.message;
   const match = typeof message === "string" ? staleHandleRegExp.exec(message) : undefined;
   if (match == null)
     return undefined;
-  const kind = match[1] ?? "type, symbol or signature";
+  // file-backed symbol references fail with "source file is not part of the requested program"
+  const kind = match[1] ?? (match[2] != null ? "symbol" : "type, symbol or signature");
   const error = new errors.InvalidOperationError(
     `This ${kind} came from a program that a manipulation has since replaced. Types, symbols, and signatures are snapshots of the `
       + `program that created them, so they cannot be used once a source file has been manipulated — get the ${kind} again from the `

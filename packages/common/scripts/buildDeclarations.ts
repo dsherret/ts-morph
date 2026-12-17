@@ -2,8 +2,8 @@ import { createDeclarationProject, folders, makeConstructorsPrivate, path, tsMor
 
 /** Where the tsgo client's declarations are vendored to, relative to `lib`. */
 const vendoredTsgoDir = "./tsgo";
-/** The part of a submodule specifier that precedes the path within the client's `dist`. */
-const clientDistSpecifier = "submodules/typescript-go/packages/typescript/dist/";
+/** The part of a submodule specifier that precedes the path within the client package. */
+const clientDistSpecifier = "submodules/typescript-go/packages/typescript/";
 
 /** Memoizes stripComments, which runs once per candidate name otherwise. */
 const strippedCache = new Map<string, string>();

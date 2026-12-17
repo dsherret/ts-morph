@@ -1,8 +1,8 @@
 // Exercises the tsgo-backed source file storage that replaces ts.DocumentRegistry
 // and its IScriptSnapshot model.
 //   node --experimental-strip-types --no-warnings --conditions @typescript/source tsgo-wasm/document-registry.mts
+import { DocumentRegistry } from "@ts-morph/common";
 import assert from "node:assert";
-import { DocumentRegistry } from "../packages/common/src/tsgo/documentRegistry.ts";
 
 const registry = new DocumentRegistry({
   compilerOptions: { strict: true },

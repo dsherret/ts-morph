@@ -5,26 +5,25 @@ ts-morph via WebAssembly — no subprocess, no native addon, fully synchronous.
 
 ## Layout
 
-- `submodules/typescript-go` — fork ([dsherret/TypeScript](https://github.com/dsherret/TypeScript), branch `migrate-tsmain`) with:
-  - `tsc/cmd/tsgo-wasm` — a `GOOS=wasip1 -buildmode=c-shared` reactor exposing a
-    synchronous `handle_request` export over the API server. Filesystem access is
-    delegated to the JS host via `//go:wasmimport` callbacks; `lib.*.d.ts` are
-    embedded. Single-threaded: one request runs to completion per call.
-  - `tsc/internal/api/inprocess.go` — `InProcessServer`, a transport-less analogue of
-    the STDIO server.
-  - `packages/typescript/src/api/wasmChannel.ts` — `WasmChannel`, an
-    in-process transport with the same `RpcChannel` surface as the subprocess
-    `SyncRpcChannel`. `Client` accepts it via `ClientWasmOptions`, so the stock
-    sync `API` runs over Wasm unchanged.
-  - `packages/typescript/src/api/wasm/api.ts` — `createWasmAPI`, instantiates
-    the reactor. The module is either supplied by the host or read from beside
-    this one, through whatever the host offers without an import.
-  - `packages/typescript/src/api/wasm/wasi.ts` — `createWasiImports`, a
-    `wasi_snapshot_preview1` implementation written against the web platform
-    only. `GOOS=wasip1` is why those imports exist at all; almost none of them
-    are used, because the file system is delegated to JS through `ts_host`. This
-    replaces `node:wasi` in **every** runtime, which is what lets one loader
-    serve Node, Deno and the browser.
+- `submodules/typescript-go` — fork ([dsherret/TypeScript](https://github.com/dsherret/TypeScript), branch `ts-morph-v7.1.2`, based on TypeScript `7.1.2`) with:
+  - `packages/typescript/scripts/build-wasm.mjs` — builds `tsc/cmd/tsc` with
+    `GOOS=wasip1 GOARCH=wasm -buildmode=c-shared` into
+    `packages/typescript/dist/typescript.wasm`, exposing the synchronous Wasm
+    reactor (`tsc/internal/api/wasmreactor/reactor.go`) over the API session.
+    Filesystem access is delegated to the JS host via `//go:wasmimport`
+    callbacks; `lib.*.d.ts` are embedded. Single-threaded: one request runs to
+    completion per call.
+  - `packages/typescript/src/wasm/` — `WasmTransport`, `instantiateWasmSync`,
+    and `createWasiImports` (a web-platform-only `wasi_snapshot_preview1` shim
+    with 512 MiB default heap pre-allocation and step-down fallback). Runs the
+    sync `API` over Wasm in Node, Deno, and browsers without `node:wasi`.
+  - `tsc/internal/api/session_ls.go` and `tsc/internal/api/session.go` —
+    additive routes for language-service formatting, smart indentation,
+    organize-imports, rename, definitions, implementations with display parts,
+    code fixes with `fixId`/`fixAllDescription`, directory matching
+    (`readDirectory`), and checker helpers (`getAmbientModules`,
+    `getExportedSymbolsOfFiles`, `getAwaitedType`, `getSymbolOfDeclaration`,
+    `symbolToString`).
 - `seam.mts` — re-exports `createInProcessApi()` from
   `packages/common/src/tsgo/inProcessApi.ts`, the single ts-morph-facing factory.
   Shaped around `@typescript/native-preview`'s `unstable/sync` `API` so the backend
@@ -74,8 +73,8 @@ The adapter itself lives in **`packages/common/src/tsgo`** (`getChildren`,
 
 All but `project.mts` and `deletion.mts` are **backend and adapter smoke tests**
 rather than migration coverage. The real gate is the packages' own mocha suites,
-and all three pass: `packages/ts-morph` (4520, 2 pending), `packages/common` (468)
-and `packages/bootstrap` (85, 4 pending).
+and all three pass: `packages/ts-morph` (4731, 2 pending), `packages/common` (496)
+and `packages/bootstrap` (92, 4 pending).
 
 ## Build & run
 
@@ -135,11 +134,12 @@ rewrite — and buys native performance without changing ts-morph's public API.
 - **`getChildren()` + `SyntaxList`** are reconstructible client-side, matching
   classic TypeScript's spans, order and token parents — verified over a
   stress-test source plus doc comments, inline/leading/trailing comments and JSX
-  (509 nodes, 129 distinct kinds mapping 1:1). This was the largest node-level
-  gap, since `forEachChild` alone omits tokens, JSDoc and syntax lists. One
-  difference remains, and it comes from tsgo's AST rather than from the
+  (503 nodes, 129 distinct kinds mapping 1:1). This was the largest node-level
+  gap, since `forEachChild` alone omits tokens, JSDoc and syntax lists. Two
+  differences remain, and both come from tsgo's AST rather than from the
   reconstruction: a doc comment's prose is a `JSDocText` child where classic
-  keeps it as a plain string.
+  keeps it as a plain string, and a JSX closing tag's `</` is one
+  `LessThanSlashToken` rather than two tokens.
 - **Emit and references are already in the API** — `emit`, `emitToString`,
   `getDeclarationEmit`, `getJavaScriptEmit`, `getImportAdderEdits`,
   `getReferencedSymbolsForNode` and `getReferencesToSymbolInFile` all come from
@@ -162,7 +162,7 @@ What ts-morph needs that the new AST does not give directly:
 
 | Need                                                          | Status                                                                                                                                                 |
 | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `getChildren()` + `SyntaxList`                                | **Solved** — parity with classic apart from the one tsgo AST difference above (six `JSDocText` spans in the parity fixture), cached for node identity  |
+| `getChildren()` + `SyntaxList`                                | **Solved** — parity with classic apart from the two tsgo AST differences above (`JSDocText` and JSX `LessThanSlashToken`), cached for node identity    |
 | `getLastToken()`                                              | **Solved** — same machinery                                                                                                                            |
 | Reparse after edit                                            | **Solved** — `edit-loop.mts`                                                                                                                           |
 | Mutable `sourceFile.fileName`                                 | **Solved** — `setSourceFileProperty` shadows the getter-only field with a writable own property on the file itself.                                    |
@@ -183,18 +183,19 @@ LanguageService methods, and tsgo already implements the equivalents in Go under
 table. Because this repo owns the fork, exposing them is additive work in
 `internal/api` (mapping the LSP-shaped types to the API's offset-based ones).
 
-Now exposed on `Project` (see `tsc/internal/api/session_ls.go`): `formatDocument`,
-`formatDocumentRange`, `organizeImports`, `rename`, `getDefinition`,
-`getImplementations`, `getCodeFixes` and `getCombinedCodeFix`; `getAmbientModules` goes
-the same way on the Go side but reaches the client as a checker method. Rename and
-implementations pass a nil
-`CrossProjectOrchestrator`, which selects the single-project path — the API's
-model. Code fixes prepare the snapshot's auto-import registry, without which
-import-adding fixes fail.
+Exposed on `LanguageService` (see `tsc/internal/api/session_ls.go`):
+`formatDocument`, `formatDocumentRange`, `getIndentation`, `organizeImports`,
+`rename`, `getDefinition`, `getImplementations` (with display parts),
+`getCodeFixes` (with `fixId` and `fixAllDescription`), and `getCombinedCodeFix`;
+`getAmbientModules` goes the same way on the Go side and reaches the client as a
+checker method, and `readDirectory` is exposed on `API`. Rename and
+implementations pass a nil `CrossProjectOrchestrator`, which selects the
+single-project path — the API's model. Code fixes prepare the snapshot's
+auto-import registry for the requesting project, without which import-adding
+fixes fail.
 
-That covers the LanguageService methods ts-morph needs, other than
-`getEditsForRefactor` (refactors) and `getIndentationAtPosition`, which have no
-direct equivalent yet.
+That covers every LanguageService method ts-morph needs other than
+`getEditsForRefactor` (refactors), which is removed.
 
 ## Remaining work
 

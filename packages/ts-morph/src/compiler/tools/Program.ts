@@ -1,4 +1,4 @@
-import { errors, getEmitModuleResolutionKind, ModuleResolutionKind, nameof, ts } from "@ts-morph/common";
+import { errors, getEmitModuleResolutionKind, ModuleResolutionKind, nameof, StringUtils, ts } from "@ts-morph/common";
 import { ProjectContext } from "../../ProjectContext";
 import { SourceFile } from "../ast/module";
 import { Diagnostic, EmitResult, MemoryEmitResult, MemoryEmitResultFile } from "./results";
@@ -107,9 +107,7 @@ export class Program {
     const { fileSystemWrapper } = this.#context;
     const output = this.#getEmitOutput(options);
     await Promise.all(
-      [...output.outputFiles].map(([filePath, file]) =>
-        fileSystemWrapper.writeFile(fileSystemWrapper.getStandardizedAbsolutePath(filePath), textToWrite(file))
-      ),
+      [...output.outputFiles].map(([filePath, file]) => fileSystemWrapper.writeFile(fileSystemWrapper.getStandardizedAbsolutePath(filePath), file.text)),
     );
     return new EmitResult(this.#context, toEmitResult(output));
   }
@@ -124,10 +122,12 @@ export class Program {
     const output = this.#getEmitOutput(options);
     for (const [filePath, file] of output.outputFiles) {
       const standardizedFilePath = fileSystemWrapper.getStandardizedAbsolutePath(filePath);
-      if (options.writeFile)
-        options.writeFile(standardizedFilePath, file.text, file.writeByteOrderMark ?? false, undefined, this.#getEmitSourceFiles(file));
-      else
-        fileSystemWrapper.writeFileSync(standardizedFilePath, textToWrite(file));
+      if (options.writeFile) {
+        const hasBom = StringUtils.hasBom(file.text);
+        options.writeFile(standardizedFilePath, hasBom ? StringUtils.stripBom(file.text) : file.text, hasBom, undefined, this.#getEmitSourceFiles(file));
+      } else {
+        fileSystemWrapper.writeFileSync(standardizedFilePath, file.text);
+      }
     }
     return new EmitResult(this.#context, toEmitResult(output));
   }
@@ -156,10 +156,11 @@ export class Program {
     const sourceFiles: MemoryEmitResultFile[] = [];
     // tsgo keys the output by path rather than storing it on the file.
     for (const [filePath, file] of output.outputFiles) {
+      const hasBom = StringUtils.hasBom(file.text);
       sourceFiles.push({
         filePath: fileSystemWrapper.getStandardizedAbsolutePath(filePath),
-        text: file.text,
-        writeByteOrderMark: file.writeByteOrderMark ?? false,
+        text: hasBom ? StringUtils.stripBom(file.text) : file.text,
+        writeByteOrderMark: hasBom,
       });
     }
     return new MemoryEmitResult(this.#context, toEmitResult(output), sourceFiles);
@@ -339,8 +340,8 @@ function withOrderedOutputFiles(output: ts.EmitOutput): ts.EmitOutput {
   return { ...output, outputFiles: orderOutputFiles(output.outputFiles) };
 }
 
-function orderOutputFiles(outputFiles: ReadonlyMap<string, ts.OutputFile>): Map<string, ts.OutputFile> {
-  const groups = new Map<string, [string, ts.OutputFile][]>();
+function orderOutputFiles<TPath extends string>(outputFiles: ReadonlyMap<TPath, ts.OutputFile>): Map<TPath, ts.OutputFile> {
+  const groups = new Map<string, [TPath, ts.OutputFile][]>();
   for (const entry of outputFiles) {
     const group = groups.get(getOutputFileBasePath(entry[0]));
     if (group == null)
@@ -349,7 +350,7 @@ function orderOutputFiles(outputFiles: ReadonlyMap<string, ts.OutputFile>): Map<
       group.push(entry);
   }
 
-  const result = new Map<string, ts.OutputFile>();
+  const result = new Map<TPath, ts.OutputFile>();
   for (const group of groups.values()) {
     for (const [filePath, file] of group.sort((a, b) => getOutputFileRank(a[0]) - getOutputFileRank(b[0])))
       result.set(filePath, file);
@@ -378,14 +379,4 @@ function toEmitResult(output: ts.EmitOutput): ts.EmitResult {
     diagnostics: output.diagnostics,
     emittedFiles: [...output.outputFiles.keys()],
   };
-}
-
-/**
- * The bytes an output file is written as.
- *
- * The emit output reports its text and its byte order mark separately, so the
- * mark goes back on the front when the file is actually written.
- */
-function textToWrite(file: ts.OutputFile) {
-  return file.writeByteOrderMark ? "﻿" + file.text : file.text;
 }

@@ -25,10 +25,7 @@ export class SymbolDisplayPart {
   }
 
   /**
-   * Gets the kind.
-   *
-   * Always `"text"`: the compiler renders documentation as plain text rather
-   * than a classified part list.
+   * Gets the display part kind (for example `"keyword"`, `"className"`, or `"text"`).
    */
   getKind() {
     return this.compilerObject.kind;

@@ -12,7 +12,7 @@ const files: Record<string, string> = {
 };
 
 const api = createInProcessApi({ files });
-const snapshot = api.createSnapshot({ openProject: "/tsconfig.json" });
+const snapshot = api.createSnapshot({ openProjects: ["/tsconfig.json"], ensurePrograms: true });
 const project = snapshot.getConfiguredProject("/tsconfig.json")!;
 
 /** Renders a span as `file:"text"` so results are readable. */
@@ -23,7 +23,7 @@ function show(span: { fileName: string; pos: number; end: number }): string {
 // 1. Definition of `Square` at its use site resolves to the class declaration.
 {
   const pos = files["/src/use.ts"].indexOf("Square()");
-  const defs = project.getDefinition("/src/use.ts", pos);
+  const defs = project.languageService.getDefinition("/src/use.ts", pos);
   console.log("definition of Square:", defs.map(show).join(", "));
   assert.ok(defs.length > 0, "expected a definition");
   assert.equal(defs[0].fileName, "/src/impl.ts");
@@ -32,7 +32,7 @@ function show(span: { fileName: string; pos: number; end: number }): string {
 // 2. Definition of the `area` call resolves into the implementing class.
 {
   const pos = files["/src/use.ts"].indexOf("area()");
-  const defs = project.getDefinition("/src/use.ts", pos);
+  const defs = project.languageService.getDefinition("/src/use.ts", pos);
   console.log("definition of area:", defs.map(show).join(", "));
   assert.ok(defs.length > 0, "expected a definition for area");
 }
@@ -40,7 +40,7 @@ function show(span: { fileName: string; pos: number; end: number }): string {
 // 3. Implementations of the interface member.
 {
   const pos = files["/src/iface.ts"].indexOf("area()");
-  const impls = project.getImplementations("/src/iface.ts", pos);
+  const impls = project.languageService.getImplementations("/src/iface.ts", pos);
   console.log("implementations of Shape.area:", impls.map(show).join(", "));
   assert.ok(impls.length > 0, "expected an implementation");
   assert.ok(impls.some(i => i.fileName === "/src/impl.ts"), "implementation should be in impl.ts");

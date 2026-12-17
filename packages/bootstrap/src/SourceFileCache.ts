@@ -19,6 +19,8 @@ export interface SourceFileCacheOptions {
   libFolderPath?: string;
   /** Resolves module specifiers in place of the compiler. */
   resolutionHost?: ResolutionHost;
+  /** Bytes of linear memory reserved for the compiler's heap before it starts. */
+  initialHeapSize?: number;
 }
 
 /**
@@ -54,6 +56,7 @@ export class SourceFileCache {
       libFolderPath: getLibFolderPath(options),
       useCaseSensitiveFileNames: fileSystemWrapper.getFileSystem().isCaseSensitive(),
       resolveModuleName: toModuleNameResolver(options.resolutionHost),
+      initialHeapSize: options.initialHeapSize,
     });
 
     // changing the options reopens the project, which reparses every file, so the

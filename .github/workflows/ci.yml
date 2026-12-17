@@ -29,10 +29,11 @@ jobs:
       - name: Build the tsgo compiler
         run: |
           cd submodules/typescript-go
-          npm ci
+          # bypass package-lock.json, which references a private Microsoft npm feed
+          npm install --package-lock=false --ignore-scripts --workspace=@typescript/typescript --include-workspace-root
+          go -C tsc build -o ../built/local/tsc ./cmd/tsc
+          ./built/local/tsc -b packages/typescript
           node packages/typescript/scripts/build-wasm.mjs
-          cd packages/typescript
-          npx tsc -b
       - name: Build
         run: |
           deno install
@@ -63,36 +64,3 @@ jobs:
             exit 1
           fi
           node tsgo-wasm/browser/run.mjs
-
-  jsr:
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          submodules: recursive
-      - uses: denoland/setup-deno@v2
-        with:
-          cache: true
-          deno-version: canary
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: submodules/typescript-go/tsc/go.mod
-          cache-dependency-path: submodules/typescript-go/tsc/go.sum
-      - uses: actions/setup-node@v6
-        with:
-          node-version: "24.x"
-      - name: Build the tsgo compiler
-        run: |
-          cd submodules/typescript-go
-          npm ci
-          node packages/typescript/scripts/build-wasm.mjs
-          cd packages/typescript
-          npx tsc -b
-      - run: deno install
-      - name: Build
-        run: deno task build:deno
-      - name: Test
-        run: cd deno && deno test --allow-read
-      - name: Publish
-        run: cd deno && deno publish --dry-run

@@ -3,10 +3,20 @@ import { CodeAction } from "./CodeAction";
 
 /**
  * Represents a code fix action.
- *
- * A fix is a description and the edits that apply it. There is no fix name, fix
- * id or fix-all description: the compiler does not group fixes into fix-alls,
- * so there is no id to report or to feed back in.
  */
 export class CodeFixAction extends CodeAction<ts.CodeFixAction> {
+  /**
+   * If present, one may call `getCombinedCodeFix` with this fix id.
+   * Omitted when the code fix cannot be applied as a fix-all.
+   */
+  getFixId() {
+    return this.compilerObject.fixId;
+  }
+
+  /**
+   * Gets the description of the code fix when fixing everything.
+   */
+  getFixAllDescription() {
+    return this.compilerObject.fixAllDescription;
+  }
 }

@@ -341,9 +341,10 @@ describe("SourceFile", () => {
         { targetPath: "/lib/file.ts", specifier: "../lib/file", expected: "../../lib/file" },
       ];
 
-      function moveImporter(compilerOptions: CompilerOptions, targetPath: string, specifier: string) {
+      function moveImporter(compilerOptions: CompilerOptions, targetPath: string, specifier: string, isEsmPackage = true) {
         const project = new Project({ useInMemoryFileSystem: true, compilerOptions });
-        project.getFileSystem().writeFileSync("/package.json", `{ "type": "module" }`);
+        if (isEsmPackage)
+          project.getFileSystem().writeFileSync("/package.json", `{ "type": "module" }`);
         project.createSourceFile(targetPath, "export const value = 1;");
         const sourceFile = project.createSourceFile("/src/file.ts", `import { value } from "${specifier}";\nexport const other = value;`);
         sourceFile.move("/src/deep/file.ts");
@@ -353,7 +354,12 @@ describe("SourceFile", () => {
       for (const { name, moduleResolution, module } of moduleKinds) {
         for (const { targetPath, specifier, expected } of extensionCases) {
           it(`should update ${specifier} to ${expected} for ${name}`, () => {
-            const sourceFile = moveImporter({ moduleResolution, module }, targetPath, specifier);
+            // node16/nodenext ESM packages forbid extensionless relative imports (TS2835)
+            const isEsmPackage = !(
+              (moduleResolution === ModuleResolutionKind.Node16 || moduleResolution === ModuleResolutionKind.NodeNext)
+              && !/\.[cm]?js$/i.test(specifier)
+            );
+            const sourceFile = moveImporter({ moduleResolution, module }, targetPath, specifier, isEsmPackage);
             const importDeclaration = sourceFile.getImportDeclarations()[0];
             expect(importDeclaration.getModuleSpecifierValue()).to.equal(expected);
             expect(importDeclaration.getModuleSpecifierSourceFile()?.getFilePath()).to.equal(targetPath);
@@ -388,7 +394,8 @@ describe("SourceFile", () => {
         { options: bundler, from: "/lib/c.jsx", to: "/lib/m/c.jsx", specifier: "../lib/c.jsx", expected: "../lib/m/c.jsx" },
         { options: bundler, from: "/lib/data.json.d.ts", to: "/lib/m/data.json.d.ts", specifier: "../lib/data.json", expected: "../lib/m/data.json" },
         { options: nodeNext, from: "/lib/foo.d.js", to: "/lib/m/foo.d.js", specifier: "../lib/foo.d.js", expected: "../lib/m/foo.d.js" },
-        { options: node10, from: "/a/index.ts", to: "/index/index.ts", specifier: "../a/index.js", expected: "../index" },
+        // TypeScript 7 keeps explicit index specifiers because node10 resolution is removed
+        { options: node10, from: "/a/index.ts", to: "/index/index.ts", specifier: "../a/index.js", expected: "../index/index.js" },
         { options: node10, from: "/lib/jquery.js.ts", to: "/lib/m/jquery.js.ts", specifier: "../lib/jquery.js", expected: "../lib/m/jquery.js" },
         { options: bundler, from: "/lib/s.d.css.ts", to: "/lib/m/s.d.css.ts", specifier: "../lib/s.css", expected: "../lib/m/s.css" },
       ];
@@ -943,7 +950,9 @@ describe("SourceFile", () => {
       it("should be for exactly the files the compiler found searching node_modules", () => {
         const { project } = resolvedSetup();
         const compilerProgram = project.getProgram().compilerObject;
-        const external = compilerProgram.getSourceFiles().filter(f => compilerProgram.isSourceFileFromExternalLibrary(f));
+        const external = compilerProgram.getSourceFileNames()
+          .map(name => compilerProgram.getSourceFile(name)!)
+          .filter(f => compilerProgram.isSourceFileFromExternalLibrary(f));
         expect(external.map(f => f.fileName)).to.deep.equal(["/node_modules/library/index.d.ts"]);
       });
 
@@ -1839,7 +1848,8 @@ function myFunction(param: MyClass) {
 
       sourceFile.fixMissingImports();
 
-      expect(sourceFile.getFullText()).to.equal("import { qux } from \"./baz\";\n\n console.log(qux);");
+      // TypeScript 7 matches the leading indentation of the line the import is inserted above
+      expect(sourceFile.getFullText()).to.equal(" import { qux } from \"./baz\";\n\n console.log(qux);");
       expect(sourceFile.getChildSyntaxListOrThrow()).to.equal(syntaxList);
       expect(sourceFile.getStatements()[1]).to.equal(statement);
       expect(statement.getDescendants()).to.have.ordered.members(descendants);

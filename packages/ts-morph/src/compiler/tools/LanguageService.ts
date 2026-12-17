@@ -1,7 +1,7 @@
-import { errors, isReconstructedNode, SymbolFlags, SyntaxKind, ts } from "@ts-morph/common";
+import { EditorSettings, errors, isReconstructedNode, SymbolFlags, SyntaxKind, ts } from "@ts-morph/common";
 import { getTextFromTextChanges } from "../../manipulation";
 import { ProjectContext } from "../../ProjectContext";
-import { fillDefaultFormatCodeSettings } from "../../utils";
+import { fillDefaultEditorSettings, fillDefaultFormatCodeSettings } from "../../utils";
 import { ClassDeclaration, ClassExpression } from "../ast/class";
 import { Node } from "../ast/common";
 import { BinaryExpression } from "../ast/expression";
@@ -29,11 +29,6 @@ export interface LanguageServiceCreationParams {
 
 /**
  * Wrapper around the language service operations.
- *
- * The compiler has no language service object of its own: every operation below
- * is a method on the session's project, which is what `compilerObject` returns.
- * Operations the compiler does not implement, such as refactors, are absent —
- * see BREAKING-CHANGES.md for the list.
  */
 export class LanguageService {
   /** @internal */
@@ -44,10 +39,10 @@ export class LanguageService {
   #projectVersion = 0;
 
   /**
-   * Gets the compiler object the language service operations are performed on.
+   * Gets the compiler language service.
    */
   get compilerObject(): ts.LanguageService {
-    return this.#context.compilerFactory.documentRegistry.project;
+    return this.#context.compilerFactory.documentRegistry.languageService;
   }
 
   /** @private */
@@ -123,7 +118,16 @@ export class LanguageService {
    */
   getImplementationsAtPosition(sourceFile: SourceFile, pos: number): ImplementationLocation[] {
     const results = this.compilerObject.getImplementations(sourceFile.getFilePath(), pos);
-    return results.map(span => new ImplementationLocation(this.#context, toDocumentSpan(span), () => this.#getImplementationKind(span)));
+    return results.map(location =>
+      new ImplementationLocation(
+        this.#context,
+        {
+          ...toDocumentSpan(location),
+          displayParts: (location.displayParts ?? []).map(part => ({ text: part.text, kind: part.kind })),
+        },
+        () => this.#getImplementationKind(location),
+      )
+    );
   }
 
   /**
@@ -177,7 +181,7 @@ export class LanguageService {
     const location = getReferenceLocationAtPosition(sourceFile, pos);
     if (location == null)
       return [];
-    const entries = this.#context.compilerFactory.documentRegistry.checker.getReferencedSymbolsForNode(location, pos);
+    const entries = this.compilerObject.getReferencedSymbolsForNode(location, pos);
     return entries.map(entry => this.#context.compilerFactory.getReferencedSymbol(this.#toReferencedSymbol(entry)));
   }
 
@@ -233,8 +237,8 @@ export class LanguageService {
    */
   getFormattingEditsForRange(filePath: string, range: [number, number], formatSettings: FormatCodeSettings) {
     const filled = this.#fillSettings(formatSettings);
-    const edits = this.compilerObject.formatDocumentRange(filePath, range[0], range[1], toFormattingOptions(filled));
-    return this.#withBraceSpacing(filePath, edits, filled, range).map(e => new TextChange(toTextChange(e)));
+    const edits = this.compilerObject.formatDocumentRange(filePath, range[0], range[1], toCompilerFormatSettings(filled));
+    return edits.map(e => new TextChange(toTextChange(e)));
   }
 
   /**
@@ -245,8 +249,8 @@ export class LanguageService {
   getFormattingEditsForDocument(filePath: string, formatSettings: FormatCodeSettings) {
     const standardizedFilePath = this.#context.fileSystemWrapper.getStandardizedAbsolutePath(filePath);
     const filled = this.#fillSettings(formatSettings);
-    const edits = this.compilerObject.formatDocument(standardizedFilePath, toFormattingOptions(filled));
-    return this.#withBraceSpacing(standardizedFilePath, edits, filled).map(e => new TextChange(toTextChange(e)));
+    const edits = this.compilerObject.formatDocument(standardizedFilePath, toCompilerFormatSettings(filled));
+    return edits.map(e => new TextChange(toTextChange(e)));
   }
 
   /**
@@ -301,6 +305,36 @@ export class LanguageService {
   }
 
   /**
+   * Gets the indentation at the specified position.
+   * @param sourceFile - Source file.
+   * @param position - Position.
+   * @param settings - Editor settings.
+   */
+  getIdentationAtPosition(sourceFile: SourceFile, position: number, settings?: EditorSettings): number;
+  /**
+   * Gets the indentation at the specified position.
+   * @param filePath - File path.
+   * @param position - Position.
+   * @param settings - Editor settings.
+   */
+  getIdentationAtPosition(filePath: string, position: number, settings?: EditorSettings): number;
+  getIdentationAtPosition(filePathOrSourceFile: SourceFile | string, position: number, settings?: EditorSettings): number {
+    const filePath = this.#getFilePathFromFilePathOrSourceFile(filePathOrSourceFile);
+    const filled: EditorSettings = settings == null
+      ? this.#context.manipulationSettings.getEditorSettings()
+      : { ...settings };
+    if (settings != null)
+      fillDefaultEditorSettings(filled, this.#context.manipulationSettings);
+    const formatSettings = toCompilerFormatSettings(filled);
+    const sourceFile = typeof filePathOrSourceFile === "string"
+      ? this.#context.compilerFactory.getSourceFileFromCacheFromFilePath(filePath)
+      : filePathOrSourceFile;
+    if (sourceFile != null)
+      return this.#context.compilerFactory.documentRegistry.getIndentation(sourceFile.compilerNode, position, formatSettings);
+    return this.compilerObject.getIndentation(filePath, position, formatSettings);
+  }
+
+  /**
    * Gets the file text changes for organizing the imports in a source file.
    *
    * Takes no format settings or user preferences: the compiler's
@@ -329,8 +363,10 @@ export class LanguageService {
    */
   getCombinedCodeFix(filePathOrSourceFile: string | SourceFile, fixId: string, formatSettings: FormatCodeSettings = {}): CombinedCodeActions {
     const fileName = this.#getFilePathFromFilePathOrSourceFile(filePathOrSourceFile);
-    const settings = toFormattingOptions(this.#fillSettings(formatSettings));
-    const result = this.compilerObject.getCombinedCodeFix(fileName, fixId, settings, this.#getQuotePreference());
+    const result = this.compilerObject.getCombinedCodeFix(fileName, fixId, {
+      quotePreference: this.#getQuotePreference(),
+      formatOptions: toCompilerFormatSettings(this.#fillSettings(formatSettings)),
+    });
     return new CombinedCodeActions(this.#context, { changes: (result.changes ?? []).map(toFileTextChanges) });
   }
 
@@ -340,26 +376,30 @@ export class LanguageService {
    * @param start - Start position of the text range to be fixed.
    * @param end - End position of the text range to be fixed.
    * @param errorCodes - One or more error codes associated with the code fixes to retrieve.
-   *
-   * Takes no format settings or user preferences: the compiler's code fixes
-   * accept neither.
+   * @param formatSettings - Format code settings.
    */
   getCodeFixesAtPosition(
     filePathOrSourceFile: string | SourceFile,
     start: number,
     end: number,
     errorCodes: ReadonlyArray<number>,
+    formatSettings: FormatCodeSettings = {},
   ): CodeFixAction[] {
     const filePath = this.#getFilePathFromFilePathOrSourceFile(filePathOrSourceFile);
-    // No error code selects no fix. tsgo reads an empty list as "every code"
-    // rather than "no code", so the request is answered here instead.
+    // no error code selects no fix; tsgo treats an empty list as "every code"
     if (errorCodes.length === 0)
       return [];
-    const fixes = this.compilerObject.getCodeFixes(filePath, start, end, errorCodes, this.#getQuotePreference());
+    const fixes = this.compilerObject.getCodeFixes(filePath, start, end, {
+      errorCodes,
+      quotePreference: this.#getQuotePreference(),
+      formatOptions: toCompilerFormatSettings(this.#fillSettings(formatSettings)),
+    });
     return fixes.map(fix =>
       new CodeFixAction(this.#context, {
         description: fix.description,
         changes: (fix.changes ?? []).map(toFileTextChanges),
+        fixId: fix.fixId,
+        fixAllDescription: fix.fixAllDescription,
       })
     );
   }
@@ -421,19 +461,17 @@ export class LanguageService {
 
   /** @internal */
   #toDefinitionInfo(span: ts.FileSpan, askingNode: Node | undefined): ts.DefinitionInfo {
-    // tsgo reports a definition as a span and nothing else, so the name is read
-    // back out of the file and the kinds are what the symbol there says.
-    // A definition reached through an alias comes back as the whole declaration
-    // rather than the name that declares it — a definition is the name, and
-    // callers locate the declaration by walking up from it.
     const sourceFile = this.#getSpanSourceFile(span);
     const node = sourceFile?.getDescendantAtStartWithWidth(span.pos, span.end - span.pos);
+    const isConstructor = Node.isConstructorDeclaration(node);
     const nameSpan = getDeclarationNameSpan(node) ?? span;
-    const name = sourceFile?.getFullText().substring(nameSpan.pos, nameSpan.end) ?? "";
-    const symbol = this.#context.compilerFactory.documentRegistry.checker.getSymbolAtPosition(span.fileName, span.pos);
+    const name = isConstructor ? "__constructor" : sourceFile?.getFullText().substring(nameSpan.pos, nameSpan.end) ?? "";
+    const symbol = isConstructor
+      ? undefined
+      : this.#context.compilerFactory.documentRegistry.checker.getSymbolAtPosition(span.fileName, span.pos);
     return {
       ...toDocumentSpan({ ...span, ...nameSpan }),
-      kind: getScriptElementKind(symbol),
+      kind: isConstructor ? ts.ScriptElementKind.constructorImplementationElement : getScriptElementKind(symbol),
       name,
       containerKind: ts.ScriptElementKind.unknown,
       containerName: getDefinitionContainerName(node, askingNode) || this.#getModuleContainerName(symbol, askingNode),
@@ -473,7 +511,7 @@ export class LanguageService {
       definitionName == null ? node.parent === definitionNode : node === definitionName;
     // the definition's name is its display text — "function myFunction(): void"
     // rather than "myFunction" — which is what the classified runs spell out
-    const displayParts = entry.displayParts.map(part => ({ text: part.text, kind: part.kind }));
+    const displayParts = (entry.displayParts ?? []).map(part => ({ text: part.text, kind: part.kind }));
     return {
       definition: {
         ...toNodeSpan(entry.definition.path, definitionName ?? definitionNode),
@@ -490,7 +528,7 @@ export class LanguageService {
         // reports for the declaration it started from — has no index of its own,
         // so it arrives as zero and would resolve to whatever the sentinel slot
         // happens to hold. See the breaking changes list.
-        .map((handle, i) => ({ handle, isWriteAccess: entry.writeAccess[i] ?? false }))
+        .map((handle, i) => ({ handle, isWriteAccess: entry.writeAccess?.[i] ?? false }))
         .filter(({ handle }) => handle.index !== 0)
         .map(({ handle, isWriteAccess }) => {
           const node = handle.resolve();
@@ -564,31 +602,6 @@ export class LanguageService {
    */
   #getQuotePreference(): ts.QuotePreference {
     return this.#context.manipulationSettings.getQuoteKind() === QuoteKind.Single ? "single" : "double";
-  }
-
-  /**
-   * The formatter's edits, with the one brace setting tsgo's formatter does not
-   * take applied to them.
-   *
-   * tsgo always writes `{ a }`, so
-   * `insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces: false` closes the gap
-   * on the inside of each brace here instead. Only the space between two tokens is
-   * ever rewritten, so a brace written inside a string, a template, a comment or
-   * JSX text — none of which are brace tokens — cannot be reached.
-   * @internal
-   */
-  #withBraceSpacing(
-    filePath: string,
-    edits: readonly ts.TextEdit[],
-    settings: FormatCodeSettings,
-    range?: [number, number],
-  ): readonly ts.TextEdit[] {
-    if (settings.insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces !== false)
-      return edits;
-    const sourceFile = this.#context.compilerFactory.getSourceFileFromCacheFromFilePath(
-      this.#context.fileSystemWrapper.getStandardizedAbsolutePath(filePath),
-    );
-    return sourceFile == null ? edits : closeUpSpacesInsideBraces(sourceFile, edits, range);
   }
 
   /** @internal */
@@ -991,133 +1004,48 @@ function splitAroundName(newText: string, newName: string): { prefixText?: strin
   };
 }
 
-/** The parts of the format settings tsgo's formatter reads. */
-function toFormattingOptions(filled: FormatCodeSettings): ts.FormattingOptions {
+function toCompilerFormatSettings(filled: FormatCodeSettings): ts.CompilerFormatCodeSettings {
   return {
+    baseIndentSize: filled.baseIndentSize,
     tabSize: filled.tabSize,
     indentSize: filled.indentSize,
-    insertSpaces: filled.convertTabsToSpaces,
-    indentStyle: filled.indentStyle,
+    convertTabsToSpaces: filled.convertTabsToSpaces,
+    indentStyle: toCompilerIndentStyle(filled.indentStyle),
     newLineCharacter: filled.newLineCharacter,
     trimTrailingWhitespace: filled.trimTrailingWhitespace,
+    indentMultiLineObjectLiteralBeginningOnBlankLine: filled.indentMultiLineObjectLiteralBeginningOnBlankLine,
+    indentSwitchCase: filled.indentSwitchCase,
+    insertSpaceAfterCommaDelimiter: filled.insertSpaceAfterCommaDelimiter,
+    insertSpaceAfterConstructor: filled.insertSpaceAfterConstructor,
+    insertSpaceAfterFunctionKeywordForAnonymousFunctions: filled.insertSpaceAfterFunctionKeywordForAnonymousFunctions,
+    insertSpaceAfterKeywordsInControlFlowStatements: filled.insertSpaceAfterKeywordsInControlFlowStatements,
+    insertSpaceAfterOpeningAndBeforeClosingEmptyBraces: filled.insertSpaceAfterOpeningAndBeforeClosingEmptyBraces,
+    insertSpaceAfterOpeningAndBeforeClosingJsxExpressionBraces: filled.insertSpaceAfterOpeningAndBeforeClosingJsxExpressionBraces,
+    insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces: filled.insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces,
+    insertSpaceAfterOpeningAndBeforeClosingNonemptyBrackets: filled.insertSpaceAfterOpeningAndBeforeClosingNonemptyBrackets,
+    insertSpaceAfterOpeningAndBeforeClosingNonemptyParenthesis: filled.insertSpaceAfterOpeningAndBeforeClosingNonemptyParenthesis,
+    insertSpaceAfterOpeningAndBeforeClosingTemplateStringBraces: filled.insertSpaceAfterOpeningAndBeforeClosingTemplateStringBraces,
+    insertSpaceAfterSemicolonInForStatements: filled.insertSpaceAfterSemicolonInForStatements,
+    insertSpaceAfterTypeAssertion: filled.insertSpaceAfterTypeAssertion,
+    insertSpaceBeforeAndAfterBinaryOperators: filled.insertSpaceBeforeAndAfterBinaryOperators,
+    insertSpaceBeforeFunctionParenthesis: filled.insertSpaceBeforeFunctionParenthesis,
+    insertSpaceBeforeTypeAnnotation: filled.insertSpaceBeforeTypeAnnotation,
+    placeOpenBraceOnNewLineForControlBlocks: filled.placeOpenBraceOnNewLineForControlBlocks,
+    placeOpenBraceOnNewLineForFunctions: filled.placeOpenBraceOnNewLineForFunctions,
+    semicolons: filled.semicolons,
   };
 }
 
-/**
- * The formatter's edits, rewritten so that no space is left just inside a brace.
- *
- * Every pair of neighbouring tokens where the first is `{` or the second is `}`
- * has the space between them closed up, and whatever the formatter meant to do in
- * that space is dropped. A pair is left alone when there is a comment or a line
- * break between the two tokens, or when the formatter is breaking the line there,
- * because none of those is a space this setting is about.
- */
-function closeUpSpacesInsideBraces(
-  sourceFile: SourceFile,
-  edits: readonly ts.TextEdit[],
-  range: [number, number] | undefined,
-): readonly ts.TextEdit[] {
-  const text = sourceFile.getFullText();
-  // the gaps come out in source order, so the edits are read with a cursor that
-  // only moves forward rather than scanned again for each one
-  const sorted = [...edits].sort(byPosition);
-  const kept = new Set(edits);
-  const added: ts.TextEdit[] = [];
-  let cursor = 0;
-  for (const gap of getSpacesInsideBraces(sourceFile)) {
-    while (cursor < sorted.length && sorted[cursor].end < gap.pos)
-      cursor++;
-    let last = cursor;
-    while (last < sorted.length && sorted[last].pos <= gap.end)
-      last++;
-    const overlapping = sorted.slice(cursor, last);
-    if (range != null && (gap.pos < range[0] || gap.end > range[1]))
-      continue;
-    if (!/^[ \t]*$/.test(text.substring(gap.pos, gap.end)))
-      continue;
-    // the formatter is doing more there than spacing two tokens apart, so it wins
-    if (overlapping.some(edit => edit.pos < gap.pos || edit.end > gap.end || /[\r\n]/.test(edit.newText)))
-      continue;
-    for (const edit of overlapping)
-      kept.delete(edit);
-    if (gap.end > gap.pos)
-      added.push({ pos: gap.pos, end: gap.end, newText: "" });
-  }
-  if (added.length === 0 && kept.size === edits.length)
-    return edits;
-  return [...kept, ...added].sort(byPosition);
-}
-
-function byPosition(a: ts.TextEdit, b: ts.TextEdit): number {
-  return a.pos - b.pos || a.end - b.end;
-}
-
-/** Where a space would sit just inside a brace, whether or not one is written there. */
-function* getSpacesInsideBraces(sourceFile: SourceFile): Generator<{ pos: number; end: number }> {
-  let previous: Node | undefined;
-  for (const token of getTokensInOrder(sourceFile)) {
-    if (previous != null && isSpaceInsideBraces(previous, token))
-      yield { pos: previous.getEnd(), end: token.getStart() };
-    previous = token;
-  }
-}
-
-function isSpaceInsideBraces(previous: Node, token: Node): boolean {
-  if (previous.getKind() === SyntaxKind.OpenBraceToken)
-    return true;
-  if (token.getKind() !== SyntaxKind.CloseBraceToken)
-    return false;
-  // a `}` that closed a code block is followed by a space whatever this setting
-  // says — `class C {m() {} }` — so that pair belongs to the formatter
-  return !isCloseBraceOfCodeBlock(previous);
-}
-
-/**
- * Whether a token is the `}` of something with statements in it rather than of a
- * literal, which is the `typescript` package's `isAfterCodeBlockContext`. The body
- * of an arrow or function expression is left out of it, since it reads as an
- * argument or a value rather than as a block.
- */
-function isCloseBraceOfCodeBlock(token: Node): boolean {
-  if (token.getKind() !== SyntaxKind.CloseBraceToken)
-    return false;
-  const parent = token.getParent();
-  switch (parent?.getKind()) {
-    case SyntaxKind.CatchClause:
-    case SyntaxKind.ClassDeclaration:
-    case SyntaxKind.EnumDeclaration:
-    case SyntaxKind.ModuleBlock:
-    case SyntaxKind.ModuleDeclaration:
-    case SyntaxKind.SwitchStatement:
-      return true;
-    case SyntaxKind.Block: {
-      const blockParent = parent!.getParent();
-      return blockParent == null
-        || blockParent.getKind() !== SyntaxKind.ArrowFunction && blockParent.getKind() !== SyntaxKind.FunctionExpression;
-    }
+function toCompilerIndentStyle(style: ts.IndentStyle | undefined): "none" | "block" | "smart" | undefined {
+  switch (style) {
+    case ts.IndentStyle.None:
+      return "none";
+    case ts.IndentStyle.Block:
+      return "block";
+    case ts.IndentStyle.Smart:
+      return "smart";
     default:
-      return false;
-  }
-}
-
-/**
- * Every token of a node's code, in source order.
- *
- * jsdoc is skipped whole. A `{@link}` or a `{number}` type expression inside one
- * is parsed into real brace tokens, and rewriting the space around those would be
- * editing a comment.
- */
-function* getTokensInOrder(node: Node): Generator<Node> {
-  const children = node.getChildren();
-  if (children.length === 0) {
-    // an empty syntax list occupies no text and so sits between no two tokens
-    if (node.getEnd() > node.getStart())
-      yield node;
-    return;
-  }
-  for (const child of children) {
-    if (child.getKind() !== SyntaxKind.JSDoc)
-      yield* getTokensInOrder(child);
+      return undefined;
   }
 }
 

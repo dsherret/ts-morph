@@ -3,8 +3,8 @@
 // both the AST and the checker observe the new text. Also covers file creation
 // and deletion. Run from the repo root:
 //   node --experimental-strip-types --no-warnings --conditions @typescript/source tsgo-wasm/edit-loop.mts
+import { createVirtualFileSystem } from "@ts-morph/common";
 import assert from "node:assert";
-import { createVirtualFileSystem } from "../submodules/typescript-go/packages/typescript/src/api/fs.ts";
 import { createInProcessApi } from "./seam.mts";
 
 const files: Record<string, string> = {
@@ -16,15 +16,15 @@ const files: Record<string, string> = {
 const fs = createVirtualFileSystem(files);
 const api = createInProcessApi({ fs });
 
+let snapshot = api.createSnapshot({ openProjects: ["/tsconfig.json"], ensurePrograms: true });
+
 function typeOfX(): string {
-  const snapshot = api.createSnapshot({ openProject: "/tsconfig.json" });
   const project = snapshot.getConfiguredProject("/tsconfig.json")!;
   const symbol = project.checker.getSymbolAtPosition("/src/index.ts", "export const ".length)!;
   return project.checker.typeToString(project.checker.getTypeOfSymbol(symbol)!);
 }
 
 function statementCount(): number {
-  const snapshot = api.createSnapshot({ openProject: "/tsconfig.json" });
   const project = snapshot.getConfiguredProject("/tsconfig.json")!;
   return project.program.getSourceFile("/src/index.ts")!.statements.length;
 }
@@ -36,17 +36,15 @@ console.log("baseline: typeof x = number, statements = 1");
 
 // 2. Edit the file's text, then report the change.
 fs.writeFile!("/src/index.ts", `export const x: string = "hi";\nexport const second = 2;\n`);
-api.createSnapshot({ fileChanges: { changed: ["/src/index.ts"] } });
-api.clearSourceFileCache();
+snapshot = snapshot.update({ fileNotifications: { changed: ["/src/index.ts"] }, ensurePrograms: true });
 assert.equal(typeOfX(), "string", "checker should observe the edited text");
 assert.equal(statementCount(), 2, "AST should observe the edited text");
 console.log("after edit: typeof x = string, statements = 2");
 
 // 3. Create a new file and have it participate in the program.
 fs.writeFile!("/src/other.ts", `export const other = 123;\n`);
-api.createSnapshot({ fileChanges: { created: ["/src/other.ts"] } });
+snapshot = snapshot.update({ fileNotifications: { created: ["/src/other.ts"] }, ensurePrograms: true });
 {
-  const snapshot = api.createSnapshot({ openProject: "/tsconfig.json" });
   const project = snapshot.getConfiguredProject("/tsconfig.json")!;
   const other = project.program.getSourceFile("/src/other.ts");
   assert.ok(other, "newly created file should be in the program");
@@ -55,10 +53,8 @@ api.createSnapshot({ fileChanges: { created: ["/src/other.ts"] } });
 
 // 4. Delete it again.
 fs.removeFile!("/src/other.ts");
-api.createSnapshot({ fileChanges: { deleted: ["/src/other.ts"] } });
-api.clearSourceFileCache();
+snapshot = snapshot.update({ fileNotifications: { deleted: ["/src/other.ts"] }, ensurePrograms: true });
 {
-  const snapshot = api.createSnapshot({ openProject: "/tsconfig.json" });
   const project = snapshot.getConfiguredProject("/tsconfig.json")!;
   const names = project.program.getSourceFileNames();
   assert.ok(!names.includes("/src/other.ts"), "deleted file should leave the program");

@@ -24,11 +24,11 @@ const api = createInProcessApi({
   },
 });
 
-const snapshot = api.createSnapshot({ openProject: "/tsconfig.json" });
+const snapshot = api.createSnapshot({ openProjects: ["/tsconfig.json"], ensurePrograms: true });
 const project = snapshot.getConfiguredProject("/tsconfig.json")!;
 
 // 1. Format a whole document.
-const formatEdits = project.formatDocument("/src/format.ts");
+const formatEdits = project.languageService.formatDocument("/src/format.ts");
 console.log("formatDocument edits:", formatEdits.length);
 assert.ok(formatEdits.length > 0, "expected formatting edits");
 const formatted = applyEdits(unformatted, formatEdits);
@@ -39,7 +39,7 @@ assert.ok(!formatted.includes("method( a:string )"), "spacing should be normaliz
 //    not LSP line/character positions, and only the range may change.
 {
   const firstLineEnd = unformatted.indexOf("\n");
-  const rangeEdits = project.formatDocumentRange("/src/format.ts", 0, firstLineEnd);
+  const rangeEdits = project.languageService.formatDocumentRange("/src/format.ts", 0, firstLineEnd);
   console.log("formatDocumentRange edits:", rangeEdits.length);
   assert.ok(rangeEdits.length > 0, "expected range formatting edits");
   for (const edit of rangeEdits) {
@@ -59,7 +59,7 @@ assert.ok(!formatted.includes("method( a:string )"), "spacing should be normaliz
 }
 
 // 3. Organize imports.
-const importEdits = project.organizeImports("/src/imports.ts");
+const importEdits = project.languageService.organizeImports("/src/imports.ts");
 console.log("organizeImports edits:", importEdits.length);
 assert.ok(importEdits.length > 0, "expected organize-imports edits");
 const organized = applyEdits(unorganized, importEdits);
@@ -76,7 +76,7 @@ assert.ok(
     "/src/imports.ts": unorganized,
   };
   const pos = files["/src/a.ts"].indexOf("a =");
-  const renameEdits = project.rename("/src/a.ts", pos, "renamed");
+  const renameEdits = project.languageService.rename("/src/a.ts", pos, "renamed");
   console.log("rename touched files:", renameEdits.map(f => f.fileName).join(", "));
   assert.ok(renameEdits.length >= 2, "rename should touch the declaration and its importer");
   for (const file of renameEdits) {

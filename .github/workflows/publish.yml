@@ -30,15 +30,12 @@ jobs:
       - name: Build the tsgo compiler
         run: |
           cd submodules/typescript-go
-          npm ci
+          # bypass package-lock.json, which references a private Microsoft npm feed
+          npm install --package-lock=false --ignore-scripts --workspace=@typescript/typescript --include-workspace-root
+          go -C tsc build -o ../built/local/tsc ./cmd/tsc
+          ./built/local/tsc -b packages/typescript
           node packages/typescript/scripts/build-wasm.mjs
-          cd packages/typescript
-          npx tsc -b
       - run: deno install
-      - name: Build JSR
-        run: deno task build:deno
-      - name: Publish JSR
-        run: cd deno && deno publish
       - name: Build npm
         run: deno task build
       - name: Publish npm

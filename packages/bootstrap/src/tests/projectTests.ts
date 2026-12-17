@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { EOL } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createProject, createProjectSync, Project, ProjectOptions } from "../Project";
+import { createProject, createProjectSync, initializeWasm, Project, ProjectOptions } from "../index";
 
 describe("Project", () => {
   describe("constructor", () => {
@@ -119,7 +119,7 @@ const test = new Test();`,
         it("should resolve the module", async () => {
           const { project, mainFile } = await setup();
           const moduleSpecifier = (mainFile.statements[0] as ts.ImportDeclaration).moduleSpecifier;
-          const symbol = project.createProgram().getTypeChecker().getSymbolAtLocation(moduleSpecifier);
+          const symbol = project.getTypeChecker().getSymbolAtLocation(moduleSpecifier);
           // a symbol carries its name as a field rather than behind getName()
           expect(symbol?.name).to.equal(`"/Test"`);
         });
@@ -162,7 +162,7 @@ const test = new Test();`,
           }));
           const aliased = project.createSourceFile("/other.ts", `import { Test } from "alias";`);
           const moduleSpecifier = (aliased.statements[0] as ts.ImportDeclaration).moduleSpecifier;
-          const symbol = project.createProgram().getTypeChecker().getSymbolAtLocation(moduleSpecifier);
+          const symbol = project.getTypeChecker().getSymbolAtLocation(moduleSpecifier);
           // a symbol carries its name as a field rather than behind getName()
           expect(symbol?.name).to.equal(`"/Test"`);
         });
@@ -240,7 +240,7 @@ const test = new Test();`,
           const program = project.createProgram();
           expect(ts.getPreEmitDiagnostics(program).length).to.equal(0);
 
-          const typeChecker = program.getTypeChecker();
+          const typeChecker = project.getTypeChecker();
           const varDecl = (sourceFile.statements[0] as ts.VariableStatement).declarationList.declarations[0];
           const varDeclType = typeChecker.getTypeAtLocation(varDecl.type!);
           // `declarations` are handles rather than nodes, so the file is read off the
@@ -258,7 +258,7 @@ const test = new Test();`,
           // 11 where TypeScript 5 reported 12
           expect(ts.getPreEmitDiagnostics(program).length).to.equal(11);
 
-          const typeChecker = program.getTypeChecker();
+          const typeChecker = project.getTypeChecker();
           const varDecl = (sourceFile.statements[0] as ts.VariableStatement).declarationList.declarations[0];
           const varDeclType = typeChecker.getTypeAtLocation(varDecl.type!);
           expect(varDeclType.getSymbol()).to.be.undefined;
@@ -283,11 +283,25 @@ const test = new Test();`,
           const program = project.createProgram();
           expect(ts.getPreEmitDiagnostics(program).length).to.equal(0);
 
-          const typeChecker = program.getTypeChecker();
+          const typeChecker = project.getTypeChecker();
           const varDecl = (sourceFile.statements[0] as ts.VariableStatement).declarationList.declarations[0];
           const varDeclType = typeChecker.getTypeAtLocation(varDecl.type!);
           const stringDec = varDeclType.getSymbol()!.declarations[0];
           expect(stringDec.path).to.equal("/other/lib.es5.d.ts");
+        });
+      });
+
+      describe(nameof<ProjectOptions>("initialHeapSize"), () => {
+        it("should accept 0 to skip pre-allocating the wasm heap", async () => {
+          const project = await create({ useInMemoryFileSystem: true, skipLoadingLibFiles: true, initialHeapSize: 0 });
+          project.createSourceFile("test.ts", "export const x: number = 1;");
+          expect(project.createProgram().getSemanticDiagnostics().length).to.equal(0);
+        });
+
+        it("should accept an explicit heap size", async () => {
+          const project = await create({ useInMemoryFileSystem: true, skipLoadingLibFiles: true, initialHeapSize: 32 * 1024 * 1024 });
+          project.createSourceFile("test.ts", "export const x: number = 1;");
+          expect(project.createProgram().getSemanticDiagnostics().length).to.equal(0);
         });
       });
     }
@@ -555,6 +569,14 @@ const test = new Test();`,
       const text = project.formatDiagnosticsWithColorAndContext(ts.getPreEmitDiagnostics(project.createProgram()), { newLineChar: "\r\n" });
       testForCarriageReturnLineFeed(text);
     });
+
+    it("should include ANSI color escapes, source context, and squiggle underline", () => {
+      const project = setup();
+      const text = project.formatDiagnosticsWithColorAndContext(ts.getPreEmitDiagnostics(project.createProgram()), { newLineChar: "\n" });
+      expect(text).to.include("\u001b[");
+      expect(text).to.include("const t; const u;");
+      expect(text).to.include("~");
+    });
   });
 
   describe(nameof<Project>("getModuleResolutionHost"), () => {
@@ -656,17 +678,42 @@ const test = new Test();`,
     });
   });
 
+  describe("initializeWasm", () => {
+    it("should be re-exported from the package root and resolve", async () => {
+      expect(typeof initializeWasm).to.equal("function");
+      await initializeWasm();
+      const project = createProjectSync({ useInMemoryFileSystem: true, skipLoadingLibFiles: true, initialHeapSize: 0 });
+      project.createSourceFile("test.ts", "export const v = 1;");
+      expect(project.createProgram().getSemanticDiagnostics().length).to.equal(0);
+    });
+  });
+
   describe(nameof<Project>("createProgram"), () => {
     it("should create a program and get a type checker", () => {
       const { project } = setup();
       const sourceFile = project.createSourceFile("./test.ts", "export const t = 5;");
       const program = project.createProgram();
-      const typeChecker = program.getTypeChecker();
+      const typeChecker = program.getProject().checker;
       const symbol = typeChecker.getSymbolAtLocation(sourceFile)!;
       // `exports` is now `getExports()`, which fetches the table from the checker
       const tExport = symbol.getExports().get(ts.escapeLeadingUnderscores("t"))!;
       // a symbol carries its name as a field rather than behind getName()
       expect(tExport.name).to.equal("t");
+    });
+  });
+
+  describe(nameof<Project>("getTypeChecker"), () => {
+    it("should get a type checker that stays valid across file edits", () => {
+      const { project } = setup();
+      const typeChecker = project.getTypeChecker();
+      const sourceFile = project.createSourceFile("./test.ts", "export const t = 5;");
+      const symbol = typeChecker.getSymbolAtLocation(sourceFile)!;
+      expect(symbol.getExports().get(ts.escapeLeadingUnderscores("t"))?.name).to.equal("t");
+
+      const updated = project.updateSourceFile("./test.ts", "export const u = 6;");
+      expect(project.getTypeChecker()).to.equal(typeChecker);
+      const updatedSymbol = typeChecker.getSymbolAtLocation(updated)!;
+      expect(updatedSymbol.getExports().get(ts.escapeLeadingUnderscores("u"))?.name).to.equal("u");
     });
   });
 
@@ -799,12 +846,12 @@ const test = new Test();`,
 
   function assertProjectHasSourceFiles(project: Project, sourceFiles: ts.SourceFile[]) {
     expect(project.getSourceFiles().map(s => s.fileName).sort()).to.deep.equal(sourceFiles.map(s => s.fileName).sort());
-    expect(project.createProgram().getSourceFiles().map(s => s.fileName).sort()).to.deep.equal(sourceFiles.map(s => s.fileName).sort());
+    expect([...project.createProgram().getSourceFileNames()].sort()).to.deep.equal(sourceFiles.map(s => s.fileName).sort());
   }
 
   function assertProjectHasSourceFilePaths(project: Project, sourceFilePaths: string[]) {
     expect(project.getSourceFiles().map(s => s.fileName).sort()).to.deep.equal(sourceFilePaths.sort());
-    expect(project.createProgram().getSourceFiles().map(s => s.fileName).sort()).to.deep.equal(sourceFilePaths.sort());
+    expect([...project.createProgram().getSourceFileNames()].sort()).to.deep.equal(sourceFilePaths.sort());
   }
 });
 

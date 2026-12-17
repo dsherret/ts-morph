@@ -124,7 +124,7 @@ export class TypeChecker {
     // a rebuilt node declares nothing, and has no handle to ask with either
     if (isReconstructedNode(node.compilerNode))
       return undefined;
-    const compilerSymbol = this.compilerObject.getSymbolOfDeclaration(node.compilerNode);
+    const compilerSymbol = this.compilerObject.getSymbolOfNode(node.compilerNode);
     return compilerSymbol == null ? undefined : this.#context.compilerFactory.getSymbol(compilerSymbol);
   }
 
@@ -186,7 +186,7 @@ export class TypeChecker {
    * @param node - Node to get the locals of.
    */
   getLocals(node: Node): Symbol[] {
-    return this.compilerObject.getLocals(node.compilerNode).map(s => this.#context.compilerFactory.getSymbol(s));
+    return this.compilerObject.getLocalsOfNode(node.compilerNode).map(s => this.#context.compilerFactory.getSymbol(s));
   }
 
   /**

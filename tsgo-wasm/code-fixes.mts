@@ -14,7 +14,7 @@ const files: Record<string, string> = {
 };
 
 const api = createInProcessApi({ files });
-const snapshot = api.createSnapshot({ openProject: "/tsconfig.json" });
+const snapshot = api.createSnapshot({ openProjects: ["/tsconfig.json"], ensurePrograms: true });
 const project = snapshot.getConfiguredProject("/tsconfig.json")!;
 
 function applyEdits(text: string, edits: readonly { pos: number; end: number; newText: string }[]): string {
@@ -28,7 +28,7 @@ console.log("diagnostics:", diagnostics.length, diagnostics.map(d => d.code).joi
 assert.ok(diagnostics.length > 0, "expected a diagnostic for the undeclared name");
 
 const pos = broken.indexOf("missing");
-const fixes = project.getCodeFixes("/src/broken.ts", pos, pos + "missing".length);
+const fixes = project.languageService.getCodeFixes("/src/broken.ts", pos, pos + "missing".length);
 console.log("fixes:", fixes.map(f => f.description).join(" | ") || "(none)");
 assert.ok(fixes.length > 0, "expected at least one quick fix");
 
@@ -39,7 +39,7 @@ console.log("--- fixed ---\n" + fixed + "-------------");
 assert.ok(fixed.includes(`from "./lib"`), "expected an import to be added");
 
 // Restricting to an unrelated error code yields nothing.
-const none = project.getCodeFixes("/src/broken.ts", pos, pos + 1, [9999]);
+const none = project.languageService.getCodeFixes("/src/broken.ts", pos, pos + 1, { errorCodes: [9999] });
 assert.equal(none.length, 0, "unrelated error codes should produce no fixes");
 console.log("error-code filter respected");
 

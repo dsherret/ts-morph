@@ -1,14 +1,6 @@
 import { errors, ts } from "@ts-morph/common";
 
-/**
- * A compiled `WebAssembly.Module`, ready to instantiate.
- *
- * Named here rather than written as `WebAssembly.Module` because that name is
- * declared by the DOM and web worker libraries and by nothing else: spelling it
- * would make these declarations, which every consumer type checks against,
- * require a `lib` that a Node project does not have. The shape is the standard
- * one, which carries no members of its own.
- */
+/** A compiled `WebAssembly.Module`, ready to instantiate. */
 export interface CompiledWasmModule {
 }
 
@@ -85,39 +77,24 @@ export interface FileSystemHost {
 
 export type ImportPhaseModifierSyntaxKind = ts.ImportPhaseModifierSyntaxKind;
 /**
- * Compiles the TypeScript compiler, so that everything after it can be
+ * Compiles the TypeScript compiler so that everything after it can be
  * synchronous.
  *
- * Required in a browser before creating a `Project`, where it must run inside a
- * Web Worker — the main thread refuses a WebAssembly module this large. Calling
- * it anywhere else is optional and simply front-loads work the first `Project`
- * would otherwise do; calling it with an explicit `wasm` replaces whatever was
- * compiled before.
+ * Required in a browser (inside a Web Worker) and when loaded over HTTP/HTTPS
+ * (such as JSR in Deno) before creating a `Project`. Calling it on local Node
+ * or Deno (`file:` URL) is optional and front-loads the synchronous read.
+ * Calling it with an explicit `wasm` replaces whatever was compiled before.
  */
 export declare function initializeWasm(options?: InitializeWasmOptions): Promise<void>;
 
-/**
- * Asynchronous acquisition of the tsgo WebAssembly compiler, for hosts that
- * cannot read it from disk.
- *
- * Node and Deno need none of this: the loader reads `typescript.wasm` from
- * beside the bundle on first use, synchronously, which is what lets
- * `new Project()` stay synchronous. A browser has no synchronous way to reach a
- * 43 MiB asset, so it fetches and compiles the module once through
- * {@link initializeWasm} and hands it to the loader; every call after that is
- * synchronous exactly as it is elsewhere.
- */
 export interface InitializeWasmOptions {
   /**
    * Where the compiler comes from. Defaults to `typescript.wasm` beside this
    * bundle, fetched from the same place the bundle was served from.
    *
-   * A `Response` is accepted so that a cached copy costs the caller nothing to
-   * use: the answer from `caches.match("/typescript.wasm")` or from a service
-   * worker goes straight in and is compiled off the stream. A compiled module is
-   * accepted for the other way round: a module survives `postMessage`, so one
-   * thread can compile the reactor once and hand it to every worker that needs
-   * it.
+   * A `Response` is accepted so a cached copy (e.g. from `caches.match(...)`)
+   * can be compiled off the stream. A compiled `WebAssembly.Module` is accepted
+   * so one thread can compile the reactor once and `postMessage` it to workers.
    */
   wasm?: Response | Promise<Response> | URL | Uint8Array | ArrayBuffer | CompiledWasmModule;
 }
@@ -198,14 +175,7 @@ export interface ModuleResolutionRequest {
   moduleName: string;
   /** The file the specifier was written in. */
   containingFile: string;
-  /**
-   * How the containing file imports, when the compiler has an opinion.
-   *
-   * `ModuleKind.CommonJS` or `ModuleKind.ESNext`, so a host can resolve one
-   * specifier differently for an ESM and a CommonJS importer. This is per import
-   * rather than per file, which is finer than the `typescript` package's
-   * `resolveModuleNames` gave a host.
-   */
+  /** How the containing file imports, when the compiler has an opinion. */
   resolutionMode: ts.ModuleKind | undefined;
 }
 
@@ -214,20 +184,9 @@ export interface ResolutionHost {
   resolveModuleName?(request: ModuleResolutionRequest): ModuleResolutionAnswer;
 }
 
-/**
- * Creates a resolution host for a project.
- *
- * The compiler options are given as a function because a project's options can
- * change after it is created, and a host that reads them wants the current ones.
- */
+/** Creates a resolution host for a project. */
 export type ResolutionHostFactory = (getCompilerOptions: () => ts.CompilerOptions) => ResolutionHost;
-/**
- * Ready-made resolution hosts.
- *
- * `deno` is for Deno-style code, which writes the extension node omits. It
- * rewrites rather than resolves: dropping `.ts` says where to look, and the
- * compiler still decides how.
- */
+/** Ready-made resolution hosts. */
 export declare const ResolutionHosts: {
       deno: () => ResolutionHost;
   };
@@ -800,10 +759,6 @@ export declare class Project {
   forgetNodesCreatedInBlock<T = void>(block: (remember: (...node: Node[]) => void) => Promise<T>): Promise<T>;
   /**
    * Formats an array of diagnostics with their color and context into a string.
-   *
-   * Despite the name the output is plain text: the compiler has no such
-   * formatter, so ts-morph formats the diagnostics itself, without the source
-   * line, the caret or the ANSI colouring.
    * @param diagnostics - Diagnostics to get a string of.
    * @param options - Collection of options. For example, the new line character to use (defaults to the OS' new line character).
    */
@@ -881,6 +836,11 @@ export interface ProjectOptions {
    * @remarks Consider using `useInMemoryFileSystem` instead.
    */
   fileSystem?: FileSystemHost;
+  /**
+   * Bytes of linear memory reserved for the compiler's heap before it starts.
+   * Defaults to 512 MiB; pass `0` to skip pre-allocation.
+   */
+  initialHeapSize?: number;
 }
 
 /** One of the source files to create in a call to `createSourceFiles`. */
@@ -3238,6 +3198,7 @@ export declare abstract class CompilerCommentNode implements ts.Node {
   parent: ts.Node;
   protected constructor();
   getSourceFile(): ts.SourceFile;
+  getModifiers(): undefined;
   getChildCount(sourceFile?: ts.SourceFile | undefined): number;
   getChildAt(index: number, sourceFile?: ts.SourceFile | undefined): ts.Node;
   getChildren(sourceFile?: ts.SourceFile | undefined): ts.Node[];
@@ -3967,39 +3928,7 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   getParentSyntaxList(): SyntaxList | undefined;
   /** Gets the child index of this node relative to the parent. */
   getChildIndex(): number;
-  /**
-   * Gets the indentation level of the current node.
-   *
-   * The compiler has no smart-indentation service, so this is worked out from
-   * the text. A node is indented relative to the innermost construct
-   * that opened before it: a level past the line that construct starts on, or
-   * that construct's own indentation when the two share a line. The level is
-   * therefore the one the node *would* be written at rather than the one it has,
-   * so a class member written flush against the margin still reads as a member of
-   * its class, and one indented further than its siblings still reads at its
-   * class's depth. A node with no such construct around it — anything at the top
-   * of its file — is indented only by whatever its own line has.
-   *
-   * A brace lines up with the construct it opens or closes rather than with that
-   * construct's contents, so a node starting with `{` or `}` reports its
-   * container's indentation instead of a level past it. An object literal is the
-   * exception: its opening brace is written wherever the expression holding it
-   * already is, so it takes its own line's indentation.
-   *
-   * At either bracket of a list the indenter knows about — parameters, arguments,
-   * type arguments, import and export specifiers, object and array literals,
-   * binding patterns and variable declaration lists — and at the start of each of
-   * its entries and separators, the level is one past the line that list opened
-   * on, no matter where the text actually sits. That is why the specifier in
-   * `import { a } from "./b";` is at level 1 in a file with no indentation.
-   * Anywhere else between those brackets is ordinary text, indented by its line.
-   *
-   * The level may be fractional when the file's indentation is not a whole
-   * multiple of `manipulationSettings.indentationText` — a two-space file read
-   * with the default four-space setting is at level 0.5 — and the writers
-   * reproduce that fraction literally, so half-indented code stays
-   * half-indented when statements are written into it.
-   */
+  /** Gets the indentation level of the current node. */
   getIndentationLevel(): number;
   /** Gets the child indentation level of the current node. */
   getChildIndentationLevel(): number;
@@ -4976,7 +4905,7 @@ export declare class JSDocSeeTag extends JSDocSeeTagBase<ts.JSDocSeeTag> {
 /** JS doc signature node. */
 export declare class JSDocSignature extends JSDocType<ts.JSDocSignature> {
   /** Gets the type node of the JS doc signature. */
-  getTypeNode(): TypeNode<ts.TypeNodeBase> | undefined;
+  getTypeNode(): JSDocReturnTag | undefined;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocSignature>;
   /** @inheritdoc **/
@@ -9316,22 +9245,10 @@ export declare class Symbol {
   getJsDocTags(): JSDocTagInfo[];
 }
 
-/**
- * Format settings accepted by ts-morph's formatting operations.
- *
- * The members inherited from `ts.FormatCodeSettings` are what tsgo's formatter
- * reads; the members declared here are applied by ts-morph itself, either to the
- * formatter's output or by its own structure printers.
- */
+/** Format settings accepted by ts-morph's formatting operations. */
 export interface FormatCodeSettings extends ts.FormatCodeSettings {
   /** Whether to ensure the file ends with a newline. Applied after formatting. */
   ensureNewLineAtEndOfFile?: boolean;
-  /**
-   * Whether to insert a space after opening and before closing non-empty braces.
-   *
-   * ex. `import { Item } from "./Item";` or `import {Item} from "./Item";`
-   */
-  insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces?: boolean;
 }
 
 /** Options for renaming a node. */
@@ -9358,18 +9275,11 @@ export interface RenameOptions {
 export interface UserPreferences extends ts.UserPreferences {
 }
 
-/**
- * Wrapper around the language service operations.
- *
- * The compiler has no language service object of its own: every operation below
- * is a method on the session's project, which is what `compilerObject` returns.
- * Operations the compiler does not implement, such as refactors, are absent —
- * see BREAKING-CHANGES.md for the list.
- */
+/** Wrapper around the language service operations. */
 export declare class LanguageService {
   #private;
   private constructor();
-  /** Gets the compiler object the language service operations are performed on. */
+  /** Gets the compiler language service. */
   get compilerObject(): ts.LanguageService;
   /** Gets the language service's program. */
   getProgram(): Program;
@@ -9459,6 +9369,20 @@ export declare class LanguageService {
    */
   getEmitOutput(filePath: string, emitOnlyDtsFiles?: boolean): EmitOutput;
   /**
+   * Gets the indentation at the specified position.
+   * @param sourceFile - Source file.
+   * @param position - Position.
+   * @param settings - Editor settings.
+   */
+  getIdentationAtPosition(sourceFile: SourceFile, position: number, settings?: EditorSettings): number;
+  /**
+   * Gets the indentation at the specified position.
+   * @param filePath - File path.
+   * @param position - Position.
+   * @param settings - Editor settings.
+   */
+  getIdentationAtPosition(filePath: string, position: number, settings?: EditorSettings): number;
+  /**
    * Gets the file text changes for organizing the imports in a source file.
    *
    * Takes no format settings or user preferences: the compiler's
@@ -9485,11 +9409,9 @@ export declare class LanguageService {
    * @param start - Start position of the text range to be fixed.
    * @param end - End position of the text range to be fixed.
    * @param errorCodes - One or more error codes associated with the code fixes to retrieve.
-   *
-   * Takes no format settings or user preferences: the compiler's code fixes
-   * accept neither.
+   * @param formatSettings - Format code settings.
    */
-  getCodeFixesAtPosition(filePathOrSourceFile: string | SourceFile, start: number, end: number, errorCodes: ReadonlyArray<number>): CodeFixAction[];
+  getCodeFixesAtPosition(filePathOrSourceFile: string | SourceFile, start: number, end: number, errorCodes: ReadonlyArray<number>, formatSettings?: FormatCodeSettings): CodeFixAction[];
 }
 
 /** Options for emitting from a Program. */
@@ -9601,14 +9523,15 @@ export declare class CodeAction<TCompilerObject extends ts.CodeAction = ts.CodeA
   getChanges(): FileTextChanges[];
 }
 
-/**
- * Represents a code fix action.
- *
- * A fix is a description and the edits that apply it. There is no fix name, fix
- * id or fix-all description: the compiler does not group fixes into fix-alls,
- * so there is no id to report or to feed back in.
- */
+/** Represents a code fix action. */
 export declare class CodeFixAction extends CodeAction<ts.CodeFixAction> {
+  /**
+   * If present, one may call `getCombinedCodeFix` with this fix id.
+   * Omitted when the code fix cannot be applied as a fix-all.
+   */
+  getFixId(): string | undefined;
+  /** Gets the description of the code fix when fixing everything. */
+  getFixAllDescription(): string | undefined;
 }
 
 /**
@@ -9798,24 +9721,14 @@ export declare class FileTextChanges {
   isNewFile(): boolean;
 }
 
-/**
- * Location of an implementation.
- *
- * There is no `getDisplayParts()`: the compiler reports an implementation as a
- * file span, so the text that labels one — "(method) A.m(): void" — has nowhere
- * to come from.
- */
+/** Location of an implementation. */
 export declare class ImplementationLocation extends DocumentSpan<ts.ImplementationLocation> {
   #private;
   private constructor();
-  /**
-   * Gets what kind of element the implementation is.
-   *
-   * The kind is worked out from the symbol at the span rather than reported by
-   * the compiler, so it is limited to the members `ts.ScriptElementKind`
-   * declares: a class expression reads `class`, there being no `local class`.
-   */
+  /** Gets what kind of element the implementation is. */
   getKind(): ts.ScriptElementKind;
+  /** Gets the display parts describing the implementation. */
+  getDisplayParts(): SymbolDisplayPart[];
 }
 
 /** The emitted file in memory. */
@@ -9912,12 +9825,7 @@ export declare class SymbolDisplayPart {
   get compilerObject(): ts.SymbolDisplayPart;
   /** Gets the text. */
   getText(): string;
-  /**
-   * Gets the kind.
-   *
-   * Always `"text"`: the compiler renders documentation as plain text rather
-   * than a classified part list.
-   */
+  /** Gets the display part kind (for example `"keyword"`, `"className"`, or `"text"`). */
   getKind(): string;
 }
 
@@ -10327,7 +10235,7 @@ export declare class Type<TType extends ts.Type = ts.Type> {
    * Gets the object flags.
    * @remarks Returns 0 for a non-object type.
    */
-  getObjectFlags(): 0 | ObjectFlags.Class | ObjectFlags.Interface | ObjectFlags.Reference | ObjectFlags.Tuple | ObjectFlags.Anonymous | ObjectFlags.Mapped | ObjectFlags.Instantiated | ObjectFlags.ObjectLiteral | ObjectFlags.EvolvingArray | ObjectFlags.ObjectLiteralPatternWithComputedProperties | ObjectFlags.ReverseMapped | ObjectFlags.JsxAttributes | ObjectFlags.JSLiteral | ObjectFlags.FreshLiteral | ObjectFlags.ArrayLiteral | ObjectFlags.PrimitiveUnion | ObjectFlags.ContainsWideningType | ObjectFlags.ContainsObjectOrArrayLiteral | ObjectFlags.NonInferrableType | ObjectFlags.CouldContainTypeVariablesComputed | ObjectFlags.CouldContainTypeVariables | ObjectFlags.MembersResolved | ObjectFlags.ClassOrInterface | ObjectFlags.RequiresWidening | ObjectFlags.PropagatingFlags | ObjectFlags.InstantiatedMapped | ObjectFlags.InstantiationExpressionType | ObjectFlags.SingleSignatureType | ObjectFlags.ObjectTypeKindMask | ObjectFlags.ContainsSpread | ObjectFlags.ObjectRestType | ObjectFlags.IsClassInstanceClone | ObjectFlags.IdenticalBaseTypeCalculated | ObjectFlags.IdenticalBaseTypeExists | ObjectFlags.UnresolvedMembers | ObjectFlags.FromTypeNode | ObjectFlags.IsGenericType;
+  getObjectFlags(): 0 | ObjectFlags.Class | ObjectFlags.Interface | ObjectFlags.Reference | ObjectFlags.Tuple | ObjectFlags.Anonymous | ObjectFlags.Mapped | ObjectFlags.Instantiated | ObjectFlags.ObjectLiteral | ObjectFlags.EvolvingArray | ObjectFlags.ObjectLiteralPatternWithComputedProperties | ObjectFlags.ReverseMapped | ObjectFlags.JsxAttributes | ObjectFlags.JSLiteral | ObjectFlags.FreshLiteral | ObjectFlags.ArrayLiteral | ObjectFlags.PrimitiveUnion | ObjectFlags.ContainsWideningType | ObjectFlags.ContainsObjectOrArrayLiteral | ObjectFlags.NonInferrableType | ObjectFlags.CouldContainTypeVariablesComputed | ObjectFlags.CouldContainTypeVariables | ObjectFlags.MembersResolved | ObjectFlags.ClassOrInterface | ObjectFlags.RequiresWidening | ObjectFlags.PropagatingFlags | ObjectFlags.InstantiatedMapped | ObjectFlags.InstantiationExpressionType | ObjectFlags.SingleSignatureType | ObjectFlags.ObjectTypeKindMask | ObjectFlags.ContainsSpread | ObjectFlags.ObjectRestType | ObjectFlags.IsClassInstanceClone | ObjectFlags.IdenticalBaseTypeCalculated | ObjectFlags.IdenticalBaseTypeExists | ObjectFlags.FromTypeNode | ObjectFlags.IsGenericType;
 }
 
 export declare class TypeParameter extends Type<ts.TypeParameter> {

@@ -101,6 +101,7 @@ export class CompilerFactory {
       // reading the lib files it carries inside the wasm module
       libFolderPath: getLibFolderPath(context),
       useCaseSensitiveFileNames: context.fileSystemWrapper.getFileSystem().isCaseSensitive(),
+      initialHeapSize: context.initialHeapSize,
     });
     this.#directoryCache = new DirectoryCache(context);
 
@@ -640,7 +641,7 @@ export class CompilerFactory {
   getSourceFile(compilerSourceFile: ts.SourceFile, options: { markInProject: boolean }): SourceFile {
     let wasAdded = false;
     // check the file path cache first in case this source file object is for an old manipulation (see issue 1164)
-    const sourceFile = this.#sourceFileCacheByFilePath.get(compilerSourceFile.fileName as StandardizedFilePath)
+    const sourceFile = this.#sourceFileCacheByFilePath.get(compilerSourceFile.fileName as string as StandardizedFilePath)
       ?? this.#nodeCache.getOrCreate<SourceFile>(compilerSourceFile, () => {
         const createdSourceFile = new SourceFile(this.#context, compilerSourceFile);
 
@@ -897,8 +898,8 @@ export class CompilerFactory {
       // it, and standardizing that would look for a different file — see
       // #addSourceFileToCache, which keeps it out of the file system's caches
       if (isCompilerOwnedPath(sourceFile.fileName)) {
-        const wrappedLibFile = this.#sourceFileCacheByFilePath.get(sourceFile.fileName as StandardizedFilePath);
-        this.#sourceFileCacheByFilePath.delete(sourceFile.fileName as StandardizedFilePath);
+        const wrappedLibFile = this.#sourceFileCacheByFilePath.get(sourceFile.fileName as string as StandardizedFilePath);
+        this.#sourceFileCacheByFilePath.delete(sourceFile.fileName as string as StandardizedFilePath);
         if (wrappedLibFile != null)
           this.#sourceFileRemovedEventContainer.fire(wrappedLibFile);
         return;

@@ -12,7 +12,7 @@ const api = createInProcessApi({
   },
 });
 
-const snapshot = api.createSnapshot({ openProject: "/tsconfig.json" });
+const snapshot = api.createSnapshot({ openProjects: ["/tsconfig.json"], ensurePrograms: true });
 const project = snapshot.getConfiguredProject("/tsconfig.json")!;
 
 const modules = project.checker.getAmbientModules();

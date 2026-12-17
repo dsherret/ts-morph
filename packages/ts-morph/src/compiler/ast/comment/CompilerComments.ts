@@ -47,6 +47,10 @@ export abstract class CompilerCommentNode implements ts.Node {
     return this.#sourceFile;
   }
 
+  getModifiers() {
+    return undefined;
+  }
+
   getChildCount(sourceFile?: ts.SourceFile | undefined): number {
     return 0;
   }

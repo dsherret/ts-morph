@@ -1,9 +1,8 @@
 // Sanity check for the tsgo-backed `ts` namespace: the enums, guards, and
 // scanner utilities ts-morph reaches for are present and behave as expected.
 //   node --experimental-strip-types --no-warnings --conditions @typescript/source tsgo-wasm/ts-compat.mts
+import { getChildren, getLastToken, ts } from "@ts-morph/common";
 import assert from "node:assert";
-import { getChildren, getLastToken } from "../packages/common/src/tsgo/getChildren.ts";
-import * as ts from "../packages/common/src/tsgo/ts.ts";
 
 console.log("SyntaxKind.ClassDeclaration =", ts.SyntaxKind.ClassDeclaration);
 console.log("reverse map =", ts.SyntaxKind[ts.SyntaxKind.ClassDeclaration]);

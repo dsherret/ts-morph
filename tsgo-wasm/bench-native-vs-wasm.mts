@@ -9,12 +9,12 @@
 //
 //   node --experimental-strip-types --no-warnings --conditions @typescript/source \
 //     tsgo-wasm/bench-native-vs-wasm.mts <exePath> [fileCount] [iterations]
+import { createInProcessApi, createVirtualFileSystem } from "@ts-morph/common";
 import assert from "node:assert";
-import { createVirtualFileSystem } from "../submodules/typescript-go/packages/typescript/dist/api/fs.js";
+import { toFileSystemCallbacks } from "../packages/common/src/tsgo/fileSystemAdapter.ts";
 import { API } from "../submodules/typescript-go/packages/typescript/dist/api/sync/api.js";
-import { createWasmAPI } from "../submodules/typescript-go/packages/typescript/dist/api/wasm/api.js";
 
-// the native `tsc` binary, built from the submodule with `go build -o <path> ./tsc/cmd/tsc`
+// the native `tsc` binary, built from the submodule with `go -C tsc build -o <path> ./cmd/tsc`
 const exe = process.argv[2] || process.env.TSGO_NATIVE_EXE;
 if (!exe)
   throw new Error("Pass the path to a native tsc build as the first argument, or set TSGO_NATIVE_EXE.");
@@ -25,8 +25,8 @@ const config = "/tsconfig.json";
 function makeApi(backend: "wasm" | "subprocess", files: Record<string, string>): any {
   const fs = createVirtualFileSystem(files);
   if (backend === "subprocess")
-    return new API({ tsserverPath: exe, cwd: "/", fs } as any);
-  return createWasmAPI({ cwd: "/", fs });
+    return new API({ tsserverPath: exe, cwd: "/", fs: toFileSystemCallbacks(fs) });
+  return createInProcessApi({ cwd: "/", fs });
 }
 
 // ── project of N files, a slice of which have one deliberate error ──
@@ -47,7 +47,7 @@ function projectFiles(n: number, libs: string[] | undefined): Record<string, str
 }
 
 function firstDiagnostics(api: any): number {
-  const snap = api.createSnapshot({ openProject: config });
+  const snap = api.createSnapshot({ openProjects: [config], ensurePrograms: true });
   const project = snap.getConfiguredProject(config);
   const diags = project.program.getSemanticDiagnostics();
   return diags.length;

@@ -1,486 +1,140 @@
 # Remaining work
 
-What is still open on the tsgo migration, in the order I would do it. Items are
-marked **compiler** when the fix belongs in `submodules/typescript-go` (and so needs a
-Wasm rebuild), **upstream** when it belongs in microsoft/typescript-go rather than our
-fork, and **ts-morph** when it does not.
+What is still open on the tsgo migration, in priority order. Items are marked
+**compiler** when the fix belongs in `submodules/typescript-go` (and needs a
+Wasm rebuild), **upstream** when it belongs in `microsoft/TypeScript` rather
+than our fork, and **ts-morph** when it does not.
 
-Finished work is not kept here. What a user needs to know from it is in
-[BREAKING-CHANGES.md](./BREAKING-CHANGES.md); what it measured and how it was done is
-in [MIGRATION-REPORT.md](./MIGRATION-REPORT.md) §8.
+Finished work is not kept here. User-facing behaviour is documented in
+[BREAKING-CHANGES.md](./BREAKING-CHANGES.md); historical measurements and
+implementation analysis are in [MIGRATION-REPORT.md](./MIGRATION-REPORT.md).
 
-Measured state: `ts-morph` 4520 passing / 2 pending, `common` 468 / 0, `bootstrap` 85 / 4,
-both verification gates clean, every end-to-end script in README.md passing and the browser
-acceptance test with them. The submodule's `typescript.wasm` and the copy in
-`packages/common/dist` are identical; the Deno copies (`packages/common/dist-deno`,
-`deno/common`) are whatever the last `build:deno` produced and lag until it is re-run.
-`go test ./...` in the submodule is **not** clean any more — see §3.
+Measured state on TypeScript `7.1.2`: `ts-morph` 4731 passing / 2 pending,
+`common` 496 / 0, `bootstrap` 92 / 4, all verification gates
+(`ensure-no-project-compile-errors`, `code-verification`,
+`ensure-no-declaration-file-errors`) clean, all 14 end-to-end scripts in
+[README.md](./README.md) passing, and the browser acceptance test passing.
+`packages/common/dist/typescript.wasm` matches the submodule build.
 
 ---
 
 ## 1. Behaviour still diverging from 28.0.0
 
-### 1.1 `ImplementationLocation#getDisplayParts()`
-
-**compiler.** `getKind()` is fixed; display parts need a protocol change.
-`handleGetImplementations` returns `[]*FileSpan` and would have to return a new
-struct, touching `internal/api/proto.go`, `session_ls.go`, both client `api.ts` files
-and the copy `packages/common` re-vendors.
-
-### 1.2 `getIndentationLevel` — the per-kind indent table
-
-**ts-morph, or compiler.** Over 112 snippets under three indentation settings, **287
-of 8217 probed positions differ**, down from 2771. No manipulation output is affected —
-this is the query, not the emitted text.
-
-What is left is mostly `SmartIndenter.nodeWillIndentChild`: the compiler's per-kind
-table of which parents indent which children, which the text gives no hint of.
-Routing `format.GetIndentation` (MIGRATION-REPORT §5.2) deletes the hand-rolled
-indenter and closes this properly, and is the better fix than modelling more rules.
-
-### 1.3 `typeof` in nested positions
+### 1.1 `typeof` in nested positions
 
 **upstream.** `const t = [f]` prints `(typeof f)[]` where 28.0.0 printed
-`((a: number) => number)[]`. typescript-go widened `shouldWriteTypeOfFunctionSymbol`
-deliberately (PR #4507) for declaration emit. ts-morph clears the flag for the
-top-level case; the flag is all-or-nothing per print, so nested occurrences cannot be
-reached from this side. Reverting belongs upstream, if anywhere.
+`((a: number) => number)[]`. TypeScript 7 widened
+`shouldWriteTypeOfFunctionSymbol` deliberately (PR #4507) for declaration emit.
+ts-morph clears the flag for the top-level case; the flag is all-or-nothing per
+print, so nested occurrences cannot be reached from this side.
 
-### 1.4 Small ones with no owner
+### 1.2 `SourceFile#fixUnusedIdentifiers()`
 
-- A constructor definition reports `name: "constructor(a: number);"` / `kind: "class"`
-  where 28.0.0 said `"__constructor"` / `"constructor"`. The symbol the checker
-  answers with at a constructor's span is the class's, which has no `Constructor`
-  flag to read, so this is not the flag ordering that fixed the other definition
-  kinds.
-- `JSDocSignature#getTypeNode()` is declared `TypeNode` but holds a `JSDocReturnTag`.
-  The declaration is wrong, not the value. **compiler**
-
-### 1.5 Capabilities that are missing rather than removed
-
-BREAKING-CHANGES.md §9 lists these as unfinished rather than chosen, and says they are
-tracked here — so here they are. Each is a compiler route or a provider, not a design
-decision, and each would restore something 28.0.0 had:
-
-- The rest of `FormatCodeSettings`: the `insertSpace…` family, `semicolons`,
-  `baseIndentSize`, `placeOpenBraceOnNewLineFor…`. The API's formatting options
-  carry six settings — tab size, spaces-versus-tabs, trailing-whitespace trimming,
-  indent size, indent style and the newline — and ts-morph patches
-  `insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces` on its own side; nothing
-  else gets through. **compiler**
-- `CodeFixAction#getFixId()` / `getFixAllDescription()`. The compiler does group
-  fixes into fix-alls (`ls/codeactions.go` has the fix ids, and the fork's
-  `getCombinedCodeFix` takes one); the API's `CodeFixAction` struct just drops the two
-  fields. Two fields plus a protocol bump. The opposite claim still ships to users in
-  the doc comments on `packages/common/src/tsgo/ts.ts` and
-  `packages/ts-morph/src/compiler/tools/results/CodeFixAction.ts`, and so in the
-  published `.d.ts`; correct those whether or not the route is added. **compiler**
-- `formatDiagnosticsWithColorAndContext` with real colour and context. ts-morph
-  formats diagnostics itself now, without the source line, the caret or the ANSI
-  colouring. **compiler**
-- `readDirectory` / `matchFiles`. **compiler**
-- `SourceFile#fixUnusedIdentifiers()`. This one needs a new provider rather than a
-  route — the compiler implements three, and removing unused declarations is not among
-  them. **upstream**
-- `@types` packages added to the file system _after_ the project was created, for
-  `getAmbientModules`. **compiler**
-
-### 1.6 The three `CompilerOptions` members are back, and there is no index signature
-
-**Resolved.** `esModuleInterop`, `alwaysStrict` and `allowSyntheticDefaultImports` are on the
-client's `CompilerOptions` again. TypeScript main tags all three `deprecated:"true"` — it
-removed only their `false` value, and `true` is `esModuleInterop`'s default — and
-`tools/gen-proto` skipped every field tagged that way, which made `esModuleInterop: true` a
-compile error while working at runtime.
-
-The generator now carries an allowlist, `deprecatedFieldsKeptInAPI`, naming those three and
-what to say about each: they are emitted with an `@deprecated` note of their own rather than
-the Go comment's "do not use outside of options parsing and validation", which is about
-internal use and not about what a client should expect. `baseUrl`, `downlevelIteration` and
-`outFile` are tagged the same way and really are gone, so they stay out.
-
-What holds it is `_OptionsOnlyTrueSurvivesOf` in `packages/common/src/tsgo/ts.ts`: type-only,
-so it costs nothing, and in the sources rather than in a test because the sources are what
-every build type-checks. Dropping one of the three fails the build naming it — verified by
-doing it. `compilerOptionsTests.ts` covers the runtime half, that the options survive the
-trip through a project.
-
-**No index signature, decided rather than deferred.** MIGRATION-REPORT §2.1 b recommended one
-so a future option would not be a compile error until the types were re-vendored. Against
-that: an index signature makes every misspelled option compile, on the one interface where a
-typo is silent — the compiler ignores what it does not know. Re-vendoring is a build step
-(`deno task vendorTsgoTypes`), and a missing option is a compile error that says so, which is
-the better failure. So: no.
-
-### 1.7 Programs are built when they are asked for, not when a project is opened
-
-**Resolved, but worth knowing.** Upstream made ensuring explicit: a snapshot request says
-which programs it wants built, and `toAPISnapshotRequest` asks for the program of every
-project the request opens. A caller that opens a project and then reads its program without
-asking for it can get one that is still dirty — which is what upstream's own
-`snapshot.update ensures all dirty programs` test is about.
-
-The incremental root-file path — `Project.updateRootFilesInProgram` over
-`Program.UpdateRootFiles`, which extends a program rather than building a new one — briefly
-stopped being taken, and the cause was ordering rather than anything upstream changed. A
-request that opens a project built its program in the open pass, before the root files the
-same request named had been applied, and that first build consumed whatever file change was
-pending. The second build then found a program that no longer held the root it was being
-asked to remove, so `canRemoveRoots` refused and the whole program was rebuilt. The open
-pass now leaves the build to the roots pass when the same request carries roots for that
-project, and `TestAPIRootsProjectLevelRolling` holds it to extending the program.
+**upstream.** TypeScript 7 implements three code-fix providers
+(`fixMissingImport`, `fixMissingTypeAnnotationOnExports`,
+`fixClassIncorrectlyImplementsInterface`), and removing unused declarations is
+not among them. Restoring `fixUnusedIdentifiers()` needs a new code-fix
+provider in the compiler rather than an API route.
 
 ---
 
 ## 2. Performance
 
-The size-dependent costs are gone: an edit no longer grows with the project, and no
-loop is quadratic. What is left is constant factors — plus one size-dependent cost in
-the reactor's memory, §2.2d, which is the open item here.
+### 2.1 The ~2× Wasm execution floor
 
-The last quadratic loop was found late, and by a user rather than by a profile, which
-is the part worth keeping: `EventContainer` kept its subscriptions in an array and
-unsubscribed with `indexOf` + `splice`, while `SourceFileReferenceContainer` registers
-one subscription per file with unresolved imports on a shared container. On ~380 files
-that was ~30 s of pure JavaScript in a 232 s run. It is a `Set` now, along with
-`matchGlobs`, `getDerivedClasses`, `getUniqueItems` and the manipulation handlers'
-replacing-node lists (`8b87817b`).
+Checking in the Wasm reactor runs at a flat ~2× constant factor relative to
+published 28.0.0 across single-file and multi-hundred-file workloads. That
+constant factor comes from single-threaded Go execution in WebAssembly rather
+than per-project scaling.
 
-### 2.1 Delete-heavy loops: fixed, after two wrong attributions
+Levers already applied:
 
-**ts-morph.** Closed. The cause was twice attributed wrongly, so both dead ends are
-recorded here to save the next person repeating them.
+- `defaultInitialHeapSize` reserves **512 MiB** of linear memory before
+  `_initialize()` (with step-down fallback on `RangeError`), avoiding V8
+  `memory.grow` buffer detachments and GC pressure. `ProjectOptions#initialHeapSize`
+  (on both `ts-morph` and `@ts-morph/bootstrap`) lets callers size it for very
+  large or memory-constrained workloads; lightweight internal sessions
+  (`TsConfigResolver`, `scratchApi`, `createWrappedNode`, `matchFiles`) pass `0`.
+- `skipLibCheck: true` and explicit `lib` lists avoid checking `lib.dom.d.ts`
+  (documented in [BREAKING-CHANGES.md](./BREAKING-CHANGES.md) §6).
 
-| ms per create-and-delete step | 800   | 1600  | 3200  |
-| ----------------------------- | ----- | ----- | ----- |
-| originally                    | 18.6  | —     | —     |
-| after the incremental removal | 0.362 | 0.678 | 1.391 |
-| after the fix below           | 0.264 | 0.421 | 0.723 |
+Things measured and not worth retrying:
 
-**Two wrong attributions.** It was recorded as `Snapshot.Clone` copying ten
-`map[tspath.Path]…` fields in the compiler. Measurement says otherwise: a 10-step
-create-and-delete loop opens **zero** snapshots (the registry's own `snapshotsOpened`
-counter), so that clone never runs in this shape at all. Before that it was thought to
-be the synthetic tsconfig, which was 11 ms of 11 040.
+- **`GOWASM=satconv,signext`** — no measurable difference.
+- **`wasm-opt -O3 --all-features`** — ~5% smaller binary, no speedup.
+- **V8 tiering (`--no-liftoff`)** — same steady state as default Liftoff+TurboFan.
+- **`GOGC` above 400** — within noise of 400.
+- **Host crossings** — ~10 ms out of ~650 ms on a 300-file check.
+- **Batching per-file checker calls across files** — within noise of per-file
+  calls; time is in Go-side work rather than round-trip overhead.
+- **`SingleThreaded: true`** — ~15% slower on first diagnostics due to
+  `singleThreadedWorkGroup` running queued tasks in reverse order.
+- **Native subprocess backend** — reaches ~3.9× faster first diagnostics and ~2×
+  faster per-file checker queries, at the cost of per-platform native binaries
+  instead of a single cross-runtime Wasm artifact.
 
-**What it actually was:** `DocumentRegistry#recomputeCommonDirectory`, called by every
-removal and folding over every file the registry holds, because a removal is the one
-change that can _lengthen_ the common directory and so cannot be folded incrementally.
-Fixed — the value is only read when the config is written, so a removal marks it stale
-and the fold happens once per flush.
+### 2.2 Evaluated and deferred optimizations
 
-**Re-measured 2026-09-09, it no longer grows.** A project of _n_ files is built, each
-file importing the previous one; then fifteen rounds of ten `createSourceFile` +
-`delete()` pairs, every file freshly named, after thirty warm-up pairs. The figure is
-the median round, divided by ten. **One project size per process** — run in a single
-process the later sizes ride the earlier ones' warm-up and the loop looks like it gets
-cheaper as the project grows, which is the confound that makes this shape easy to
-misread.
-
-| ms per create-and-delete step | 800   | 1600  | 3200  | 6400  |
-| ----------------------------- | ----- | ----- | ----- | ----- |
-| now                           | 0.178 | 0.185 | 0.180 | 0.173 |
-| 28.0.0, same timed loop       | 0.027 | 0.033 | 0.040 | 0.033 |
-
-Flat, which is the finding: §2.1 previously recorded 2.7× for 4× the files. Nothing is
-type-checked in this loop, so the ratio is not the §2.2 checking floor — at ~5× it sits
-well above it, alongside the chatty shape of §2.2a, and what is left is per-operation
-overhead rather than anything that scales. The two builds differ in setup only: 28.0.0
-has no `createSourceFiles`, so its project is built one file at a time. The timed loop
-is identical.
-
-The `EventContainer` change above did not do it. A/B-ing it — the same bundle with the
-array container patched back in — gave the same flat numbers, though that patched bundle
-was scratch and is gone, so take it as one run rather than as the rows above. Whichever
-fix in between removed the third thing, it was not recorded as doing so. If this loop
-ever grows again, profile it rather than reasoning about it: that is what settled the
-first two.
-
-### 2.2 What the remaining gap actually is, and the floor under it
-
-Measured against published 28.0.0, checking is **a flat ~2× slower**, and the ratio does
-not move with the amount of work. The first three rows are checking; the fourth is the
-edit-then-ask pair, kept here because it used to be recorded as a regression:
-
-| workload                              | 28.0.0     | now        | ratio |
-| ------------------------------------- | ---------- | ---------- | ----- |
-| one file, `lib: ["lib.es2022.d.ts"]`  | 34–42 ms   | 72–78 ms   | ~2.0× |
-| one file, default libs (DOM included) | 326–484 ms | 804–846 ms | ~2.2× |
-| 300 files, first diagnostics          | 387 ms     | 711 ms     | ~1.8× |
-| an edit then a `getType()`, 400 files | 1.25 ms    | 1.50 ms    | ~1.2× |
-
-That last row used to be recorded here as its own regression, on the grounds that the
-edited file was parsed twice. It genuinely was, that is fixed, and re-measuring on
-2026-09-09 puts the row at near parity rather than at the floor: what is left in that
-shape is the snapshot the semantic question needs, and 28.0.0 opens one too. Removing
-the second parse is worth what parsing that one file costs: on ~120-line files an
-edit-then-ask went 11.9 ms to 8.8 ms, and on one-line files it measures nothing at all.
-An edit _without_ a question is the row that pays — 0.41 ms against 0.06 — because
-28.0.0 has nothing to hold back.
-
-**That flatness is the finding.** If the cost were lost parallelism — tsgo parallelises
-parse, bind and check through `core.NewWorkGroup`, and Go's `wasip1` target runs on one
-thread, so those goroutines interleave with no CPU parallelism — the gap would widen as
-more files became available to work on concurrently. It does not. A constant factor
-across one file and three hundred is the signature of uniform per-unit execution
-overhead, which is what running Go in Wasm costs.
-
-So **this ~2× is a floor, not a defect**, and no amount of work in ts-morph or in the
-fork's API layer will move it. The only route past it is a different backend: the
-in-process API is deliberately the `@typescript/native-preview` sync API so the Wasm
-reactor could be swapped for a subprocess or native build without changing callers (see
-`inProcessApi.ts`). That trades away the single artifact, the browser, and synchronous
-construction — so it is a product decision, not an optimisation.
-
-**What did move it, since this was written.** The floor was not all execution. The Go
-runtime grows the reactor's linear memory by exactly what its allocator asks for, and on
-V8 every `memory.grow` detaches and replaces the buffer and is charged against the
-external-memory budget that triggers JavaScript collections. In a V8 CPU profile of the
-300-file check, `runtime.growMemory` and the collector it provoked were 13% of all
-samples. Go records the memory size once, at `osinit`, and hands the whole range to its
-allocator — so growing the memory from JavaScript _before_ `_initialize()` runs makes every
-later allocation ordinary. `createWasmAPI` now reserves 128 MiB that way
-(`initialHeapSize`; see `defaultInitialHeapSize` in the client). Measured: first
-diagnostics over 300 files ~690 → ~600 ms; fetching 200 files' trees 260 → 41 ms; the real
-ts-morph `getExportedDeclarations` loop over 200 files 310 → 230 ms; resident memory
-unchanged. 256 MiB bought nothing over 128 _at that project size_ — see §2.2d for where
-it does.
-
-Things measured and not worth retrying, on top of the two below:
-
-- **`GOWASM=satconv,signext`** — rebuilt both ways from the same source, no difference.
-- **`wasm-opt -O3 --all-features`** on the reactor — 4.5 minutes, 5% smaller, no speedup.
-- **V8 tiering** — `--no-liftoff` (TurboFan only) reaches the same steady state as the
-  default, so the gap is not code the optimizer never reached; a cold process pays ~200 ms
-  of baseline compilation once and that is all.
-- **`GOGC` above 400** — 800, 1600 and off-with-a-limit are all within noise of 400.
-- **Host crossings** — 302 `fileExists`, 301 `readFile` and 3720 `clock_time_get` per
-  300-file run come to ~10 ms of 650. Counted, not reasoned.
-- **The native subprocess** is the one real route past what is left: 3.9× faster on
-  first diagnostics over 300 files, 2× on per-file checker queries, and at parity on tree
-  fetches once the heap is reserved — despite an 18 µs round trip against the reactor's
-  1.2 µs. The fork's `createAPI` (`packages/typescript/src/api/create.ts`) already picks it
-  when a binary is present; `DocumentRegistry` still constructs the reactor directly, and
-  switching is a packaging decision (a per-platform binary to ship) rather than a fix.
-
-Two things not to spend more on:
-
-- **`SingleThreaded: true` was tried and is worse.** It looked like a correctness-shaped
-  change with a free win attached — `wasip1` runs on one thread, so the work groups can
-  only interleave — and it measures the wrong way round. Declaring it cost ~15% on first
-  diagnostics over 300 files: 538/560 ms best-of-eight and ~710 ms median parallel,
-  against 642/645 ms best and ~800 ms median single-threaded, on the same build otherwise.
-  Reverted. `singleThreadedWorkGroup` collects every task and runs them at `RunAndWait`
-  in **reverse** order, where `parallelWorkGroup` starts each one as it is queued; for
-  `processAllProgramFiles`, where a task queues more tasks, that is a different traversal
-  and not just a different schedule. Anyone retrying this should fix the ordering first.
-  See MIGRATION-REPORT.md §8.7.
-- **Nothing about lib count.** Chasing it looked promising and is a dead end: default
-  libs cost ~10× the explicit `lib: ["lib.es2022.d.ts"]` case, but 28.0.0 pays the same
-  penalty (326 ms against 35 ms), because pulling in DOM is what TypeScript does when
-  `lib` is unset. It is a real lever _for users_ — worth documenting as advice — but
-  there is nothing here to fix. `skipLibCheck: true` is the other half of that lever,
-  and the larger half: the DOM library is not just parsed but _checked_, and skipping
-  that takes a one-file project from 410 ms to 92 ms and 300 files from 560 to 220. Both
-  are now in BREAKING-CHANGES.md §6.
-
-### 2.2a A chatty operation costs a multiple of the floor — but not for the reason recorded here
-
-**compiler and ts-morph.** §2.2 says the gap is a flat ~2× floor. That holds for
-_checking_, and it is not the whole story: an operation that asks the compiler many
-small questions pays a multiple of it. Measured on the commonest codemod shape there is
-— 200 files, 40 exports each, ask each file what it exports, warm, median of eight in
-one process:
-
-|                                   | total  | program setup | the other 199 files |
-| --------------------------------- | ------ | ------------- | ------------------- |
-| 28.0.0                            | 140 ms | ~123 ms       | 17 ms (0.09 /file)  |
-| before                            | 827 ms | ~360 ms       | 480 ms (2.4 /file)  |
-| after `getExportedSymbolsOfFiles` | 725 ms | ~360 ms       | 390 ms (1.95 /file) |
-
-Setup lands where §2.2 says it should — ~2.5×, and 28.0.0 parses the same files. The
-whole excess is in the second column: **28.0.0 answers 199 files in 17 ms and this
-answers them in 390**.
-
-**The attribution that used to be here was wrong, and it is the third wrong attribution
-on this codebase, so it is written out.** It said 8000 exported names cost ~159 µs each
-against a ~7 µs round trip, so "tens of crossings per name". Counted rather than
-reasoned — by tallying every call into `WasmChannel#request` — the old code made **four
-crossings per file and none per name**: `parseSourceFile`, `getSourceFile`,
-`getSymbolAtLocation`, `getExportsOfModule`. 796 crossings for 8000 names. Round trips
-were never the cost. **80% of the time is spent _inside_ those four calls**, each of
-which costs 300–850 µs of Go-side work — so what a request costs is what it does, not
-that it happened.
-
-**What was built.** `MethodGetExportedSymbolsOfFiles` /
-`Checker#getExportedSymbolsOfFiles`: one request naming any number of files, answering
-with each file's exported names and the node handles of the symbol each is declared on.
-`getExportedDeclarations` uses it for a source file; a namespace or ambient module still
-goes the symbol route, having no file to name. The resolution of re-export chains stays
-on the client untouched — Go reports each exported symbol's _own_ declarations, so an
-export specifier comes back as itself and the existing walk follows it exactly as
-before. That split is decided by the declaration's node kind, which is total and
-syntactic, not by hoping the awkward cases are rare.
-
-It removes two of the four crossings and every `Symbol` object that used to be built to
-carry them. **It is worth ~12% of the workload** — 827 ms to 725 ms — against 28.0.0's
-140. The round trips did not collapse, because they were not what the time was.
-
-**On reproducing these numbers.** The structural claims replicate exactly and are the
-ones to trust: an independent count on 50 files × 20 exports saw 50 crossings for 1000
-names, so they scale with files and not with names. The _timings_ do not replicate
-closely — an independent run of the same workload measured 1156 ms median against
-28.0.0's 154 ms, where this table says 725 against 140. Both agree the workload sits far
-above the ~2× floor of §2.2, and neither run can resolve a 12% delta above the noise on
-this machine. Prefer counts and byte totals over wall-clock when judging a change here,
-and measure before and after back to back in one process.
-
-**Batching across files buys nothing, and this is the cleanest evidence that per-request
-overhead is not the problem.** The same 199 files asked one at a time cost 84 ms of
-request time; asked in a single request, 72 ms. End to end the two are within noise
-(398 ms batched against 422 ms per-file). Do not spend more on coalescing requests.
-
-**The same tree used to be fetched twice per file. It is now fetched once** — see §8.7 of
-MIGRATION-REPORT.md for what was built and how the reuse was shown to be sound. Counted
-rather than reasoned, which is what settled it: `parseSourceFile` and `getSourceFile` each
-made 200 crossings over the 200 files and each brought back exactly 5.90 MiB, and all 200
-`SourceFileCache#set` calls found the entry the first fetch had left, keeping none of the
-trees the second had just decoded.
-
-| per-file crossings          | before         | after         |
-| --------------------------- | -------------- | ------------- |
-| `parseSourceFile`           | 200, 5.90 MiB  | 200, 5.90 MiB |
-| `getSourceFile`             | 200, 5.90 MiB  | —             |
-| `getSourceFileIdentity`     | —              | 200, 14.1 KiB |
-| `getExportedSymbolsOfFiles` | 200, 0.44 MiB  | 200, 0.44 MiB |
-| **total**                   | 602, 12.24 MiB | 602, 6.35 MiB |
-
-The crossing count does not move — one small request replaces one large one — and the
-bytes coming back halve. Alternating the two modes run by run in one process, which is the
-only way to beat this machine's noise: 631 ms median to 525, of which request time 561 ms
-to 454. That 107 ms is what the paragraph this replaces predicted.
-
-**What is left in this workload** is the one remaining tree fetch and the checker. So:
-
-1. **Encode lazily** (§2.2c). The tree that is still fetched costs ~120 ms of the ~450,
-   and ~92% of these nodes are inside class bodies nobody reads.
-
-Measure against this workload rather than a single-file microbenchmark, and **count the
-crossings before attributing anything to them** — patching `WasmChannel#request` to tally
-method names, bytes and round-trip times takes ten minutes and would have prevented the
-wrong attribution above.
-
-### 2.2c Bringing a file over from Go is all-or-nothing
-
-**compiler and ts-morph.** A file's whole tree is encoded, sent and decoded the first
-time anything touches it, however little of it the caller wants. On a 367 KB file of
-5000 classes (65 002 nodes):
-
-|                                                | ms     |
-| ---------------------------------------------- | ------ |
-| first touch of the file                        | 83     |
-| — of which the Go-side parse                   | ~59    |
-| — of which encode + transfer + decode          | ~24    |
-| `getClassOrThrow("C0")`, which needs one class | **69** |
-| walking all 65 002 nodes afterwards            | 11     |
-
-Asking for one class costs what materialising the file costs. The nodes themselves are
-cheap once over — walking every one of them is 11 ms against 24 ms to bring them across
-— so the cost is in the crossing, not in the representation.
-
-**Two things it is not.** It is not the wire format: base64 plus JSON for an AST that
-size measures ~2 ms of the 24. And it is not extra work relative to 28.0.0 in the parse
-half — 28.0.0 parsed the file too, in JavaScript. The genuinely additional cost is the
-~24 ms of crossing, plus the Wasm tax on the parse (§2.2).
-
-**What would help:** encode lazily — the top level eagerly, bodies on demand. In this
-shape ~92% of the nodes are inside class bodies (65 002 for 5001 top-level nodes), so a
-caller that only reads exported declarations, which is a very common shape, would skip
-most of the crossing.
-
-**What to weigh before doing it:** it is a protocol change, and it is a _loss_ for a
-caller that walks everything, which is the other very common shape — subtree requests
-would be round trips where today there is one. Worth prototyping against both shapes
-before committing, and worth knowing that it caps out at 29% of a large file's first
-touch.
-
-### 2.2d The 128 MiB reserve is too small for large projects
-
-**compiler, and ts-morph.** The reserve makes the Go heap free to grow only up to what
-was reserved. Past it every `memory.grow` is back to costing a V8 major collection over
-the whole JavaScript heap ("GC in old space requested" in a `--trace-gc` log), and with
-`GOGC=400` the Go heap sits at up to ~5× its live size, so a large enough project
-outgrows 128 MiB. Measured on a modify-then-`getReferencingSourceFiles` loop, per
-operation, at 2000 files and at 6000; the crossover between them was not isolated:
-
-|                          | 2000 files | 6000 files, 128 MiB | 6000 files, 1 GiB |
-| ------------------------ | ---------- | ------------------- | ----------------- |
-| parse of the edited file | 25 µs      | 124 µs              | 18 µs             |
-| `addStatements`          | 117 µs     | 400 µs              | 92 µs             |
-
-The 1 GiB reserve restores the flat cost and resident memory is identical either way,
-because reserving is `memory.grow` before Go starts and the pages are untouched until
-used. Only the reserve made before `_initialize()` helps: Go fixes its arena bounds at
-`osinit`, so growing later from JavaScript is wasted. Two things to do, neither done:
-raise `defaultInitialHeapSize` in the fork's `packages/typescript/src/api/wasm/api.ts`
-to 512 MiB–1 GiB, and expose `initialHeapSize` on `Project` (the `DocumentRegistry`
-already takes it) so a caller who knows the project is large can size it.
-
-### 2.3 Deferred: layered `processedFiles` maps
-
-**compiler.** Cloning those ten maps is ~20% of an edit, and making them layered
-rather than copied touches every reader in the compiler. Deliberately deferred, and
-the case for it got weaker rather than stronger: a snapshot is now opened once per run
-of edits rather than once per edit, so a share of one is a share of something rare.
-Worth doing when something makes snapshots frequent again, or for §2.1 — not before.
+- **Lazy AST encoding (deferred / low ROI).** JS node materialization in
+  TypeScript `7.1.2` is lazy over the binary buffer (1.9 ms to walk `Node.ts` /
+  26,833 nodes; 7.6 ms to walk 5,000 classes / 125,002 nodes). Go encode and
+  transfer account for 23–34% of a large file's first touch, and lazy subtree
+  fetching would add protocol complexity and hurt full-tree walks with extra
+  round trips.
+- **Flushed one-by-one removals (`reconfigurePrograms`).** Un-flushed
+  create/delete loops open zero snapshots and stay flat across project sizes.
+  When a caller flushes semantic queries after every single removal,
+  `reconfigurePrograms` rebuilds the program per flush ($O(N)$ per flush).
+- **Post-lease `Program#getSourceFile` transfer.** When a leased source file is
+  first attached to a program, `Program#getSourceFile` transfers the AST buffer
+  even if the client already holds a leased tree with the same content hash,
+  because the TypeScript `7.1.2` API does not expose a lightweight
+  `getSourceFileIdentity` hash check.
+- **Layered `processedFiles` maps.** Cloning those maps is ~20% of a snapshot
+  update, while touching every reader in the compiler; snapshots are opened per
+  semantic flush rather than per edit, so this remains deferred.
 
 ---
 
-## 3. Packaging and publishing
+## 3. Fork maintenance and minor cleanups
 
-- **JSR — one half is not ours to solve.** _Size_: `deno/common` is ~46 MiB (nearly
-  all of it the reactor) against JSR's default 20 MiB limit. **This is settled: the scope owner is requesting an
-  increased quota, so size is not a constraint to engineer around.** Do not propose
-  compressing, splitting or trimming the reactor to fit it — that was tried, and
-  shipping it gzipped was deliberately reverted because npm and any HTTP server
-  already compress in transit. (For the record, `deno publish --dry-run` exits 0 at
-  either size: it does not check the limit, so it is not evidence about size either
-  way.) _Loading_: the real remaining work is that the Wasm cannot be loaded over
-  `https:` — a JSR consumer has no file to read beside the module. The likely answer
-  is `initializeWasm` with a fetched `Response`, which already works, made to serve
-  an `https:` default rather than only a `file:` one.
-- **The submodule's `go test ./...` fails in two places, both the same baseline pair.**
-  Re-run 2026-09-28 after the merge with TypeScript main: 63 packages pass, and two
-  `findRenameLocations` fourslash baselines (`renameStringLiteralTypes2`, `…3`) differ from
-  the checked-in ones. Decide whether the fork's rename work is meant to change them and
-  accept the baselines, or fix the divergence. The other two failures recorded here are
-  gone: `internal/tsoptions` builds again, and the `getScriptKind` fallback in
-  `overlayfs.go` — the one MIGRATION-REPORT §5.5 (a) flagged as possibly changing
-  `tsc`/`tsserver` behaviour — was dropped for upstream's, which is what its test asserts.
-  So was the pair in the fork's own JS suite: `getTypeArguments` on a non-type-reference
-  answers no type arguments rather than panicking, and the two tests that asked for the
-  panic now provoke the error with a handle the server never issued. That suite is 883/883.
-- **Fork maintenance.** The fork is well ahead of upstream. The `migrate-tsmain` port
-  re-expressed the `ts-go` stack as 18 commits on microsoft/TypeScript main, so the old
-  advice to split `15ff4accb` no longer applies; what remains is deciding which changes
-  to send upstream rather than carry. MIGRATION-REPORT §5.1 lists the candidates, but by
-  their `ts-go` hashes, which are not in the pinned commit's history — a clone that
-  fetched only `migrate-tsmain` will not resolve them.
-- **Restatements to retire.** `TupleTypeNode.elements`,
-  `JSDocTemplateTag.constraint` and `NoSubstitutionTemplateLiteral` are restated in
-  `packages/common/src/tsgo/ts.ts` only because the fork's generated AST is wrong.
-  Fixing them there deletes the restatements. **compiler**
+- **Fork patches to upstream.** `submodules/typescript-go` runs branch
+  `ts-morph-v7.1.2` on top of TypeScript `v7.1.2`. Upstreamable bug fixes and
+  additions in the fork include:
+  - `tsc/internal/astnav/tokens.go`: `FindNextToken` binary search checking
+    `node.End() <= previousToken.End()` (instead of `previousToken.Pos()`).
+  - `tsc/internal/format/indent.go`: `ast.KindEnumDeclaration` in `getListByRange`.
+  - `tsc/internal/printer/printer.go`: `emitEndOfFileNode` for annotated
+    `EndOfFile` tokens.
+  - `tsc/internal/api/session.go`: non-type-reference guard in
+    `handleGetTypeArguments`, and `findLeasedSourceFileInProgram` fallback when
+    `ExternalModuleIndicatorOptions` differ between standalone lease and program
+    parse.
+  - `tsc/internal/project/`: `CloneSnapshotWithAutoImportsForProject` scoping
+    auto-import cloning to the requesting project without creating a shadowing
+    inferred project.
+  - `tools/scripts/tsc/ast.json` & `generate-options.ts`: `JSDocSignature.type`
+    (`JSDocReturnTag`), `TupleTypeNode.elements`, `JSDocTemplateTag.constraint`,
+    `NoSubstitutionTemplateLiteral` interface shape, and keeping
+    `esModuleInterop`/`alwaysStrict`/`allowSyntheticDefaultImports` on
+    `CompilerOptions`.
+  - `tsc/internal/api/session_ls.go` & `proto.go`: language-service,
+    indentation, `readDirectory`, and checker API routes.
+- **Fork JS `astnav` baseline divergence.** `RemoteNodeBase#pos` intentionally
+  reports a `JSDoc` node's `/**` start rather than its full start including
+  leading trivia (matching classic TypeScript and ts-morph's JSDoc spans). The
+  upstream `packages/typescript/test/async/astnav.test.ts` test compares against
+  Go's raw trivia-including `JSDoc.Pos()` baseline and reflects that intentional
+  difference on JSDoc positions.
+- **`@ts-morph/bootstrap` `SourceFileOptions#scriptKind`.** Marked `@deprecated`
+  as a no-op because the compiler derives script kind from the file extension;
+  can be removed in a future breaking cleanup.
 
 ---
 
 ## 4. A standing caution
 
-BREAKING-CHANGES.md has been found stale or inverted repeatedly, and twice more while
-being rebuilt: a claim that browsers were unsupported, and a `getConstraint` entry
-whose fixture used a resolved instantiation and so reported "unchanged" for
-differences that were real. Five of its claims are still stated from source rather
-than measured and are marked as such in its Appendix B.
-
-Treat any claim in it that nobody has re-run as a hypothesis, and measure against a
-genuinely deferred type — or a genuinely merged declaration, or whatever the case
-needs — rather than against a fixture that has already collapsed.
+Treat any claim in [BREAKING-CHANGES.md](./BREAKING-CHANGES.md) that has not
+been re-run as a hypothesis, and verify against a genuinely deferred type,
+merged declaration, or isolated fixture rather than one that collapses before
+the query runs.

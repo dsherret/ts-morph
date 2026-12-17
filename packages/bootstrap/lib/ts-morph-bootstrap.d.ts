@@ -1,6 +1,12 @@
 import { RuntimeDirEntry, ts } from "@ts-morph/common";
 
 /**
+ * A compiled `WebAssembly.Module`, ready to instantiate.
+ */
+export interface CompiledWasmModule {
+}
+
+/**
  * Holds the compiler options.
  */
 export declare class CompilerOptionsContainer extends SettingsContainer<ts.CompilerOptions> {
@@ -73,6 +79,29 @@ export interface FileSystemHost {
     glob(patterns: ReadonlyArray<string>): Promise<string[]>;
     /** Synchronously uses pattern matching to find files or directories. */
     globSync(patterns: ReadonlyArray<string>): string[];
+}
+
+/**
+ * Compiles the TypeScript compiler so that everything after it can be
+ * synchronous.
+ *
+ * Required in a browser (inside a Web Worker) and when loaded over HTTP/HTTPS
+ * (such as JSR in Deno) before creating a `Project`. Calling it on local Node
+ * or Deno (`file:` URL) is optional and front-loads the synchronous read.
+ * Calling it with an explicit `wasm` replaces whatever was compiled before.
+ */
+export declare function initializeWasm(options?: InitializeWasmOptions): Promise<void>;
+
+export interface InitializeWasmOptions {
+    /**
+     * Where the compiler comes from. Defaults to `typescript.wasm` beside this
+     * bundle, fetched from the same place the bundle was served from.
+     *
+     * A `Response` is accepted so a cached copy (e.g. from `caches.match(...)`)
+     * can be compiled off the stream. A compiled `WebAssembly.Module` is accepted
+     * so one thread can compile the reactor once and `postMessage` it to workers.
+     */
+    wasm?: Response | Promise<Response> | URL | Uint8Array | ArrayBuffer | CompiledWasmModule;
 }
 
 /** An implementation of a file system that exists in memory only. */
@@ -157,11 +186,6 @@ export interface ModuleResolutionRequest {
     containingFile: string;
     /**
      * How the containing file imports, when the compiler has an opinion.
-     *
-     * `ModuleKind.CommonJS` or `ModuleKind.ESNext`, so a host can resolve one
-     * specifier differently for an ESM and a CommonJS importer. This is per import
-     * rather than per file, which is finer than the `typescript` package's
-     * `resolveModuleNames` gave a host.
      */
     resolutionMode: ts.ModuleKind | undefined;
 }
@@ -173,18 +197,11 @@ export interface ResolutionHost {
 
 /**
  * Creates a resolution host for a project.
- *
- * The compiler options are given as a function because a project's options can
- * change after it is created, and a host that reads them wants the current ones.
  */
 export type ResolutionHostFactory = (getCompilerOptions: () => ts.CompilerOptions) => ResolutionHost;
 
 /**
  * Ready-made resolution hosts.
- *
- * `deno` is for Deno-style code, which writes the extension node omits. It
- * rewrites rather than resolves: dropping `.ts` says where to look, and the
- * compiler still decides how.
  */
 export declare const ResolutionHosts: {
     deno: () => ResolutionHost;
@@ -284,6 +301,11 @@ export interface ProjectOptions {
      * path in the compiler that has no hook.
      */
     resolutionHost?: ResolutionHostFactory;
+    /**
+     * Bytes of linear memory reserved for the compiler's heap before it starts.
+     * Defaults to 512 MiB; pass `0` to skip pre-allocation.
+     */
+    initialHeapSize?: number;
 }
 
 /** Project that holds source files. */
@@ -416,17 +438,17 @@ export declare class Project {
     /** Gets the diagnostics from parsing the project's tsconfig, if it had one. */
     getConfigFileParsingDiagnostics(): readonly ts.Diagnostic[];
     /**
+     * Gets the type checker.
+     *
+     * The returned object proxies the current snapshot's type checker on each
+     * call so the same reference remains valid across file edits.
+     */
+    getTypeChecker(): ts.TypeChecker;
+    /**
      * Gets the language service.
      *
-     * The compiler has no language service of its own: formatting,
-     * organize-imports, rename, definitions, implementations and code fixes are
-     * methods on its project, so that is what this returns.
-     *
-     * The object handed back stands in for that project rather than being it. A
-     * project belongs to one snapshot, and a new snapshot is taken every time a
-     * file changes, so a caller holding the project itself would find it throwing
-     * `snapshot N not found` after the next edit. This resolves the current one per
-     * call, which is also what lets the same reference stay valid.
+     * The returned object proxies the current snapshot's language service on each
+     * call so the same reference remains valid across file edits.
      */
     getLanguageService(): ts.LanguageService;
     /**
@@ -453,10 +475,6 @@ export declare class Project {
     getSourceFiles(): ts.SourceFile[];
     /**
      * Formats an array of diagnostics with their color and context into a string.
-     *
-     * Despite the name there is neither colour nor context: the compiler has no
-     * such formatter, so the diagnostics are formatted here, without the source
-     * line, the caret or the ANSI colouring.
      * @param diagnostics - Diagnostics to get a string of.
      * @param options - Collection of options. For example, the new line character to use (defaults to the OS' new line character).
      */

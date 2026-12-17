@@ -4,13 +4,13 @@ import {
   errors,
   FileSystemHost,
   FileUtils,
+  initializeWasm,
   InMemoryFileSystemHost,
   isCompilerOwnedPath,
   RealFileSystemHost,
   type ResolutionHostFactory,
   runtime,
   StandardizedFilePath,
-  StringUtils,
   TransactionalFileSystem,
   ts,
   TsConfigResolver,
@@ -71,6 +71,11 @@ export interface ProjectOptions {
    * path in the compiler that has no hook.
    */
   resolutionHost?: ResolutionHostFactory;
+  /**
+   * Bytes of linear memory reserved for the compiler's heap before it starts.
+   * Defaults to 512 MiB; pass `0` to skip pre-allocation.
+   */
+  initialHeapSize?: number;
 }
 
 /**
@@ -78,6 +83,7 @@ export interface ProjectOptions {
  * @param options Options for creating the project.
  */
 export async function createProject(options: ProjectOptions = {}): Promise<Project> {
+  await initializeWasm();
   const { project, tsConfigResolver } = createProjectCommon(options);
 
   // add any file paths from the tsconfig if necessary
@@ -151,7 +157,9 @@ export class Project {
   readonly #sourceFileCache: SourceFileCache;
   /** Stands in for the compiler program; see createProgram. */
   #program: ts.Program | undefined;
-  /** Stands in for the compiler project; see getLanguageService. */
+  /** Stands in for the compiler type checker; see getTypeChecker. */
+  #typeChecker: ts.TypeChecker | undefined;
+  /** Stands in for the compiler language service; see getLanguageService. */
   #languageService: ts.LanguageService | undefined;
   #moduleResolutionHost: ts.ModuleResolutionHost | undefined;
   readonly #fileSystemWrapper: TransactionalFileSystem;
@@ -177,6 +185,7 @@ export class Project {
       libFolderPath: options.libFolderPath,
       skipLoadingLibFiles: options.skipLoadingLibFiles,
       resolutionHost: options.resolutionHost?.(() => this.compilerOptions.get()),
+      initialHeapSize: options.initialHeapSize,
     });
     this.#configFileParsingDiagnostics = tsConfigResolver?.getErrors() ?? [];
 
@@ -455,24 +464,33 @@ export class Project {
   }
 
   /**
+   * Gets the type checker.
+   *
+   * The returned object proxies the current snapshot's type checker on each
+   * call so the same reference remains valid across file edits.
+   */
+  getTypeChecker(): ts.TypeChecker {
+    return this.#typeChecker ??= new Proxy({} as ts.TypeChecker, {
+      get: (_target, property) => {
+        const checker = this.#sourceFileCache.documentRegistry.checker as unknown as Record<PropertyKey, unknown>;
+        const value = checker[property];
+        return typeof value === "function" ? value.bind(checker) : value;
+      },
+    });
+  }
+
+  /**
    * Gets the language service.
    *
-   * The compiler has no language service of its own: formatting,
-   * organize-imports, rename, definitions, implementations and code fixes are
-   * methods on its project, so that is what this returns.
-   *
-   * The object handed back stands in for that project rather than being it. A
-   * project belongs to one snapshot, and a new snapshot is taken every time a
-   * file changes, so a caller holding the project itself would find it throwing
-   * `snapshot N not found` after the next edit. This resolves the current one per
-   * call, which is also what lets the same reference stay valid.
+   * The returned object proxies the current snapshot's language service on each
+   * call so the same reference remains valid across file edits.
    */
   getLanguageService(): ts.LanguageService {
     return this.#languageService ??= new Proxy({} as ts.LanguageService, {
       get: (_target, property) => {
-        const project = this.#sourceFileCache.documentRegistry.project as unknown as Record<PropertyKey, unknown>;
-        const value = project[property];
-        return typeof value === "function" ? value.bind(project) : value;
+        const languageService = this.#sourceFileCache.documentRegistry.languageService as unknown as Record<PropertyKey, unknown>;
+        const value = languageService[property];
+        return typeof value === "function" ? value.bind(languageService) : value;
       },
     });
   }
@@ -571,29 +589,16 @@ export class Project {
 
   /**
    * Formats an array of diagnostics with their color and context into a string.
-   *
-   * Despite the name there is neither colour nor context: the compiler has no
-   * such formatter, so the diagnostics are formatted here, without the source
-   * line, the caret or the ANSI colouring.
    * @param diagnostics - Diagnostics to get a string of.
    * @param options - Collection of options. For example, the new line character to use (defaults to the OS' new line character).
    */
   formatDiagnosticsWithColorAndContext(diagnostics: ReadonlyArray<ts.Diagnostic>, opts: { newLineChar?: "\n" | "\r\n" } = {}) {
-    const newLineChar = opts.newLineChar ?? runtime.getEndOfLine();
-    return diagnostics
-      .map(diagnostic => {
-        const category = ts.DiagnosticCategory[diagnostic.category].toLowerCase();
-        const message = `${category} TS${diagnostic.code}: ${diagnostic.text}`;
-        if (diagnostic.fileName == null)
-          return message;
-        const sourceFile = this.getSourceFile(diagnostic.fileName);
-        if (sourceFile == null)
-          return `${diagnostic.fileName}: ${message}`;
-        const line = StringUtils.getLineNumberAtPos(sourceFile.text, diagnostic.pos);
-        const column = StringUtils.getLengthFromLineStartAtPos(sourceFile.text, diagnostic.pos) + 1;
-        return `${diagnostic.fileName}(${line},${column}): ${message}`;
-      })
-      .join(newLineChar);
+    const isCaseSensitive = this.#fileSystemWrapper.getFileSystem().isCaseSensitive();
+    return ts.formatDiagnosticsWithColorAndContext(diagnostics, {
+      getCurrentDirectory: () => this.#fileSystemWrapper.getCurrentDirectory(),
+      getCanonicalFileName: fileName => isCaseSensitive ? fileName : fileName.toLowerCase(),
+      getNewLine: () => opts.newLineChar ?? runtime.getEndOfLine(),
+    });
   }
 
   /**

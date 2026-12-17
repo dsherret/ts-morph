@@ -7,10 +7,6 @@ import { getInfoFromText, getInfoFromTextWithDescendant } from "../testHelpers";
 describe("TypeChecker", () => {
   describe(nameof<TypeChecker>("getAmbientModules"), () => {
     it("should get the ambient modules when they exist", () => {
-      // the @types files are written before the project reads anything. tsgo owns
-      // the program, and it is built when the first file is added, so a write that
-      // goes straight to the file system afterwards is not seen — where classic
-      // TypeScript built its program lazily and would have picked one up.
       const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { types: ["jquery"] } });
       const fileSystem = project.getFileSystem();
 
@@ -34,6 +30,25 @@ describe("TypeChecker", () => {
       const ambientModules = project.getTypeChecker().getAmbientModules();
       expect(ambientModules.length).to.equal(1);
       expect(ambientModules[0].getName()).to.equal(`"jquery"`);
+    });
+
+    it("should discover @types added to the file system after the project is opened", () => {
+      const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { types: ["jquery"] } });
+      project.createSourceFile("/main.ts", "");
+      expect(project.getTypeChecker().getAmbientModules().length).to.equal(0);
+
+      const fileSystem = project.getFileSystem();
+      fileSystem.writeFileSync(
+        "/node_modules/@types/jquery/index.d.ts",
+        "declare module 'jquery' { export const version: string; }",
+      );
+      fileSystem.writeFileSync(
+        "/node_modules/@types/jquery/package.json",
+        `{ "name": "@types/jquery", "version": "1.0.0" }`,
+      );
+
+      const ambientModules = project.getTypeChecker().getAmbientModules();
+      expect(ambientModules.map(m => m.getName())).to.deep.equal([`"jquery"`]);
     });
 
     it("should not have any when they don't exist", () => {

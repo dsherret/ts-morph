@@ -4,5 +4,5 @@
  * The scripts in this directory exercise the adapter end-to-end; the adapter
  * itself is part of the library, at packages/common/src/tsgo.
  */
-export { createInProcessApi, type InProcessApiOptions } from "../packages/common/src/tsgo/inProcessApi.ts";
-export type { API, FileSystem } from "../packages/common/src/tsgo/inProcessApi.ts";
+export { createInProcessApi, type FileSystem, type InProcessApiOptions } from "@ts-morph/common";
+export type { API } from "../submodules/typescript-go/packages/typescript/dist/api/sync/api.js";

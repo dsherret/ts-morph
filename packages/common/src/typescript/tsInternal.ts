@@ -1,4 +1,48 @@
+import { createWasmAPI } from "../tsgo/wasmModule";
 import { ModuleKind, ModuleResolutionKind, ScriptTarget, ts } from "./public";
+
+export interface FileSystemEntries {
+  readonly files: ReadonlyArray<string>;
+  readonly directories: ReadonlyArray<string>;
+}
+
+/**
+ * Matches files under `path` using the compiler's directory globbing rules.
+ */
+export function matchFiles(
+  path: string,
+  extensions: ReadonlyArray<string> | undefined,
+  excludes: ReadonlyArray<string> | undefined,
+  includes: ReadonlyArray<string> | undefined,
+  useCaseSensitiveFileNames: boolean,
+  currentDirectory: string,
+  depth: number | undefined,
+  getEntries: (path: string) => FileSystemEntries,
+  realpath: (path: string) => string,
+  directoryExists: (path: string) => boolean,
+): string[] {
+  const api = createWasmAPI({
+    cwd: currentDirectory,
+    useCaseSensitiveFileNames,
+    initialHeapSize: 0,
+    fs: {
+      directoryExists: dirPath => directoryExists(dirPath),
+      realpath: p => realpath(p),
+      getAccessibleEntries: dirPath => {
+        const entries = getEntries(dirPath);
+        return {
+          files: entries.files.map(entryBaseName),
+          directories: entries.directories.map(entryBaseName),
+        };
+      },
+    },
+  });
+  try {
+    return [...api.readDirectory(path, extensions, excludes, includes, depth)];
+  } finally {
+    api.close();
+  }
+}
 
 /**
  * Resolves the module resolution kind the compiler will actually use for the
@@ -73,4 +117,10 @@ function getEmitModuleKind(compilerOptions: ts.CompilerOptions): ModuleKind {
   if (target >= ScriptTarget.ES2015)
     return ModuleKind.ES2015;
   return ModuleKind.CommonJS;
+}
+
+function entryBaseName(entry: string): string {
+  const normalized = entry.replace(/\\/g, "/");
+  const slash = normalized.lastIndexOf("/");
+  return slash === -1 ? normalized : normalized.slice(slash + 1);
 }

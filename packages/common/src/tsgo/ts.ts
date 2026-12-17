@@ -2,70 +2,46 @@
  * The `ts`-shaped surface, backed by tsgo.
  *
  * ts-morph reaches the compiler through a single namespace (see
- * `src/typescript/public.ts`), so replacing the backend means providing that
- * namespace from tsgo instead of the `typescript` package. This module assembles
- * the parts tsgo can supply directly today; see "Not yet available" below for
- * what still has no equivalent.
- *
- * Note that the enums are *not* value-compatible with the `typescript` package:
- * `SyntaxKind.ClassDeclaration` has a different number here. Nodes and kinds
- * must therefore come from the same backend — mixing tsgo nodes with
- * `typescript`'s enums (or vice versa) silently misidentifies every node.
+ * `src/typescript/public.ts`). Note that the enums are not value-compatible
+ * with the `typescript` package: `SyntaxKind.ClassDeclaration` has a different
+ * number here, so nodes and enum members must come from the same backend.
  */
 
-// Enums. Every enum named by a type this namespace exposes is re-exported here,
-// so that reading a member off a value the compiler hands back — a node's
-// `kind`, a symbol's `checkFlags`, a tuple's `elementFlags` — can be written
-// against a name rather than a number. The exceptions are EmitHint and
-// TypeFormatFlags, which belong to the printer/checker surface below.
-//
-// These are re-exported verbatim, which means tsgo owns both the member names
-// and the member values. Both changed relative to the `typescript` package —
-// see "Enums" in tsgo-wasm/BREAKING-CHANGES.md for the full rename, removal and
-// renumbering table. They cannot be re-declared with the classic names because
-// ts-morph uses members such as `SyntaxKind.ClassDeclaration` in type position,
-// which only a real `enum` declaration supports; and they cannot be renumbered
-// because the values are the wire format shared with the Go compiler.
-export { CheckFlags } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/checkFlags.enum.js";
-export { CompletionItemKind } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/completionItemKind.enum.js";
-export { DiagnosticCategory } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/diagnosticCategory.enum.js";
-export { ElementFlags } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/elementFlags.enum.js";
-export { InternalSymbolName } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/internalSymbolName.enum.js";
-export { JsxEmit } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/jsxEmit.enum.js";
-export { LanguageVariant } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/languageVariant.enum.js";
-export { ModifierFlags } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/modifierFlags.enum.js";
-export { ModuleDetectionKind } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/moduleDetectionKind.enum.js";
-export { ModuleKind } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/moduleKind.enum.js";
-export { ModuleResolutionKind } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/moduleResolutionKind.enum.js";
-export { NodeFlags } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/nodeFlags.enum.js";
-export { ObjectFlags } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/objectFlags.enum.js";
-export { OuterExpressionKinds } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/outerExpressionKinds.enum.js";
-export { ScriptKind } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/scriptKind.enum.js";
-export { ScriptTarget } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/scriptTarget.enum.js";
-export { SignatureKind } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/signatureKind.enum.js";
-export { SymbolFlags } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/symbolFlags.enum.js";
-export { SyntaxKind } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/syntaxKind.enum.js";
-export { TokenFlags } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/tokenFlags.enum.js";
-export { TypeFlags } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/typeFlags.enum.js";
-export { TypePredicateKind } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/typePredicateKind.enum.js";
+// Enums re-exported verbatim from tsgo so type positions and wire values stay exact.
+export { CheckFlags } from "../../../../submodules/typescript-go/packages/typescript/enums/checkFlags.js";
+export { CompletionItemKind } from "../../../../submodules/typescript-go/packages/typescript/enums/completionItemKind.js";
+export { DiagnosticCategory } from "../../../../submodules/typescript-go/packages/typescript/enums/diagnosticCategory.js";
+export { ElementFlags } from "../../../../submodules/typescript-go/packages/typescript/enums/elementFlags.js";
+export { EmitFlags } from "../../../../submodules/typescript-go/packages/typescript/enums/emitFlags.js";
+export { EmitOnly } from "../../../../submodules/typescript-go/packages/typescript/enums/emitOnly.js";
+export { InternalSymbolName } from "../../../../submodules/typescript-go/packages/typescript/enums/internalSymbolName.js";
+export { JsxEmit } from "../../../../submodules/typescript-go/packages/typescript/enums/jsxEmit.js";
+export { LanguageVariant } from "../../../../submodules/typescript-go/packages/typescript/enums/languageVariant.js";
+export { ModifierFlags } from "../../../../submodules/typescript-go/packages/typescript/enums/modifierFlags.js";
+export { ModuleDetectionKind } from "../../../../submodules/typescript-go/packages/typescript/enums/moduleDetectionKind.js";
+export { ModuleKind } from "../../../../submodules/typescript-go/packages/typescript/enums/moduleKind.js";
+export { ModuleResolutionKind } from "../../../../submodules/typescript-go/packages/typescript/enums/moduleResolutionKind.js";
+export { NodeBuilderFlags } from "../../../../submodules/typescript-go/packages/typescript/enums/nodeBuilderFlags.js";
+export { NodeFlags } from "../../../../submodules/typescript-go/packages/typescript/enums/nodeFlags.js";
+export { ObjectFlags } from "../../../../submodules/typescript-go/packages/typescript/enums/objectFlags.js";
+export { OuterExpressionKinds } from "../../../../submodules/typescript-go/packages/typescript/enums/outerExpressionKinds.js";
+export { ScriptKind } from "../../../../submodules/typescript-go/packages/typescript/enums/scriptKind.js";
+export { ScriptTarget } from "../../../../submodules/typescript-go/packages/typescript/enums/scriptTarget.js";
+export { SignatureKind } from "../../../../submodules/typescript-go/packages/typescript/enums/signatureKind.js";
+export { SymbolFlags } from "../../../../submodules/typescript-go/packages/typescript/enums/symbolFlags.js";
+export { SyntaxKind } from "../../../../submodules/typescript-go/packages/typescript/enums/syntaxKind.js";
+export { TokenFlags } from "../../../../submodules/typescript-go/packages/typescript/enums/tokenFlags.js";
+export { TypeFlags } from "../../../../submodules/typescript-go/packages/typescript/enums/typeFlags.js";
+export { TypeFormatFlags } from "../../../../submodules/typescript-go/packages/typescript/enums/typeFormatFlags.js";
+export { TypePredicateKind } from "../../../../submodules/typescript-go/packages/typescript/enums/typePredicateKind.js";
 
-import { NewLineKind as TsgoNewLineKind } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/newLineKind.enum.js";
+import { NewLineKind as TsgoNewLineKind } from "../../../../submodules/typescript-go/packages/typescript/enums/newLineKind.js";
 
 /**
  * Which characters end a line.
  *
- * Unlike the enums above this is not a verbatim re-export, because
- * `NewLineKind` is part of ts-morph's own public surface: it is the type of
- * `ManipulationSettings.newLineKind`. tsgo renamed both members and added a
- * `None`, so the classic names are kept here as aliases of the tsgo members.
- *
- * The *values* still had to shift, and that shift is dangerous rather than
- * merely inconvenient: `typescript` had `CarriageReturnLineFeed = 0` and
- * `LineFeed = 1`, whereas tsgo has `None = 0`, `CRLF = 1` and `LF = 2`. Code
- * that names the member is unaffected; code that hard-codes the number now
- * means something else. Passing the old `0` therefore lands on `None`, which
- * `newLineKindToString` rejects with an explanatory error rather than silently
- * emitting the wrong line ending.
+ * Includes `CarriageReturnLineFeed` and `LineFeed` aliases alongside tsgo's
+ * `CRLF`, `LF`, and `None` members.
  */
 export const NewLineKind: typeof TsgoNewLineKind & {
   readonly CarriageReturnLineFeed: TsgoNewLineKind.CRLF;
@@ -77,12 +53,11 @@ export const NewLineKind: typeof TsgoNewLineKind & {
 };
 export type NewLineKind = TsgoNewLineKind;
 
-// Node types and the `isXxx` guards, which ts-morph uses for narrowing.
+// Node types and the `isXxx` guards.
 export type * from "../../../../submodules/typescript-go/packages/typescript/dist/ast/ast.js";
 export * from "../../../../submodules/typescript-go/packages/typescript/dist/ast/is.js";
 
-// Trivia and token scanning. ts-morph uses these to find comments and to walk
-// tokens when appending to lists.
+// Trivia and token scanning.
 export {
   createScanner,
   getLeadingCommentRanges,
@@ -99,50 +74,89 @@ export {
   unescapeLeadingUnderscores,
 } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/utils.js";
 
-// Comments attached to a node rather than read from a file, which a transform
-// uses to annotate what it builds. They travel with the node when it is printed.
-export {
-  addSyntheticLeadingComment,
-  addSyntheticTrailingComment,
-  getSyntheticLeadingComments,
-  getSyntheticTrailingComments,
-  setSyntheticLeadingComments,
-  setSyntheticTrailingComments,
-} from "../../../../submodules/typescript-go/packages/typescript/dist/ast/comments.js";
-export type { SynthesizedComment } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/comments.js";
+// Synthetic comments and emit flags backed by a lazily created EmitContext.
+import type { EmitContext, SynthesizedComment } from "../../../../submodules/typescript-go/packages/typescript/dist/api/sync/api.js";
+import type { Node } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/ast.js";
+import type { CommentKind } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/scanner.js";
+import { EmitFlags as EmitFlagsEnum } from "../../../../submodules/typescript-go/packages/typescript/enums/emitFlags.js";
 
-// Node construction and traversal, which `Node#transform` hands to its visitor.
+export type { EmitContext, SynthesizedComment };
+
+let defaultEmitContext: EmitContext | undefined;
+
+/** Returns the shared emit context when synthetic comments or emit flags have been set. */
+export function getDefaultEmitContext(): EmitContext | undefined {
+  return defaultEmitContext;
+}
+
+function ensureDefaultEmitContext(): EmitContext {
+  return defaultEmitContext ??= getScratchApi().printer.createEmitContext();
+}
+
+export function addSyntheticLeadingComment<T extends Node>(
+  node: T,
+  kind: CommentKind,
+  text: string,
+  hasTrailingNewLine = false,
+  hasLeadingNewLine = false,
+): T {
+  ensureDefaultEmitContext().addSyntheticLeadingComment(node, kind, text, hasTrailingNewLine, hasLeadingNewLine);
+  return node;
+}
+
+export function addSyntheticTrailingComment<T extends Node>(
+  node: T,
+  kind: CommentKind,
+  text: string,
+  hasTrailingNewLine = false,
+  hasLeadingNewLine = false,
+): T {
+  ensureDefaultEmitContext().addSyntheticTrailingComment(node, kind, text, hasTrailingNewLine, hasLeadingNewLine);
+  return node;
+}
+
+export function getSyntheticLeadingComments(node: Node): readonly SynthesizedComment[] | undefined {
+  return defaultEmitContext?.getSyntheticLeadingComments(node);
+}
+
+export function getSyntheticTrailingComments(node: Node): readonly SynthesizedComment[] | undefined {
+  return defaultEmitContext?.getSyntheticTrailingComments(node);
+}
+
+export function setSyntheticLeadingComments<T extends Node>(node: T, comments: SynthesizedComment[] | undefined): T {
+  return ensureDefaultEmitContext().setSyntheticLeadingComments(node, comments ?? []);
+}
+
+export function setSyntheticTrailingComments<T extends Node>(node: T, comments: SynthesizedComment[] | undefined): T {
+  return ensureDefaultEmitContext().setSyntheticTrailingComments(node, comments ?? []);
+}
+
+export function setEmitFlags<T extends Node>(node: T, emitFlags: EmitFlagsEnum): T {
+  return ensureDefaultEmitContext().setEmitFlags(node, emitFlags);
+}
+
+export function getEmitFlags(node: Node): EmitFlagsEnum {
+  return defaultEmitContext?.getEmitFlags(node) ?? EmitFlagsEnum.None;
+}
+
+// Node construction and traversal.
 export { visitEachChild, visitNode, visitNodes } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/visitor.js";
 export type { Visitor } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/visitor.js";
+
 /**
- * The node factory, adapted to the shape ts-morph's callers expect.
- *
- * tsgo ships a complete factory of free `createX`/`updateX` functions. Three
- * things differ from the object `typescript` handed a transformer, and this
- * reconciles them:
- *
- *   - A name is always a node there. Classic accepted a bare string almost
- *     everywhere a name is taken, so a string argument is turned into an
- *     identifier before the call, except in the functions whose arguments really
- *     are text.
- *   - The literal creators take token flags. Classic did not have them, so they
- *     default to none.
- *   - `updateX` builds a fresh node instead of re-ranging the original, so it
- *     loses the position the node held and with it the comments and doc comments
- *     the printer reads out of the file. Each `updateX` therefore carries the
- *     original's range and parent over, which is what `factory.update()` did.
+ * The node factory, adapted so bare strings are accepted where identifier names
+ * are expected, literal token flags default to none, and `updateX` preserves the
+ * original node's range and parent for source-comment printing.
  */
 import type { Identifier as TsgoIdentifier } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/ast.js";
 import * as generatedFactory from "../../../../submodules/typescript-go/packages/typescript/dist/ast/factory.generated.js";
-import { TokenFlags as TsgoTokenFlags } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/tokenFlags.enum.js";
+import { TokenFlags as TsgoTokenFlags } from "../../../../submodules/typescript-go/packages/typescript/enums/tokenFlags.js";
 
 type GeneratedFactory = typeof generatedFactory;
 
-/** Widens the parameters that name a node so a bare string is accepted. */
 type AcceptsNames<T> = T extends (...args: infer TArgs) => infer TReturn ? (...args: NameArgs<TArgs>) => TReturn : T;
 type NameArgs<TArgs extends readonly unknown[]> = { [K in keyof TArgs]: [TsgoIdentifier] extends [TArgs[K]] ? TArgs[K] | string : TArgs[K] };
 
-/** The literal creators, whose token flags classic TypeScript did not have. */
 interface OptionalTokenFlags {
   createStringLiteral(text: string, tokenFlags?: TsgoTokenFlags): ReturnType<GeneratedFactory["createStringLiteral"]>;
   createNumericLiteral(text: string, tokenFlags?: TsgoTokenFlags): ReturnType<GeneratedFactory["createNumericLiteral"]>;
@@ -150,7 +164,6 @@ interface OptionalTokenFlags {
   createRegularExpressionLiteral(text: string, tokenFlags?: TsgoTokenFlags): ReturnType<GeneratedFactory["createRegularExpressionLiteral"]>;
 }
 
-/** The names of the functions whose string arguments really are text. */
 type TextTaking = Extract<
   | "createIdentifier"
   | "createPrivateIdentifier"
@@ -184,8 +197,6 @@ export type NodeFactory =
 export const factory: NodeFactory = createNodeFactory();
 
 function createNodeFactory(): NodeFactory {
-  // the functions whose arguments are text rather than names, which therefore
-  // take a string straight through
   const textTakingFunctions = new Set<string>([
     "createIdentifier",
     "createPrivateIdentifier",
@@ -204,7 +215,6 @@ function createNodeFactory(): NodeFactory {
     "createJSDocLinkCode",
     "createSourceFile",
   ]);
-  // the literal creators whose trailing token flags argument may be left out
   const tokenFlagLiterals = new Set<string>([
     "createStringLiteral",
     "createNumericLiteral",
@@ -228,7 +238,6 @@ function createNodeFactory(): NodeFactory {
   return result as unknown as NodeFactory;
 }
 
-/** Wraps an `updateX` so the node it returns stands where the one it updates did. */
 function rangePreserving(update: (...args: unknown[]) => Node) {
   return (...args: unknown[]) => {
     const original = args[0] as Node | undefined;
@@ -243,12 +252,10 @@ function rangePreserving(update: (...args: unknown[]) => Node) {
   };
 }
 
-/** Wraps a `createX` so a string lands where a name node is wanted. */
 function namesFromStrings(create: (...args: unknown[]) => unknown) {
   return (...args: unknown[]) => create(...args.map(toNameNode));
 }
 
-/** Wraps a literal creator so its token flags may be left out. */
 function withDefaultTokenFlags(create: (...args: unknown[]) => unknown) {
   return (text: unknown, tokenFlags: unknown) => create(text, tokenFlags ?? TsgoTokenFlags.None);
 }
@@ -257,47 +264,39 @@ function toNameNode(value: unknown) {
   return typeof value === "string" ? generatedFactory.createIdentifier(value) : value;
 }
 
-import type { CompilerOptions as TsgoCompilerOptions } from "../../../../submodules/typescript-go/packages/typescript/dist/api/proto.generated.js";
+import type { CompilerOptions as TsgoCompilerOptions } from "../../../../submodules/typescript-go/packages/typescript/dist/api/compilerOptions.generated.js";
+import type { RootedDirectoryPath, RootedFilePath, RootedPath } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/index.js";
+
+type UnbrandPath<T> = T extends RootedPath | RootedFilePath | RootedDirectoryPath ? string
+  : T extends (infer U)[] ? UnbrandPath<U>[]
+  : T;
+
+type UnbrandedCompilerOptions = {
+  [K in keyof TsgoCompilerOptions]: UnbrandPath<TsgoCompilerOptions[K]>;
+};
 
 /**
- * Compiler options, as tsgo parses and reports them.
+ * Compiler options accepted by ts-morph and reported by tsgo.
  *
- * `configFilePath` is set by tsgo when the options come from a tsconfig, but its
- * generated TypeScript declaration omits it, so it is added back here.
+ * Path fields are plain strings so callers can supply unbranded paths like
+ * `{ outDir: "dist" }` without casting.
  */
-export interface CompilerOptions extends TsgoCompilerOptions {
-  configFilePath?: string;
+export interface CompilerOptions extends UnbrandedCompilerOptions {
+  pathsBasePath?: string;
 }
 
 /**
- * The options TypeScript 7 kept only the `true` value of.
- *
- * `tools/gen-proto` leaves every field tagged `deprecated:"true"` out of the generated
- * interface, and TypeScript main tags these three that way alongside `baseUrl`,
- * `downlevelIteration` and `outFile`. Those three really are gone; these three are not —
- * only their `false` value is, and `esModuleInterop` defaults to `true`. Leaving them out
- * makes correct code a compile error, so the generator keeps them.
- *
- * Type-only, so it costs nothing at runtime, and it lives in the sources rather than in a
- * test because this is what every build type-checks: if the generator drops one of them
- * again, the build stops here rather than in a suite nothing runs.
+ * Build-time check ensuring the three options whose `true` value survives in
+ * TypeScript 7 stay present on {@link CompilerOptions}.
  */
 type _OptionsOnlyTrueSurvivesOf = Pick<
   CompilerOptions,
   "esModuleInterop" | "alwaysStrict" | "allowSyntheticDefaultImports"
 >;
 
-// Token-inclusive children (which the tsgo AST does not store) are not part of
-// this namespace; import them from ./getChildren directly.
-
 /**
- * How a node is printed. tsgo prints via the API's `printNode`, which has no
- * hint parameter, so this exists to keep the shape ts-morph exposes; the values
- * are inert.
- *
- * A const object rather than an enum, so it is not a nominal type: `EmitHint`
- * is the union `0 | 1 | … | 7`, and any numeric literal in range is assignable
- * rather than only a member reference.
+ * How a node is printed. Kept for API compatibility; tsgo's printer prints
+ * nodes directly without an emit hint.
  */
 export const EmitHint = {
   SourceFile: 0,
@@ -319,20 +318,9 @@ export const IndentStyle = {
 } as const;
 export type IndentStyle = typeof IndentStyle[keyof typeof IndentStyle];
 
-/**
- * Formatting settings, as accepted by the formatter.
- *
- * Every member is read by tsgo's formatter: `tabSize` and `convertTabsToSpaces`
- * shape the indentation text, `indentSize` is the step it grows by,
- * `indentStyle` picks between no, block and smart indentation, and
- * `newLineCharacter` is the line ending inserted text is written with. Note that
- * the wire form of `convertTabsToSpaces` is tsgo's `insertSpaces` — the two mean
- * the same thing.
- *
- * `baseIndentSize` is not accepted: the compiler's formatter has the field but
- * the API does not carry it, and nothing in ts-morph set it.
- */
+/** Editor settings accepted by the formatter. */
 export interface EditorSettings {
+  baseIndentSize?: number;
   tabSize?: number;
   indentSize?: number;
   convertTabsToSpaces?: boolean;
@@ -341,22 +329,9 @@ export interface EditorSettings {
   trimTrailingWhitespace?: boolean;
 }
 
-export { NodeBuilderFlags } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/nodeBuilderFlags.enum.js";
-
-/**
- * Flags controlling how a type is rendered as text. A real enum with the
- * `typescript` package's members and values: `typeToString` takes it directly.
- * It used to be an alias of NodeBuilderFlags, which lacked six of the members
- * and reused five of their values under other meanings.
- */
-export { TypeFormatFlags } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/typeFormatFlags.enum.js";
-
-import type { Node } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/ast.js";
-
 /**
  * Visits each stored child of a node, mirroring the free `ts.forEachChild`.
- * Tokens and syntax lists are not stored in the tree; use {@link getChildren}
- * for those.
+ * Tokens and syntax lists are not stored in the tree; use `getChildren` for those.
  */
 export function forEachChild<T>(node: Node, cbNode: (node: Node) => T | undefined): T | undefined {
   return node.forEachChild(cbNode);
@@ -368,12 +343,6 @@ export { getTextOfJSDocComment } from "../../../../submodules/typescript-go/pack
 /** tsgo names this after the declaration union it narrows to. */
 export { isClassLikeDeclaration as isClassLike } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/is.js";
 
-/*
- * Small node helpers the `typescript` package exposes as free functions. tsgo
- * keeps the same information on the nodes themselves — decorators live in the
- * `modifiers` array, modifier flags are precomputed per node — so these are
- * derived rather than reimplemented.
- */
 import type {
   Decorator as TsgoDecorator,
   ExclamationToken as ExclamationTokenType,
@@ -381,15 +350,15 @@ import type {
   QuestionToken as QuestionTokenType,
 } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/ast.generated.js";
 import { isDecorator, isVariableDeclarationList, isVariableStatement } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/is.js";
-import { ModifierFlags as ModifierFlagsValue } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/modifierFlags.enum.js";
-import { SyntaxKind as SyntaxKindValue } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/syntaxKind.enum.js";
+import { ModifierFlags as ModifierFlagsValue } from "../../../../submodules/typescript-go/packages/typescript/enums/modifierFlags.js";
+import { SyntaxKind as SyntaxKindValue } from "../../../../submodules/typescript-go/packages/typescript/enums/syntaxKind.js";
 
-/** Whether the node is one that can carry decorators — i.e. one that has a modifier list. */
+/** Whether the node can carry decorators — i.e. has a modifier list. */
 export function canHaveDecorators(node: Node): node is ModifiersBase {
   return (node as ModifiersBase).modifiers !== undefined;
 }
 
-/** The node's decorators, which tsgo stores interleaved with its modifiers. */
+/** The node's decorators, stored interleaved with its modifiers. */
 export function getDecorators(node: Node): readonly TsgoDecorator[] | undefined {
   if (!canHaveDecorators(node))
     return undefined;
@@ -430,14 +399,7 @@ export function getCombinedModifierFlags(node: Node): ModifierFlagsValue {
   return flags;
 }
 
-/**
- * The node's question token.
- *
- * tsgo collapsed the separate `questionToken` and `exclamationToken` fields of a
- * class or object member into a single `postfixToken`, keeping a dedicated
- * `questionToken` only where nothing else can appear (parameters, mapped types).
- * This reads whichever of the two the node has.
- */
+/** The node's question token, from either `questionToken` or `postfixToken`. */
 export function getQuestionToken(node: Node): QuestionTokenType | undefined {
   return getPostfixTokenOfKind(node, SyntaxKindValue.QuestionToken) as QuestionTokenType | undefined;
 }
@@ -455,282 +417,123 @@ function getPostfixTokenOfKind(node: Node, kind: SyntaxKindValue) {
   return withTokens.postfixToken?.kind === kind ? withTokens.postfixToken : undefined;
 }
 
-import { createVirtualFileSystem } from "../../../../submodules/typescript-go/packages/typescript/dist/api/fs.js";
-import type { API, PrintNodeOptions, Project } from "../../../../submodules/typescript-go/packages/typescript/dist/api/sync/api.js";
-import { createWasmAPI } from "../../../../submodules/typescript-go/packages/typescript/dist/api/wasm/api.js";
+import type { API, PrintNodeOptions, RetainedSourceFile } from "../../../../submodules/typescript-go/packages/typescript/dist/api/sync/api.js";
 import type { SourceFile as TsgoSourceFile } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/index.js";
-import { ScriptKind as ScriptKindValue } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/scriptKind.enum.js";
+import type { ScriptKind as ScriptKindValue } from "../../../../submodules/typescript-go/packages/typescript/enums/scriptKind.js";
+import { createWasmAPI } from "./wasmModule";
 
 /**
- * Parses text into a source file that belongs to no project of the caller's.
+ * Parses text into a source file outside any project of the caller's.
  *
- * tsgo parses on the server and every server-side parse belongs to a project, so
- * there is no free-standing parser to call. What there is instead is a project
- * nobody else uses: the scratch session below, which holds only the files handed
- * to this function. Parsing is the only thing asked of it, so it opens no
- * checker, resolves no modules and loads no lib files.
- *
- * Breaking changes against the `typescript` package's `createSourceFile`:
- *
- *   - `languageVersion` is ignored. tsgo records no per-file script target —
- *     `ast.SourceFileParseOptions` carries only the file name, its path and the
- *     module-detection options — and its scanner always scans at the latest
- *     target.
- *   - `setParentNodes` is ignored. tsgo's parser always links parents, so a node
- *     from here always has one.
- *   - The result is valid until {@link scratchFileLimit} further calls have been
- *     made, at which point its path is reparsed and its nodes go stale.
+ * `languageVersion` and `setParentNodes` are accepted for call-site
+ * compatibility; tsgo parses at the latest target and always links parents.
  */
 export function createSourceFile(
   fileName: string,
   sourceText: string,
-  languageVersion?: unknown,
-  setParentNodes?: boolean,
+  _languageVersion?: unknown,
+  _setParentNodes?: boolean,
   scriptKind?: ScriptKindValue,
 ): TsgoSourceFile {
-  const scratchPath = `/__scratch${scratchIndex}__${scratchExtension(fileName, scriptKind)}`;
+  const api = getScratchApi();
+  const retained = api.createSourceFile(fileName, sourceText, scriptKind == null ? {} : { scriptKind });
+  const slot = scratchIndex;
   scratchIndex = (scratchIndex + 1) % scratchFileLimit;
-
-  scratchFiles.set(scratchPath, sourceText);
-  const sourceFile = openScratchProject(scratchPath, sourceText);
-  // the caller named the file, and its name is part of what they get back; the
-  // scratch path stays the identity the compiler resolved against. Assigning
-  // straight through would throw — see ./mutableSourceFile for why.
-  Object.defineProperty(sourceFile, "fileName", { value: fileName, writable: true, enumerable: true, configurable: true });
+  scratchLeases[slot]?.dispose();
+  scratchLeases[slot] = retained;
+  const sourceFile = retained.sourceFile;
+  if (sourceFile.fileName !== fileName)
+    Object.defineProperty(sourceFile, "fileName", { value: fileName, writable: true, enumerable: true, configurable: true });
   return sourceFile;
 }
 
 export type { PrintNodeOptions };
 
 /**
- * Prints a node with the compiler's printer, outside any project of the caller's.
- *
- * Printing is the one compiler service that needs no program: the node travels to
- * the server as its own encoded subtree and is printed there, so which session
- * does the printing is not observable. This uses the same scratch session
- * {@link createSourceFile} parses in, which is why a node parsed by that function
- * can be printed without a project ever being opened.
- *
- * Comments and original token text are read off `options.sourceText`, so a node
- * printed without it prints structurally, without its comments.
+ * Prints a node with the compiler's printer outside any project of the caller's.
  */
 export function printNode(node: Node, options: PrintNodeOptions = {}): string {
-  // the printer moved to the API itself, but the scratch project is still opened so the
-  // session exists and the node's own text is where the printer reads it from
-  scratchProject();
-  return scratchApi!.printer.printNode(node as never, options);
+  const emitContext = options.emitContext ?? defaultEmitContext;
+  const printOptions = emitContext !== undefined && options.emitContext === undefined
+    ? { ...options, emitContext }
+    : options;
+  // createSourceFile shadows `fileName` with the caller's relative path, while
+  // the AST decoder requires a rooted fileName; temporarily expose the rooted path
+  if (node.kind === SyntaxKindValue.SourceFile) {
+    const ownFileName = Object.getOwnPropertyDescriptor(node, "fileName");
+    const sf = node as unknown as { fileName: string; path?: string };
+    if (ownFileName != null && sf.path != null && sf.fileName !== sf.path) {
+      delete (node as { fileName?: string }).fileName;
+      try {
+        return getScratchApi().printer.printNode(node as never, printOptions);
+      } finally {
+        Object.defineProperty(node, "fileName", ownFileName);
+      }
+    }
+  }
+  return getScratchApi().printer.printNode(node as never, printOptions);
 }
 
 /**
- * The compiler's version, e.g. `7.1.0-dev`.
- *
- * This is the Go compiler's own version, read from the session rather than from a
- * `package.json`, so it says what is actually doing the compiling.
- *
- * A function rather than a constant: the version comes from the compiler, and
- * reaching it means having a session to ask, which is not something to do at
- * module load.
+ * The compiler's version string, read directly from the Go compiler session.
  */
 export function getVersion(): string {
-  scratchFileSystem();
-  return scratchApi!.version;
+  return getScratchApi().getVersion();
 }
 
-/**
- * How many files the scratch project keeps. Reparsing a path invalidates the
- * tree previously returned for it, so calls rotate through this many paths
- * before reusing one — that is how long a returned file stays usable.
- */
 const scratchFileLimit = 32;
-const scratchConfigPath = "/__scratch__/tsconfig.json";
-const scratchFiles = new Map<string, string>();
+const scratchLeases: (RetainedSourceFile | undefined)[] = [];
 let scratchIndex = 0;
 let scratchApi: API | undefined;
-let scratchFs: ReturnType<typeof createVirtualFileSystem> | undefined;
 
-function openScratchProject(scratchPath: string, sourceText: string): TsgoSourceFile {
-  scratchFileSystem().writeFile!(scratchPath, sourceText);
-  const sourceFile = scratchProject([scratchPath]).program.getSourceFile(scratchPath);
-  if (sourceFile == null)
-    throw new Error(`Could not parse ${scratchPath}.`);
-  return sourceFile;
+function getScratchApi(): API {
+  // lightweight session only used for standalone parse, print, and version queries
+  return scratchApi ??= createWasmAPI({ cwd: "/", initialHeapSize: 0 });
 }
 
-/** Reopens the scratch project so it sees the files written since the last call. */
-function scratchProject(changedFiles: string[] = []): Project {
-  const fs = scratchFileSystem();
-  fs.writeFile!(scratchConfigPath, scratchConfigText());
-  const snapshot = scratchApi!.createSnapshot({
-    fileNotifications: { changed: [...changedFiles, scratchConfigPath] },
-    openProject: scratchConfigPath,
-  });
-  const project = snapshot.getConfiguredProject(scratchConfigPath);
-  if (project == null)
-    throw new Error("Could not open the project the standalone parser runs in.");
-  return project;
-}
-
-/** The scratch session's file system, creating the session on first use. */
-function scratchFileSystem() {
-  if (scratchApi == null) {
-    scratchFs = createVirtualFileSystem({ [scratchConfigPath]: scratchConfigText() });
-    scratchApi = createWasmAPI({ cwd: "/", fs: scratchFs });
-  }
-  return scratchFs!;
-}
-
-/**
- * The scratch project's tsconfig. `noLib` keeps the default libraries out of a
- * project that only ever parses, and the file list is explicit for the same
- * reason the document registry's is: a wildcard drops files that share a stem.
- */
-function scratchConfigText(): string {
-  return JSON.stringify({ compilerOptions: { allowJs: true, noLib: true, noResolve: true }, files: [...scratchFiles.keys()] });
-}
-
-/**
- * The file extension the scratch parse happens under.
- *
- * tsgo derives the script kind from the file name rather than taking one, so an
- * explicit `scriptKind` is expressed by choosing the extension that implies it,
- * and otherwise the caller's own extension carries over.
- */
-function scratchExtension(fileName: string, scriptKind: ScriptKindValue | undefined): string {
-  switch (scriptKind) {
-    case ScriptKindValue.JS:
-      return ".js";
-    case ScriptKindValue.JSX:
-      return ".jsx";
-    case ScriptKindValue.TS:
-      return ".ts";
-    case ScriptKindValue.TSX:
-      return ".tsx";
-    case ScriptKindValue.JSON:
-      return ".json";
-    default:
-      return knownExtension(fileName) ?? ".ts";
-  }
-}
-
-function knownExtension(fileName: string): string | undefined {
-  const extensions = [".d.ts", ".d.mts", ".d.cts", ".tsx", ".ts", ".mts", ".cts", ".jsx", ".js", ".mjs", ".cjs", ".json"];
-  const lower = fileName.toLowerCase();
-  return extensions.find(extension => lower.endsWith(extension));
-}
-
-/*
- * Not yet available from tsgo, and still sourced from `typescript`:
- *
- * - `createLanguageServiceSourceFile`. tsgo parses on the server; source files
- *   are obtained from a project's program, so the ScriptSnapshot model the
- *   incremental variant is built on has no counterpart.
- * - `LanguageService` / `Program` / `TypeChecker` as objects. The equivalents
- *   hang off a tsgo `Project` (`project.program`, `project.checker`) and are
- *   reached through `createInProcessApi`.
- * - The emit transformation pipeline: `createPrinter` and `transform`. tsgo
- *   prints on the server (see `printNode` above) and builds its emit transformers
- *   in Go from the compiler options, with no injection point.
- * - Config parsing: `parseJsonConfigFileContent`, `parseConfigFileTextToJson`,
- *   and `resolveModuleName`. tsgo exposes `parseConfigFile` on the API instead,
- *   which reads the file system through the API's own FileSystem callbacks —
- *   there is no `ParseConfigHost`.
- * - Binder internals ts-morph reads off nodes (`.symbol`, `.locals`,
- *   `.emitNode`), which must be routed through the checker.
- */
+export {
+  flattenDiagnosticMessage,
+  formatDiagnostics,
+  type FormatDiagnosticsHost,
+  formatDiagnosticsWithColorAndContext,
+} from "../../../../submodules/typescript-go/packages/typescript/dist/api/sync/api.js";
 
 export type { Diagnostic } from "../../../../submodules/typescript-go/packages/typescript/dist/api/sync/types.js";
-
 import type { Diagnostic as TsgoDiagnostic } from "../../../../submodules/typescript-go/packages/typescript/dist/api/sync/types.js";
 
-/**
- * A diagnostic that belongs to a file.
- *
- * tsgo has no distinct type for this: every `Diagnostic` carries `pos` and
- * `end`, and only `fileName` may be absent, so locating a diagnostic is exactly
- * a matter of whether it names a file.
- */
+/** A diagnostic that belongs to a file. */
 export type DiagnosticWithLocation = TsgoDiagnostic & { readonly fileName: string };
 
-/**
- * The file system questions module resolution asks.
- *
- * tsgo resolves modules inside the compiler and answers those questions through
- * its own delegated file system, so it declares no such interface. The shape is
- * kept because it is ts-morph's public contract for
- * `Project#getModuleResolutionHost()`, and it is the classic
- * `ts.ModuleResolutionHost` verbatim.
- */
+/** The file system questions module resolution asks. */
 export interface ModuleResolutionHost {
   fileExists(fileName: string): boolean;
   readFile(fileName: string, encoding?: string): string | undefined;
   trace?(s: string): void;
   directoryExists?(directoryName: string): boolean;
-  /**
-   * Resolves a symlink to its realpath. Used to compute the shortest path to a
-   * module, and to detect the same file reached by two paths.
-   */
   realpath?(path: string): string;
   getCurrentDirectory?(): string;
   getDirectories?(path: string): string[];
-}
-
-/**
- * A run of text in a rendered documentation comment or JSDoc tag.
- *
- * The compiler renders documentation as a single plain string rather than a
- * classified part list, so every part produced from it has kind `"text"`.
- * The shape is kept because it is ts-morph's public contract for
- * `Signature#getDocumentationComments()` and `JSDocTagInfo#getText()`.
- */
-export interface SymbolDisplayPart {
-  text: string;
-  kind: string;
 }
 
 import type { Program as TsgoProgram } from "../../../../submodules/typescript-go/packages/typescript/dist/api/sync/api.js";
 
 /**
  * Every diagnostic the compiler reports before an emit, optionally for one file.
- *
- * tsgo has no `getPreEmitDiagnostics`: the program reports each category
- * separately, so this concatenates them in the order the `typescript` package
- * asked for them and deduplicates the result, which that package also did
- * because the categories overlap — see {@link getCheckerGlobalDiagnostics} for
- * how.
- *
- * The result is in category order rather than sorted by file and position, so a
- * caller should read a diagnostic out by matching it rather than by index.
  */
 export function getPreEmitDiagnostics(program: TsgoProgram, sourceFile?: { readonly fileName: string }): TsgoDiagnostic[] {
   const fileName = sourceFile?.fileName;
   return dedupeDiagnostics([
-    // This category is about the config the document registry writes, never one
-    // the caller wrote — the compiler is only ever opened on that one, and a
-    // config the caller wrote is parsed separately (see
-    // `Program#getConfigFileParsingDiagnostics`). So its complaint that the
-    // `files` list is empty is about ts-morph's own bookkeeping: it says the
-    // project holds no source files, which the caller knows and which is not an
-    // error. What it otherwise reports is the compiler's verdict on the options
-    // the caller set, and stays.
     ...program.getConfigFileParsingDiagnostics().filter(d => d.code !== emptyFilesListDiagnosticCode),
     ...program.getProgramDiagnostics(),
     ...program.getSyntacticDiagnostics(fileName),
-    // the raw category, options diagnostics and all: the deduplication above is
-    // what drops the ones the program category already reported, and keeping the
-    // program category's copy is what preserves the order the two arrived in
     ...program.getGlobalDiagnostics(),
     ...program.getSemanticDiagnostics(fileName),
   ]);
 }
 
 /**
- * The diagnostics that belong to the program rather than to any of its files.
- *
- * tsgo's global category is every project diagnostic without a file, which
- * sweeps in the options diagnostics `getProgramDiagnostics` already reports. The
- * `typescript` package's global diagnostics were the checker's alone — "cannot
- * find global type 'Array'" and the like — so the options ones are taken back
- * out.
+ * The diagnostics that belong to the program rather than to any of its files,
+ * excluding options diagnostics already returned by `getProgramDiagnostics`.
  */
 export function getCheckerGlobalDiagnostics(program: TsgoProgram): TsgoDiagnostic[] {
   const optionsDiagnostics = new Set(program.getProgramDiagnostics().map(diagnosticIdentity));
@@ -740,18 +543,6 @@ export function getCheckerGlobalDiagnostics(program: TsgoProgram): TsgoDiagnosti
 /** "The 'files' list in config file '{0}' is empty." */
 const emptyFilesListDiagnosticCode = 18002;
 
-/**
- * Drops the diagnostics that repeat one an earlier category already reported.
- *
- * The categories overlap — see {@link getCheckerGlobalDiagnostics} — and two
- * diagnostics alike in file, span, code, category and message are the same
- * report twice over, indistinguishable to whoever reads them.
- *
- * Identity stops at the message, so copies that differ only in what elaborates
- * it still collapse. Which one survives is therefore decided rather than left to
- * arrival order: the first is kept unless a later one carries more elaboration,
- * so the fuller message is the one that comes out.
- */
 function dedupeDiagnostics(diagnostics: readonly TsgoDiagnostic[]): TsgoDiagnostic[] {
   const byIdentity = new Map<string, TsgoDiagnostic>();
   for (const diagnostic of diagnostics) {
@@ -764,28 +555,17 @@ function dedupeDiagnostics(diagnostics: readonly TsgoDiagnostic[]): TsgoDiagnost
   return [...byIdentity.values()];
 }
 
-/**
- * What makes two diagnostics the same report, as far as a reader can tell.
- *
- * The parts are joined on a character neither a file name nor a message can
- * contain, so no two unlike diagnostics can spell the same identity between them.
- */
 function diagnosticIdentity(diagnostic: TsgoDiagnostic): string {
   return [diagnostic.fileName ?? "", diagnostic.pos, diagnostic.end, diagnostic.code, diagnostic.category, diagnostic.text].join("\u0000");
 }
 
-/** How much a diagnostic says beyond its own message. */
 function detailCount(diagnostic: TsgoDiagnostic): number {
   return (diagnostic.messageChain?.length ?? 0) + (diagnostic.relatedInformation?.length ?? 0);
 }
 
-/*
- * Names ts-morph asks of the compiler namespace that tsgo spells differently.
- * The abstract expression hierarchy carries a `Base` suffix here, and a few
- * declarations are suffixed `Declaration`; the rest simply live in other modules.
- */
 export type {
   FreshableType,
+  LanguageService,
   NodeHandle,
   Program,
   ReferencedSymbolEntry as CompilerReferencedSymbolEntry,
@@ -796,36 +576,17 @@ export type {
 /** tsgo names the type checker `Checker`. */
 export type { Checker as TypeChecker } from "../../../../submodules/typescript-go/packages/typescript/dist/api/sync/api.js";
 
-/**
- * The compiler object the language service operations hang off.
- *
- * The compiler has no language service of its own. Formatting,
- * organize-imports, rename, definitions, implementations and code fixes are
- * methods on the session's project, and the program and checker hang off it
- * too, so that project is what `LanguageService#compilerObject` returns.
- */
-export type { Project as LanguageService } from "../../../../submodules/typescript-go/packages/typescript/dist/api/sync/api.js";
-
-/**
- * Which files an emit is restricted to. Replaces the `typescript` package's
- * `emitOnlyDtsFiles` boolean, which had no way to say "JS only".
- */
-export { EmitOnly } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/emitOnly.enum.js";
-
-/*
- * Plain request/response shapes of the tsgo session. A `DocumentIdentifier` is
- * how tsgo names a file, and edits and spans are character offsets (`pos`/`end`)
- * rather than the `typescript` package's `{start, length}` spans.
- */
 export type {
+  DisplayPart,
   DocumentIdentifier,
   FileSpan,
   FileTextEdits,
-  FormattingOptions,
+  FormatCodeSettings as CompilerFormatCodeSettings,
   OrganizeImportsMode,
-  QuotePreference,
   TextEdit,
 } from "../../../../submodules/typescript-go/packages/typescript/dist/api/proto.js";
+
+export type QuotePreference = "auto" | "double" | "single";
 
 export type {
   EmitResult,
@@ -855,6 +616,7 @@ export type {
   NodeWithTypeArgumentsBase as NodeWithTypeArguments,
   PrimaryExpressionBase as PrimaryExpression,
   PropertySignatureDeclaration as PropertySignature,
+  StringLiteralLikeNode as StringLiteralLike,
   UnaryExpressionBase as UnaryExpression,
   UpdateExpressionBase as UpdateExpression,
 } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/ast.generated.js";
@@ -862,40 +624,56 @@ export type {
 export type { CommentKind, CommentRange } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/scanner.js";
 
 /*
- * Narrowed node types the `typescript` package declares but tsgo does not.
- *
- * These matter more than their size suggests: `CompilerNodeToWrappedType` is a
- * conditional chain over them, and a missing type resolves to `any`, which every
- * node satisfies — so one absent name silently routes every wrapped node to the
- * same branch. They are declared here exactly as the `typescript` package does.
+ * Narrowed node types and unions ts-morph's wrappers depend on.
  */
 import type {
   ArrayLiteralExpression,
   AssignmentOperatorToken,
   BinaryExpression,
+  BindingPattern,
+  CallExpression,
+  ConstructorTypeNode,
+  Decorator,
   ElementAccessExpression,
   EqualsToken,
-  Identifier,
-  LeftHandSideExpression,
-  ObjectLiteralExpression,
-  PropertyAccessExpression,
-  StringLiteral,
-  SuperExpression as TsgoSuperExpression,
-} from "../../../../submodules/typescript-go/packages/typescript/dist/ast/ast.generated.js";
-
-/*
- * Unions and narrowings tsgo spells with a different name, or does not name at all.
- */
-export type { ClassLikeDeclaration as ClassLikeDeclarationBase } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/ast.generated.js";
-
-import type {
-  ConstructorTypeNode,
+  Expression,
+  ForInStatement as TsgoForInStatement,
+  ForOfStatement as TsgoForOfStatement,
+  ForStatement as TsgoForStatement,
   FunctionTypeNode,
+  Identifier,
+  JSDocParameterTag as TsgoJSDocParameterTag,
+  JSDocPropertyTag as TsgoJSDocPropertyTag,
+  JSDocTypeExpression,
+  JSDocTypeTag as TsgoJSDocTypeTag,
+  JsxAttributeName,
+  JsxNamespacedName,
   JsxOpeningFragment,
   JsxOpeningLikeElement,
+  LeftHandSideExpression,
+  LiteralExpression,
+  MemberExpressionBase,
+  NewExpression,
+  NodeWithTypeArgumentsBase,
+  ObjectLiteralExpression,
+  PrimaryExpressionBase,
+  PropertyAccessExpression,
+  PropertyName,
+  StringLiteral,
+  StringLiteralLikeNode,
+  SuperExpression as TsgoSuperExpression,
+  TaggedTemplateExpression as TsgoTaggedTemplateExpression,
   Token,
+  TypeNodeBase,
+  UnaryExpressionBase,
+  UpdateExpressionBase,
+  VariableDeclarationList as TsgoVariableDeclarationList,
+  VariableStatement,
 } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/ast.generated.js";
-import type { SyntaxKind as SyntaxKindEnum } from "../../../../submodules/typescript-go/packages/typescript/dist/enums/syntaxKind.enum.js";
+import type { EntityNameExpression } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/ast.js";
+import type { SyntaxKind as SyntaxKindEnum } from "../../../../submodules/typescript-go/packages/typescript/enums/syntaxKind.js";
+
+export type { ClassLikeDeclaration as ClassLikeDeclarationBase } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/ast.generated.js";
 
 export type FunctionOrConstructorTypeNode = FunctionTypeNode | ConstructorTypeNode;
 export type JsxCallLike = JsxOpeningLikeElement | JsxOpeningFragment;
@@ -906,42 +684,12 @@ export interface InstanceofExpression extends BinaryExpression {
   readonly operatorToken: Token<SyntaxKindEnum.InstanceOfKeyword>;
 }
 
-/**
- * Anything the scanner can read text out of. The `typescript` package uses this
- * for positions APIs; only the text is ever needed.
- */
+/** Anything the scanner can read text out of. */
 export interface SourceFileLike {
   readonly text: string;
 }
 
-/*
- * Nodes tsgo places lower in the expression hierarchy than the `typescript`
- * package does. ts-morph's class tree mirrors the `typescript` hierarchy —
- * `ThisExpression` extends `PrimaryExpression`, `ExpressionWithTypeArguments`
- * is a type node — so the shape is restated here. An explicit export shadows
- * the same name coming through the `export type *` above.
- */
-import type {
-  BigIntLiteral,
-  ComputedPropertyName,
-  DeclarationBase as TsgoDeclarationBase,
-  Expression,
-  JSDocTagBase as TsgoJSDocTagBase,
-  MemberExpressionBase,
-  NamedTupleMember,
-  NodeWithTypeArgumentsBase,
-  NumericLiteral,
-  PrimaryExpressionBase,
-  PrivateIdentifier,
-  RegularExpressionLiteral,
-  TemplateExpression,
-  TemplateLiteralLikeNodeBase as TsgoTemplateLiteralLikeNodeBase,
-  TypeNodeBase as TsgoTypeNodeBase,
-  TypeParameterDeclaration,
-} from "../../../../submodules/typescript-go/packages/typescript/dist/ast/ast.generated.js";
-import type { NodeArray as TsgoNodeArray } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/ast.js";
-
-/** tsgo parses the keyword expressions as one `KeywordExpression` off `ExpressionBase`. */
+/** tsgo parses keyword expressions as one `KeywordExpression` off `ExpressionBase`. */
 export interface ThisExpression extends PrimaryExpressionBase {
   readonly kind: SyntaxKindEnum.ThisKeyword;
 }
@@ -968,74 +716,10 @@ export interface FalseLiteral extends PrimaryExpressionBase {
 
 export type BooleanLiteral = TrueLiteral | FalseLiteral;
 
-/**
- * tsgo types a template tag's constraint as a plain `Node`, and as always
- * present. It is a `JSDocTypeExpression` when there is one — verified at
- * runtime — so the shape is restated rather than leaving every caller to cast.
- */
-export interface JSDocTemplateTag extends TsgoJSDocTagBase {
-  readonly kind: SyntaxKindEnum.JSDocTemplateTag;
-  readonly constraint?: JSDocTypeExpression;
-  readonly typeParameters: TsgoNodeArray<TypeParameterDeclaration>;
-}
-
-/**
- * tsgo types a tuple's elements as plain type nodes. A named member
- * (`[a: string]`) is one at runtime and is returned as one, but the declared
- * type no longer says so, which would leave `TupleTypeNode#getElements()`
- * unable to be narrowed to `NamedTupleMember`. The real fix is in the fork's
- * generated AST.
- */
-export interface TupleTypeNode extends TsgoTypeNodeBase {
-  readonly kind: SyntaxKindEnum.TupleType;
-  readonly elements: TsgoNodeArray<TypeNode | NamedTupleMember>;
-}
-
-/**
- * tsgo puts this straight on `ExpressionBase` rather than on the
- * primary-expression chain, unlike the `typescript` package, which would leave
- * ts-morph's `LiteralExpression` (a `PrimaryExpression`) unable to describe it.
- * The node is restated here on the chain it belongs to; the real fix is in the
- * fork's generated AST, and the unions naming it are restated below so they
- * keep referring to the same node.
- */
-export interface NoSubstitutionTemplateLiteral extends PrimaryExpressionBase, TsgoTemplateLiteralLikeNodeBase, TsgoDeclarationBase {
-  readonly kind: SyntaxKindEnum.NoSubstitutionTemplateLiteral;
-}
-
-export type LiteralExpression = StringLiteral | NumericLiteral | BigIntLiteral | RegularExpressionLiteral | NoSubstitutionTemplateLiteral;
-export type TemplateLiteral = TemplateExpression | NoSubstitutionTemplateLiteral;
-export type StringLiteralLike = StringLiteral | NoSubstitutionTemplateLiteral;
-export type StringLiteralLikeNode = StringLiteralLike;
-export type PropertyName =
-  | Identifier
-  | StringLiteral
-  | NoSubstitutionTemplateLiteral
-  | NumericLiteral
-  | ComputedPropertyName
-  | PrivateIdentifier
-  | BigIntLiteral;
-
 export interface ExpressionWithTypeArguments extends MemberExpressionBase, NodeWithTypeArgumentsBase {
   readonly kind: SyntaxKindEnum.ExpressionWithTypeArguments;
   readonly expression: Expression;
 }
-
-/*
- * Unions whose tsgo spelling drops members the `typescript` package includes.
- * They are restated here so ts-morph's aliases keep describing the same set of
- * nodes; each one is written exactly as the `typescript` package declares it.
- */
-import type {
-  BindingPattern,
-  CallExpression,
-  Decorator,
-  ElementAccessExpression as TsgoElementAccessExpression,
-  JsxAttributeName,
-  JsxNamespacedName,
-  NewExpression,
-} from "../../../../submodules/typescript-go/packages/typescript/dist/ast/ast.generated.js";
-import type { EntityNameExpression } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/ast.js";
 
 export type CallLikeExpression = CallExpression | NewExpression | TaggedTemplateExpression | Decorator | JsxCallLike | InstanceofExpression;
 
@@ -1043,7 +727,7 @@ export type DeclarationName =
   | PropertyName
   | JsxAttributeName
   | StringLiteralLikeNode
-  | TsgoElementAccessExpression
+  | ElementAccessExpression
   | BindingPattern
   | EntityNameExpression;
 
@@ -1052,30 +736,6 @@ export interface JsxTagNamePropertyAccess extends PropertyAccessExpression {
 }
 
 export type JsxTagNameExpression = Identifier | ThisExpression | JsxTagNamePropertyAccess | JsxNamespacedName;
-
-/*
- * Positions tsgo types more loosely than the `typescript` package. The parser
- * only ever puts the narrower node there, so ts-morph's accessors keep their
- * precise return types by restating the shape here.
- */
-import type {
-  ForInStatement as TsgoForInStatement,
-  ForOfStatement as TsgoForOfStatement,
-  ForStatement as TsgoForStatement,
-  JSDocParameterTag as TsgoJSDocParameterTag,
-  JSDocPropertyTag as TsgoJSDocPropertyTag,
-  JSDocTypeExpression,
-  JSDocTypeTag as TsgoJSDocTypeTag,
-  QuestionDotToken,
-  TaggedTemplateExpression as TsgoTaggedTemplateExpression,
-  TypeNode,
-  TypeNodeBase,
-  UnaryExpressionBase,
-  UpdateExpressionBase,
-  VariableDeclarationList as TsgoVariableDeclarationList,
-  VariableStatement,
-} from "../../../../submodules/typescript-go/packages/typescript/dist/ast/ast.generated.js";
-import type { NodeArray } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/ast.js";
 
 export interface PrefixUnaryExpression extends UpdateExpressionBase {
   readonly kind: SyntaxKindEnum.PrefixUnaryExpression;
@@ -1108,10 +768,8 @@ export interface LiteralTypeNode extends TypeNodeBase {
 export type ForInitializer = VariableDeclarationList | Expression;
 
 /**
- * Note that tsgo gives every node a `parent: Node`, so unlike the `typescript`
- * package it does not narrow parents per node type. This one is restated
- * because `Node#getParent()` on a declaration list is a common enough call that
- * losing the union would be felt; every other node type's parent is `Node`.
+ * Restates `parent` for `VariableDeclarationList` because tsgo types every
+ * node's `parent` as `Node`.
  */
 export interface VariableDeclarationList extends Omit<TsgoVariableDeclarationList, "parent"> {
   readonly parent: VariableStatement | ForStatement | ForOfStatement | ForInStatement;
@@ -1167,10 +825,7 @@ export interface ArrayDestructuringAssignment extends AssignmentExpression<Equal
 }
 
 /*
- * Plain data shapes the language service layer passes around. tsgo returns its
- * own equivalents (character offsets rather than LSP positions), but ts-morph's
- * tools layer is typed against these names, so they are declared here with the
- * shapes it consumes.
+ * Language service result shapes.
  */
 export interface TextSpan {
   start: number;
@@ -1204,11 +859,15 @@ export interface DefinitionInfo extends DocumentSpan {
   containerName: string;
 }
 
-/**
- * Where an implementation is. The compiler reports one as a file span and
- * nothing else, so there is no kind or display text on it.
- */
+/** One classified piece of text labeling a symbol or documentation run. */
+export interface SymbolDisplayPart {
+  text: string;
+  kind: string;
+}
+
+/** Where an implementation is located, along with its display parts. */
 export interface ImplementationLocation extends DocumentSpan {
+  displayParts: SymbolDisplayPart[];
 }
 
 export interface ReferenceEntry extends DocumentSpan {
@@ -1220,16 +879,7 @@ export interface ReferencedSymbolEntry extends ReferenceEntry {
   isDefinition: boolean;
 }
 
-/**
- * What kind of program element a definition names.
- *
- * A const object rather than a string enum, declaring only the members
- * ts-morph can produce. The compiler does not classify definitions, so the kind
- * is worked out from the definition symbol's flags and its declaration; kinds
- * that would need something else to go on — `primitiveType`, `jsxAttribute`,
- * `label`, `directory`, `string`, `keyword`, `local class`, `local function` —
- * have no source of truth and are not declared.
- */
+/** What kind of program element a definition names. */
 export const ScriptElementKind = {
   unknown: "",
   alias: "alias",
@@ -1257,17 +907,6 @@ export interface ReferencedSymbolDefinitionInfo extends DefinitionInfo {
   displayParts: SymbolDisplayPart[];
 }
 
-/**
- * One classified piece of the text that labels a symbol.
- *
- * `kind` is a plain string, holding the LSP classification name the compiler
- * gives the run.
- */
-export interface SymbolDisplayPart {
-  text: string;
-  kind: string;
-}
-
 export interface ReferencedSymbol {
   definition: ReferencedSymbolDefinitionInfo;
   references: readonly ReferencedSymbolEntry[];
@@ -1283,37 +922,20 @@ export interface CodeAction {
   changes: FileTextChanges[];
 }
 
-/**
- * A fix is a description and the edits that apply it. The compiler does not
- * group fixes into fix-alls, so there is no fix name, fix id or fix-all
- * description to report or to feed back in.
- */
+/** A code fix action with its edits and optional fix-all grouping metadata. */
 export interface CodeFixAction extends CodeAction {
+  fixId?: string;
+  fixAllDescription?: string;
 }
 
-/**
- * The result of applying one fix id across a whole file.
- *
- * Edits only — there are no commands to run alongside them.
- */
+/** The result of applying one fix id across a whole file. */
 export interface CombinedCodeActions {
   changes: FileTextChanges[];
 }
 
-/*
- * Emit output comes straight from tsgo. Note that `outputFiles` is a
- * `ReadonlyMap` keyed by output path, not an array, and an `EmitOutputFile`
- * carries only its text and the source file it came from — tsgo does not model a
- * byte order mark at all.
- */
 export type { EmitOutput, EmitOutputFile as OutputFile } from "../../../../submodules/typescript-go/packages/typescript/dist/api/sync/types.js";
 
-/**
- * Called for each output file in place of writing it.
- *
- * `sourceFiles` holds at most one file: the compiler names a single originating
- * source file per output rather than the whole set that fed it.
- */
+/** Called for each output file in place of writing it. */
 export type WriteFileCallback = (
   fileName: string,
   text: string,
@@ -1322,30 +944,32 @@ export type WriteFileCallback = (
   sourceFiles?: readonly TsgoSourceFile[],
 ) => void;
 
-/*
- * There is no separate `DiagnosticMessageChain`: tsgo chains diagnostics by
- * nesting `Diagnostic`s under `messageChain`, so a chain element is a
- * `Diagnostic` with `text` (not `messageText`) and no `next`.
- */
-
-/**
- * Editor and user preferences accepted by the language service operations.
- *
- * These are declared one by one, and deliberately: an index signature would
- * accept any option at all, and one the compiler cannot honour would then be a
- * silent no-op rather than a compile error.
- */
+/** Editor and user preferences accepted by the language service operations. */
 export interface UserPreferences {
-  readonly quotePreference?: "auto" | "double" | "single";
+  readonly quotePreference?: QuotePreference;
   readonly providePrefixAndSuffixTextForRename?: boolean;
 }
 
-/**
- * Formatting settings, as accepted by the formatter.
- *
- * The API carries only what {@link EditorSettings} declares, so this adds
- * nothing of its own — there are no `insertSpace…`, `placeOpenBraceOnNewLine…`
- * or `semicolons` options.
- */
+/** Formatting settings accepted by the compiler's formatter. */
 export interface FormatCodeSettings extends EditorSettings {
+  indentMultiLineObjectLiteralBeginningOnBlankLine?: boolean;
+  indentSwitchCase?: boolean;
+  insertSpaceAfterCommaDelimiter?: boolean;
+  insertSpaceAfterConstructor?: boolean;
+  insertSpaceAfterFunctionKeywordForAnonymousFunctions?: boolean;
+  insertSpaceAfterKeywordsInControlFlowStatements?: boolean;
+  insertSpaceAfterOpeningAndBeforeClosingEmptyBraces?: boolean;
+  insertSpaceAfterOpeningAndBeforeClosingJsxExpressionBraces?: boolean;
+  insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces?: boolean;
+  insertSpaceAfterOpeningAndBeforeClosingNonemptyBrackets?: boolean;
+  insertSpaceAfterOpeningAndBeforeClosingNonemptyParenthesis?: boolean;
+  insertSpaceAfterOpeningAndBeforeClosingTemplateStringBraces?: boolean;
+  insertSpaceAfterSemicolonInForStatements?: boolean;
+  insertSpaceAfterTypeAssertion?: boolean;
+  insertSpaceBeforeAndAfterBinaryOperators?: boolean;
+  insertSpaceBeforeFunctionParenthesis?: boolean;
+  insertSpaceBeforeTypeAnnotation?: boolean;
+  placeOpenBraceOnNewLineForControlBlocks?: boolean;
+  placeOpenBraceOnNewLineForFunctions?: boolean;
+  semicolons?: "ignore" | "insert" | "remove";
 }

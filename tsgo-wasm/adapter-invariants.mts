@@ -4,9 +4,8 @@
 //   - getLastToken matches classic TypeScript, including zero-width tokens
 //   - a SourceFile accepts fileName/version re-stamping
 //   node --experimental-strip-types --no-warnings --conditions @typescript/source tsgo-wasm/adapter-invariants.mts
+import { getChildren, getLastToken, setSourceFileProperty } from "@ts-morph/common";
 import assert from "node:assert";
-import { getChildren, getLastToken } from "../packages/common/src/tsgo/getChildren.ts";
-import { setSourceFileProperty } from "../packages/common/src/tsgo/mutableSourceFile.ts";
 import { SyntaxKind } from "../submodules/typescript-go/packages/typescript/src/ast/index.ts";
 import { createInProcessApi } from "./seam.mts";
 
@@ -17,7 +16,7 @@ const api = createInProcessApi({
   },
 });
 
-const snapshot = api.createSnapshot({ openProject: "/tsconfig.json" });
+const snapshot = api.createSnapshot({ openProjects: ["/tsconfig.json"], ensurePrograms: true });
 const project = snapshot.getConfiguredProject("/tsconfig.json")!;
 const sourceFile = project.program.getSourceFile("/src/index.ts")!;
 

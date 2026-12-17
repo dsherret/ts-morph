@@ -1,4 +1,4 @@
-import { ts } from "@ts-morph/common";
+import { StringUtils, ts } from "@ts-morph/common";
 import { ProjectContext } from "../../../ProjectContext";
 
 /**
@@ -42,13 +42,13 @@ export class OutputFile {
    * Gets the file text.
    */
   getText() {
-    return this.compilerObject.text;
+    return StringUtils.stripBom(this.compilerObject.text);
   }
 
   /**
    * Gets whether the byte order mark should be written.
    */
   getWriteByteOrderMark() {
-    return this.compilerObject.writeByteOrderMark ?? false;
+    return StringUtils.hasBom(this.compilerObject.text);
   }
 }

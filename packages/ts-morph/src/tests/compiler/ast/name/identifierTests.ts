@@ -374,6 +374,19 @@ describe("Identifier", () => {
       expect(implementationKindsOf("I")).to.deep.equal(["class", "interface"]);
       expect(implementationKindsOf("m")).to.deep.equal(["method", "method"]);
     });
+
+    it("should get display parts for each implementation", () => {
+      const { sourceFile } = getInfoFromText(
+        "interface I { m(): void; }\nclass A implements I { m(): void {} }\n",
+      );
+      const methodIdent = sourceFile.getInterfaceOrThrow("I").getMethodOrThrow("m").getNameNode().asKindOrThrow(SyntaxKind.Identifier);
+      const implementations = methodIdent.getImplementations();
+
+      expect(implementations.length).to.equal(1);
+      const displayText = implementations[0].getDisplayParts().map(p => p.getText()).join("");
+      expect(displayText).to.contain("A.m");
+      expect(implementations[0].getDisplayParts().some(p => p.getKind() === "method name")).to.be.true;
+    });
   });
 
   describe(nameof<Identifier>("findReferences"), () => {

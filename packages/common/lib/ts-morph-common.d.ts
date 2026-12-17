@@ -1,13 +1,16 @@
 import { ts } from "./typescript";
-type SourceFile = ts.SourceFile;
+type EmitContext = ts.EmitContext;
+type LanguageService = ts.LanguageService;
+type PrintNodeOptions = ts.PrintNodeOptions;
 type Node = ts.Node;
+type SourceFile = ts.SourceFile;
+import printNode = ts.printNode;
 type Diagnostic = ts.Diagnostic;
 import ModuleResolutionHost = ts.ModuleResolutionHost;
 type Program = ts.Program;
 type TypeChecker = ts.TypeChecker;
-import type { FileSystem } from "./tsgo/api/fs";
-import type { ModuleNameResolver } from "./tsgo/api/options";
-import type { API, Project } from "./tsgo/api/sync/api";
+type CompilerFormatCodeSettings = ts.CompilerFormatCodeSettings;
+import type { API, Project } from "./tsgo/dist/api/sync/api";
 
 export interface CompilerOptionsFromTsConfigOptions {
     encoding?: string;
@@ -789,6 +792,12 @@ export interface RuntimePath {
     relative(from: string, to: string): string;
 }
 
+export interface DocumentPrinter {
+    printNode(node: Node, options?: PrintNodeOptions): string;
+    printFile(sourceFile: SourceFile, options?: PrintNodeOptions): string;
+    createEmitContext(): EmitContext;
+}
+
 export declare class DocumentRegistry {
     #private;
     constructor(options?: DocumentRegistryOptions);
@@ -802,8 +811,7 @@ export declare class DocumentRegistry {
      * they were given.
      *
      * Everything the batch touches is reported as a single change, so it costs one
-     * reopen however many files it names — see {@link setSourceFileText} for why that
-     * is what matters.
+     * reopen however many files it names.
      */
     createOrUpdateSourceFiles(files: readonly {
         fileName: string;
@@ -812,65 +820,37 @@ export declare class DocumentRegistry {
     /**
      * Adds a file or replaces its contents without parsing it.
      *
-     * Asking for the parsed file is what forces the project open, and a reopen costs
-     * time proportional to how many files the project holds — so adding files one at
-     * a time through {@link createOrUpdateSourceFile} is quadratic in their number.
-     * Nothing here reopens anything: the change waits with the others until the next
-     * read of {@link project}, {@link program}, {@link checker} or
-     * {@link getSourceFile}, so a run of these costs one reopen between them rather
-     * than one each. The file is in the project from that read onwards, and a caller
-     * that never takes one pays for no reopen at all.
+     * The change waits with the others until the next read of {@link project},
+     * {@link languageService}, {@link program}, {@link checker} or
+     * {@link getSourceFile}, so a batch of writes costs at most one reopen.
      */
     setSourceFileText(fileName: string, text: string): void;
     /**
      * Writes a file's text and returns the parsed file, without opening the project.
      *
-     * This is the syntactic edit: a manipulation rewrites one file's text and wants its
-     * tree back, and nothing about that needs a program. {@link createOrUpdateSourceFile}
-     * would open a snapshot for it — a program clone, a round trip, and the client's
-     * per-file bookkeeping — which is ~85% of what an edit costs and does not shrink as
-     * the change does. The change waits with the others until the next semantic read, the
-     * same way {@link setSourceFileText}'s does.
-     *
-     * The write and the parse are one call rather than two so they cannot drift: a node
-     * handle taken from the returned tree is an index into the tree the compiler builds
-     * for *the text at that path*, so the text the registry holds and the text this parsed
-     * have to be the same string. Everything else about the handle already holds — the
-     * index is a pure function of the AST shape, and every route from a ts-morph node to
-     * the compiler goes through {@link project}, {@link checker}, {@link program} or
-     * {@link getSourceFile}, all of which flush first.
+     * The change waits with the others until the next semantic read, keeping
+     * syntactic edits free of snapshot overhead.
      */
     parseSourceFileText(fileName: string, text: string, scriptKind?: ScriptKind): SourceFile;
     /**
      * Parses the text the registry already holds for a file, without opening the project.
-     *
-     * This is what a file written by {@link setSourceFileText} costs to read back: the
-     * text is already where the compiler would read it, so the tree is a parse and
-     * nothing more — and not even that when a program is holding the same text already,
-     * because the parse goes through that program's own cache (see {@link #parse}).
-     * {@link getSourceFile} answers the same question by opening the project, which is the
-     * right thing when the caller wants the file the *program* holds — that one is bound,
-     * is the one every other file resolves against, and is what a semantic question is
-     * asked of.
      */
     parseSourceFileAt(fileName: string, scriptKind?: ScriptKind): SourceFile;
     /**
      * Replaces the compiler options the registry's project is opened with.
-     *
-     * The options live in the synthetic tsconfig, so changing them rewrites it and
-     * reopens the project — every file is reparsed against the new options — from the
-     * next read of the project.
      */
     setCompilerOptions(compilerOptions: CompilerOptions): void;
     /**
+     * Marks the backing file system as changed outside the registry (for example,
+     * when files under `node_modules/@types` are written directly to the host file
+     * system). Invalidates compiler file and directory caches on the next semantic read.
+     */
+    invalidateFileSystem(): void;
+    /**
      * Removes a file from the registry.
      *
-     * The registry's copy of a file is what the compiler reads, so dropping it hands
-     * the path back to the wider file system: whatever is there now speaks for it.
-     * That is what keeps an import of a file the caller merely stopped tracking
-     * resolving. Pass `discardContents` when the caller is vacating the path instead
-     * — deleting the file, or putting a different one there — because then whatever
-     * the file system still has is stale and must not be read back.
+     * Dropping the registry's copy hands the path back to the wider file system
+     * unless `discardContents` is set, which tells the compiler the path was deleted.
      */
     removeSourceFile(fileName: string, options?: RemoveSourceFileOptions): void;
     /** Returns the parsed file, or `undefined` when it is not in the project. */
@@ -879,54 +859,40 @@ export declare class DocumentRegistry {
     /**
      * Whether the compiler found the file while searching `node_modules`, answered
      * without opening the project.
-     *
-     * This is not one of the doors — see {@link project} — because it cannot go stale.
-     * How a file got into the program is settled when it arrives there and no edit moves
-     * it, so the snapshot that is already open answers as well as a new one would. A file
-     * no open snapshot holds — one the registry has only just been given, or any file at
-     * all before the first read — was found by nothing, which is the answer.
-     *
-     * That matters because the question is asked of every file the moment it is first
-     * manipulated, and the manipulation itself is syntactic: opening the project for it
-     * would put back the per-edit snapshot that {@link parseSourceFileText} exists to
-     * avoid.
      */
     isSourceFileFromExternalLibrary(fileName: string): boolean;
     /**
      * The number of times a file's contents have been replaced, or `undefined`
-     * when the registry does not know the file. A file that has never been edited
-     * is version "0", so an unknown file must not report one.
+     * when the registry does not know the file.
      */
     getSourceFileVersion(fileName: string): string | undefined;
     /**
-     * The project the registry's files belong to.
-     *
-     * tsgo hangs the language service operations — formatting, organize imports,
-     * rename, definitions, implementations, code fixes — off the project, so this
-     * is the session seam callers reach them through.
+     * Computes smart indentation (in columns) at `position` in a cached source file
+     * using the compiler's formatter, without opening a project snapshot.
      */
+    getIndentation(sourceFile: SourceFile, position: number, options?: CompilerFormatCodeSettings): number;
+    /**
+     * Matches files under `path` against the registry's file system using the
+     * compiler's directory matcher, without opening a project snapshot.
+     */
+    readDirectory(path: string, extensions?: readonly string[], excludes?: readonly string[], includes?: readonly string[], depth?: number): readonly string[];
+    /** The project the registry's files belong to. */
     get project(): Project;
+    /** The project's language service, for formatting, rename, definitions, references and fixes. */
+    get languageService(): LanguageService;
     /**
      * The compiler's printer.
      *
-     * It belongs to the session rather than to a project - printing a node reads the node
-     * and the text it came from, and asks nothing of a program - so this does not open one.
+     * Printing belongs to the session rather than a project, so this does not open
+     * a snapshot. Synthetic comments attached through `ts.addSynthetic*Comment` are
+     * carried automatically unless the caller supplies an explicit `emitContext`.
      */
-    get printer(): import("./tsgo/api/sync/api").Printer;
+    get printer(): DocumentPrinter;
     /** The project's checker, for type and symbol queries. */
     get checker(): ts.TypeChecker;
     /** The project's program, for diagnostics and file enumeration. */
-    get program(): ts.Program<import("./tsgo/api/proto.generated").ProjectId>;
-    /**
-     * How many snapshots the registry has opened.
-     *
-     * Every one of them is a program clone, a round trip and a pass over the client's
-     * per-file bookkeeping, and the whole of the deferral above is that a syntactic
-     * operation opens none. That is a property of the registry rather than of any one
-     * method — a member added later could quietly reach the compiler and nothing would
-     * look different — so it is counted here and asserted rather than argued. Tests read
-     * this; nothing else has a reason to.
-     */
+    get program(): ts.Program<import("./tsgo/dist/api/proto.generated").ProjectId>;
+    /** How many snapshots the registry has opened. */
     get snapshotsOpened(): number;
     dispose(): void;
 }
@@ -961,12 +927,7 @@ export interface DocumentRegistryOptions {
     useCaseSensitiveFileNames?: boolean;
     /**
      * Bytes of linear memory reserved for the compiler's heap before it starts.
-     *
-     * Go's runtime grows the reactor's memory by exactly what it needs, and every
-     * growth is dear on the host: encoding a tree for the client is the shape that
-     * suffers most, and reserving the heap once up front made fetching 200 files'
-     * trees six times cheaper. Defaults to 128 MiB, which costs no resident memory
-     * until the heap reaches it; see `defaultInitialHeapSize` in the tsgo client.
+     * Defaults to 512 MiB; pass `0` to skip pre-allocation. See `defaultInitialHeapSize`.
      */
     initialHeapSize?: number;
 }
@@ -982,6 +943,19 @@ export interface RemoveSourceFileOptions {
 /** Adapts a {@link TransactionalFileSystem} to the file system tsgo expects. */
 export declare function createFileSystemAdapter(fileSystem: TransactionalFileSystem, options?: FileSystemAdapterOptions): FileSystem;
 
+/** Creates an in-memory {@link FileSystem} backed by a directory tree. */
+export declare function createVirtualFileSystem(initialFiles?: Record<string, string>, options?: VirtualFileSystemOptions): FileSystem;
+
+export interface FileSystem {
+    fileExists?(path: string): boolean | undefined;
+    directoryExists?(path: string): boolean | undefined;
+    realpath?(path: string): string | undefined;
+    readFile?(path: string): string | null | undefined;
+    writeFile?(path: string, content: string): void;
+    removeFile?(path: string): void;
+    getAccessibleEntries?(path: string): FileSystemEntries | undefined;
+}
+
 export interface FileSystemAdapterOptions {
     /** Encoding used to read files. Defaults to "utf-8". */
     encoding?: string;
@@ -989,18 +963,12 @@ export interface FileSystemAdapterOptions {
 
 /**
  * Whether the path names a file the compiler carries rather than one on a file system.
- *
- * The default lib files are embedded in the wasm module under a `bundled:///`
- * scheme, and the compiler names them that way in everything it reports — the
- * program's file list, and the declarations a type resolves to. Those are not file
- * system paths: `getStandardizedAbsolutePath` turns one into the nonsense relative
- * path `./bundled:/libs/…`, so nothing may be read, written or resolved for them.
- *
- * The compiler answers its own bundled reads without asking, so the read guards
- * below are a safety net. The one on `writeFile` is not: a write is still handed
- * over, and a bundled path is not a place to put a file.
  */
 export declare function isCompilerOwnedPath(path: string): boolean;
+
+export interface VirtualFileSystemOptions {
+    useCaseSensitiveFileNames?: boolean;
+}
 
 /** Creates a fully synchronous {@link API} backed by the in-process tsgo build. */
 export declare function createInProcessApi(options?: InProcessApiOptions): API;
@@ -1023,16 +991,11 @@ export interface InProcessApiOptions {
      * The reactor module: already compiled, or the bytes to compile it from.
      * Defaults to the module shipped beside this bundle, or to whatever
      * `initializeWasm` compiled.
-     *
-     * A file path is deliberately not accepted, though it once was. One loader now
-     * serves Node, Deno and the browser, and only two of those have a file system;
-     * a path would be an option that exists everywhere and works in some places.
-     * Read the file and pass the bytes, or hand over a compiled module.
      */
     wasm?: Uint8Array | ArrayBuffer | CompiledWasmModule;
     /**
      * Bytes of linear memory reserved for the compiler's heap before it starts.
-     * Defaults to 128 MiB; see `defaultInitialHeapSize` in the tsgo client.
+     * Defaults to 512 MiB; see `defaultInitialHeapSize`.
      */
     initialHeapSize?: number;
 }
@@ -1093,61 +1056,52 @@ export declare function isReconstructedNode(node: Node): boolean;
 
 /**
  * A compiled `WebAssembly.Module`, ready to instantiate.
- *
- * Named here rather than written as `WebAssembly.Module` because that name is
- * declared by the DOM and web worker libraries and by nothing else: spelling it
- * would make these declarations, which every consumer type checks against,
- * require a `lib` that a Node project does not have. The shape is the standard
- * one, which carries no members of its own.
  */
 export interface CompiledWasmModule {
 }
 
 /**
- * Compiles the TypeScript compiler, so that everything after it can be
+ * Compiles the TypeScript compiler so that everything after it can be
  * synchronous.
  *
- * Required in a browser before creating a `Project`, where it must run inside a
- * Web Worker — the main thread refuses a WebAssembly module this large. Calling
- * it anywhere else is optional and simply front-loads work the first `Project`
- * would otherwise do; calling it with an explicit `wasm` replaces whatever was
- * compiled before.
+ * Required in a browser (inside a Web Worker) and when loaded over HTTP/HTTPS
+ * (such as JSR in Deno) before creating a `Project`. Calling it on local Node
+ * or Deno (`file:` URL) is optional and front-loads the synchronous read.
+ * Calling it with an explicit `wasm` replaces whatever was compiled before.
  */
 export declare function initializeWasm(options?: InitializeWasmOptions): Promise<void>;
 
-/**
- * Asynchronous acquisition of the tsgo WebAssembly compiler, for hosts that
- * cannot read it from disk.
- *
- * Node and Deno need none of this: the loader reads `typescript.wasm` from
- * beside the bundle on first use, synchronously, which is what lets
- * `new Project()` stay synchronous. A browser has no synchronous way to reach a
- * 43 MiB asset, so it fetches and compiles the module once through
- * {@link initializeWasm} and hands it to the loader; every call after that is
- * synchronous exactly as it is elsewhere.
- */
 export interface InitializeWasmOptions {
     /**
      * Where the compiler comes from. Defaults to `typescript.wasm` beside this
      * bundle, fetched from the same place the bundle was served from.
      *
-     * A `Response` is accepted so that a cached copy costs the caller nothing to
-     * use: the answer from `caches.match("/typescript.wasm")` or from a service
-     * worker goes straight in and is compiled off the stream. A compiled module is
-     * accepted for the other way round: a module survives `postMessage`, so one
-     * thread can compile the reactor once and hand it to every worker that needs
-     * it.
+     * A `Response` is accepted so a cached copy (e.g. from `caches.match(...)`)
+     * can be compiled off the stream. A compiled `WebAssembly.Module` is accepted
+     * so one thread can compile the reactor once and `postMessage` it to workers.
      */
     wasm?: Response | Promise<Response> | URL | Uint8Array | ArrayBuffer | CompiledWasmModule;
 }
 
 /**
- * Adapts a {@link ResolutionHost} to the resolver the tsgo client takes.
- *
- * Returns undefined when the host resolves nothing, so a project that was given
- * a host with no `resolveModuleName` does not pay a callback per specifier.
+ * Adapts a {@link ResolutionHost} to the resolver the registry takes.
  */
 export declare function toModuleNameResolver(host: ResolutionHost | undefined): ModuleNameResolver | undefined;
+
+export interface ResolvedModuleName {
+    resolvedFileName: string;
+    isExternalLibraryImport?: boolean;
+}
+
+export type ModuleNameResolver = (request: {
+    moduleName: string;
+    containingFile: string;
+    resolutionMode: number;
+}) => {
+    resolved: ResolvedModuleName | null;
+} | {
+    moduleName: string;
+} | undefined;
 
 /** What a host is told about a specifier it is asked to resolve. */
 export interface ModuleResolutionRequest {
@@ -1157,11 +1111,6 @@ export interface ModuleResolutionRequest {
     containingFile: string;
     /**
      * How the containing file imports, when the compiler has an opinion.
-     *
-     * `ModuleKind.CommonJS` or `ModuleKind.ESNext`, so a host can resolve one
-     * specifier differently for an ESM and a CommonJS importer. This is per import
-     * rather than per file, which is finer than the `typescript` package's
-     * `resolveModuleNames` gave a host.
      */
     resolutionMode: ts.ModuleKind | undefined;
 }
@@ -1194,22 +1143,20 @@ export interface ResolutionHost {
 
 /**
  * Creates a resolution host for a project.
- *
- * The compiler options are given as a function because a project's options can
- * change after it is created, and a host that reads them wants the current ones.
  */
 export type ResolutionHostFactory = (getCompilerOptions: () => ts.CompilerOptions) => ResolutionHost;
 
 /**
  * Ready-made resolution hosts.
- *
- * `deno` is for Deno-style code, which writes the extension node omits. It
- * rewrites rather than resolves: dropping `.ts` says where to look, and the
- * compiler still decides how.
  */
 export declare const ResolutionHosts: {
     deno: () => ResolutionHost;
 };
+
+/**
+ * Matches files under `path` using the compiler's directory globbing rules.
+ */
+export declare function matchFiles(path: string, extensions: ReadonlyArray<string> | undefined, excludes: ReadonlyArray<string> | undefined, includes: ReadonlyArray<string> | undefined, useCaseSensitiveFileNames: boolean, currentDirectory: string, depth: number | undefined, getEntries: (path: string) => FileSystemEntries, realpath: (path: string) => string, directoryExists: (path: string) => boolean): string[];
 
 /**
  * Resolves the module resolution kind the compiler will actually use for the
@@ -1239,6 +1186,11 @@ export declare function getEmitScriptTarget(compilerOptions: ts.CompilerOptions)
  * reports.
  */
 export declare function getParseScriptTarget(compilerOptions: ts.CompilerOptions): ScriptTarget;
+
+export interface FileSystemEntries {
+    readonly files: ReadonlyArray<string>;
+    readonly directories: ReadonlyArray<string>;
+}
 
 export declare class ArrayUtils {
     private constructor();
@@ -1334,8 +1286,8 @@ export declare class StringUtils {
     }): string;
 }
 
-export { ResolvedModuleName } from "./tsgo/api/options";
-export { getChildren, getLastToken } from "./tsgo/ast/astnav";
+export { getChildren, getLastToken } from "./tsgo/dist/ast/astnav";
+export { defaultInitialHeapSize } from "./tsgo/dist/wasm/wasi";
 export import CompilerOptions = ts.CompilerOptions;
 export import DiagnosticCategory = ts.DiagnosticCategory;
 export import EditorSettings = ts.EditorSettings;

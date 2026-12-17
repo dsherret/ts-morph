@@ -1,6 +1,9 @@
 export {
+  type CompiledWasmModule,
   CompilerOptionsContainer,
-  FileSystemHost,
+  type FileSystemHost,
+  initializeWasm,
+  type InitializeWasmOptions,
   InMemoryFileSystemHost,
   type ModuleResolutionAnswer,
   type ModuleResolutionRequest,

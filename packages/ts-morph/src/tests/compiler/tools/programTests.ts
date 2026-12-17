@@ -99,7 +99,9 @@ describe("Program", () => {
     it("should leave the lib files reported as default library files", () => {
       const { project } = resolvedSetup();
       const compilerProgram = project.getProgram().compilerObject;
-      const libFiles = compilerProgram.getSourceFiles().filter(f => compilerProgram.isSourceFileDefaultLibrary(f));
+      const libFiles = compilerProgram.getSourceFileNames()
+        .map(name => compilerProgram.getSourceFile(name)!)
+        .filter(f => compilerProgram.isSourceFileDefaultLibrary(f));
       expect(libFiles.length).to.be.greaterThan(0);
       expect(libFiles.every(f => f.fileName.includes("/lib."))).to.be.true;
     });

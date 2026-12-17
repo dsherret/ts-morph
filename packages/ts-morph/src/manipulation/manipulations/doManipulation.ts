@@ -16,6 +16,10 @@ export function doManipulation(sourceFile: SourceFile, textManipulator: TextMani
     );
     nodeHandler.handleNode(sourceFile, replacementSourceFile, replacementSourceFile);
   } catch (err: any) {
+    // restore the pre-manipulation text and lease so subsequent reads see the rolled-back source file
+    if (newFilePath == null && sourceFile.getFullText() === oldFileText)
+      sourceFile._context.compilerFactory.documentRegistry.parseSourceFileText(sourceFile.getFilePath(), oldFileText);
+
     const diagnostics = getSyntacticDiagnostics(sourceFile, newFileText);
     const errorDetails = err.message + "\n\n"
       + `-- Details --\n`

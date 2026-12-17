@@ -86,7 +86,7 @@ const files = {
 };
 
 const api = createInProcessApi({ files });
-const snapshot = api.createSnapshot({ openProject: "/tsconfig.json" });
+const snapshot = api.createSnapshot({ openProjects: ["/tsconfig.json"], ensurePrograms: true });
 const project = snapshot.getConfiguredProject("/tsconfig.json")!;
 
 // The two ASTs number and name their kinds independently (and classic TS
@@ -123,6 +123,19 @@ function alignKnownAstDivergence(goKids: any[], tsKids: readonly ts.Node[]): { g
   const withoutText = goKids.filter(k => k.kind !== 316 /* JSDocText */);
   if (withoutText.length < goKids.length && withoutText.map(span).join(" ") === tsKids.map(span).join(" "))
     return { goKids: withoutText, tsKids };
+  // TypeScript 7 scans a JSX closing tag's `</` as a single LessThanSlashToken,
+  // whereas classic splits it into LessThanToken + SlashToken.
+  if (
+    goKids.length + 1 === tsKids.length
+    && formatSyntaxKind(goKids[0].kind) === "LessThanSlashToken"
+    && tsKindName(tsKids[0].kind) === "LessThanToken"
+    && tsKindName(tsKids[1].kind) === "SlashToken"
+    && goKids[0].pos === tsKids[0].pos
+    && goKids[0].end === tsKids[1].end
+    && goKids.slice(1).map(span).join(" ") === tsKids.slice(2).map(span).join(" ")
+  ) {
+    return { goKids: goKids.slice(1), tsKids: tsKids.slice(2) };
+  }
   return undefined;
 }
 

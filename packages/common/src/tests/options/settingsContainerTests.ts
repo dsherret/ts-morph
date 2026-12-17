@@ -52,13 +52,13 @@ describe("SettingsContainer", () => {
   });
 
   it("should keep the identity of a parsed config file", () => {
-    const sourceFile = ts.readJsonConfigFile("/tsconfig.json", () => `{ "compilerOptions": { "lib": ["es5"] } }`);
-    const options: ts.CompilerOptions = { configFile: sourceFile, lib: ["es5"] };
+    const sourceFile = ts.createSourceFile("/tsconfig.json", `{ "compilerOptions": { "lib": ["es5"] } }`, undefined, undefined, ts.ScriptKind.JSON);
+    const options: any = { configFile: sourceFile, lib: ["es5"] };
     const container = new CompilerOptionsContainer(options);
 
     container.reset();
 
-    expect(container.get().configFile).to.equal(sourceFile);
+    expect((container.get() as any).configFile).to.equal(sourceFile);
     expect(container.get().lib).to.deep.equal(["es5"]);
     expect(container.get().lib).to.not.equal(options.lib);
   });
@@ -131,17 +131,17 @@ describe("SettingsContainer", () => {
   });
 
   it("should not expose live settings through a top-level back-reference", () => {
-    const options: any = { charset: "a" };
+    const options: any = { outDir: "/a" };
     options.self = options;
     const container = new CompilerOptionsContainer(options);
 
-    container.get().self.charset = "MUT";
-    expect(container.getEncoding()).to.equal("a");
+    (container.get() as any).self.outDir = "/MUT";
+    expect(container.get().outDir).to.equal("/a");
 
     container.reset();
-    container.get().self.charset = "MUT";
-    expect(container.getEncoding()).to.equal("a");
-    expect(options.charset).to.equal("a");
+    (container.get() as any).self.outDir = "/MUT";
+    expect(container.get().outDir).to.equal("/a");
+    expect(options.outDir).to.equal("/a");
   });
 
   it("should handle cycles and an own __proto__ key", () => {

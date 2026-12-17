@@ -2,14 +2,11 @@
  * Entry point to the in-process tsgo compiler.
  *
  * Runs the native TypeScript API (tsgo, TypeScript 7+) inside this process via
- * WebAssembly — no subprocess, no native addon, fully synchronous. The returned
- * `API` is the `@typescript/native-preview` `unstable/sync` API, so the backend
- * can later be swapped for the subprocess/native build without changing callers.
+ * WebAssembly — no subprocess, no native addon, fully synchronous.
  */
-import { createVirtualFileSystem, type FileSystem } from "../../../../submodules/typescript-go/packages/typescript/dist/api/fs.js";
 import type { API } from "../../../../submodules/typescript-go/packages/typescript/dist/api/sync/api.js";
-import { createWasmAPI } from "../../../../submodules/typescript-go/packages/typescript/dist/api/wasm/api.js";
-import type { CompiledWasmModule } from "./wasmModule";
+import { createVirtualFileSystem, type FileSystem } from "./fileSystemAdapter";
+import { type CompiledWasmModule, createWasmAPI } from "./wasmModule";
 
 export type { API, FileSystem };
 
@@ -31,16 +28,11 @@ export interface InProcessApiOptions {
    * The reactor module: already compiled, or the bytes to compile it from.
    * Defaults to the module shipped beside this bundle, or to whatever
    * `initializeWasm` compiled.
-   *
-   * A file path is deliberately not accepted, though it once was. One loader now
-   * serves Node, Deno and the browser, and only two of those have a file system;
-   * a path would be an option that exists everywhere and works in some places.
-   * Read the file and pass the bytes, or hand over a compiled module.
    */
   wasm?: Uint8Array | ArrayBuffer | CompiledWasmModule;
   /**
    * Bytes of linear memory reserved for the compiler's heap before it starts.
-   * Defaults to 128 MiB; see `defaultInitialHeapSize` in the tsgo client.
+   * Defaults to 512 MiB; see `defaultInitialHeapSize`.
    */
   initialHeapSize?: number;
 }

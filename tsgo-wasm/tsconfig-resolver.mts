@@ -6,12 +6,11 @@
 // properties, which node's --experimental-strip-types rejects. TsConfigResolver
 // is out of reach for the same reason.
 //   node --experimental-strip-types --no-warnings --conditions @typescript/source tsgo-wasm/tsconfig-resolver.mts
+import { createFileSystemAdapter, createInProcessApi } from "@ts-morph/common";
 import assert from "node:assert";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createFileSystemAdapter } from "../packages/common/src/tsgo/fileSystemAdapter.ts";
-import { createInProcessApi } from "../packages/common/src/tsgo/inProcessApi.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "tsgo-tsconfig-")).split("\\").join("/");
 mkdirSync(join(dir, "src"));

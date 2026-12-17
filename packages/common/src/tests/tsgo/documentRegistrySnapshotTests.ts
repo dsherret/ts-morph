@@ -92,6 +92,7 @@ describe("DocumentRegistry snapshots", () => {
   describe("the syntactic/semantic boundary", () => {
     const doors: Record<string, (registry: DocumentRegistry) => unknown> = {
       project: registry => registry.project,
+      languageService: registry => registry.languageService,
       checker: registry => registry.checker,
       program: registry => registry.program,
       getSourceFile: registry => registry.getSourceFile("/a.ts"),
@@ -105,9 +106,12 @@ describe("DocumentRegistry snapshots", () => {
       parseSourceFileAt: registry => registry.parseSourceFileAt("/a.ts"),
       setSourceFileText: registry => registry.setSourceFileText("/a.ts", "export class A { f() {} }\n"),
       setCompilerOptions: registry => registry.setCompilerOptions({}),
+      invalidateFileSystem: registry => registry.invalidateFileSystem(),
       removeSourceFile: registry => registry.removeSourceFile("/b.ts"),
       getSourceFileVersion: registry => registry.getSourceFileVersion("/a.ts"),
       isSourceFileFromExternalLibrary: registry => registry.isSourceFileFromExternalLibrary("/a.ts"),
+      getIndentation: registry => registry.getIndentation(registry.parseSourceFileAt("/a.ts"), 0),
+      readDirectory: registry => registry.readDirectory("/"),
       snapshotsOpened: registry => registry.snapshotsOpened,
       // the printer belongs to the session, so asking for it opens no project
       printer: registry => registry.printer,

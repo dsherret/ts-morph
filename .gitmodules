@@ -1,4 +1,4 @@
 [submodule "submodules/typescript-go"]
 	path = submodules/typescript-go
 	url = https://github.com/dsherret/TypeScript
-	branch = adopt-snapshot-api
+	branch = ts-morph-v7.1.2

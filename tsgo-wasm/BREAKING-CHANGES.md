@@ -199,9 +199,9 @@ and 563/273.)
 - **Config:** `parseJsonConfigFileContent`, `parseConfigFileTextToJson`,
   `readConfigFile`, `findConfigFile`, `convertCompilerOptionsFromJson`,
   `getParsedCommandLineOfConfigFile`, `getDefaultCompilerOptions`.
-- **Diagnostics helpers:** `formatDiagnostics`,
-  `formatDiagnosticsWithColorAndContext`, `flattenDiagnosticMessageText`,
-  `sortAndDeduplicateDiagnostics`, `displayPartsToString`.
+- **Diagnostics helpers:** `flattenDiagnosticMessageText` (tsgo exports
+  `flattenDiagnosticMessage`), `sortAndDeduplicateDiagnostics`,
+  `displayPartsToString`.
 - **Positions and spans:** `getLineAndCharacterOfPosition`,
   `getPositionOfLineAndCharacter`, `createTextSpan`, `createTextSpanFromBounds`,
   `textSpanEnd`, `textSpanContainsPosition`, and the rest of the `textSpan*`
@@ -209,9 +209,9 @@ and 563/273.)
 - **Node utilities:** `setTextRange`, `setOriginalNode`, `getOriginalNode`,
   `getNameOfDeclaration`, `getModifiers`, `findAncestor`, `idText`,
   `getCombinedNodeFlags`, `getJSDocTags` and the whole `getJSDoc*Tag` family,
-  `setEmitFlags`, `setCommentRange`, `getSupportedCodeFixes`.
+  `setCommentRange`, `getSupportedCodeFixes`.
 - **`ts.sys`** and **`ts.version`** (see below).
-- **Enums:** `Extension`, `ExitStatus`, `EmitFlags`, `SymbolDisplayPartKind`,
+- **Enums:** `Extension`, `ExitStatus`, `SymbolDisplayPartKind`,
   `SymbolFormatFlags`, `IndexKind`, `OrganizeImportsMode`, `QuotePreference`,
   `SemicolonPreference`, `ClassificationType`, and the watch/build enums.
 
@@ -223,7 +223,7 @@ is a `TypeError`; pass `"all"`, `"sortAndCombine"` or `"removeUnused"`.
 
 `ts.version` was a constant string; `ts.getVersion()` is a **function**, because
 the version comes from the compiler and reaching it means having a session to ask.
-It reports the Go compiler's version (`7.1.0-dev` at time of writing), where
+It reports the Go compiler's version (`7.1.2`), where
 28.0.0 reported `6.0.2`. `TypeScriptVersionChecker` is gone: there is one
 compiler now, so there is nothing to branch on.
 
@@ -261,29 +261,28 @@ unaffected. Prefer them.
 `forEachChild`, `skipTrivia`, `createScanner`, `tokenToString`,
 `getLeadingCommentRanges`/`getTrailingCommentRanges`, `getDecorators`,
 `getCombinedModifierFlags`, `escapeLeadingUnderscores`/`unescapeLeadingUnderscores`,
-`getTextOfJSDocComment`, `addSyntheticLeadingComment` and the rest of the
-synthetic-comment API, `createSourceFile`, `getPreEmitDiagnostics`, `printNode`,
+`getTextOfJSDocComment`, `EmitFlags`, `setEmitFlags`/`getEmitFlags`,
+`addSyntheticLeadingComment` and the rest of the synthetic-comment API,
+`createSourceFile`, `getPreEmitDiagnostics`, `formatDiagnostics`,
+`formatDiagnosticsWithColorAndContext`, `flattenDiagnosticMessage`, `printNode`,
 and 264 of the `isX` guards.
 
 ---
 
 ## 4. Capabilities that are gone
 
-| Capability                                                                              | Status                                                                                                                                                                                                                                                                                                                                            | What to do                                                                                                                                                                            |
-| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`LanguageService#getEditsForRefactor`**, `RefactorEditInfo`                           | **Gone.** tsgo has no refactor subsystem at all — no providers, and its edit format cannot express "create a new file", so "move to a new file" has nowhere to write.                                                                                                                                                                             | No workaround. Perform the edit with ts-morph's own manipulation API.                                                                                                                 |
-| **`SourceFile#fixUnusedIdentifiers`**                                                   | **Gone.** tsgo has the unused-identifier diagnostics and the deletion machinery, but no code-fix provider joins them, so the `unusedIdentifier_delete` fix-alls do not exist.                                                                                                                                                                     | Read the unused-identifier diagnostics (6133, 6196, …) and delete the nodes yourself. Tracked in [TODO.md](./TODO.md) — this needs a new provider in the compiler, not a route.       |
-| **Most code fixes**                                                                     | tsgo ships **three** providers: `"fixMissingImport"`, `"fixMissingTypeAnnotationOnExports"`, `"fixClassIncorrectlyImplementsInterface"`. Spelling suggestions (2551), unused-import removal, missing-member and "add missing function declaration" are all measured absent — whether each is unimplemented or merely unrouted is not established. | `fixMissingImports` and `organizeImports` work. Everything else must be hand-rolled.                                                                                                  |
-| **`resolveTypeReferenceDirectives`** on a resolution host                               | **Gone.** Type reference directives resolve down a separate path in the compiler with no hook. Module resolution itself is back (§8.6).                                                                                                                                                                                                           | No workaround. The `custom type reference directive resolution` tests are skipped.                                                                                                    |
-| **`customTransformers`** on emit                                                        | **Gone**, and it fails _silently_: the option is removed from the types, but at runtime a transformer passed anyway is simply never called and the output is untransformed. tsgo's emit pipeline is built in Go from the compiler options and has no injection point.                                                                             | Transform the AST with `Node#transform` before emitting, or post-process the emitted text. `docs/emitting.md` shows the replacement pattern.                                          |
-| **`createDocumentCache`** (`@ts-morph/common`)                                          | **Gone.** It deep-cloned a parsed `ts.SourceFile` and re-stamped its `fileName`; tsgo's nodes are lazy views over a binary buffer with a circular back-reference to their file, so they cannot be cloned that way.                                                                                                                                | The session's own snapshot cache serves the same purpose within a process. There is no cross-project reuse.                                                                           |
-| **Services-layer suggestion diagnostics**                                               | **Gone.** tsgo's suggestions come from the checker only. Measured: `getSuggestionDiagnostics` on a `require()` call returns `[80001]` on 28.0.0 and `[]` now.                                                                                                                                                                                     | None.                                                                                                                                                                                 |
-| **`CodeFixAction#getFixName`**                                                          | **Gone.** There is no `fixName` concept in tsgo. `getFixId()` and `getFixAllDescription()` are also off the surface, but those are a routing gap rather than an absence — see [TODO.md](./TODO.md).                                                                                                                                               | Match on the description, or on the fix ids listed above.                                                                                                                             |
-| **`createHosts`, `TsSourceFileContainer`, `ts.CompilerHost`, `ts.LanguageServiceHost`** | **Gone.** tsgo owns the file system and parsing; there is no host to implement.                                                                                                                                                                                                                                                                   | `createModuleResolutionHost` and `Project#getModuleResolutionHost()` still exist for the file-system questions (§8.6).                                                                |
-| **`matchFiles`, `getFileMatcherPatterns`** (`@ts-morph/common`)                         | **Gone.** They were thin wrappers over unexported `typescript` internals reached through `(ts as any)`, which worked on 28.0.0 only because it bundled the whole `typescript` module — measured working there, absent here. Their `FileMatcherPatterns` / `FileSystemEntries` types go with them.                                                 | tsgo does the equivalent internally; tsconfig include/exclude globbing is now its job. Exposing tsgo's own directory matcher is a route, not a capability — see [TODO.md](./TODO.md). |
-| **`Project#formatDiagnosticsWithColorAndContext`**                                      | Still there, but ts-morph formats the diagnostics itself: no ANSI colour, no source line, no caret. You get `path(line,column): category TScode: message`.                                                                                                                                                                                        | tsgo has the real writer and it is not routed — [TODO.md](./TODO.md). Format the diagnostics yourself if you need the display.                                                        |
-| **`LanguageService#getIdentationAtPosition`**                                           | **Gone** from the surface. `Node#getIndentationLevel()` still works but is now computed from the file's text rather than by the compiler's smart indenter.                                                                                                                                                                                        | See §8.4 for how close it gets and where it differs.                                                                                                                                  |
-| **`ImplementationLocation#getDisplayParts`**                                            | **Gone.** `getKind()` is back. The implementations response carries spans only.                                                                                                                                                                                                                                                                   | Resolve the span to a node and ask ts-morph.                                                                                                                                          |
+| Capability                                                                              | Status                                                                                                                                                                                                                                                                                                                                            | What to do                                                                                                                                                                      |
+| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`LanguageService#getEditsForRefactor`**, `RefactorEditInfo`                           | **Gone.** tsgo has no refactor subsystem at all — no providers, and its edit format cannot express "create a new file", so "move to a new file" has nowhere to write.                                                                                                                                                                             | No workaround. Perform the edit with ts-morph's own manipulation API.                                                                                                           |
+| **`SourceFile#fixUnusedIdentifiers`**                                                   | **Gone.** tsgo has the unused-identifier diagnostics and the deletion machinery, but no code-fix provider joins them, so the `unusedIdentifier_delete` fix-alls do not exist.                                                                                                                                                                     | Read the unused-identifier diagnostics (6133, 6196, …) and delete the nodes yourself. Tracked in [TODO.md](./TODO.md) — this needs a new provider in the compiler, not a route. |
+| **Most code fixes**                                                                     | tsgo ships **three** providers: `"fixMissingImport"`, `"fixMissingTypeAnnotationOnExports"`, `"fixClassIncorrectlyImplementsInterface"`. Spelling suggestions (2551), unused-import removal, missing-member and "add missing function declaration" are all measured absent — whether each is unimplemented or merely unrouted is not established. | `fixMissingImports` and `organizeImports` work. Everything else must be hand-rolled.                                                                                            |
+| **`resolveTypeReferenceDirectives`** on a resolution host                               | **Gone.** Type reference directives resolve down a separate path in the compiler with no hook. Module resolution itself is back (§8.6).                                                                                                                                                                                                           | No workaround. The `custom type reference directive resolution` tests are skipped.                                                                                              |
+| **`customTransformers`** on emit                                                        | **Gone**, and it fails _silently_: the option is removed from the types, but at runtime a transformer passed anyway is simply never called and the output is untransformed. tsgo's emit pipeline is built in Go from the compiler options and has no injection point.                                                                             | Transform the AST with `Node#transform` before emitting, or post-process the emitted text. `docs/emitting.md` shows the replacement pattern.                                    |
+| **`createDocumentCache`** (`@ts-morph/common`)                                          | **Gone.** It deep-cloned a parsed `ts.SourceFile` and re-stamped its `fileName`; tsgo's nodes are lazy views over a binary buffer with a circular back-reference to their file, so they cannot be cloned that way.                                                                                                                                | The session's own snapshot cache serves the same purpose within a process. There is no cross-project reuse.                                                                     |
+| **Services-layer suggestion diagnostics**                                               | **Gone.** tsgo's suggestions come from the checker only. Measured: `getSuggestionDiagnostics` on a `require()` call returns `[80001]` on 28.0.0 and `[]` now.                                                                                                                                                                                     | None.                                                                                                                                                                           |
+| **`CodeFixAction#getFixName`**                                                          | **Gone.** There is no `fixName` concept in tsgo. `getFixId()` and `getFixAllDescription()` are present and carry the compiler's fix-all metadata.                                                                                                                                                                                                 | Match on `getFixId()` or `getDescription()`.                                                                                                                                    |
+| **`createHosts`, `TsSourceFileContainer`, `ts.CompilerHost`, `ts.LanguageServiceHost`** | **Gone.** tsgo owns the file system and parsing; there is no host to implement.                                                                                                                                                                                                                                                                   | `createModuleResolutionHost` and `Project#getModuleResolutionHost()` still exist for the file-system questions (§8.6).                                                          |
+| **`getFileMatcherPatterns`** (`@ts-morph/common`)                                       | **Gone.** It wrapped unexported `typescript` internals; its `FileMatcherPatterns` type goes with it. `matchFiles` and `FileSystemEntries` are present, backed by the compiler's `readDirectory`.                                                                                                                                                  | Use `matchFiles` for compiler-style directory globbing, or let the compiler resolve tsconfig include/exclude directly.                                                          |
 
 ---
 
@@ -359,12 +358,10 @@ real behaviour changes, not just a stricter message.
 `alwaysStrict`, `esModuleInterop` and `allowSyntheticDefaultImports` are still read
 by the compiler — TypeScript 7 removed only their `false` value, and `true` is
 `esModuleInterop`'s own default — and they are on `ts.CompilerOptions`, carrying an
-`@deprecated` note that says as much. They briefly were not: TypeScript main tags all
-three deprecated, and the client's type generator skips deprecated fields, so writing
-one was a compile error while working at runtime. The generator now keeps these three
-by name — see [TODO.md](./TODO.md) §1.6, which also says why the type has no index
-signature. `baseUrl`, `outFile`, `downlevelIteration` and `charset` are gone from
-`ts.CompilerOptions` as well as from the compiler, and are meant to be.
+`@deprecated` note that says as much. `ts.CompilerOptions` intentionally has no
+index signature so misspelled options fail at compile time rather than being
+silently ignored. `baseUrl`, `outFile`, `downlevelIteration` and `charset` are gone
+from `ts.CompilerOptions` as well as from the compiler, and are meant to be.
 
 ### Two diagnostics that changed by _not_ appearing
 
@@ -566,11 +563,12 @@ the raw compiler API, first diagnostics, median of several runs in one process:
 - **The reserved heap.** The compiler's memory grows on demand, and every growth is dear
   on the host — the buffer is detached and replaced, and the growth is charged against
   the budget that triggers JavaScript garbage collections. `@ts-morph/common` reserves
-  128 MiB before the compiler starts, which took fetching 200 files' trees from 260 ms to
-  41 ms and the 200-file `getExportedDeclarations` loop from 310 ms to 230 ms, at no cost
-  in resident memory. `DocumentRegistryOptions.initialHeapSize` sets it at the
-  `@ts-morph/common` layer; `Project` does not expose it, and a project that keeps
-  hitting the limit grows past it exactly as before.
+  **512 MiB** before the compiler starts (stepping down automatically if the runtime
+  throws `RangeError`), avoiding repeated `memory.grow` detachments at no cost in
+  resident memory until pages are touched. `ProjectOptions#initialHeapSize` (on both
+  `ts-morph` and `@ts-morph/bootstrap`) and `DocumentRegistryOptions#initialHeapSize`
+  configure the reserve; pass `0` to skip pre-allocation, or a larger size (e.g.
+  `1024 * 1024 * 1024`) for very large projects.
 
 Two smaller regressions worth knowing:
 
@@ -602,7 +600,7 @@ class costs 69 ms, essentially what materialising all of it costs.
 **There is no workaround worth recommending today.** Dropping to
 `SourceFile#getExportSymbols()`, which does not ask for the declarations behind the
 names, measures 854 ms against 920 ms on the same run — 7%, because the file's tree is
-brought over either way. Work is ongoing to narrow this; see [TODO.md](./TODO.md) §2.2a.
+brought over either way (see [TODO.md](./TODO.md) §2.2).
 If this shape is on your critical path, the honest advice is to measure your own case
 rather than assume a smaller-looking API avoids the cost.
 
@@ -623,31 +621,20 @@ ts-morph's speed.
 - **Requires WebAssembly.** Node, Deno and browsers are all supported. The
   compiler is a Wasm reactor with a `wasi_snapshot_preview1` shim written against
   the web platform only — `node:wasi` is not imported by any shipped artifact.
-- **A ~43 MiB `typescript.wasm` ships beside the bundle,** uncompressed (the exact
-  size moves with every rebuild). One artifact, and the loader reads it as it
-  stands. **`@ts-morph/common` installs at ~48 MB unpacked**, and so do the Docker
+- **A ~52 MiB `typescript.wasm` ships beside the bundle,** uncompressed (54.6 MB;
+  the exact size moves with every rebuild). One artifact, and the loader reads it as
+  it stands. **`@ts-morph/common` installs at ~57 MB unpacked**, and so do the Docker
   layers, CI caches and bundled lambdas carrying it; a browser served the file
-  without transport compression downloads all 43 MiB of it. The npm tarball is
-  ~10.6 MB, because npm gzips it in transit
-  regardless — the size is what it costs once unpacked. `ts-morph`'s own tarball is
-  ~0.2 MB.
-
-  Shipping it compressed was tried and taken back out. It worked, and it cost
-  **about 60 ms once per process** to gunzip — `new Project()` measured 137 ms
-  against 78 ms now, on Node 24 — but the deciding point is that it bought nothing
-  on the wire that a server does not already do better: `content-encoding` takes
-  the same bytes to 9.58 MiB (gzip) or 8.13 MiB (brotli) with no decompression on
-  the load path at all, because the browser unwraps it before the loader sees
-  anything. What it did buy was disk, at the price of a second codec in the loader
-  and a `.gz` every bundler had to be taught about. See
+  without transport compression downloads the full ~52 MiB. Over npm or HTTP with
+  gzip/brotli `content-encoding`, transport compression reduces the transfer to
+  roughly a fifth, and the browser unwraps it before the loader sees anything. See
   [browser/README.md](./browser/README.md) for what to serve.
 - **Single-threaded:** one compiler request runs to completion at a time.
-- **The compiler is no longer a plain-JS dependency,** so setups that bundled
-  `typescript` from source are affected.
-- **JSR publishing is not ready yet.** The package is ~46 MiB, over JSR's default
-  20 MiB limit — an increased quota for the scope is being arranged, so this is a
-  matter of waiting rather than a design problem. The remaining technical piece is
-  that the Wasm cannot be loaded over `https:`. See [TODO.md](./TODO.md) §3.
+- **The compiler is a WebAssembly asset rather than a plain-JS dependency,** so
+  setups that bundled `typescript` from source are affected.
+- **Published to npm only (not JSR).** Because `@ts-morph/common` ships native
+  WebAssembly (`typescript.wasm`), packages are distributed through npm rather
+  than JSR.
 
 ### Browsers
 
@@ -849,12 +836,11 @@ probe.)_
   and `#getJsDocTags`, `Symbol#getJsDocTags`, and `JSDocTagInfo#getText()`. Plain
   prose is unchanged: a one-sentence doc comment gives one `"text"` part on both.
 - **Restored, and measured at parity with 28.0.0:** `TypeChecker#getAmbientModules`
-  (and `Project#getAmbientModule(s)`), `#getAwaitedType`, `#getFullyQualifiedName`,
+  (and `Project#getAmbientModule(s)`, including `@types` packages added to the file
+  system after project creation), `#getAwaitedType`, `#getFullyQualifiedName`,
   `#getExportSymbolOfSymbol`, `#getSymbolsInScope`, `Node#getSymbolsInScope`,
   `Symbol#getExportSymbol`, `Symbol#getGlobalExports`, `Node#getLocals`,
-  `Signature#getDocumentationComments`/`getJsDocTags`. One gap remains:
-  `getAmbientModules` reports nothing for `@types` packages added to the file
-  system after the project was created unless some file imports them.
+  `Signature#getDocumentationComments`/`getJsDocTags`.
   `TypeChecker#getLocals(node)` is new.
 
 ### 8.3 Printing and transforms
@@ -913,103 +899,48 @@ tsgo derives the script kind from the file name.
 
 ### 8.4 Formatting and manipulation settings
 
-**`EditorSettings` and `FormatCodeSettings` are reduced** to
-`{ tabSize?, indentSize?, convertTabsToSpaces?, indentStyle?, newLineCharacter?,
-trimTrailingWhitespace? }`. `FormatCodeSettings` adds nothing to `EditorSettings`.
-`ts.IndentStyle` still exists with its classic `None`/`Block`/`Smart` values.
-
-Gone: `baseIndentSize`, `semicolons`, `indentSwitchCase`,
-`indentMultiLineObjectLiteralBeginningOnBlankLine` and the entire
-`insertSpaceAfter…` / `insertSpaceBefore…` / `placeOpenBraceOnNewLineFor…`
-family. tsgo's formatter reads all of them; the API's wire struct carries only
-the six above, so this is a routing gap ([TODO.md](./TODO.md)). Neither interface
-has an index signature, so passing a dropped option is a **compile error** rather
-than a silent no-op — deliberate, because the runtime would otherwise say nothing.
+**`EditorSettings` and `FormatCodeSettings` cover the full compiler formatter
+surface.** `EditorSettings` carries `baseIndentSize`, `tabSize`, `indentSize`,
+`convertTabsToSpaces`, `indentStyle`, `newLineCharacter`, and
+`trimTrailingWhitespace`. `ts.FormatCodeSettings` extends it with the full
+`insertSpaceAfter…`, `insertSpaceBefore…`, `placeOpenBraceOnNewLineFor…`,
+`indentSwitchCase`, `indentMultiLineObjectLiteralBeginningOnBlankLine`, and
+`semicolons` options, all forwarded directly to the compiler's formatter.
+`ts-morph`'s `FormatCodeSettings` adds `ensureNewLineAtEndOfFile`, applied by
+ts-morph after formatting alongside line-ending normalization from its
+manipulation settings. `ts.IndentStyle` retains its classic
+`None`/`Block`/`Smart` values. Neither interface has an index signature.
 
 `ts.UserPreferences` is reduced to
 `{ quotePreference, providePrefixAndSuffixTextForRename }`.
 
-**Two options survive as ts-morph's own,** applied by ts-morph rather than by the
-formatter: `ensureNewLineAtEndOfFile` and
-`insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces`. The brace option drives
-ts-morph's structure printers and is also applied to the formatter's edits, since
-tsgo's formatter always writes `{ a }`. It reaches `SourceFile#formatText`,
-`Node#formatText`, `LanguageService#getFormattedDocumentText` and both
-`getFormattingEdits…` methods; measured identical to 28.0.0 for
-`formatText({ insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces: false })`.
-
-Three things it does not reach:
-
-- A brace written inside a string, a template, a comment or JSX text — only the
-  gap between two real tokens is rewritten. That includes the braces of a jsdoc
-  `{@link}` or `{number}`, which are real brace tokens and are skipped with the
-  rest of the jsdoc.
-- A comment sitting between the two tokens (`const o = { a: 1 /* c */ };`), which
-  the `typescript` package closed up. What sits between them is then not a space,
-  and the formatter's own spacing stands.
-- The edits tsgo writes itself. An import added by `SourceFile#fixMissingImports`
-  or rewritten by `organizeImports` is written `import { a } from "./b"` whatever
-  the option says — those are code-fix edits, whose text is tsgo's rather than a
-  span of the file ts-morph can point at.
-
-A `}` that closed a code block keeps the space after it (`class C {m() {} }`),
-matching the `typescript` package's higher-priority `SpaceAfterCloseBrace` rule.
-Line endings are normalized by ts-morph after formatting, from its manipulation
-settings.
-
-**`Node#getIndentationLevel()` is computed from the text.** tsgo's smart indenter
-is not routed through the API ([TODO.md](./TODO.md)), so ts-morph models it from
-the file's own text: a node is a level past the line the innermost construct that
-opened before it starts on, or level with that construct when they share a line;
-a node starting with `{` or `}` lines up with the construct it delimits, except
-an object literal's opening brace; at either bracket of a tracked list, and at the
-start of each of its entries and separators, the level is one past the line the
-list opened on; a `,` or bracket following a wrapped list lines up under the entry
-before it; and a keyword resuming a construct after its brace (`else`, `catch`,
-`finally`, the `while` of a `do`, the `from` of an `import`) stays level with the
-construct.
-
-This is **not only a query**: `setBodyText`, `addStatements`, `insertStatements`
-and `set({ statements })` indent inserted code to it, so a wrong level shows up in
-emitted text.
-
-How close it gets: over 112 snippets read under three indentation settings — brace
-styles, 2/3/4-space and tab indents, generics, wrapped lists, JSDoc, JSX — **287 of
-8217 probed positions differ from 28.0.0**, down from 2771 before the rules were
-modelled, and no manipulation output regressed. What is left is mostly the
-compiler's per-kind table of which parents indent which children, which the text
-gives no hint of: the `;` closing an `export { … };`, a `default:` clause holding
-a block, the branches of a wrapped union type, the statement of a
-`LabeledStatement`, the mid-line tokens of `switch` and `PropertySignature`, the
-tokens of a JSX closing tag, the `EndOfFile` token after a trailing statement, and
-the second `else` of an `else if` chain.
-
-The level is fractional when the file's indentation is not a whole multiple of
+**`Node#getIndentationLevel()` and `LanguageService#getIdentationAtPosition()`
+route through the compiler's smart indenter (`format.GetIndentation`).** The level
+is fractional when the file's indentation is not a whole multiple of
 `manipulationSettings.indentationText` — a two-space file read with the default
 four-space setting puts a method body at level `0.5` — and the writers reproduce
-that fraction literally. 28.0.0 did this too.
+that fraction literally, matching 28.0.0.
 
 ### 8.5 Language service
 
-**`ts.LanguageService` is only a type alias of the tsgo project.** Formatting, organize-imports, rename,
-definitions, implementations and code fixes are methods on the tsgo session's
-project, and the program and checker hang off it too, so
-`LanguageService#compilerObject` returns that project.
+**`LanguageService#compilerObject` returns tsgo's `ts.LanguageService`.**
+Formatting, smart indentation, organize-imports, rename, definitions,
+implementations, and code fixes are methods on the compiler's `LanguageService`.
 `ProjectContext#getSourceFileContainer()` is gone with the hosts it fed.
 
 These methods return **character offsets**, not LSP positions: `formatDocument`,
-`formatDocumentRange`, `organizeImports`, `rename`, `getDefinition`,
-`getImplementations`, `getCodeFixes`.
+`formatDocumentRange`, `getIndentation`, `organizeImports`, `rename`,
+`getDefinition`, `getImplementations`, `getCodeFixes`, `getCombinedCodeFix`.
 
 **Signatures that changed:**
 
-| Method                                                 | Change                                                                                                                                                                                                                                                           |
-| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `findRenameLocations(node, newName, options?)`         | `newName` is now **required** and is the second parameter, so a third positional argument shifted. tsgo computes a rename as the edits that perform it; the `prefixText`/`suffixText` a `RenameLocation` reports are recovered from the edit's replacement text. |
-| `organizeImports(fileOrPath, mode?)`                   | Format settings and user preferences parameters are gone. `SourceFile#organizeImports()` takes none.                                                                                                                                                             |
-| `getCodeFixesAtPosition(file, start, end, errorCodes)` | Format settings and user preferences parameters are gone.                                                                                                                                                                                                        |
-| `getCombinedCodeFix(file, fixId, formatSettings?)`     | User preferences parameter is gone; `fixId` is typed `string` rather than `{}`. The only ids that exist are `"fixMissingImport"`, `"fixMissingTypeAnnotationOnExports"` and `"fixClassIncorrectlyImplementsInterface"`.                                          |
-| `SourceFile#fixMissingImports(formatSettings?)`        | User preferences parameter is gone.                                                                                                                                                                                                                              |
+| Method                                                                  | Change                                                                                                                                                                                                                                                           |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `findRenameLocations(node, newName, options?)`                          | `newName` is now **required** and is the second parameter, so a third positional argument shifted. tsgo computes a rename as the edits that perform it; the `prefixText`/`suffixText` a `RenameLocation` reports are recovered from the edit's replacement text. |
+| `organizeImports(fileOrPath, mode?)`                                    | Format settings and user preferences parameters are gone. `SourceFile#organizeImports()` takes none.                                                                                                                                                             |
+| `getCodeFixesAtPosition(file, start, end, errorCodes, formatSettings?)` | User preferences parameter is gone.                                                                                                                                                                                                                              |
+| `getCombinedCodeFix(file, fixId, formatSettings?)`                      | User preferences parameter is gone; `fixId` is typed `string` rather than `{}`. The only ids that exist are `"fixMissingImport"`, `"fixMissingTypeAnnotationOnExports"` and `"fixClassIncorrectlyImplementsInterface"`.                                          |
+| `SourceFile#fixMissingImports(formatSettings?)`                         | User preferences parameter is gone.                                                                                                                                                                                                                              |
 
 Losing the user preferences parameter does **not** mean the settings stopped
 working. `ManipulationSettingsContainer#getUserPreferences()` still carries the
@@ -1061,8 +992,8 @@ position rather than by the symbol it resolves to. The last two are not about th
 kind but about the definition tsgo answers with: a namespace import is answered
 with the imported file itself, which the checker has no symbol at, and
 `const f = () => {}` called as `f()` is answered with the variable declaration
-where 28.0.0 answered with the arrow function. A constructor definition reads
-`class` for the same reason — the symbol at its span is the class's.
+where 28.0.0 answered with the arrow function. Constructor definitions report
+`name: "__constructor"` and `kind: "constructor"`, matching 28.0.0.
 
 Two more, both the checker rather than the classification. In a `.js` file
 `exports.f = function () {}` reads `var` where 28.0.0 read `property`, because
@@ -1254,16 +1185,17 @@ reads the project.
 
 ### 8.8 `@ts-morph/common`
 
-Runtime exports: 53 → 61. **Removed:** `createDocumentCache`, `createHosts`, `getFileMatcherPatterns`,
-`matchFiles` (§4), and `getLibFiles` and `libFolderInMemoryPath` — the package no
-longer carries its own copy of the lib files (§5). Also gone as types:
-`CreateHostsOptions`, `TsSourceFileContainer`, `FileMatcherPatterns`,
-`FileSystemEntries`.
+**Removed:** `createDocumentCache`, `createHosts`, `getFileMatcherPatterns` (§4),
+`getLibFiles`, and `libFolderInMemoryPath` — the package carries no copy of the
+lib files (§5). Also gone as types: `CreateHostsOptions`,
+`TsSourceFileContainer`, `FileMatcherPatterns`. (`matchFiles` and
+`FileSystemEntries` are present, backed by the compiler's `readDirectory`.)
 
-**Added:** `initializeWasm`, `createInProcessApi`, `createFileSystemAdapter`,
-`getChildren`, `getLastToken`, `getStoredNode`, `isReconstructedNode`,
-`isCompilerOwnedPath`, `setSourceFileProperty`, `toModuleNameResolver`,
-`getEmitScriptTarget`, `getParseScriptTarget`, `IndentStyle`, `TokenFlags`.
+**Added:** `initializeWasm`, `defaultInitialHeapSize`, `createInProcessApi`,
+`createFileSystemAdapter`, `createVirtualFileSystem`, `getChildren`,
+`getLastToken`, `getStoredNode`, `isReconstructedNode`, `isCompilerOwnedPath`,
+`setSourceFileProperty`, `toModuleNameResolver`, `getEmitScriptTarget`,
+`getParseScriptTarget`, `IndentStyle`, `TokenFlags`.
 
 **`TransactionalFileSystem` no longer serves lib files.** Its constructor took
 `skipLoadingLibFiles` and `libFolderPath` in order to hold the in-memory copies;
@@ -1304,15 +1236,17 @@ through the `browser` field and imports nothing at all.
 The package's whole purpose is handing back raw compiler objects, so it takes the
 brunt of the compiler's own API changes.
 
-- **`Project#createProgram()` no longer creates anything** and no longer takes
-  `ts.CreateProgramOptions`: tsgo keeps one program per project and updates it as
-  files change, so the call returns the program for the project's current state.
-  `configFileParsingDiagnostics` can no longer be injected — the diagnostics from
-  the project's own `tsconfig.json` are on the new
-  `Project#getConfigFileParsingDiagnostics()`. (The program's own
-  `getConfigFileParsingDiagnostics()` answers for the session's synthetic config,
-  not the user's.)
-- **`getLanguageService()` returns the tsgo project** — same change as ts-morph's.
+- **`Project#createProgram()` returns a proxy to the project's current `ts.Program`**
+  and takes no `ts.CreateProgramOptions`: tsgo keeps one program per project and
+  updates it as files change. `configFileParsingDiagnostics` cannot be injected —
+  both `Project#getConfigFileParsingDiagnostics()` and
+  `program.getConfigFileParsingDiagnostics()` report the diagnostics from the
+  project's own `tsconfig.json`.
+- **`Project#getTypeChecker()`** returns a proxy to the current `ts.TypeChecker`,
+  and **`Project#getLanguageService()`** returns a proxy to the current
+  `ts.LanguageService`.
+- **`initializeWasm`** is re-exported from `@ts-morph/bootstrap`, and
+  `ProjectOptions#initialHeapSize` configures the Wasm heap reserve.
 - **`updateSourceFile(sourceFile)` re-parses the text.** tsgo owns parsing and a
   tree it did not produce cannot be put into a project, so the overload taking a
   source file re-creates the file from its `text` and returns the new object
@@ -1337,19 +1271,11 @@ brunt of the compiler's own API changes.
 
 ## 9. Known gaps (not design decisions)
 
-These are unfinished, not chosen. They are tracked in [TODO.md](./TODO.md) and
-several are one routing change in the compiler fork away:
+These are upstream compiler gaps rather than chosen removals (tracked in
+[TODO.md](./TODO.md)):
 
-- `format.GetIndentation`, which would delete the text-based indenter.
-- The rest of `FormatCodeSettings` (`insertSpace…`, `semicolons`,
-  `baseIndentSize`, `placeOpenBraceOnNewLineFor…`).
-- `CodeFixAction#getFixId` / `getFixAllDescription`.
-- `ImplementationLocation#getDisplayParts`.
-- `formatDiagnosticsWithColorAndContext` with real colour and context.
-- `readDirectory` / `matchFiles`.
-- `SourceFile#fixUnusedIdentifiers` (needs a new provider, not a route).
-- `@types` packages added to the file system after the project was created, for
-  `getAmbientModules`.
+- `SourceFile#fixUnusedIdentifiers` (needs a new code-fix provider in the compiler).
+- `typeof` in nested type positions (upstream TypeScript 7 widening).
 
 ---
 
@@ -1403,7 +1329,7 @@ persist or hard-code a value_.
 `ts.QuotePreference` (`"auto" | "double" | "single"`) are unions of string
 literals in tsgo, so there is no object to reference. `ts.Extension`,
 `ts.SymbolFormatFlags`, `ts.SymbolDisplayPartKind`, `ts.IndexKind`,
-`ts.SemicolonPreference`, `ts.EmitFlags` and `ts.ExitStatus` are gone outright.
+`ts.SemicolonPreference` and `ts.ExitStatus` are gone outright.
 
 ---
 
@@ -1417,9 +1343,9 @@ Suite state on the tree this document describes:
 
 |                      | passing | pending | failing |
 | -------------------- | ------- | ------- | ------- |
-| `packages/common`    | 468     | 0       | 0       |
-| `packages/ts-morph`  | 4520    | 2       | 0       |
-| `packages/bootstrap` | 85      | 4       | 0       |
+| `packages/common`    | 496     | 0       | 0       |
+| `packages/ts-morph`  | 4731    | 2       | 0       |
+| `packages/bootstrap` | 92      | 4       | 0       |
 
 `packages/ts-morph`'s two pending tests are the `elementAccessExpressionTests`
 cases, which are pending in 28.0.0 too. `packages/bootstrap`'s four are its
@@ -1449,8 +1375,6 @@ than the rest of the document:
   limit, the ~27 ms compile / ~4 ms instantiate, and "no cross-origin isolation
   required". These come from `browser/README.md` and its acceptance test; none of
   them is reproducible from Node.
-- The indentation corpus count — 287 differing positions of 8217 (§8.4). That
-  comes from the repo's own sweep, whose corpus is not published here.
 
 Two figures move with every compiler rebuild and are approximate by nature: the
 wasm size and the published tarball sizes in §7.

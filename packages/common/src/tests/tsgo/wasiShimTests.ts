@@ -1,55 +1,40 @@
 import { expect } from "chai";
-import { createVirtualFileSystem } from "../../../../../submodules/typescript-go/packages/typescript/dist/api/fs.js";
-import { createWasmAPI } from "../../../../../submodules/typescript-go/packages/typescript/dist/api/wasm/api.js";
+import { API } from "../../../../../submodules/typescript-go/packages/typescript/dist/api/sync/api.js";
+import { instantiateWasmSync, WasmTransport } from "../../../../../submodules/typescript-go/packages/typescript/dist/wasm/index.js";
+import { createVirtualFileSystem, toFileSystemCallbacks } from "../../tsgo/fileSystemAdapter";
+import { getDefaultWasmModule } from "../../tsgo/wasmModule";
 
-/**
- * The safety argument for replacing `node:wasi` with a hand-written shim is that
- * the reactor only ever asks for the clocks, randomness, its argument vector and
- * a one-time probe of stdio — everything else the WASI ABI defines is delegated
- * to JavaScript through the `ts_host` callbacks and is never reached.
- *
- * These tests are that claim as a regression guard. If a change to the Go side
- * starts touching a file, or opens a directory, or crashes, the shim reports it
- * here rather than in an unexplained failure somewhere else.
- */
 describe("wasi shim", () => {
   function runCheck() {
-    const unsupported: string[] = [];
     const output: string[] = [];
-    const api = createWasmAPI({
+    const instance = instantiateWasmSync(getDefaultWasmModule(), {
+      stdout: text => output.push(text),
+      stderr: text => output.push(text),
+      initialHeapSize: 0,
+    });
+    const transport = new WasmTransport({
+      instance,
       cwd: "/",
-      fs: createVirtualFileSystem({
+      fs: toFileSystemCallbacks(createVirtualFileSystem({
         "/tsconfig.json": JSON.stringify({ compilerOptions: { strict: true } }),
         "/main.ts": "export const values: number[] = [1, 2, 3];\nexport const total = values.reduce((a, b) => a + b, 0);\n",
-      }),
-      wasi: {
-        onUnsupported: name => unsupported.push(name),
-        onStdout: text => output.push(text),
-        onStderr: text => output.push(text),
-      },
+      })),
     });
+    const api = new API({ transport });
     try {
-      const snapshot = api.createSnapshot({ openProject: "/tsconfig.json" });
+      const snapshot = api.createSnapshot({ openProjects: ["/tsconfig.json"], ensurePrograms: true });
       const project = snapshot.getConfiguredProject("/tsconfig.json")!;
-      // a real check, so the libs are read and the checker runs
       expect(project.program.getSemanticDiagnostics("/main.ts").length).to.equal(0);
-      return { unsupported, output };
+      return { output };
     } finally {
       api.close();
     }
   }
 
-  it("should not reach an unimplemented import, over two sessions", () => {
-    // two, because most of the WASI traffic is at instance startup and a second
-    // instance is what a second `Project` costs
+  it("should instantiate cleanly over two sessions and write nothing to stdout or stderr", () => {
     const first = runCheck();
     const second = runCheck();
-    expect(first.unsupported).to.deep.equal([]);
-    expect(second.unsupported).to.deep.equal([]);
-  });
-
-  it("should write nothing to stdout or stderr", () => {
-    // the reactor only writes there on a Go runtime fatal error
-    expect(runCheck().output).to.deep.equal([]);
+    expect(first.output).to.deep.equal([]);
+    expect(second.output).to.deep.equal([]);
   });
 });

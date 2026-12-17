@@ -4,18 +4,19 @@
  * The compiler asks the host where a specifier points before resolving it
  * itself, and believes the answer. That is how a project can resolve by rules
  * the compiler does not implement — Deno's, an import map's, a monorepo's.
- *
- * Breaking change against the `typescript` package's `ResolutionHost`: a host
- * answers one specifier at a time rather than an array of them, because that is
- * how the compiler asks; there is no `getResolvedModuleWithFailedLookupLocations-
- * FromCache`, since the compiler owns the cache; and type reference directives
- * are not covered — they resolve down a separate path in the compiler that has
- * no hook yet.
  */
-import type { ModuleNameResolver, ResolvedModuleName } from "../../../../submodules/typescript-go/packages/typescript/dist/api/options.js";
 import type * as ts from "./ts";
 
-export type { ResolvedModuleName };
+export interface ResolvedModuleName {
+  resolvedFileName: string;
+  isExternalLibraryImport?: boolean;
+}
+
+export type ModuleNameResolver = (request: {
+  moduleName: string;
+  containingFile: string;
+  resolutionMode: number;
+}) => { resolved: ResolvedModuleName | null } | { moduleName: string } | undefined;
 
 /** What a host is told about a specifier it is asked to resolve. */
 export interface ModuleResolutionRequest {
@@ -25,11 +26,6 @@ export interface ModuleResolutionRequest {
   containingFile: string;
   /**
    * How the containing file imports, when the compiler has an opinion.
-   *
-   * `ModuleKind.CommonJS` or `ModuleKind.ESNext`, so a host can resolve one
-   * specifier differently for an ESM and a CommonJS importer. This is per import
-   * rather than per file, which is finer than the `typescript` package's
-   * `resolveModuleNames` gave a host.
    */
   resolutionMode: ts.ModuleKind | undefined;
 }
@@ -57,18 +53,11 @@ export interface ResolutionHost {
 
 /**
  * Creates a resolution host for a project.
- *
- * The compiler options are given as a function because a project's options can
- * change after it is created, and a host that reads them wants the current ones.
  */
 export type ResolutionHostFactory = (getCompilerOptions: () => ts.CompilerOptions) => ResolutionHost;
 
 /**
  * Ready-made resolution hosts.
- *
- * `deno` is for Deno-style code, which writes the extension node omits. It
- * rewrites rather than resolves: dropping `.ts` says where to look, and the
- * compiler still decides how.
  */
 export const ResolutionHosts = {
   deno: (): ResolutionHost => ({
@@ -76,18 +65,13 @@ export const ResolutionHosts = {
       if (!moduleName.toLowerCase().endsWith(".ts"))
         return undefined;
       const stripped = moduleName.slice(0, -".ts".length);
-      // a bare ".ts" strips to nothing, and an empty rewrite is indistinguishable
-      // from no rewrite on the wire, so leave it to the compiler to reject
       return stripped === "" ? undefined : { moduleName: stripped };
     },
   }),
 } satisfies Record<string, ResolutionHostFactory>;
 
 /**
- * Adapts a {@link ResolutionHost} to the resolver the tsgo client takes.
- *
- * Returns undefined when the host resolves nothing, so a project that was given
- * a host with no `resolveModuleName` does not pay a callback per specifier.
+ * Adapts a {@link ResolutionHost} to the resolver the registry takes.
  */
 export function toModuleNameResolver(host: ResolutionHost | undefined): ModuleNameResolver | undefined {
   const resolve = host?.resolveModuleName;
@@ -98,7 +82,6 @@ export function toModuleNameResolver(host: ResolutionHost | undefined): ModuleNa
     const answer = resolve.call(host, {
       moduleName: request.moduleName,
       containingFile: request.containingFile,
-      // zero is the compiler having no opinion, which is not a ModuleKind
       resolutionMode: request.resolutionMode === 0 ? undefined : request.resolutionMode as ts.ModuleKind,
     });
     if (answer == null)

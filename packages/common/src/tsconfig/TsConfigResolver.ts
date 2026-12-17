@@ -101,7 +101,7 @@ export class TsConfigResolver {
     const result = this.#withApi(api => api.parseConfigFile(this.#tsConfigFilePath), { probeDirectories });
     const included: string[] = [];
     for (const fileName of result.fileNames) {
-      const path = fileName as StandardizedFilePath;
+      const path = fileName as string as StandardizedFilePath;
       if (FileUtils.getBaseName(path) === directoryProbeFileName)
         included.push(FileUtils.getDirPath(path));
     }
@@ -127,6 +127,8 @@ export class TsConfigResolver {
         },
       },
       cwd: this.#tsConfigDirPath,
+      // short-lived resolver session only parses one tsconfig; skip the 512 MiB heap reserve
+      initialHeapSize: 0,
     });
     try {
       return action(api);

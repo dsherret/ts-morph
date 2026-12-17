@@ -27,6 +27,7 @@ export interface ProjectContextCreationParams {
   skipLoadingLibFiles: boolean | undefined;
   libFolderPath: string | undefined;
   resolutionHost?: ResolutionHostFactory;
+  initialHeapSize?: number;
 }
 
 /**
@@ -58,6 +59,8 @@ export class ProjectContext {
   readonly skipLoadingLibFiles: boolean | undefined;
   /** Folder the lib files are read from, when the project named one. */
   readonly libFolderPath: string | undefined;
+  /** Bytes of linear memory reserved for the compiler's heap before it starts. */
+  readonly initialHeapSize: number | undefined;
   /**
    * Resolves module specifiers in place of the compiler, or undefined when the
    * project did not ask to. Built here rather than per call so a host that
@@ -71,6 +74,7 @@ export class ProjectContext {
     this.#compilerOptions = params.compilerOptionsContainer;
     this.skipLoadingLibFiles = params.skipLoadingLibFiles;
     this.libFolderPath = params.libFolderPath;
+    this.initialHeapSize = params.initialHeapSize;
     this.resolutionHost = params.resolutionHost?.(() => this.#compilerOptions.get());
     this.compilerFactory = new CompilerFactory(this);
     this.inProjectCoordinator = new InProjectCoordinator(this.compilerFactory);

@@ -111,7 +111,7 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    */
   _replaceCompilerNodeFromFactory(compilerNode: ts.SourceFile) {
     super._replaceCompilerNodeFromFactory(compilerNode);
-    this.#filePath = compilerNode.fileName as StandardizedFilePath; // a file that moved is a new node at a new path
+    this.#filePath = compilerNode.fileName as string as StandardizedFilePath; // a file that moved is a new node at a new path
     this._context.resetProgram(); // make sure the program has the latest source file
     this.#isSaved = false;
     this.#modifiedEventContainer.fire(this);
@@ -139,7 +139,7 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    * Gets the file path.
    */
   getFilePath() {
-    return this.#filePath ??= this.compilerNode.fileName as StandardizedFilePath;
+    return this.#filePath ??= this.compilerNode.fileName as string as StandardizedFilePath;
   }
 
   /**

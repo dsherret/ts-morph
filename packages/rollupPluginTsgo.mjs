@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const submoduleDir = fileURLToPath(new URL("../submodules/typescript-go/", import.meta.url));
+const submoduleDir = fileURLToPath(new URL("../submodules/typescript-go/tsc/", import.meta.url));
 const tsgoExePath = fileURLToPath(new URL(`../.tsgo/tsgo${process.platform === "win32" ? ".exe" : ""}`, import.meta.url));
 
 /**
@@ -64,7 +64,7 @@ export function tsgo({ tsconfig, emitDir }) {
  * separate setup step.
  */
 function buildTsgo() {
-  run("go", ["build", "-o", tsgoExePath, "./tsc/cmd/tsc"], submoduleDir);
+  run("go", ["build", "-o", tsgoExePath, "./cmd/tsc"], submoduleDir);
 }
 
 function run(command, args, cwd) {

@@ -1908,6 +1908,24 @@ const test = new Test();`,
       const text = project.formatDiagnosticsWithColorAndContext(project.getPreEmitDiagnostics(), { newLineChar: "\r\n" });
       testForCarriageReturnLineFeed(text);
     });
+
+    it("should include ANSI colors, source context, and squiggle underline", () => {
+      const project = setup();
+      const text = project.formatDiagnosticsWithColorAndContext(project.getPreEmitDiagnostics(), { newLineChar: "\n" });
+      expect(text).to.contain("\u001b[");
+      expect(text).to.contain("const t; const u;");
+      expect(text).to.contain("~");
+    });
+  });
+
+  describe(nameof<ProjectOptions>("initialHeapSize"), () => {
+    it("should accept initialHeapSize: 0 and explicit byte counts", () => {
+      for (const initialHeapSize of [0, 32 * 1024 * 1024]) {
+        const project = new Project({ useInMemoryFileSystem: true, initialHeapSize });
+        project.createSourceFile("/a.ts", "export const x: number = 1;");
+        expect(project.getPreEmitDiagnostics().length).to.equal(0);
+      }
+    });
   });
 
   describe(nameof<Project>("getModuleResolutionHost"), () => {

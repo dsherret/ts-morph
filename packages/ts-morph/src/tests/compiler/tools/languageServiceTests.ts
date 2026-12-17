@@ -133,10 +133,10 @@ describe("LanguageService", () => {
       const nameNode = sourceFile.getClassOrThrow("T").getExtendsOrThrow().getExpression();
       const results = project.getLanguageService().getCodeFixesAtPosition(sourceFile, nameNode.getStart(), nameNode.getEnd(), [2304]);
 
-      // getFixName, getFixId and getFixAllDescription are gone with the fix-all
-      // grouping; see the note on the CodeFixAction wrapper.
       expect(results).to.lengthOf(1);
       expect(results[0]!.getDescription()).to.equal("Add import from \"./Node\"");
+      expect(results[0]!.getFixId()).to.equal("fixMissingImport");
+      expect(results[0]!.getFixAllDescription()).to.equal("Add all missing imports");
 
       checkFileTextChanges(results[0]!.getChanges()[0], {
         fileName: "/file.ts",
@@ -145,6 +145,22 @@ describe("LanguageService", () => {
           span: { start: 0, length: 0 },
         }],
       });
+    });
+
+    it("should respect formatSettings when getting code fixes", () => {
+      const { sourceFile, project } = getInfoFromText("export class T extends Node {}", { filePath: "/file.ts" });
+      project.createSourceFile("/Node.ts", "export class Node { prop: string; }");
+      const nameNode = sourceFile.getClassOrThrow("T").getExtendsOrThrow().getExpression();
+      const results = project.getLanguageService().getCodeFixesAtPosition(
+        sourceFile,
+        nameNode.getStart(),
+        nameNode.getEnd(),
+        [2304],
+        { insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces: false },
+      );
+
+      expect(results).to.lengthOf(1);
+      expect(results[0]!.getChanges()[0].getTextChanges()[0].getNewText()).to.equal("import {Node} from \"./Node\";\n\n");
     });
 
     it("should get no code fixes when no error code is asked for", () => {
@@ -158,11 +174,64 @@ describe("LanguageService", () => {
 
     it("should throw for a file that doesn't exist", () => {
       const { project } = getInfoFromText("const moment = require('moment'); moment(); ");
-      // the trailing formatSettings and userPreferences arguments are gone: tsgo
-      // takes neither for a code fix
       expect(() => project.getLanguageService().getCodeFixesAtPosition("nonExistent.ts", 0, 1, [2304])).to.throw(errors.FileNotFoundError);
       // the file is checked before the error codes are, so an empty list throws too
       expect(() => project.getLanguageService().getCodeFixesAtPosition("nonExistent.ts", 0, 1, [])).to.throw(errors.FileNotFoundError);
+    });
+  });
+
+  describe(nameof<LanguageService>("getIdentationAtPosition"), () => {
+    it("should compute indentation using the compiler without opening a snapshot", () => {
+      const { sourceFile, project } = getInfoFromText("function f() {\nconst x = 1;\n}\n");
+      const registry = project._context.compilerFactory.documentRegistry;
+      const before = registry.snapshotsOpened;
+      const statement = sourceFile.getFunctions()[0].getStatements()[0];
+
+      expect(project.getLanguageService().getIdentationAtPosition(sourceFile, 0)).to.equal(0);
+      expect(project.getLanguageService().getIdentationAtPosition(sourceFile, statement.getStart())).to.equal(4);
+      expect(project.getLanguageService().getIdentationAtPosition(sourceFile, statement.getStart(), { indentSize: 2, tabSize: 2 })).to.equal(2);
+      expect(registry.snapshotsOpened).to.equal(before);
+    });
+  });
+
+  describe(nameof<LanguageService>("getFormattedDocumentText"), () => {
+    it("should apply full FormatCodeSettings options", () => {
+      const { sourceFile, project } = getInfoFromText("function f(a,b) {\nif (a) {\nreturn a+b\n}\n}\n");
+      const languageService = project.getLanguageService();
+
+      expect(languageService.getFormattedDocumentText(sourceFile.getFilePath(), {
+        insertSpaceAfterCommaDelimiter: false,
+        insertSpaceBeforeAndAfterBinaryOperators: false,
+        placeOpenBraceOnNewLineForFunctions: true,
+        placeOpenBraceOnNewLineForControlBlocks: true,
+        semicolons: "insert",
+      })).to.equal("function f(a,b)\n{\n    if (a)\n    {\n        return a+b;\n    }\n}\n");
+    });
+
+    it("should support baseIndentSize and semicolons removal", () => {
+      const { sourceFile, project } = getInfoFromText("const x = 1;\n");
+      const languageService = project.getLanguageService();
+
+      expect(languageService.getFormattedDocumentText(sourceFile.getFilePath(), {
+        baseIndentSize: 2,
+        semicolons: "remove",
+      })).to.equal("  const x = 1\n");
+    });
+  });
+
+  describe(nameof<LanguageService>("getDefinitionsAtPosition"), () => {
+    it("should report constructor definitions with __constructor name and constructor kind", () => {
+      const { sourceFile, project } = getInfoFromText("class MyClass {\n  constructor(public a: number) {}\n}\nconst x = new MyClass(1);\n");
+      const newExpr = sourceFile.getVariableDeclarationOrThrow("x").getInitializerOrThrow();
+      const ident = newExpr.getFirstDescendantByKindOrThrow(ts.SyntaxKind.Identifier);
+      const defs = project.getLanguageService().getDefinitionsAtPosition(sourceFile, ident.getStart());
+
+      expect(defs.length).to.equal(2);
+      expect(defs[0].getName()).to.equal("MyClass");
+      expect(defs[0].getKind()).to.equal(ts.ScriptElementKind.class);
+      expect(defs[1].getName()).to.equal("__constructor");
+      expect(defs[1].getKind()).to.equal(ts.ScriptElementKind.constructorImplementationElement);
+      expect(defs[1].getContainerName()).to.equal("MyClass");
     });
   });
 
