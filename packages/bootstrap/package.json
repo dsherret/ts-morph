@@ -23,7 +23,7 @@
     "rollup": "rollup -c"
   },
   "dependencies": {
-    "@ts-morph/common": "~0.29.0"
+    "@ts-morph/common": "~0.29.1"
   },
   "devDependencies": {
     "@types/chai": "^5.2.1",

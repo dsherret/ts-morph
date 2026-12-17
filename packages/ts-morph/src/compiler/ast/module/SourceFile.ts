@@ -3,10 +3,12 @@ import {
   errors,
   EventContainer,
   FileUtils,
+  getEmitModuleResolutionKind,
   getParseScriptTarget,
   isCompilerOwnedPath,
   LanguageVariant,
   Memoize,
+  ModuleResolutionKind,
   ScriptKind,
   ScriptTarget,
   StandardizedFilePath,
@@ -14,8 +16,14 @@ import {
   ts,
 } from "@ts-morph/common";
 import { Directory } from "../../../fileSystem";
-import { getTextFromTextChanges, replaceNodeText, replaceSourceFileForFilePathMove, replaceSourceFileTextForFormatting } from "../../../manipulation";
-import { insertIntoTextRange } from "../../../manipulation/manipulations";
+import {
+  getTextFromTextChanges,
+  insertIntoParentTextRange,
+  insertIntoTextRange,
+  replaceNodeText,
+  replaceSourceFileForFilePathMove,
+  replaceSourceFileTextForFormatting,
+} from "../../../manipulation";
 import { getNextMatchingPos, getPreviousMatchingPos } from "../../../manipulation/textSeek";
 import { ProjectContext } from "../../../ProjectContext";
 import { SourceFileSpecificStructure, SourceFileStructure, StructureKind } from "../../../structures";
@@ -869,7 +877,15 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    */
   getRelativePathAsModuleSpecifierTo(directory: Directory): string;
   getRelativePathAsModuleSpecifierTo(sourceFileDirOrFilePath: SourceFile | Directory | string) {
-    return this.getDirectory().getRelativePathAsModuleSpecifierTo(sourceFileDirOrFilePath);
+    const moduleSpecifier = this.getDirectory().getRelativePathAsModuleSpecifierTo(sourceFileDirOrFilePath);
+    if (!isModuleSpecifierExtensionRequired(this))
+      return moduleSpecifier;
+    const targetPath = sourceFileDirOrFilePath instanceof SourceFile
+      ? sourceFileDirOrFilePath.getFilePath()
+      : sourceFileDirOrFilePath instanceof Directory
+      ? getDirectoryIndexFilePath(sourceFileDirOrFilePath)
+      : sourceFileDirOrFilePath;
+    return moduleSpecifier + (ModuleUtils.getModuleSpecifierExtension(targetPath, this._context.compilerOptions.get()) ?? "");
   }
 
   /**
@@ -948,6 +964,11 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
     }
 
     function applyTextChanges(changes: ReadonlyArray<TextChange>) {
+      if (changes.some(change => change.getSpan().getLength() > 0)) {
+        applyReplacingTextChanges(changes);
+        return;
+      }
+
       // group all the changes by their start position and insert them into the file
       const groups = ArrayUtils.groupBy(changes, change => change.getSpan().getStart());
       let addedLength = 0;
@@ -964,6 +985,54 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
 
         addedLength += newText.length;
       }
+    }
+
+    function applyReplacingTextChanges(changes: ReadonlyArray<TextChange>) {
+      const fileLength = sourceFile.getFullText().length;
+      const edits = getStatementRanges(changes).map(range => {
+        const newFileText = getTextFromTextChanges(sourceFile, range.changes);
+        return { ...range, newText: newFileText.slice(range.start, newFileText.length - (fileLength - range.end)) };
+      });
+
+      // apply from the end of the file so the earlier positions stay valid
+      for (const { start, end, newText } of edits.reverse()) {
+        if (start === end)
+          insertIntoTextRange({ sourceFile, insertPos: start, newText });
+        else {
+          insertIntoParentTextRange({
+            parent: sourceFile.getChildSyntaxListOrThrow(),
+            insertPos: start,
+            newText,
+            replacing: { textLength: end - start },
+          });
+        }
+      }
+    }
+
+    // widens changes within a statement to the whole statement so that other statements' nodes stay valid
+    function getStatementRanges(changes: ReadonlyArray<TextChange>) {
+      const ranges: { start: number; end: number; changes: TextChange[] }[] = [];
+      for (const change of changes) {
+        const span = change.getSpan();
+        let start = span.getStart();
+        let end = span.getEnd();
+        for (const statement of sourceFile.compilerNode.statements) {
+          const statementStart = statement.getStart(sourceFile.compilerNode);
+          if (statementStart < span.getEnd() && statement.end > span.getStart()) {
+            start = Math.min(start, statementStart);
+            end = Math.max(end, statement.end);
+          }
+        }
+
+        const lastRange = ranges[ranges.length - 1];
+        if (lastRange != null && (start < lastRange.end || start === lastRange.start)) {
+          lastRange.end = Math.max(lastRange.end, end);
+          lastRange.changes.push(change);
+        } else {
+          ranges.push({ start, end, changes: [change] });
+        }
+      }
+      return ranges;
     }
   }
 
@@ -1051,8 +1120,92 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
 
 function updateStringLiteralReferences(nodeReferences: ReadonlyArray<[StringLiteral, SourceFile]>) {
   for (const [stringLiteral, sourceFile] of nodeReferences) {
-    if (ModuleUtils.isModuleSpecifierRelative(stringLiteral.getLiteralText()))
-      stringLiteral.setLiteralValue(stringLiteral._sourceFile.getRelativePathAsModuleSpecifierTo(sourceFile));
+    const literalText = stringLiteral.getLiteralText();
+    if (!ModuleUtils.isModuleSpecifierRelative(literalText))
+      continue;
+    stringLiteral.setLiteralValue(getUpdatedModuleSpecifier(stringLiteral._sourceFile, sourceFile, literalText));
+  }
+}
+
+function getUpdatedModuleSpecifier(importer: SourceFile, target: SourceFile, literalText: string) {
+  // use the directory because the existing specifier decides whether to have an extension
+  const directory = importer.getDirectory();
+  const moduleSpecifier = directory.getRelativePathAsModuleSpecifierTo(target);
+  const literalExtension = /\.([cm]?[jt]sx?|json)$/i.exec(literalText)?.[0];
+  if (literalExtension == null || isExtensionPartOfFileName(target, literalText, literalExtension))
+    return moduleSpecifier;
+  // the specifier won't match the relative path when node10 resolution collapses an index file
+  if (!moduleSpecifier.endsWith(ModuleUtils.removeFileExtension(directory.getRelativePathTo(target))))
+    return moduleSpecifier;
+  const targetPath = target.getFilePath();
+  const outputExtension = ModuleUtils.getModuleSpecifierExtension(targetPath, importer._context.compilerOptions.get());
+  if (outputExtension == null)
+    return moduleSpecifier;
+  // a specifier with a typescript extension (allowImportingTsExtensions) refers to the target's actual extension
+  const isTsSpecifier = /\.[cm]?tsx?$/i.test(literalExtension);
+  const isDeclarationFile = /\.d\.[cm]?ts$/i.test(targetPath);
+  return moduleSpecifier + (isTsSpecifier && !isDeclarationFile ? targetPath.substring(ModuleUtils.removeFileExtension(targetPath).length) : outputExtension);
+}
+
+/** Gets if what looks like an extension is the end of the name (ex. `./data.json` for `data.json.d.ts`). */
+function isExtensionPartOfFileName(target: SourceFile, literalText: string, literalExtension: string) {
+  const extension = literalExtension.toLowerCase();
+  const targetName = ModuleUtils.removeFileExtension(target.getBaseName()).toLowerCase();
+  const literalName = literalText.substring(0, literalText.length - extension.length).toLowerCase();
+  return targetName.endsWith(extension) && !literalName.endsWith(extension);
+}
+
+function getDirectoryIndexFilePath(directory: Directory) {
+  const extensions = ["ts", "tsx", "d.ts", "mts", "d.mts", "cts", "d.cts", "js", "jsx", "mjs", "cjs"];
+  const indexFileName = extensions.map(extension => `index.${extension}`).find(fileName => directory.getSourceFile(fileName) != null);
+  return indexFileName ?? "index.ts";
+}
+
+function isModuleSpecifierExtensionRequired(sourceFile: SourceFile) {
+  const compilerOptions = sourceFile._context.compilerOptions.get();
+  const moduleResolution = getEmitModuleResolutionKind(compilerOptions);
+  if (moduleResolution !== ModuleResolutionKind.Node16 && moduleResolution !== ModuleResolutionKind.NodeNext)
+    return false;
+  const format = getImpliedNodeFormatForFile(
+    sourceFile.getFilePath(),
+    sourceFile._context.getModuleResolutionHost(),
+  );
+  return format === ts.ModuleKind.ESNext;
+}
+
+function getImpliedNodeFormatForFile(filePath: StandardizedFilePath, host: ts.ModuleResolutionHost): ts.ModuleKind | undefined {
+  const lower = filePath.toLowerCase();
+  if (lower.endsWith(".d.mts") || lower.endsWith(".mts") || lower.endsWith(".mjs"))
+    return ts.ModuleKind.ESNext;
+  if (lower.endsWith(".d.cts") || lower.endsWith(".cts") || lower.endsWith(".cjs"))
+    return ts.ModuleKind.CommonJS;
+  if (lower.endsWith(".d.ts") || lower.endsWith(".ts") || lower.endsWith(".tsx") || lower.endsWith(".js") || lower.endsWith(".jsx"))
+    return getPackageJsonTypeForFile(filePath, host) === "module" ? ts.ModuleKind.ESNext : ts.ModuleKind.CommonJS;
+  return undefined;
+}
+
+function getPackageJsonTypeForFile(filePath: StandardizedFilePath, host: ts.ModuleResolutionHost): string | undefined {
+  let dir = FileUtils.getDirPath(filePath);
+  while (true) {
+    if (FileUtils.getBaseName(dir) === "node_modules")
+      return undefined;
+    const pkgPath = FileUtils.pathJoin(dir, "package.json");
+    if (host.fileExists(pkgPath)) {
+      const content = host.readFile(pkgPath);
+      if (content != null) {
+        try {
+          const parsed = JSON.parse(content);
+          return typeof parsed?.type === "string" ? parsed.type : undefined;
+        } catch {
+          return undefined;
+        }
+      }
+      return undefined;
+    }
+    const parent = FileUtils.getDirPath(dir);
+    if (parent === dir)
+      return undefined;
+    dir = parent;
   }
 }
 
