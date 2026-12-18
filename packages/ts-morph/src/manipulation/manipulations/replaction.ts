@@ -85,6 +85,7 @@ export function replaceTextPossiblyCreatingChildNodes(opts: ReplaceTextPossiblyC
       parent,
       start: replacePos,
       end: replacePos + newText.length,
+      replacingLength,
     }),
   );
 }

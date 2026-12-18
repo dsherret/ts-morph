@@ -117,6 +117,54 @@ describe("JSDoc", () => {
         "/**\n * New\n *   @param - Something */function identifier() {}",
       );
     });
+
+    it("should replace a description containing inline link tags when JSDoc has tags", () => {
+      const { sourceFile } = getInfoFromText("/**\n * See {@link Foo}\n * @param x - desc\n */\nfunction f(x: number) {}");
+      const jsDoc = sourceFile.getFunctions()[0].getJsDocs()[0];
+      const paramTag = jsDoc.getTags()[0];
+      jsDoc.setDescription("New description");
+      expect(paramTag.wasForgotten()).to.be.false;
+      expect(sourceFile.getFullText()).to.equal("/**\n * New description\n * @param x - desc\n */\nfunction f(x: number) {}");
+    });
+
+    it("should replace a description containing inline link tags with another description containing inline link tags", () => {
+      doTest(
+        "/**\n * See {@link Foo}\n * @param x - desc\n */\nfunction f(x: number) {}",
+        "See {@link Bar} and {@link Baz}",
+        "/**\n * See {@link Bar} and {@link Baz}\n * @param x - desc\n */\nfunction f(x: number) {}",
+      );
+    });
+
+    it("should replace a plain description with one containing inline link tags", () => {
+      doTest(
+        "/**\n * Plain\n * @param x - desc\n */\nfunction f(x: number) {}",
+        "See {@link Foo} for more info",
+        "/**\n * See {@link Foo} for more info\n * @param x - desc\n */\nfunction f(x: number) {}",
+      );
+    });
+
+    it("should replace a description starting with an inline link tag with one starting with text", () => {
+      doTest(
+        "/**\n * {@link Foo}\n * @param x - desc\n */\nfunction f(x: number) {}",
+        "See {@link Bar}",
+        "/**\n * See {@link Bar}\n * @param x - desc\n */\nfunction f(x: number) {}",
+      );
+    });
+
+    it("should replace an indented JSDoc description containing inline link tags", () => {
+      const { sourceFile } = getInfoFromText("class C {\n    /**\n     * See {@link Foo} for info\n     * @param x - desc\n     */\n    f(x: number) {}\n}");
+      const jsDoc = sourceFile.getClassOrThrow("C").getMethodOrThrow("f").getJsDocs()[0];
+      jsDoc.setDescription("Updated {@link Bar}");
+      expect(sourceFile.getFullText()).to.equal("class C {\n    /**\n     * Updated {@link Bar}\n     * @param x - desc\n     */\n    f(x: number) {}\n}");
+    });
+
+    it("should replace a description containing inline link tags when there are no tags and children were accessed", () => {
+      const { sourceFile } = getInfoFromText("/** See {@link Foo} for info */\nfunction f() {}");
+      const jsDoc = sourceFile.getFunctions()[0].getJsDocs()[0];
+      jsDoc.getChildren();
+      jsDoc.setDescription("New description");
+      expect(sourceFile.getFullText()).to.equal("/** New description */\nfunction f() {}");
+    });
   });
 
   describe(nameof<JSDoc>("getTags"), () => {

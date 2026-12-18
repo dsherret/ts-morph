@@ -93,14 +93,14 @@ export class JSDoc extends JSDocBase<ts.JSDoc> {
    */
   setDescription(textOrWriterFunction: string | WriterFunction) {
     const tags = this.getTags();
-    const startEditPos = this.getStart() + 3;
+    const startEditPos = this.getStart();
     const endEditPos = tags.length > 0
       ? getPreviousMatchingPos(this._sourceFile.getFullText(), tags[0].getStart(), c => c === CharCodes.ASTERISK) - 1
       : this.getEnd() - 2;
 
     replaceTextPossiblyCreatingChildNodes({
       parent: this,
-      newText: getNewText.call(this),
+      newText: "/**" + getNewText.call(this),
       replacePos: startEditPos,
       replacingLength: endEditPos - startEditPos,
     });
