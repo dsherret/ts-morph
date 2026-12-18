@@ -1589,8 +1589,6 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       const traversal: TransformTraversalControl = {
         factory: context.factory,
         visitChildren() {
-          visitContext.hasStructuralChildChange = false;
-          visitContext.hasDelimiterlessChildCountChange = false;
           node = ts.visitEachChild(node, child => innerVisit(child, context, visitContext), context);
           return node;
         },
@@ -1686,7 +1684,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       transformations.push({
         start,
         end,
-        getText: () => printCompilerNode(newNode),
+        getText: () => printCompilerNode(newNode, start, end),
       });
 
       // It's very difficult and expensive to tell about changes that could have happened to the descendants
@@ -1705,7 +1703,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       if (
         lastTransform != null
         && lastTransform.removalParent === parentNode
-        && isOnlyWhitespaceInRange(fileText, lastTransform.end, nodeStart)
+        && canMergeDelimiterlessRemoval(fileText, lastTransform.start, lastTransform.end, nodeStart, nodeEnd, rangeStart, rangeEnd)
       ) {
         spanStart = lastTransform.start;
         transformations.pop();
@@ -1729,7 +1727,9 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       const horizStart = skipHorizontalWhitespaceBackwards(fileText, start, rangeStart);
       const isAloneBeforeOnLine = horizStart === rangeStart || getPosBeforeNewLine(fileText, horizStart, rangeStart) != null;
       const horizEnd = skipHorizontalWhitespaceForwards(fileText, end, rangeEnd);
-      const isAloneAfterOnLine = horizEnd === rangeEnd || getPosAfterNewLine(fileText, horizEnd, rangeEnd) != null;
+      const isAloneAfterOnLine = horizEnd === rangeEnd
+        || getPosAfterNewLine(fileText, horizEnd, rangeEnd) != null
+        || fileText.startsWith("//", horizEnd);
       const separator = isAloneBeforeOnLine && isAloneAfterOnLine
         ? newLineText + fileText.substring(horizStart, start)
         : " ";
@@ -1737,7 +1737,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       transformations.push({
         start,
         end,
-        getText: () => resultNodes.map(n => printCompilerNode(n)).join(separator),
+        getText: () => resultNodes.map(n => printCompilerNode(n, start, end)).join(separator),
       });
     }
 
@@ -1753,8 +1753,51 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       }
     }
 
-    function printCompilerNode(node: ts.Node) {
-      return printer.printNode(ts.EmitHint.Unspecified, node, node.getSourceFile() ?? compilerSourceFile);
+    function printCompilerNode(node: ts.Node, replaceStart: number, replaceEnd: number) {
+      const nodeSourceFile = node.getSourceFile() ?? compilerSourceFile;
+      if (node.kind === ts.SyntaxKind.SourceFile || nodeSourceFile !== compilerSourceFile)
+        return printer.printNode(ts.EmitHint.Unspecified, node, nodeSourceFile);
+
+      // non-jsdoc leading comments before replaceStart and trailing comments after replaceEnd
+      // remain in the surrounding file text, so suppress re-emitting them from the printer
+      const outerCommentRange = ts.getCommentRange(node);
+      const suppressLeading = outerCommentRange.pos >= 0 && outerCommentRange.pos <= replaceStart;
+      const suppressTrailing = outerCommentRange.end >= 0 && outerCommentRange.end >= replaceEnd;
+      if (!suppressLeading && !suppressTrailing)
+        return printer.printNode(ts.EmitHint.Unspecified, node, nodeSourceFile);
+
+      const jsDocPrefix = suppressLeading ? getLeadingJsDocPrefix(node, compilerSourceFile) : "";
+      const savedEmitStates: (() => void)[] = [];
+      const saveEmitState = (target: ts.Node) => {
+        const prevEmitNode = (target as any).emitNode;
+        const prevFlags = prevEmitNode?.flags;
+        const prevCommentRange = prevEmitNode?.commentRange;
+        savedEmitStates.push(() => {
+          if (prevEmitNode === undefined) {
+            (target as any).emitNode = undefined;
+          } else {
+            prevEmitNode.flags = prevFlags;
+            prevEmitNode.commentRange = prevCommentRange;
+          }
+        });
+      };
+
+      const suppressFlags = (suppressLeading ? ts.EmitFlags.NoLeadingComments : 0)
+        | (suppressTrailing ? ts.EmitFlags.NoTrailingComments : 0);
+      saveEmitState(node);
+      ts.setEmitFlags(node, getNodeEmitFlags(node) | suppressFlags);
+
+      if (suppressLeading)
+        suppressMatchingLeadingComments(node, outerCommentRange.pos, saveEmitState);
+      if (suppressTrailing)
+        suppressMatchingTrailingComments(node, outerCommentRange.end, saveEmitState);
+
+      try {
+        return jsDocPrefix + printer.printNode(ts.EmitHint.Unspecified, node, nodeSourceFile);
+      } finally {
+        for (let i = savedEmitStates.length - 1; i >= 0; i--)
+          savedEmitStates[i]();
+      }
     }
 
     function getTransformedText(replaceRange: [number, number]) {
@@ -4726,6 +4769,43 @@ function shouldForgetTransformedNode(originalNode: ts.Node, newNode: ts.Node) {
     || ts.isTemplateExpression(newNode) && newNode.templateSpans.length === 0;
 }
 
+function getNodeEmitFlags(node: ts.Node): ts.EmitFlags {
+  return (node as any).emitNode?.flags ?? 0;
+}
+
+function getLeadingJsDocPrefix(node: ts.Node, sourceFile: ts.SourceFile) {
+  if ((getNodeEmitFlags(node) & ts.EmitFlags.NoLeadingComments) !== 0)
+    return "";
+  const original = ts.getOriginalNode(node);
+  if (original.pos < 0 || original.end < 0 || original.getSourceFile() !== sourceFile)
+    return "";
+  const startWithJsDoc = original.getStart(sourceFile, true);
+  const startWithoutJsDoc = original.getStart(sourceFile, false);
+  return startWithJsDoc < startWithoutJsDoc ? sourceFile.text.substring(startWithJsDoc, startWithoutJsDoc) : "";
+}
+
+function suppressMatchingLeadingComments(parent: ts.Node, outerPos: number, saveEmitState: (target: ts.Node) => void) {
+  ts.forEachChild(parent, child => {
+    const childRange = ts.getCommentRange(child);
+    if (childRange.pos === outerPos) {
+      saveEmitState(child);
+      ts.setCommentRange(child, { pos: -1, end: childRange.end });
+      suppressMatchingLeadingComments(child, outerPos, saveEmitState);
+    }
+  });
+}
+
+function suppressMatchingTrailingComments(parent: ts.Node, outerEnd: number, saveEmitState: (target: ts.Node) => void) {
+  ts.forEachChild(parent, child => {
+    const childRange = ts.getCommentRange(child);
+    if (childRange.end === outerEnd) {
+      saveEmitState(child);
+      ts.setEmitFlags(child, getNodeEmitFlags(child) | ts.EmitFlags.NoTrailingComments);
+      suppressMatchingTrailingComments(child, outerEnd, saveEmitState);
+    }
+  });
+}
+
 function isDelimiterlessListChild(parent: ts.Node, child: ts.Node) {
   if (
     ts.isSourceFile(parent)
@@ -4743,6 +4823,29 @@ function isDelimiterlessListChild(parent: ts.Node, child: ts.Node) {
   return false;
 }
 
+function canMergeDelimiterlessRemoval(
+  text: string,
+  prevStart: number,
+  prevEnd: number,
+  nodeStart: number,
+  nodeEnd: number,
+  rangeStart: number,
+  maxEnd: number,
+) {
+  if (!isOnlyWhitespaceInRange(text, prevEnd, nodeStart))
+    return false;
+  // always merge removals on the same line
+  if (!hasNewLineBetween(text, prevStart, nodeStart))
+    return true;
+  // across lines, only merge when the combined span covers whole lines
+  const prevHorizStart = skipHorizontalWhitespaceBackwards(text, prevStart, rangeStart);
+  const prevStartsAloneOnLine = prevHorizStart === rangeStart || getPosBeforeNewLine(text, prevHorizStart, rangeStart) != null;
+  if (!prevStartsAloneOnLine)
+    return false;
+  const nextHorizEnd = skipHorizontalWhitespaceForwards(text, nodeEnd, maxEnd);
+  return nextHorizEnd === maxEnd || getPosAfterNewLine(text, nextHorizEnd, maxEnd) != null;
+}
+
 function getDelimiterlessRemovalRange(
   text: string,
   spanStart: number,
@@ -4753,7 +4856,7 @@ function getDelimiterlessRemovalRange(
 ): [number, number] {
   const horizStart = skipHorizontalWhitespaceBackwards(text, spanStart, minStart);
   const horizEnd = skipHorizontalWhitespaceForwards(text, spanEnd, maxEnd);
-  const isAloneBeforeOnLine = horizStart === rangeStart || getPosBeforeNewLine(text, horizStart, minStart) != null;
+  const isAloneBeforeOnLine = horizStart === rangeStart || getPosBeforeNewLine(text, horizStart, rangeStart) != null;
   const afterNewLineEnd = getPosAfterNewLine(text, horizEnd, maxEnd);
   const isAloneAfterOnLine = horizEnd === maxEnd || afterNewLineEnd != null;
 
@@ -4822,6 +4925,15 @@ function isOnlyWhitespaceInRange(text: string, start: number, end: number) {
       return false;
   }
   return true;
+}
+
+function hasNewLineBetween(text: string, start: number, end: number) {
+  for (let i = start; i < end; i++) {
+    const code = text.charCodeAt(i);
+    if (code === CharCodes.NEWLINE || code === CharCodes.CARRIAGE_RETURN)
+      return true;
+  }
+  return false;
 }
 
 function skipHorizontalWhitespaceBackwards(text: string, pos: number, minStart: number) {
