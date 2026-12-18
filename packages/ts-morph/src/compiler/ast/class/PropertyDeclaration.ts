@@ -1,4 +1,4 @@
-import { errors, SyntaxKind, ts } from "@ts-morph/common";
+import { SyntaxKind, ts } from "@ts-morph/common";
 import { PropertyDeclarationSpecificStructure, PropertyDeclarationStructure, StructureKind } from "../../../structures";
 import {
   AmbientableNode,
@@ -50,21 +50,6 @@ export class PropertyDeclaration extends PropertyDeclarationBase<ts.PropertyDecl
       this.setHasAccessorKeyword(structure.hasAccessorKeyword);
 
     return this;
-  }
-
-  /**
-   * Removes the property.
-   */
-  remove() {
-    const parent = this.getParentOrThrow();
-
-    switch (parent.getKind()) {
-      case SyntaxKind.ClassDeclaration:
-        super.remove();
-        break;
-      default:
-        throw new errors.NotImplementedError(`Not implemented parent syntax kind: ${parent.getKindName()}`);
-    }
   }
 
   /**

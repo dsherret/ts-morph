@@ -3043,8 +3043,6 @@ export declare class PropertyDeclaration extends PropertyDeclarationBase<ts.Prop
    * @param structure - Structure to set the node with.
    */
   set(structure: Partial<PropertyDeclarationStructure>): this;
-  /** Removes the property. */
-  remove(): void;
   /** Gets the structure equivalent to this node. */
   getStructure(): PropertyDeclarationStructure;
   /** @inheritdoc **/
