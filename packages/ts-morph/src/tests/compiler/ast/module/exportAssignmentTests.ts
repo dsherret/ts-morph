@@ -99,7 +99,7 @@ describe("ExportAssignment", () => {
   });
 
   describe(nameof<ExportAssignment>("getStructure"), () => {
-    function doTest(text: string, expected: OptionalKindAndTrivia<MakeRequired<ExportAssignmentStructure>>) {
+    function doTest(text: string, expected: OptionalTrivia<MakeRequired<ExportAssignmentStructure>>) {
       const structure = getInfoFromText<ExportAssignment>(text).firstChild.getStructure();
       expect(structure).to.deep.equals(expected);
     }
