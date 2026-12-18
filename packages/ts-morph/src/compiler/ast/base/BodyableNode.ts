@@ -68,12 +68,18 @@ export function BodyableNode<T extends Constructor<BodyableNodeExtensionType>>(B
         return this;
 
       const semiColon = this.getLastChildByKind(SyntaxKind.SemicolonToken);
+      const insertPos = semiColon == null ? this.getEnd() : semiColon.getStart();
+      const writer = this._getWriterWithQueuedIndentation();
+      if (!/\s/.test(this._sourceFile.getFullText()[insertPos - 1]))
+        writer.space();
+      writer.block();
+
       insertIntoParentTextRange({
         parent: this,
-        insertPos: semiColon == null ? this.getEnd() : semiColon.getStart(),
-        newText: this._getWriterWithQueuedIndentation().space().block().toString(),
+        insertPos,
+        newText: writer.toString(),
         replacing: {
-          textLength: semiColon?.getFullWidth() ?? 0,
+          textLength: semiColon?.getWidth() ?? 0,
         },
       });
 
