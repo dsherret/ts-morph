@@ -1,6 +1,6 @@
 import { Node } from "../../compiler";
 import { FormattingKind } from "../formatting";
-import { isNewLineAtPos } from "../textChecks";
+import { isBlankLineAtPos, isNewLineAtPos } from "../textChecks";
 import { getPosAtEndOfPreviousLine, getPosAtNextNonBlankLine, getPosAtStartOfLineOrNonWhitespace, getPreviousNonWhitespacePos } from "../textSeek";
 import { getSpacingBetweenNodes } from "./getSpacingBetweenNodes";
 import { getTextForError } from "./getTextForError";
@@ -9,6 +9,7 @@ import { TextManipulator } from "./TextManipulator";
 export interface RemoveChildrenWithFormattingTextManipulatorOptions<TNode extends Node> {
   children: Node[];
   getSiblingFormatting: (parent: TNode, sibling: Node) => FormattingKind;
+  preserveBlankLines?: boolean;
 }
 
 export class RemoveChildrenWithFormattingTextManipulator<TNode extends Node> implements TextManipulator {
@@ -20,7 +21,7 @@ export class RemoveChildrenWithFormattingTextManipulator<TNode extends Node> imp
   }
 
   getNewText(inputText: string) {
-    const { children, getSiblingFormatting } = this.#opts;
+    const { children, getSiblingFormatting, preserveBlankLines } = this.#opts;
     const firstChild = children[0];
     const lastChild = children[children.length - 1];
     const parent = firstChild.getParentOrThrow() as TNode;
@@ -42,13 +43,29 @@ export class RemoveChildrenWithFormattingTextManipulator<TNode extends Node> imp
     }
 
     function getSpacing() {
-      return getSpacingBetweenNodes({
+      const spacing = getSpacingBetweenNodes({
         parent,
         previousSibling,
         nextSibling,
         newLineKind,
         getSiblingFormatting,
       });
+
+      if (spacing === newLineKind && shouldPreserveBlankLine())
+        return newLineKind + newLineKind;
+
+      return spacing;
+    }
+
+    function shouldPreserveBlankLine() {
+      if (!preserveBlankLines || previousSibling == null || nextSibling == null)
+        return false;
+      // blank lines around a blankline-formatted node (e.g. a function body) belong to that node
+      if (children.some(child => getSiblingFormatting(parent, child) === FormattingKind.Blankline))
+        return false;
+
+      return isBlankLineAtPos(sourceFile, removalPos)
+        || children.some(child => isBlankLineAtPos(sourceFile, child.getTrailingTriviaEnd()));
     }
 
     function getSuffix() {
