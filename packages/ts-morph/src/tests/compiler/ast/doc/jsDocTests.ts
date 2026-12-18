@@ -1,4 +1,4 @@
-import { nameof } from "@ts-morph/common";
+import { nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
 import { JSDoc } from "../../../../compiler";
 import { JSDocStructure, JSDocTagStructure, OptionalKind, StructureKind } from "../../../../structures";
@@ -121,18 +121,21 @@ describe("JSDoc", () => {
     it("should replace a description containing inline link tags when JSDoc has tags", () => {
       const { sourceFile } = getInfoFromText("/**\n * See {@link Foo}\n * @param x - desc\n */\nfunction f(x: number) {}");
       const jsDoc = sourceFile.getFunctions()[0].getJsDocs()[0];
+      const linkNode = jsDoc.getFirstDescendantByKindOrThrow(SyntaxKind.JSDocLink);
       const paramTag = jsDoc.getTags()[0];
       jsDoc.setDescription("New description");
+      expect(linkNode.wasForgotten()).to.be.true;
       expect(paramTag.wasForgotten()).to.be.false;
       expect(sourceFile.getFullText()).to.equal("/**\n * New description\n * @param x - desc\n */\nfunction f(x: number) {}");
     });
 
     it("should replace a description containing inline link tags with another description containing inline link tags", () => {
-      doTest(
-        "/**\n * See {@link Foo}\n * @param x - desc\n */\nfunction f(x: number) {}",
-        "See {@link Bar} and {@link Baz}",
-        "/**\n * See {@link Bar} and {@link Baz}\n * @param x - desc\n */\nfunction f(x: number) {}",
-      );
+      const { sourceFile } = getInfoFromText("/**\n * See {@link Foo}\n * @param x - desc\n */\nfunction f(x: number) {}");
+      const jsDoc = sourceFile.getFunctions()[0].getJsDocs()[0];
+      const linkNode = jsDoc.getFirstDescendantByKindOrThrow(SyntaxKind.JSDocLink);
+      jsDoc.setDescription("See {@linkcode Bar} and {@linkplain Baz}");
+      expect(linkNode.wasForgotten()).to.be.true;
+      expect(sourceFile.getFullText()).to.equal("/**\n * See {@linkcode Bar} and {@linkplain Baz}\n * @param x - desc\n */\nfunction f(x: number) {}");
     });
 
     it("should replace a plain description with one containing inline link tags", () => {
