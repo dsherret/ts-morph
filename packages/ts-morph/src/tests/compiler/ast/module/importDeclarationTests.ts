@@ -1,4 +1,4 @@
-import { errors, ModuleResolutionKind, nameof, SyntaxKind } from "@ts-morph/common";
+import { errors, ModuleResolutionKind, nameof, NewLineKind, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
 import { ImportDeclaration } from "../../../../compiler";
 import { Project } from "../../../../Project";
@@ -617,6 +617,55 @@ describe("ImportDeclaration", () => {
 
     it("should remove the import declaration", () => {
       doTest("import * from 'i';\nimport * from 'j';\nimport * from 'k';\n", 1, "import * from 'i';\nimport * from 'k';\n");
+    });
+
+    it("should preserve a following blank line when removing the last import declaration before a statement", () => {
+      doTest("import foo from 'bar'\nimport 'react'\n\nconst baz = 1", 1, "import foo from 'bar'\n\nconst baz = 1");
+      doTest("import foo from 'bar';\nimport 'react';\n\nexport const baz = 1;", 1, "import foo from 'bar';\n\nexport const baz = 1;");
+      doTest("import foo from 'bar';\nimport 'react';\n\nexport { foo };", 1, "import foo from 'bar';\n\nexport { foo };");
+      doTest("import foo from 'bar';\nimport 'react';\n\nfunction baz() {}", 1, "import foo from 'bar';\n\nfunction baz() {}");
+      doTest("import foo from 'bar';\nimport 'react';\n\n// comment\nconst baz = 1;", 1, "import foo from 'bar';\n\n// comment\nconst baz = 1;");
+      doTest("import foo from 'bar';\nimport 'react';\n\n/** docs */\nconst baz = 1;", 1, "import foo from 'bar';\n\n/** docs */\nconst baz = 1;");
+    });
+
+    it("should not leave a leading blank line when removing the only import declaration", () => {
+      doTest("import 'react'\n\nconst baz = 1", 0, "const baz = 1");
+    });
+
+    it("should not add a blank line when there was no blank line originally", () => {
+      doTest("import foo from 'bar'\nimport 'react'\nconst baz = 1", 1, "import foo from 'bar'\nconst baz = 1");
+      doTest("import foo from 'bar';\nimport 'react';\n// comment\nimport baz from 'baz';", 1, "import foo from 'bar';\n// comment\nimport baz from 'baz';");
+      doTest("// header\nimport 'react';\nimport foo from 'bar';", 0, "// header\nimport foo from 'bar';");
+    });
+
+    it("should preserve blank lines separating import groups or header comments", () => {
+      doTest("import a from 'a';\nimport b from 'b';\n\nimport c from './c';", 1, "import a from 'a';\n\nimport c from './c';");
+      doTest("import a from 'a';\n\nimport b from './b';\nimport c from './c';", 1, "import a from 'a';\n\nimport c from './c';");
+      doTest("import foo from 'bar';\n\nimport 'react';\n\nconst baz = 1;", 1, "import foo from 'bar';\n\nconst baz = 1;");
+      doTest("// header\n\nimport 'react';\nimport foo from 'bar';", 0, "// header\n\nimport foo from 'bar';");
+    });
+
+    it("should preserve a blank line with trailing comments, whitespace-only blank lines, CRLF, and indentation", () => {
+      doTest("import foo from 'bar'; // keep\nimport 'react'; // remove\n\nconst baz = 1;", 1, "import foo from 'bar'; // keep\n\nconst baz = 1;");
+      doTest("import foo from 'bar'\nimport 'react'\n    \nconst baz = 1", 1, "import foo from 'bar'\n\nconst baz = 1");
+
+      const { sourceFile: crlfFile } = getInfoFromText("import foo from 'bar'\r\nimport 'react'\r\n\r\nconst baz = 1");
+      crlfFile._context.manipulationSettings.set({ newLineKind: NewLineKind.CarriageReturnLineFeed });
+      crlfFile.getImportDeclarations()[1].remove();
+      expect(crlfFile.getFullText()).to.equal("import foo from 'bar'\r\n\r\nconst baz = 1");
+
+      const { sourceFile: moduleFile } = getInfoFromText("declare module 'm' {\n    import foo from 'bar';\n    import 'react';\n\n    const baz = 1;\n}");
+      moduleFile.getModules()[0].getImportDeclarations()[1].remove();
+      expect(moduleFile.getFullText()).to.equal("declare module 'm' {\n    import foo from 'bar';\n\n    const baz = 1;\n}");
+    });
+
+    it("should preserve blank lines when removing multiple side-effect imports sequentially", () => {
+      const { sourceFile } = getInfoFromText("import foo from 'bar'\nimport 'a'\n\nimport 'b'\n\nconst baz = 1");
+      sourceFile
+        .getImportDeclarations()
+        .filter(d => d.getImportClause() == null)
+        .forEach(d => d.remove());
+      expect(sourceFile.getFullText()).to.equal("import foo from 'bar'\n\nconst baz = 1");
     });
   });
 

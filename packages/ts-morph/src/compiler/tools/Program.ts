@@ -35,7 +35,7 @@ export interface EmitOptionsBase {
 /** @internal */
 export interface ProgramCreationData {
   context: ProjectContext;
-  rootNames: ReadonlyArray<string>;
+  rootNames: ReadonlyArray<string> | (() => ReadonlyArray<string>);
   host: ts.CompilerHost;
   configFileParsingDiagnostics: ts.Diagnostic[];
   projectReferences?: ReadonlyArray<ts.ProjectReference>;
@@ -90,18 +90,17 @@ export class Program {
    * Resets the program.
    * @internal
    */
-  _reset(rootNames: ReadonlyArray<string>, host: ts.CompilerHost) {
+  _reset(rootNames: ReadonlyArray<string> | (() => ReadonlyArray<string>), host: ts.CompilerHost) {
     if (this.#isDisposed)
       return;
 
-    const compilerOptions = this.#context.compilerOptions.get();
     this.#getOrCreateCompilerObject = () => {
       // need to use ts.createProgram instead of languageService.getProgram() because the
       // program created by the language service is not fully featured (ex. does not write to the file system)
       if (this.#createdCompilerObject == null) {
-        const options = getCompilerOptionsForProgram(compilerOptions, this.#projectReferences, host);
+        const options = getCompilerOptionsForProgram(this.#context.compilerOptions.get(), this.#projectReferences, host);
         this.#createdCompilerObject = ts.createProgram({
-          rootNames,
+          rootNames: typeof rootNames === "function" ? rootNames() : rootNames,
           options,
           host,
           oldProgram: this.#oldProgram,
@@ -115,6 +114,8 @@ export class Program {
     };
 
     if (this.#createdCompilerObject != null) {
+      // cache external library status before cached files become root names in the next program
+      this.#context.inProjectCoordinator.memoizeExternalLibraryFiles(this.#createdCompilerObject);
       this.#oldProgram = this.#createdCompilerObject;
       this.#createdCompilerObject = undefined;
     }
@@ -258,7 +259,9 @@ export class Program {
    * Gets the emit module resolution kind.
    */
   getEmitModuleResolutionKind(): ModuleResolutionKind {
-    return getEmitModuleResolutionKind(this.compilerObject.getCompilerOptions());
+    if (this.#isDisposed)
+      throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Program.");
+    return getEmitModuleResolutionKind(this.#context.compilerOptions.get());
   }
 
   /**
