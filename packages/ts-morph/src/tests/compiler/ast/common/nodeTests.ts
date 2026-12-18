@@ -2105,8 +2105,9 @@ class MyClass {
       visitNode: (traversal: { factory: ts.NodeFactory; visitChildren(): ts.Node; currentNode: ts.Node }) => ts.Node,
       expectedText: string,
       additionalChecks?: (sourceFile: SourceFile) => void,
+      opts?: { isJsx?: boolean },
     ) {
-      const { sourceFile } = getInfoFromText(text);
+      const { sourceFile } = getInfoFromText(text, opts);
       const node = selectNode(sourceFile);
 
       node.transform(visitNode);
@@ -2295,6 +2296,119 @@ class MyClass {
       expect(sourceFile.getText()).to.equal(`function test() { }`);
       expect(node.wasForgotten()).to.be.false;
       expect(node === newNode).to.be.true;
+    });
+
+    it("should transform jsx text starting with whitespace without duplicating whitespace", () => {
+      let targetJsxText: Node;
+      doTest(
+        "<Text><Text>Foo</Text> is great</Text>",
+        sourceFile => {
+          targetJsxText = sourceFile.getDescendantsOfKind(SyntaxKind.JsxText)[1];
+          return sourceFile;
+        },
+        traversal => {
+          if (ts.isJsxText(traversal.currentNode) && traversal.currentNode.text !== "Foo")
+            return traversal.factory.createJsxText(" is NOT great", false);
+          return traversal.visitChildren();
+        },
+        "<Text><Text>Foo</Text> is NOT great</Text>",
+        () => {
+          expect(targetJsxText!.wasForgotten()).to.be.false;
+          expect(targetJsxText!.asKindOrThrow(SyntaxKind.JsxText).getLiteralText()).to.equal(" is NOT great");
+        },
+        { isJsx: true },
+      );
+    });
+
+    it("should transform a jsx text node directly including its leading whitespace", () => {
+      let targetJsxText: Node;
+      doTest(
+        "<Text><Text>Foo</Text> is great</Text>",
+        sourceFile => {
+          targetJsxText = sourceFile.getDescendantsOfKind(SyntaxKind.JsxText)[1];
+          return targetJsxText;
+        },
+        traversal => traversal.factory.createJsxText(" is NOT great", false),
+        "<Text><Text>Foo</Text> is NOT great</Text>",
+        () => {
+          expect(targetJsxText!.wasForgotten()).to.be.false;
+        },
+        { isJsx: true },
+      );
+
+      doTest(
+        "<Text><Text>Foo</Text> is great</Text>",
+        sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.JsxText)[1],
+        traversal => traversal.factory.createJsxText("is NOT great", false),
+        "<Text><Text>Foo</Text>is NOT great</Text>",
+        undefined,
+        { isJsx: true },
+      );
+    });
+
+    it("should transform jsx text starting with whitespace into a jsx expression", () => {
+      let targetJsxText: Node;
+      doTest(
+        "<Text><Text>Foo</Text> is great</Text>",
+        sourceFile => {
+          sourceFile.getDescendants();
+          targetJsxText = sourceFile.getDescendantsOfKind(SyntaxKind.JsxText)[1];
+          return sourceFile;
+        },
+        traversal => {
+          if (ts.isJsxText(traversal.currentNode) && traversal.currentNode.text !== "Foo")
+            return traversal.factory.createJsxExpression(undefined, traversal.factory.createStringLiteral(" is NOT great"));
+          return traversal.visitChildren();
+        },
+        `<Text><Text>Foo</Text>{" is NOT great"}</Text>`,
+        () => {
+          expect(targetJsxText!.wasForgotten()).to.be.true;
+        },
+        { isJsx: true },
+      );
+    });
+
+    it("should transform whitespace-only jsx text nodes", () => {
+      doTest(
+        "<Text><Foo /> <Bar /></Text>",
+        sourceFile => sourceFile,
+        traversal => {
+          if (ts.isJsxText(traversal.currentNode))
+            return traversal.factory.createJsxText(" - ", false);
+          return traversal.visitChildren();
+        },
+        "<Text><Foo /> - <Bar /></Text>",
+        undefined,
+        { isJsx: true },
+      );
+
+      doTest(
+        "<Text>\n  <Foo />\n</Text>",
+        sourceFile => sourceFile,
+        traversal => {
+          if (ts.isJsxText(traversal.currentNode) && traversal.currentNode.text === "\n  ")
+            return traversal.factory.createJsxText("\n  Hello\n  ", false);
+          return traversal.visitChildren();
+        },
+        "<Text>\n  Hello\n  <Foo />\n</Text>",
+        undefined,
+        { isJsx: true },
+      );
+    });
+
+    it("should update jsx text inside a jsx fragment", () => {
+      doTest(
+        "const x = <>\n  hello\n</>;",
+        sourceFile => sourceFile,
+        traversal => {
+          if (ts.isJsxText(traversal.currentNode))
+            return traversal.factory.updateJsxText(traversal.currentNode, "\n  world\n", false);
+          return traversal.visitChildren();
+        },
+        "const x = <>\n  world\n</>;",
+        undefined,
+        { isJsx: true },
+      );
     });
   });
 

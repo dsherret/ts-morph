@@ -1519,7 +1519,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     } else {
       const parent = this.getParentSyntaxList() || this.getParentOrThrow();
       const childIndex = this.getChildIndex();
-      const start = this.getStart(true);
+      const start = getNodeStart(compilerNode);
       const end = this.getEnd();
 
       ts.transform(compilerNode, [transformerFactory], this._context.compilerOptions.get());
@@ -1554,7 +1554,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       if (oldNode === newNode && (newNode as any).emitNode == null)
         return;
 
-      const start = oldNode.getStart(compilerSourceFile, true);
+      const start = getNodeStart(oldNode);
       const end = oldNode.end;
       let lastTransformation: Transformation | undefined;
 
@@ -1592,6 +1592,11 @@ export class Node<NodeType extends ts.Node = ts.Node> {
 
       finalText += fileText.substring(lastPos, replaceRange[1]);
       return finalText;
+    }
+
+    function getNodeStart(node: ts.Node) {
+      // leading whitespace is part of JsxText's content, so getStart() would skip it
+      return node.kind === ts.SyntaxKind.JsxText ? node.pos : node.getStart(compilerSourceFile, true);
     }
   }
 
