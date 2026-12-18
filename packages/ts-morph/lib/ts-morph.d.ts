@@ -10191,6 +10191,18 @@ export declare class Type<TType extends ts.Type = ts.Type> {
   getTypeArguments(): Type[];
   /** Gets the individual element types of the tuple. */
   getTupleElements(): Type[];
+  /**
+   * Gets the tuple element labels, with `undefined` for unlabeled elements.
+   *
+   * Returns an empty array if this is not a tuple type.
+   */
+  getTupleElementLabels(): (string | undefined)[];
+  /**
+   * Gets the declarations of labeled tuple elements, with `undefined` for unlabeled elements.
+   *
+   * Returns an empty array if this is not a tuple type.
+   */
+  getTupleElementLabelDeclarations(): (NamedTupleMember | ParameterDeclaration | undefined)[];
   /** Gets the union types (ex. for `T | U` it returns the array `[T, U]`). */
   getUnionTypes(): Type[];
   /** Gets the intersection types (ex. for `T & U` it returns the array `[T, U]`). */
