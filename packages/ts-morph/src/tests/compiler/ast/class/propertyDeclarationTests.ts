@@ -47,7 +47,7 @@ describe("PropertyDeclaration", () => {
       doTest(
         "class Identifier {\n    prop: string;\n}",
         structure,
-        "class Identifier {\n    /** test */\n    @dec\n    declare public static override abstract readonly accessor newName?: string = 5;\n}",
+        "class Identifier {\n    /** test */\n    @dec\n    declare public static abstract override readonly accessor newName?: string = 5;\n}",
       );
     });
   });
