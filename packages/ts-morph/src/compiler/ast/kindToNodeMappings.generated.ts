@@ -203,6 +203,9 @@ export interface ImplementedKindToNodeMappings {
   [SyntaxKind.NeverKeyword]: compiler.Node<ts.Token<SyntaxKind.NeverKeyword>>;
   [SyntaxKind.UnknownKeyword]: compiler.Node<ts.Token<SyntaxKind.UnknownKeyword>>;
   [SyntaxKind.VoidKeyword]: compiler.Node<ts.Token<SyntaxKind.VoidKeyword>>;
+  [SyntaxKind.Bundle]: compiler.Node<ts.Bundle>;
+  [SyntaxKind.JsxAttributes]: compiler.Node<ts.JsxAttributes>;
+  [SyntaxKind.MissingDeclaration]: compiler.Node<ts.MissingDeclaration>;
   [SyntaxKind.AnyKeyword]: compiler.Expression;
   [SyntaxKind.BooleanKeyword]: compiler.Expression;
   [SyntaxKind.NumberKeyword]: compiler.Expression;
@@ -210,6 +213,7 @@ export interface ImplementedKindToNodeMappings {
   [SyntaxKind.StringKeyword]: compiler.Expression;
   [SyntaxKind.SymbolKeyword]: compiler.Expression;
   [SyntaxKind.UndefinedKeyword]: compiler.Expression;
+  [SyntaxKind.SyntheticExpression]: compiler.Expression<ts.SyntheticExpression>;
   [SyntaxKind.FalseKeyword]: compiler.FalseLiteral;
   [SyntaxKind.ImportKeyword]: compiler.ImportExpression;
   [SyntaxKind.NullKeyword]: compiler.NullLiteral;
@@ -217,6 +221,10 @@ export interface ImplementedKindToNodeMappings {
   [SyntaxKind.ThisKeyword]: compiler.ThisExpression;
   [SyntaxKind.TrueKeyword]: compiler.TrueLiteral;
   [SyntaxKind.VoidExpression]: compiler.VoidExpression;
+  [SyntaxKind.NamespaceExportDeclaration]: compiler.Statement<ts.NamespaceExportDeclaration>;
+  [SyntaxKind.NotEmittedTypeElement]: compiler.TypeElement<ts.NotEmittedTypeElement>;
+  [SyntaxKind.SemicolonClassElement]: compiler.ClassElement<ts.SemicolonClassElement>;
+  [SyntaxKind.TemplateLiteralTypeSpan]: compiler.TypeNode<ts.TemplateLiteralTypeSpan>;
 }
 
 export interface KindToNodeMappings extends ImplementedKindToNodeMappings {
@@ -274,6 +282,7 @@ export interface KindToExpressionMappings {
   [SyntaxKind.StringKeyword]: compiler.Expression;
   [SyntaxKind.SymbolKeyword]: compiler.Expression;
   [SyntaxKind.UndefinedKeyword]: compiler.Expression;
+  [SyntaxKind.SyntheticExpression]: compiler.Expression<ts.SyntheticExpression>;
   [SyntaxKind.FalseKeyword]: compiler.FalseLiteral;
   [SyntaxKind.ImportKeyword]: compiler.ImportExpression;
   [SyntaxKind.NullKeyword]: compiler.NullLiteral;

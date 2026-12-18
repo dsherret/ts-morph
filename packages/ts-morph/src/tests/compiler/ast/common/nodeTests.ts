@@ -5,7 +5,9 @@ import { CodeBlockWriter } from "../../../../codeBlockWriter";
 import {
   CallExpression,
   ClassDeclaration,
+  ClassElement,
   EnumDeclaration,
+  Expression,
   ExpressionStatement,
   ForEachDescendantTraversalControl,
   ForInStatement,
@@ -15,13 +17,19 @@ import {
   FunctionDeclaration,
   Identifier,
   InterfaceDeclaration,
+  JsxOpeningElement,
+  JsxSelfClosingElement,
   Node,
   NodeParentType,
   NumericLiteral,
   PropertyAccessExpression,
   PropertySignature,
   SourceFile,
+  Statement,
   StringLiteral,
+  TemplateLiteralTypeNode,
+  TypeElement,
+  TypeNode,
   TypeParameterDeclaration,
   VariableStatement,
 } from "../../../../compiler";
@@ -1031,6 +1039,95 @@ class MyClass {
       doTest("/** @type {\"abc\"} */\nconst x = \"def\";", sourceFile => sourceFile, SyntaxKind.StringLiteral, ["\"abc\"", "\"def\""]);
       doTest("/** @type {import(\"./foo\").Bar} */\nconst x = 1;", sourceFile => sourceFile, SyntaxKind.StringLiteral, ["\"./foo\""]);
       doTest("/** @param {\"a\" | \"b\"} x */\nfunction f(x) {}", sourceFile => sourceFile, SyntaxKind.StringLiteral, ["\"a\"", "\"b\""]);
+    });
+
+    it("should narrow unwrapped AST node kinds to their specific node types", () => {
+      const { sourceFile: jsxFile } = getInfoFromText(`<div a="1" {...b}></div><span c="2" />`, { isJsx: true });
+      const jsxAttributes = jsxFile.getDescendantsOfKind(SyntaxKind.JsxAttributes);
+      assert<IsExact<typeof jsxAttributes, Node<ts.JsxAttributes>[]>>(true);
+      expect(jsxAttributes.map(n => n.getText())).to.deep.equal([`a="1" {...b}`, `c="2"`]);
+      expect(jsxAttributes[0].compilerNode.properties.length).to.equal(2);
+
+      const firstJsxAttrs = jsxFile.getFirstDescendantByKind(SyntaxKind.JsxAttributes);
+      assert<IsExact<typeof firstJsxAttrs, Node<ts.JsxAttributes> | undefined>>(true);
+      expect(firstJsxAttrs?.getText()).to.equal(`a="1" {...b}`);
+
+      const firstJsxAttrsOrThrow = jsxFile.getFirstDescendantByKindOrThrow(SyntaxKind.JsxAttributes);
+      assert<IsExact<typeof firstJsxAttrsOrThrow, Node<ts.JsxAttributes>>>(true);
+      expect(firstJsxAttrsOrThrow.getParent()).to.be.instanceOf(JsxOpeningElement);
+
+      const jsxAttrParent = jsxFile.getFirstDescendantByKindOrThrow(SyntaxKind.JsxAttribute).getParent();
+      assert<IsExact<NodeParentType<ts.JsxAttribute>, Node<ts.JsxAttributes>>>(true);
+      assert<IsExact<NodeParentType<ts.JsxAttributes>, JsxOpeningElement | JsxSelfClosingElement>>(true);
+      const jsxOpeningElement = jsxFile.getFirstDescendantByKindOrThrow(SyntaxKind.JsxOpeningElement);
+      const attrProp = jsxOpeningElement.getNodeProperty("attributes");
+      assert<IsExact<typeof attrProp, Node<ts.JsxAttributes>>>(true);
+      expect(attrProp).to.equal(jsxAttrParent);
+
+      const { sourceFile: templateFile } = getInfoFromText("type T = `a${string}b${number}`;");
+      const spans = templateFile.getDescendantsOfKind(SyntaxKind.TemplateLiteralTypeSpan);
+      assert<IsExact<typeof spans, TypeNode<ts.TemplateLiteralTypeSpan>[]>>(true);
+      expect(spans.map(s => s.getText())).to.deep.equal(["string}b${", "number}`"]);
+      expect(spans[0]).to.be.instanceOf(TypeNode);
+      expect(spans[0].compilerNode.type.kind).to.equal(SyntaxKind.StringKeyword);
+      assert<IsExact<NodeParentType<ts.TemplateLiteralTypeSpan>, TemplateLiteralTypeNode>>(true);
+      const templateType = templateFile.getFirstDescendantByKindOrThrow(SyntaxKind.TemplateLiteralType);
+      const templateSpans = templateType.getTemplateSpans();
+      assert<IsExact<typeof templateSpans, TypeNode<ts.TemplateLiteralTypeSpan>[]>>(true);
+      expect(templateSpans).to.deep.equal(spans);
+
+      const { sourceFile: classFile } = getInfoFromText("class C {\n  ;\n  prop: string;\n}");
+      const semis = classFile.getDescendantsOfKind(SyntaxKind.SemicolonClassElement);
+      assert<IsExact<typeof semis, ClassElement<ts.SemicolonClassElement>[]>>(true);
+      expect(semis.length).to.equal(1);
+      expect(semis[0]).to.be.instanceOf(ClassElement);
+      expect(semis[0].getText()).to.equal(";");
+      semis[0].remove();
+      expect(classFile.getFullText()).to.equal("class C {\n  prop: string;\n}");
+
+      const { sourceFile: nsExportFile } = getInfoFromText("export as namespace Foo;\nconst x = 1;");
+      const nsExports = nsExportFile.getDescendantsOfKind(SyntaxKind.NamespaceExportDeclaration);
+      assert<IsExact<typeof nsExports, Statement<ts.NamespaceExportDeclaration>[]>>(true);
+      expect(nsExports.length).to.equal(1);
+      expect(nsExports[0]).to.be.instanceOf(Statement);
+      expect(nsExports[0].compilerNode.name.text).to.equal("Foo");
+      const nsExportStmt = nsExportFile.getStatementByKind(SyntaxKind.NamespaceExportDeclaration);
+      assert<IsExact<typeof nsExportStmt, Statement<ts.NamespaceExportDeclaration> | undefined>>(true);
+      expect(nsExportStmt).to.equal(nsExports[0]);
+      nsExports[0].remove();
+      expect(nsExportFile.getFullText()).to.equal("const x = 1;");
+
+      const { sourceFile: missingFile } = getInfoFromText("@dec\n");
+      const missingDecls = missingFile.getDescendantsOfKind(SyntaxKind.MissingDeclaration);
+      assert<IsExact<typeof missingDecls, Node<ts.MissingDeclaration>[]>>(true);
+      expect(missingDecls.length).to.equal(1);
+      expect(missingDecls[0].getKind()).to.equal(SyntaxKind.MissingDeclaration);
+
+      const bundles = templateFile.getDescendantsOfKind(SyntaxKind.Bundle);
+      assert<IsExact<typeof bundles, Node<ts.Bundle>[]>>(true);
+      expect(bundles).to.deep.equal([]);
+      const wrappedBundle = createWrappedNode(ts.factory.createBundle([]), { sourceFile: templateFile.compilerNode });
+      assert<IsExact<typeof wrappedBundle, Node<ts.Bundle>>>(true);
+      const bundleAsKind = (wrappedBundle as Node).asKind(SyntaxKind.Bundle);
+      assert<IsExact<typeof bundleAsKind, Node<ts.Bundle> | undefined>>(true);
+      expect(bundleAsKind).to.equal(wrappedBundle);
+
+      const notEmittedTypeElements = templateFile.getDescendantsOfKind(SyntaxKind.NotEmittedTypeElement);
+      assert<IsExact<typeof notEmittedTypeElements, TypeElement<ts.NotEmittedTypeElement>[]>>(true);
+      expect(notEmittedTypeElements).to.deep.equal([]);
+      const wrappedNotEmitted = createWrappedNode(ts.factory.createNotEmittedTypeElement(), { sourceFile: templateFile.compilerNode });
+      assert<IsExact<typeof wrappedNotEmitted, TypeElement<ts.NotEmittedTypeElement>>>(true);
+      expect(wrappedNotEmitted).to.be.instanceOf(TypeElement);
+      const notEmittedAsKind = (wrappedNotEmitted as Node).asKind(SyntaxKind.NotEmittedTypeElement);
+      assert<IsExact<typeof notEmittedAsKind, TypeElement<ts.NotEmittedTypeElement> | undefined>>(true);
+      expect(notEmittedAsKind).to.equal(wrappedNotEmitted);
+
+      const syntheticExprs = templateFile.getDescendantsOfKind(SyntaxKind.SyntheticExpression);
+      assert<IsExact<typeof syntheticExprs, Expression<ts.SyntheticExpression>[]>>(true);
+      expect(syntheticExprs).to.deep.equal([]);
+      const synthAsKind = (templateFile as Node).asKind(SyntaxKind.SyntheticExpression);
+      assert<IsExact<typeof synthAsKind, Expression<ts.SyntheticExpression> | undefined>>(true);
+      expect(synthAsKind).to.be.undefined;
     });
   });
 
