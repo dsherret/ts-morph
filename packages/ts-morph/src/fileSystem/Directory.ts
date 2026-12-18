@@ -680,6 +680,10 @@ export class Directory {
     }));
     const movingSourceFiles = this.getDescendantSourceFiles().map(sourceFile => ({
       sourceFile,
+      oldFilePath: sourceFile.getFilePath(),
+      oldDirPath: sourceFile.getDirectoryPath(),
+      oldExt: sourceFile.getExtension(),
+      oldImpliedNodeFormat: sourceFile.compilerNode.impliedNodeFormat,
       newFilePath: fileSystem.getStandardizedAbsolutePath(this.getRelativePathTo(sourceFile), newPath),
       references: this.#getReferencesForMove(sourceFile),
     }));
@@ -700,8 +704,8 @@ export class Directory {
       sourceFile._moveInternal(newFilePath, options);
 
     // update the references
-    for (const { sourceFile, references } of movingSourceFiles)
-      sourceFile._updateReferencesForMoveInternal(references, originalPath);
+    SourceFile._updateReferencesForBatchMoveInternal(movingSourceFiles);
+    this._context.lazyReferenceCoordinator.finalizeMovedSourceFiles(movingSourceFiles);
 
     // mark as in the project last to ensure the previous ancestor dirs aren't marked in the project as well
     if (markInProject)

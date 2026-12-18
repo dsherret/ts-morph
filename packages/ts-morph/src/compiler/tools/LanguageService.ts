@@ -46,6 +46,8 @@ export class LanguageService {
   readonly #onSourceFileAdded: (sourceFile: SourceFile) => void;
   /** @internal */
   readonly #onSourceFileRemoved: () => void;
+  /** @internal */
+  readonly #getRootNames: () => ReadonlyArray<string>;
 
   /**
    * Gets the compiler language service.
@@ -73,9 +75,10 @@ export class LanguageService {
 
     this.#compilerHost = compilerHost;
     this.#compilerObject = ts.createLanguageService(languageServiceHost, this.#context.compilerFactory.documentRegistry);
+    this.#getRootNames = () => Array.from(this.#context.compilerFactory.getSourceFilePaths());
     this.#program = new Program({
       context: this.#context,
-      rootNames: Array.from(this.#context.compilerFactory.getSourceFilePaths()),
+      rootNames: this.#getRootNames,
       host: this.#compilerHost,
       configFileParsingDiagnostics: params.configFileParsingDiagnostics,
     });
@@ -100,7 +103,7 @@ export class LanguageService {
     if (this.#isDisposed || this.#compilerHost == null)
       return;
     this.#projectVersion += 1;
-    this.#program._reset(Array.from(this.#context.compilerFactory.getSourceFilePaths()), this.#compilerHost);
+    this.#program._reset(this.#getRootNames, this.#compilerHost);
   }
 
   /** @internal */

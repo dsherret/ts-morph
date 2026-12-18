@@ -83,6 +83,26 @@ describe("TransactionalFileSystem", () => {
       checkStateForDir(objs, dirPath, [false, true]);
       checkState(objs, filePath2, [false, true]);
     });
+
+    it("should handle repeated queue, dequeue, and re-queue for the same file", () => {
+      const objs = setup();
+      const { wrapper } = objs;
+      const filePath = wrapper.getStandardizedAbsolutePath("/file.ts");
+      wrapper.writeFileSync(filePath, "");
+
+      wrapper.queueFileDelete(filePath);
+      wrapper.queueFileDelete(filePath);
+      checkState(objs, filePath, [false, true]);
+
+      wrapper.removeFileDelete(filePath);
+      checkState(objs, filePath, [true, true]);
+
+      wrapper.queueFileDelete(filePath);
+      checkState(objs, filePath, [false, true]);
+
+      wrapper.flushSync();
+      checkState(objs, filePath, [false, false]);
+    });
   });
 
   describe(nameof<TransactionalFileSystem>("queueDirectoryDelete"), () => {

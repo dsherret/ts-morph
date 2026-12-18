@@ -74,6 +74,7 @@ export class CompilerFactory {
   readonly #directoryCache: DirectoryCache;
   readonly #sourceFileAddedEventContainer = new EventContainer<SourceFile>();
   readonly #sourceFileRemovedEventContainer = new EventContainer<SourceFile>();
+  readonly #sourceFileMovedEventContainer = new EventContainer<SourceFile>();
   readonly #onCompilerOptionsModified: () => void;
   #isReplacingForMetadataUpdate = false;
 
@@ -153,6 +154,18 @@ export class CompilerFactory {
       this.#sourceFileRemovedEventContainer.subscribe(subscription);
     else
       this.#sourceFileRemovedEventContainer.unsubscribe(subscription);
+  }
+
+  /**
+   * Occurs when a source file is moved to a new file path in the cache.
+   * @param subscription - Subscription.
+   * @param subscribe - Whether to subscribe or unsubscribe (default to true).
+   */
+  onSourceFileMoved(subscription: (sourceFile: SourceFile) => void, subscribe = true) {
+    if (subscribe)
+      this.#sourceFileMovedEventContainer.subscribe(subscription);
+    else
+      this.#sourceFileMovedEventContainer.unsubscribe(subscription);
   }
 
   /**
@@ -626,11 +639,11 @@ export class CompilerFactory {
 
     if (nodeToReplace.kind === SyntaxKind.SourceFile && (nodeToReplace as ts.SourceFile).fileName !== (newNode as ts.SourceFile).fileName) {
       const sourceFile = node! as SourceFile;
-      this.#removeCompilerNodeFromCache(nodeToReplace);
+      this.#removeCompilerNodeFromCache(nodeToReplace, { isMove: true });
       sourceFile._replaceCompilerNodeFromFactory(newNode as ts.SourceFile);
       this.#nodeCache.set(newNode, sourceFile);
       this.#addSourceFileToCache(sourceFile);
-      this.#sourceFileAddedEventContainer.fire(sourceFile);
+      this.#sourceFileMovedEventContainer.fire(sourceFile);
     } else {
       this.#nodeCache.replaceKey(nodeToReplace, newNode);
       if (node != null) {
@@ -663,7 +676,7 @@ export class CompilerFactory {
    * Removes a compiler node from the cache.
    * @param compilerNode - Compiler node to remove.
    */
-  #removeCompilerNodeFromCache(compilerNode: ts.Node) {
+  #removeCompilerNodeFromCache(compilerNode: ts.Node, options?: { isMove?: boolean }) {
     this.#nodeCache.removeByKey(compilerNode);
 
     if (compilerNode.kind === SyntaxKind.SourceFile) {
@@ -674,7 +687,7 @@ export class CompilerFactory {
       this.#sourceFileCacheByFilePath.delete(standardizedFilePath);
       this.documentRegistry.removeSourceFile(standardizedFilePath);
       this.refreshImpliedNodeFormatsIfPackageJson(standardizedFilePath);
-      if (wrappedSourceFile != null)
+      if (wrappedSourceFile != null && !options?.isMove)
         this.#sourceFileRemovedEventContainer.fire(wrappedSourceFile);
     }
   }
@@ -771,6 +784,7 @@ export class CompilerFactory {
     this.#context.compilerOptions.onModified(this.#onCompilerOptionsModified, false);
     this.#sourceFileAddedEventContainer.clear();
     this.#sourceFileRemovedEventContainer.clear();
+    this.#sourceFileMovedEventContainer.clear();
     for (const node of this.#nodeCache.getValues())
       node._dispose();
     this.#nodeCache.clear();
@@ -796,6 +810,9 @@ export class CompilerFactory {
     } finally {
       this.#isReplacingForMetadataUpdate = previousReplacing;
     }
+
+    if (options.resetProgram)
+      this.#context.lazyReferenceCoordinator.addDirtySourceFile(sourceFile);
 
     if (this.#context.hasLanguageService()) {
       if (options.resetProgram)
