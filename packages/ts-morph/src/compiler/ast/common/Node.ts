@@ -6,6 +6,7 @@ import {
   getNextNonWhitespacePos,
   getPreviousMatchingPos,
   getPreviousNonWhitespacePos,
+  getRealEnd,
   getTextFromTextChanges,
   hasNewLineInRange,
   insertIntoParentTextRange,
@@ -1430,7 +1431,17 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       },
     });
 
-    return parent.getChildren()[childIndex];
+    const children = parent.getChildren();
+    const sourceFile = parent._sourceFile.compilerNode;
+    const limit = Math.min(childIndex, children.length);
+    for (let i = 0; i < limit; i++) {
+      const child = children[i];
+      const childStart = child.getKind() === SyntaxKind.JsxText ? child.getPos() : child.getStart(true);
+      if (childStart < start && getRealEnd(child.compilerNode, sourceFile) > start)
+        return child;
+    }
+
+    return children[childIndex];
   }
 
   /**
