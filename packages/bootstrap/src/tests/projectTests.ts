@@ -811,10 +811,9 @@ describe("Project", () => {
       expect(countHostCalls(project => project.dispose())).to.equal(0);
     });
 
-    it("should clear cached source files and throw on operations after disposal", async () => {
+    it("should clear cached source files and throw on compiler operations after disposal", () => {
       const fileSystem = new InMemoryFileSystemHost();
       fileSystem.writeFileSync("/existing.ts", "export const a = 1;");
-      fileSystem.writeFileSync("/tsconfig.json", `{}`);
       const project = createProjectSync({ fileSystem, skipLoadingLibFiles: true });
       project.createSourceFile("/file.ts", "export const x = 1;");
       project.createProgram();
@@ -828,29 +827,6 @@ describe("Project", () => {
 
       expect(() => project.createProgram()).to.throw(errors.InvalidOperationError);
       expect(() => project.getLanguageService()).to.throw(errors.InvalidOperationError);
-      expect(() => project.createSourceFile("/other.ts", "")).to.throw(errors.InvalidOperationError);
-      expect(() => project.updateSourceFile("/other.ts", "")).to.throw(errors.InvalidOperationError);
-      expect(() => project.addSourceFileAtPathSync("/existing.ts")).to.throw(errors.InvalidOperationError);
-      expect(() => project.addSourceFileAtPathIfExistsSync("/existing.ts")).to.throw(errors.InvalidOperationError);
-      expect(() => project.addSourceFilesByPathsSync("/*.ts")).to.throw(errors.InvalidOperationError);
-      expect(() => project.addSourceFilesFromTsConfigSync("/tsconfig.json")).to.throw(errors.InvalidOperationError);
-
-      for (
-        const fn of [
-          () => project.addSourceFileAtPath("/existing.ts"),
-          () => project.addSourceFileAtPathIfExists("/existing.ts"),
-          () => project.addSourceFilesByPaths("/*.ts"),
-          () => project.addSourceFilesFromTsConfig("/tsconfig.json"),
-        ]
-      ) {
-        let threw = false;
-        try {
-          await fn();
-        } catch (err) {
-          threw = err instanceof errors.InvalidOperationError;
-        }
-        expect(threw).to.be.true;
-      }
     });
 
     it("should dispose via Symbol.dispose and using declarations", () => {

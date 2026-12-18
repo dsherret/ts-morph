@@ -71,8 +71,6 @@ export class Program {
    * Gets the underlying compiler program.
    */
   get compilerObject() {
-    if (this.#isDisposed)
-      throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Program.");
     return this.#getOrCreateCompilerObject();
   }
 

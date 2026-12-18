@@ -179,7 +179,6 @@ export class Project {
    * not specifying to not add the source files.
    */
   resolveSourceFileDependencies() {
-    this._context.throwIfDisposed();
     const sourceFiles = new Set<SourceFile>();
     const onSourceFileAdded = (sourceFile: SourceFile) => sourceFiles.add(sourceFile);
     const { compilerFactory, inProjectCoordinator } = this._context;
@@ -338,7 +337,6 @@ export class Project {
    * @param tsConfigFilePath - File path to the tsconfig.json file.
    */
   addSourceFilesFromTsConfig(tsConfigFilePath: string): SourceFile[] {
-    this._context.throwIfDisposed();
     const resolver = new TsConfigResolver(
       this._context.fileSystemWrapper,
       this._context.fileSystemWrapper.getStandardizedAbsolutePath(tsConfigFilePath),

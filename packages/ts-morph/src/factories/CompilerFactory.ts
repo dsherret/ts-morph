@@ -165,7 +165,6 @@ export class CompilerFactory {
     sourceFileText: string | OptionalKind<SourceFileStructure> | WriterFunction,
     options: SourceFileCreateOptions & { markInProject: boolean },
   ) {
-    this.throwIfDisposed();
     sourceFileText = sourceFileText instanceof Function ? getTextFromStringOrWriter(this.#context.createWriter(), sourceFileText) : sourceFileText || "";
     if (typeof sourceFileText === "string")
       return this.createSourceFileFromText(filePath, sourceFileText, options);
@@ -188,7 +187,6 @@ export class CompilerFactory {
    * @throws InvalidOperationError if the file exists.
    */
   createSourceFileFromText(filePath: StandardizedFilePath, sourceText: string, options: SourceFileCreateOptions & { markInProject: boolean }) {
-    this.throwIfDisposed();
     filePath = this.#context.fileSystemWrapper.getStandardizedAbsolutePath(filePath);
     if (options.overwrite === true)
       return this.#createOrOverwriteSourceFileFromText(filePath, sourceText, options as MakeOptionalUndefined<typeof options>);
@@ -241,7 +239,6 @@ export class CompilerFactory {
     | SourceFile
     | undefined
   {
-    this.throwIfDisposed();
     filePath = this.#context.fileSystemWrapper.getStandardizedAbsolutePath(filePath);
     let sourceFile = this.#sourceFileCacheByFilePath.get(filePath);
     if (sourceFile == null) {
@@ -312,7 +309,6 @@ export class CompilerFactory {
    * @param node - Node to get the wrapped object from.
    */
   getNodeFromCompilerNode<NodeType extends ts.Node>(compilerNode: NodeType, sourceFile: SourceFile | undefined): CompilerNodeToWrappedType<NodeType> {
-    this.throwIfDisposed();
     if (compilerNode.kind === SyntaxKind.SourceFile)
       return this.getSourceFile(compilerNode as any as ts.SourceFile, { markInProject: false }) as Node as CompilerNodeToWrappedType<NodeType>;
 
@@ -388,7 +384,6 @@ export class CompilerFactory {
    * @param sourceFile - Compiler source file.
    */
   getSourceFile(compilerSourceFile: ts.SourceFile, options: { markInProject: boolean }): SourceFile {
-    this.throwIfDisposed();
     let wasAdded = false;
     // check the file path cache first in case this source file object is for an old manipulation (see issue 1164)
     const sourceFile = this.#sourceFileCacheByFilePath.get(compilerSourceFile.fileName as StandardizedFilePath)
@@ -423,7 +418,6 @@ export class CompilerFactory {
    * @param dirPath - Directory path.
    */
   getDirectoryFromPath(dirPath: StandardizedFilePath, options: { markInProject: boolean }) {
-    this.throwIfDisposed();
     dirPath = this.#context.fileSystemWrapper.getStandardizedAbsolutePath(dirPath);
     let directory = this.#directoryCache.get(dirPath);
 
@@ -441,7 +435,6 @@ export class CompilerFactory {
    * @param dirPath - Directory path.
    */
   createDirectoryOrAddIfExists(dirPath: StandardizedFilePath, options: { markInProject: boolean }) {
-    this.throwIfDisposed();
     const directory = this.#directoryCache.createOrAddIfExists(dirPath);
     if (directory != null && options.markInProject)
       directory._markAsInProject();
@@ -714,13 +707,6 @@ export class CompilerFactory {
     function isPromise<TValue>(value: unknown): value is Promise<TValue> {
       return value != null && typeof (value as any).then === "function";
     }
-  }
-
-  /**
-   * Throws an error if the owning project has been disposed.
-   */
-  throwIfDisposed() {
-    this.#context.throwIfDisposed();
   }
 
   /**

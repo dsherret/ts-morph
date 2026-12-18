@@ -214,21 +214,6 @@ export class ProjectContext {
   }
 
   /**
-   * Gets whether this project context has been disposed.
-   */
-  isDisposed() {
-    return this.#isDisposed;
-  }
-
-  /**
-   * Throws an error if this project context has been disposed.
-   */
-  throwIfDisposed() {
-    if (this.#isDisposed)
-      throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Project.");
-  }
-
-  /**
    * Disposes the project context and releases its resources.
    */
   dispose() {

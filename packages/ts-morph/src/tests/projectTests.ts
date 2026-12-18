@@ -1911,9 +1911,10 @@ describe("Project", () => {
       expect(project.getDirectories()).to.deep.equal([]);
     });
 
-    it("should throw on compiler and mutating operations after disposal", () => {
+    it("should throw when accessing underlying compiler objects or disposed nodes after disposal", () => {
       const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
-      project.createSourceFile("file.ts", "export const x = 1;");
+      const sourceFile = project.createSourceFile("file.ts", "export const x = 1;");
+      const varStmt = sourceFile.getVariableStatements()[0];
       project.getPreEmitDiagnostics();
       project.dispose();
 
@@ -1921,12 +1922,8 @@ describe("Project", () => {
       expect(() => project.getProgram().compilerObject).to.throw(errors.InvalidOperationError);
       expect(() => project.getTypeChecker().compilerObject).to.throw(errors.InvalidOperationError);
       expect(() => project.getLanguageService().compilerObject).to.throw(errors.InvalidOperationError);
-      expect(() => project.createSourceFile("other.ts", "export const y = 2;")).to.throw(errors.InvalidOperationError);
-      expect(() => project.createDirectory("/dir")).to.throw(errors.InvalidOperationError);
-      expect(() => project.addSourceFileAtPathIfExists("file.ts")).to.throw(errors.InvalidOperationError);
-      expect(() => project.addSourceFilesAtPaths("*.ts")).to.throw(errors.InvalidOperationError);
-      expect(() => project.addSourceFilesFromTsConfig("tsconfig.json")).to.throw(errors.InvalidOperationError);
-      expect(() => project.resolveSourceFileDependencies()).to.throw(errors.InvalidOperationError);
+      expect(() => sourceFile.getFullText()).to.throw(errors.InvalidOperationError);
+      expect(() => varStmt.getText()).to.throw(errors.InvalidOperationError);
       expect(() => project.compilerOptions.set({ strict: true })).to.not.throw();
     });
 
@@ -1995,7 +1992,7 @@ describe("Project", () => {
       }
 
       expect(() => capturedProject.getLanguageService().compilerObject).to.throw(errors.InvalidOperationError);
-      expect(() => capturedProject.createSourceFile("c.ts", "")).to.throw(errors.InvalidOperationError);
+      expect(() => capturedProject.getProgram().compilerObject).to.throw(errors.InvalidOperationError);
     });
   });
 });
