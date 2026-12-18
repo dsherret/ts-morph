@@ -1498,6 +1498,20 @@ function myFunction(param: MyClass) {
       expectResult(file4, [sourceFile]);
       expectResult(file5, [sourceFile]);
     });
+
+    it("should resolve unresolved imports across multiple source files when the target file is added", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const fileA = project.createSourceFile("/a.ts", `import "./c";`);
+      const fileB = project.createSourceFile("/b.ts", `import "./c";`);
+
+      expectResult(fileA, []);
+      expectResult(fileB, []);
+
+      const fileC = project.createSourceFile("/c.ts", "export const c = 1;");
+      expect(fileC.getReferencingSourceFiles().map(f => f.getFilePath()).sort()).to.deep.equal(["/a.ts", "/b.ts"]);
+      expectResult(fileA, [fileC]);
+      expectResult(fileB, [fileC]);
+    });
   });
 
   describe(nameof<SourceFile>("getNodesReferencingOtherSourceFiles"), () => {
