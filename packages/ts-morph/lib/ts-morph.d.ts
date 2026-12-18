@@ -3983,7 +3983,7 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
    * });
    * ```
    */
-  transform(visitNode: (traversal: TransformTraversalControl) => ts.Node): Node;
+  transform(visitNode: (traversal: TransformTraversalControl) => ts.VisitResult<ts.Node | undefined>): Node;
   /** Gets the leading comment ranges of the current node. */
   getLeadingCommentRanges(): CommentRange[];
   /** Gets the trailing comment ranges of the current node. */
