@@ -3276,6 +3276,8 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isAsExpression: (node: Node | undefined) => node is AsExpression;
   /** Gets if the node is an AwaitExpression. */
   static readonly isAwaitExpression: (node: Node | undefined) => node is AwaitExpression;
+  /** Gets if the node is a BigIntKeyword. */
+  static readonly isBigIntKeyword: (node: Node | undefined) => node is Node<ts.Token<SyntaxKind.BigIntKeyword>>;
   /** Gets if the node is a BigIntLiteral. */
   static readonly isBigIntLiteral: (node: Node | undefined) => node is BigIntLiteral;
   /** Gets if the node is a BinaryExpression. */
@@ -3370,6 +3372,8 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isInferKeyword: (node: Node | undefined) => node is Node<ts.Token<SyntaxKind.InferKeyword>>;
   /** Gets if the node is a InterfaceDeclaration. */
   static readonly isInterfaceDeclaration: (node: Node | undefined) => node is InterfaceDeclaration;
+  /** Gets if the node is a IntrinsicKeyword. */
+  static readonly isIntrinsicKeyword: (node: Node | undefined) => node is Node<ts.Token<SyntaxKind.IntrinsicKeyword>>;
   /** Gets if the node is a JSDoc. */
   static readonly isJSDoc: (node: Node | undefined) => node is JSDoc;
   /** Gets if the node is a JSDocAllType. */
@@ -3576,6 +3580,8 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isTypeOfExpression: (node: Node | undefined) => node is TypeOfExpression;
   /** Gets if the node is a UndefinedKeyword. */
   static readonly isUndefinedKeyword: (node: Node | undefined) => node is Expression;
+  /** Gets if the node is a UnknownKeyword. */
+  static readonly isUnknownKeyword: (node: Node | undefined) => node is Node<ts.Token<SyntaxKind.UnknownKeyword>>;
   /** Gets if the node is a VariableDeclaration. */
   static readonly isVariableDeclaration: (node: Node | undefined) => node is VariableDeclaration;
   /** Gets if the node is a VariableDeclarationList. */
@@ -3584,6 +3590,8 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isVariableStatement: (node: Node | undefined) => node is VariableStatement;
   /** Gets if the node is a VoidExpression. */
   static readonly isVoidExpression: (node: Node | undefined) => node is VoidExpression;
+  /** Gets if the node is a VoidKeyword. */
+  static readonly isVoidKeyword: (node: Node | undefined) => node is Node<ts.Token<SyntaxKind.VoidKeyword>>;
   /** Gets if the node is a WhileStatement. */
   static readonly isWhileStatement: (node: Node | undefined) => node is WhileStatement;
   /** Gets if the node is a WithStatement. */
@@ -6652,8 +6660,12 @@ export interface ImplementedKindToNodeMappings {
   [SyntaxKind.WithStatement]: WithStatement;
   [SyntaxKind.YieldExpression]: YieldExpression;
   [SyntaxKind.SemicolonToken]: Node<ts.Token<SyntaxKind.SemicolonToken>>;
+  [SyntaxKind.BigIntKeyword]: Node<ts.Token<SyntaxKind.BigIntKeyword>>;
   [SyntaxKind.InferKeyword]: Node<ts.Token<SyntaxKind.InferKeyword>>;
+  [SyntaxKind.IntrinsicKeyword]: Node<ts.Token<SyntaxKind.IntrinsicKeyword>>;
   [SyntaxKind.NeverKeyword]: Node<ts.Token<SyntaxKind.NeverKeyword>>;
+  [SyntaxKind.UnknownKeyword]: Node<ts.Token<SyntaxKind.UnknownKeyword>>;
+  [SyntaxKind.VoidKeyword]: Node<ts.Token<SyntaxKind.VoidKeyword>>;
   [SyntaxKind.AnyKeyword]: Expression;
   [SyntaxKind.BooleanKeyword]: Expression;
   [SyntaxKind.NumberKeyword]: Expression;
