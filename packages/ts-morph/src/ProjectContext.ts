@@ -2,6 +2,7 @@ import {
   CompilerOptionsContainer,
   createModuleResolutionHost,
   errors,
+  getNormalizedCompilerOptions,
   Memoize,
   ResolutionHostFactory,
   StandardizedFilePath,
@@ -76,7 +77,8 @@ export class ProjectContext {
         context: this,
         configFileParsingDiagnostics: params.configFileParsingDiagnostics,
         projectReferences: params.projectReferences,
-        resolutionHost: params.resolutionHost && params.resolutionHost(this.getModuleResolutionHost(), () => this.compilerOptions.get()),
+        resolutionHost: params.resolutionHost
+          && params.resolutionHost(this.getModuleResolutionHost(), () => getNormalizedCompilerOptions(this.compilerOptions.get(), this.fileSystemWrapper)),
         skipLoadingLibFiles: params.skipLoadingLibFiles,
         libFolderPath: params.libFolderPath,
       })

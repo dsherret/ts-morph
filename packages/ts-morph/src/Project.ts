@@ -101,9 +101,11 @@ export class Project {
       : new TsConfigResolver(fileSystemWrapper, fileSystemWrapper.getStandardizedAbsolutePath(options.tsConfigFilePath), getEncoding());
 
     // compiler options initialization
-    const compilerOptions = getCompilerOptions();
     const compilerOptionsContainer = new CompilerOptionsContainer(options.defaultCompilerOptions);
-    compilerOptionsContainer.set(compilerOptions);
+    if (tsConfigResolver != null)
+      compilerOptionsContainer.set(tsConfigResolver.getCompilerOptions());
+    if (options.compilerOptions != null)
+      compilerOptionsContainer.set(options.compilerOptions);
 
     // setup context
     this._context = new ProjectContext({
@@ -124,7 +126,7 @@ export class Project {
 
     // add any file paths from the tsconfig if necessary
     if (tsConfigResolver != null && options.skipAddingFilesFromTsConfig !== true) {
-      this.#addSourceFilesForTsConfigResolver(tsConfigResolver, compilerOptions);
+      this.#addSourceFilesForTsConfigResolver(tsConfigResolver, compilerOptionsContainer.get());
 
       if (!options.skipFileDependencyResolution)
         this.resolveSourceFileDependencies();
@@ -139,17 +141,6 @@ export class Project {
       if (options.useInMemoryFileSystem)
         return new InMemoryFileSystemHost();
       return options.fileSystem ?? new RealFileSystemHost();
-    }
-
-    function getCompilerOptions(): CompilerOptions {
-      return {
-        ...getTsConfigCompilerOptions(),
-        ...(options.compilerOptions ?? {}) as CompilerOptions,
-      };
-    }
-
-    function getTsConfigCompilerOptions() {
-      return tsConfigResolver?.getCompilerOptions() ?? {};
     }
 
     function getEncoding() {
@@ -186,8 +177,9 @@ export class Project {
 
     compilerFactory.onSourceFileAdded(onSourceFileAdded);
 
+    let compilerProgram: ts.Program;
     try {
-      this.getProgram().compilerObject; // create the program
+      compilerProgram = this.getProgram().compilerObject; // create the program
     } finally {
       compilerFactory.onSourceFileAdded(onSourceFileAdded, false); // unsubscribe
     }
@@ -197,6 +189,20 @@ export class Project {
       sourceFiles.add(sourceFile);
     for (const sourceFile of result.unchangedSourceFiles)
       sourceFiles.delete(sourceFile);
+
+    if (result.changedSourceFiles.length > 0) {
+      if (result.changedSourceFiles.some(sf => compilerProgram.getSourceFile(sf.getFilePath()) == null))
+        this._context.resetProgram();
+      else {
+        const synchronizedProgram = this._context.languageService._getSynchronizedProgram();
+        if (
+          synchronizedProgram != null
+          && result.changedSourceFiles.some(sf => synchronizedProgram.getSourceFile(sf.getFilePath()) == null)
+        ) {
+          this._context.languageService._incrementProjectVersion();
+        }
+      }
+    }
 
     return Array.from(sourceFiles.values());
   }

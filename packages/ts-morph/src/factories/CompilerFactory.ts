@@ -117,6 +117,17 @@ export class CompilerFactory {
   }
 
   /**
+   * Gets the in-project source file paths from the internal cache.
+   */
+  *getInProjectSourceFilePaths() {
+    const { inProjectCoordinator } = this.#context;
+    for (const [filePath, sourceFile] of this.#sourceFileCacheByFilePath) {
+      if (inProjectCoordinator.isSourceFileInProject(sourceFile))
+        yield filePath;
+    }
+  }
+
+  /**
    * Gets the child directories of a directory.
    * @param dirPath - Directory path.
    */

@@ -1,5 +1,5 @@
 import { CompilerOptions, FileUtils, StandardizedFilePath, SyntaxKind, ts } from "@ts-morph/common";
-import { SourceFile, Symbol } from "../../compiler";
+import { SourceFile, StringLiteral, Symbol } from "../../compiler";
 
 export class ModuleUtils {
   private constructor() {
@@ -66,5 +66,23 @@ export class ModuleUtils {
     if (declarations.length === 0 || declarations[0].getKind() !== SyntaxKind.SourceFile)
       return undefined;
     return declarations[0] as SourceFile;
+  }
+
+  static getReferencedSourceFileFromResolvedModule(literal: StringLiteral): SourceFile | undefined {
+    const context = literal._context;
+    if (!context.hasLanguageService())
+      return undefined;
+
+    const program = context.program.compilerObject;
+    const resolvedModule: ts.ResolvedModuleFull | undefined = (program as any)
+      .getResolvedModuleFromModuleSpecifier(literal.compilerNode, literal._sourceFile.compilerNode)?.resolvedModule;
+    if (resolvedModule == null)
+      return undefined;
+
+    const resolvedCompilerSourceFile = program.getSourceFile(resolvedModule.resolvedFileName);
+    if (resolvedCompilerSourceFile == null)
+      return undefined;
+
+    return context.compilerFactory.getSourceFile(resolvedCompilerSourceFile, { markInProject: false });
   }
 }

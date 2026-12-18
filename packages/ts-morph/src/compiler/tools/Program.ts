@@ -1,4 +1,4 @@
-import { errors, getEmitModuleResolutionKind, ModuleResolutionKind, nameof, ts } from "@ts-morph/common";
+import { errors, getEmitModuleResolutionKind, getNormalizedCompilerOptions, ModuleResolutionKind, nameof, ts } from "@ts-morph/common";
 import { ProjectContext } from "../../ProjectContext";
 import { SourceFile } from "../ast/module";
 import { Diagnostic, DiagnosticWithLocation, EmitResult, MemoryEmitResult, MemoryEmitResultFile } from "./results";
@@ -98,7 +98,11 @@ export class Program {
       // need to use ts.createProgram instead of languageService.getProgram() because the
       // program created by the language service is not fully featured (ex. does not write to the file system)
       if (this.#createdCompilerObject == null) {
-        const options = getCompilerOptionsForProgram(this.#context.compilerOptions.get(), this.#projectReferences, host);
+        const options = getCompilerOptionsForProgram(
+          getNormalizedCompilerOptions(this.#context.compilerOptions.get(), this.#context.fileSystemWrapper),
+          this.#projectReferences,
+          host,
+        );
         this.#createdCompilerObject = ts.createProgram({
           rootNames: typeof rootNames === "function" ? rootNames() : rootNames,
           options,
@@ -114,7 +118,7 @@ export class Program {
     };
 
     if (this.#createdCompilerObject != null) {
-      // cache external library status before cached files become root names in the next program
+      // cache external library status before clearing the compiler program
       this.#context.inProjectCoordinator.memoizeExternalLibraryFiles(this.#createdCompilerObject);
       this.#oldProgram = this.#createdCompilerObject;
       this.#createdCompilerObject = undefined;

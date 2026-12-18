@@ -1,4 +1,4 @@
-import { FileUtils, StandardizedFilePath, ts } from "@ts-morph/common";
+import { EventContainer, FileUtils, StandardizedFilePath, ts } from "@ts-morph/common";
 import { SourceFile } from "../compiler";
 import { Directory } from "../fileSystem";
 import { CompilerFactory } from "./CompilerFactory";
@@ -11,12 +11,25 @@ import { CompilerFactory } from "./CompilerFactory";
 export class InProjectCoordinator {
   readonly #compilerFactory: CompilerFactory;
   readonly #notInProjectFiles = new Set<SourceFile>();
+  readonly #sourceFileMarkedInProjectEventContainer = new EventContainer<SourceFile>();
 
   constructor(compilerFactory: CompilerFactory) {
     compilerFactory.onSourceFileRemoved(sourceFile => {
       this.#notInProjectFiles.delete(sourceFile);
     });
     this.#compilerFactory = compilerFactory;
+  }
+
+  /**
+   * Occurs when a cached not-in-project source file is marked as being in the project.
+   * @param subscription - Subscription.
+   * @param subscribe - Whether to subscribe or unsubscribe (default to true).
+   */
+  onSourceFileMarkedInProject(subscription: (sourceFile: SourceFile) => void, subscribe = true) {
+    if (subscribe)
+      this.#sourceFileMarkedInProjectEventContainer.subscribe(subscription);
+    else
+      this.#sourceFileMarkedInProjectEventContainer.unsubscribe(subscription);
   }
 
   /** Sets the source file as not being in the project. */
@@ -31,7 +44,8 @@ export class InProjectCoordinator {
       return;
 
     this.#internalMarkSourceFileAsInProject(sourceFile);
-    this.#notInProjectFiles.delete(sourceFile);
+    if (this.#notInProjectFiles.delete(sourceFile))
+      this.#sourceFileMarkedInProjectEventContainer.fire(sourceFile);
   }
 
   /**
@@ -162,5 +176,6 @@ export class InProjectCoordinator {
   /** Clears cached tracking state. */
   clear() {
     this.#notInProjectFiles.clear();
+    this.#sourceFileMarkedInProjectEventContainer.clear();
   }
 }

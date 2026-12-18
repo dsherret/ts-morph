@@ -8,6 +8,7 @@ import { readDirectory } from "../tsconfig/readDirectory";
 import { ScriptTarget, ts } from "../typescript";
 import { nameof } from "../utils";
 import { getHostDirectories } from "./getHostDirectories";
+import { getNormalizedCompilerOptions } from "./getNormalizedCompilerOptions";
 import { ResolutionHost } from "./ResolutionHost";
 import { TsSourceFileContainer } from "./TsSourceFileContainer";
 
@@ -112,7 +113,7 @@ export function createHosts(options: CreateHostsOptions) {
 
   const languageServiceHost: ts.LanguageServiceHost = {
     getCompilationSettings: () => {
-      const settings = compilerOptions.get();
+      const settings = getNormalizedCompilerOptions(compilerOptions.get(), transactionalFileSystem);
       const projectReferences = getProjectReferences?.();
       if (
         projectReferences != null

@@ -1248,6 +1248,33 @@ describe("Project", () => {
     });
   });
 
+  describe("compilerOptions path mappings", () => {
+    it("should resolve programmatic paths relative to tsConfigFilePath and normalize relative baseUrl", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync("/repo/src/tsconfig.json", JSON.stringify({ compilerOptions: {}, include: ["./**/*.ts"] }));
+      fileSystem.writeFileSync("/repo/src/vs/editor/a.ts", "export const a = 1;");
+      fileSystem.writeFileSync("/repo/src/vs/editor/main.ts", `import { a } from "vs/editor/a"; export { a };`);
+
+      const project = createProjectSync({
+        fileSystem,
+        tsConfigFilePath: "/repo/src/tsconfig.json",
+        compilerOptions: {
+          baseUrl: ".",
+          paths: { "vs/*": ["./vs/*"] },
+        },
+        skipLoadingLibFiles: true,
+      });
+
+      const program = project.createProgram();
+      const main = program.getSourceFile("/repo/src/vs/editor/main.ts")!;
+      const fileA = program.getSourceFile("/repo/src/vs/editor/a.ts")!;
+      expect(fileA.fileName).to.equal("/repo/src/vs/editor/a.ts");
+      const importDecl = main.statements[0] as ts.ImportDeclaration;
+      const symbol = program.getTypeChecker().getSymbolAtLocation(importDecl.moduleSpecifier);
+      expect(symbol?.declarations?.[0]).to.equal(fileA);
+    });
+  });
+
   function setup() {
     const project = createProjectSync({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
     return { project };

@@ -111,10 +111,11 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
    * Gets the source file referenced in the module specifier or returns undefined if it can't find it.
    */
   getModuleSpecifierSourceFile() {
-    const symbol = this.getModuleSpecifier().getSymbol();
-    if (symbol == null)
-      return undefined;
-    return ModuleUtils.getReferencedSourceFileFromSymbol(symbol);
+    const moduleSpecifier = this.getModuleSpecifier();
+    const symbol = moduleSpecifier.getSymbol();
+    if (symbol != null)
+      return ModuleUtils.getReferencedSourceFileFromSymbol(symbol);
+    return ModuleUtils.getReferencedSourceFileFromResolvedModule(moduleSpecifier);
   }
 
   /**
