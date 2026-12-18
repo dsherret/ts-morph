@@ -32,9 +32,6 @@ export class SourceFileReferenceContainer {
   }
 
   refresh() {
-    if (this.#unresolvedLiterals.length > 0)
-      this.#sourceFile._context.compilerFactory.onSourceFileAdded(this.#resolveUnresolved, false);
-
     this.clear();
     this.#populateReferences();
 
@@ -43,7 +40,10 @@ export class SourceFileReferenceContainer {
   }
 
   clear() {
-    this.#unresolvedLiterals.length = 0;
+    if (this.#unresolvedLiterals.length > 0) {
+      this.#unresolvedLiterals.length = 0;
+      this.#sourceFile._context.compilerFactory.onSourceFileAdded(this.#resolveUnresolved, false);
+    }
     for (const [node, sourceFile] of this.#nodesInThis.getEntries()) {
       this.#nodesInThis.removeByKey(node);
       sourceFile._referenceContainer.#nodesInOther.removeByKey(node);
@@ -51,8 +51,18 @@ export class SourceFileReferenceContainer {
   }
 
   #resolveUnresolved = () => {
+    if (this.#sourceFile.wasForgotten()) {
+      this.clear();
+      return;
+    }
+
     for (let i = this.#unresolvedLiterals.length - 1; i >= 0; i--) {
       const literal = this.#unresolvedLiterals[i];
+      if (literal.wasForgotten()) {
+        this.#unresolvedLiterals.splice(i, 1);
+        continue;
+      }
+
       const sourceFile = this.#getSourceFileForLiteral(literal);
       if (sourceFile != null) {
         this.#unresolvedLiterals.splice(i, 1);
