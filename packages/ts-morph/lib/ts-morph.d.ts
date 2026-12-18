@@ -9551,6 +9551,7 @@ export declare class CombinedCodeActions {
 
 /** Definition info. */
 export declare class DefinitionInfo<TCompilerObject extends ts.DefinitionInfo = ts.DefinitionInfo> extends DocumentSpan<TCompilerObject> {
+  #private;
   protected constructor();
   /** Gets the kind. */
   getKind(): ts.ScriptElementKind;
@@ -9616,6 +9617,7 @@ export declare class DiagnosticWithLocation extends Diagnostic<ts.DiagnosticWith
 
 /** Document span. */
 export declare class DocumentSpan<TCompilerObject extends ts.DocumentSpan = ts.DocumentSpan> {
+  #private;
   protected constructor();
   /** Gets the compiler object. */
   get compilerObject(): TCompilerObject;
