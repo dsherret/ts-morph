@@ -47,32 +47,67 @@ export class RangeParentHandler implements NodeHandler {
     // handle any custom mappings
     this.#handleCustomMappings(newNode, newSourceFile);
 
-    // get the first child
-    while (!currentNodeChildren.done && !newNodeChildren.done && newNodeChildren.peek.getStart(newSourceFile) < this.#start)
-      this.#straightReplace(currentNodeChildren.next(), newNodeChildren.next(), newSourceFile);
-
-    // handle the new nodes
-    const newNodes: ts.Node[] = [];
+    // straight-replace unaffected leading children strictly before the edited range
     while (
-      !newNodeChildren.done && newNodeChildren.peek.getStart(newSourceFile) >= this.#start
-      && getRealEnd(newNodeChildren.peek, newSourceFile) <= this.#end
+      !currentNodeChildren.done
+      && !newNodeChildren.done
+      && getRealStart(newNodeChildren.peek, newSourceFile) < this.#start
+      && getRealEnd(newNodeChildren.peek, newSourceFile) <= this.#start
+      && getRealEnd(currentNodeChildren.peek, currentSourceFile) <= this.#start
     ) {
-      newNodes.push(newNodeChildren.next());
+      this.#straightReplace(currentNodeChildren.next(), newNodeChildren.next(), newSourceFile);
     }
 
-    // handle the nodes being replaced
-    if (this.#replacingLength != null) {
-      const replacingEnd = this.#start + this.#replacingLength;
-      const oldNodes: ts.Node[] = [];
+    // collect affected new and old children, expanding bounds when edits merge adjacent siblings (ex. JsxText)
+    const replacingEnd = this.#start + (this.#replacingLength ?? 0);
+    const delta = this.#end - replacingEnd;
+    let newRangeEnd = this.#end;
+    let oldRangeEnd = replacingEnd;
+    const newNodes: ts.Node[] = [];
+    const oldNodes: ts.Node[] = [];
 
-      while (
-        !currentNodeChildren.done
-        && (getRealEnd(currentNodeChildren.peek, currentSourceFile) <= replacingEnd
-          || currentNodeChildren.peek.getStart(currentSourceFile) < replacingEnd)
-      ) {
-        oldNodes.push(currentNodeChildren.next());
+    let advanced = true;
+    while (advanced) {
+      advanced = false;
+
+      while (!newNodeChildren.done) {
+        const peek = newNodeChildren.peek;
+        const peekStart = getRealStart(peek, newSourceFile);
+        const peekEnd = getRealEnd(peek, newSourceFile);
+        const isInNewRange = this.#replacingLength != null
+          ? peekStart < newRangeEnd || peekEnd <= newRangeEnd
+          : peekStart < newRangeEnd;
+        if (!isInNewRange)
+          break;
+
+        newNodes.push(newNodeChildren.next());
+        advanced = true;
+        if (peekEnd > newRangeEnd) {
+          newRangeEnd = peekEnd;
+          oldRangeEnd = Math.max(oldRangeEnd, peekEnd - delta);
+        }
       }
 
+      while (!currentNodeChildren.done) {
+        const peek = currentNodeChildren.peek;
+        const peekStart = getRealStart(peek, currentSourceFile);
+        const peekEnd = getRealEnd(peek, currentSourceFile);
+        const isInOldRange = this.#replacingLength != null
+          ? peekStart < oldRangeEnd || peekEnd <= oldRangeEnd
+          : peekStart < oldRangeEnd;
+        if (!isInOldRange)
+          break;
+
+        oldNodes.push(currentNodeChildren.next());
+        advanced = true;
+        if (peekEnd > oldRangeEnd) {
+          oldRangeEnd = peekEnd;
+          newRangeEnd = Math.max(newRangeEnd, peekEnd + delta);
+        }
+      }
+    }
+
+    if (oldNodes.length > 0) {
       // if the new node kinds and the old node kinds are the same, then don't forget the existing nodes
       if (oldNodes.length === newNodes.length && oldNodes.every((node, i) => node.kind === newNodes[i].kind)) {
         for (let i = 0; i < oldNodes.length; i++) {
@@ -122,8 +157,15 @@ export class RangeParentHandler implements NodeHandler {
   }
 }
 
+// JsxText owns leading whitespace and comment-like text, which getStart() skips as trivia
+function getRealStart(node: ts.Node, sourceFile: ts.SourceFile) {
+  if (node.kind === ts.SyntaxKind.JsxText)
+    return node.pos;
+  return node.getStart(sourceFile);
+}
+
 // this is sadly necessary due to TS issue #35455 where a JSDocTag node's end will not actually be the end
-function getRealEnd(node: ts.Node, sourceFile: ts.SourceFile) {
+export function getRealEnd(node: ts.Node, sourceFile: ts.SourceFile) {
   if (node.kind >= ts.SyntaxKind.FirstJSDocNode && node.kind <= ts.SyntaxKind.LastJSDocNode) {
     return getPreviousMatchingPos(
       sourceFile.text,
