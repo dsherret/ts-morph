@@ -1,7 +1,7 @@
-import { Node } from "../../compiler";
+import { Node, SyntaxList } from "../../compiler";
 import { FormattingKind } from "../formatting";
 import { NodeHandlerFactory } from "../nodeHandlers";
-import { ChangingChildOrderTextManipulator } from "../textManipulators";
+import { ChangingChildOrderTextManipulator, ChangingCommaSeparatedChildOrderTextManipulator } from "../textManipulators";
 import { doManipulation } from "./doManipulation";
 
 export interface ChangeChildOrderOptions<TParentNode extends Node> {
@@ -22,5 +22,28 @@ export function changeChildOrder<TParentNode extends Node>(opts: ChangeChildOrde
     parent._sourceFile,
     new ChangingChildOrderTextManipulator(opts),
     new NodeHandlerFactory().getForChangingChildOrder(opts),
+  );
+}
+
+export interface ChangeCommaSeparatedChildOrderOptions {
+  parent: SyntaxList;
+  oldIndex: number;
+  newIndex: number;
+}
+
+/**
+ * Changes the child order of a node within a comma-separated syntax list.
+ * @param opts - Options.
+ */
+export function changeCommaSeparatedChildOrder(opts: ChangeCommaSeparatedChildOrderOptions) {
+  const { parent } = opts;
+
+  doManipulation(
+    parent._sourceFile,
+    new ChangingCommaSeparatedChildOrderTextManipulator(opts),
+    new NodeHandlerFactory().getForChangingChildOrder({
+      ...opts,
+      isCommaSeparated: true,
+    }),
   );
 }

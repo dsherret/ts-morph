@@ -1,12 +1,12 @@
 import { nameof, StringUtils, SyntaxKind, ts } from "@ts-morph/common";
 import { FormattingKind, removeChildrenWithFormatting } from "../../../manipulation";
 import { EnumMemberSpecificStructure, EnumMemberStructure, StructureKind } from "../../../structures";
-import { InitializerExpressionableNode, JSDocableNode, PropertyNamedNode } from "../base";
+import { ChildOrderableNode, InitializerExpressionableNode, JSDocableNode, PropertyNamedNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
 
-const createBase = <T extends typeof Node>(ctor: T) => JSDocableNode(InitializerExpressionableNode(PropertyNamedNode(ctor)));
+const createBase = <T extends typeof Node>(ctor: T) => ChildOrderableNode(JSDocableNode(InitializerExpressionableNode(PropertyNamedNode(ctor))));
 export const EnumMemberBase = createBase(Node);
 export class EnumMember extends EnumMemberBase<ts.EnumMember> {
   /**

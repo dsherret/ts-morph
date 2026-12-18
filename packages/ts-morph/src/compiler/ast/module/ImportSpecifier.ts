@@ -2,6 +2,7 @@ import { nameof, StringUtils, SyntaxKind, ts } from "@ts-morph/common";
 import { insertIntoParentTextRange, removeChildren, removeCommaSeparatedChild } from "../../../manipulation";
 import { ImportSpecifierSpecificStructure, ImportSpecifierStructure, StructureKind } from "../../../structures";
 import { isValidVariableName } from "../../../utils";
+import { ChildOrderableNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
@@ -9,7 +10,7 @@ import { StringLiteral } from "../literal";
 
 // todo: There's a lot of common code that could be shared with ExportSpecifier. It could be moved to a mixin.
 
-export const ImportSpecifierBase = Node;
+export const ImportSpecifierBase = ChildOrderableNode(Node);
 export class ImportSpecifier extends ImportSpecifierBase<ts.ImportSpecifier> {
   /**
    * Sets the identifier being imported.

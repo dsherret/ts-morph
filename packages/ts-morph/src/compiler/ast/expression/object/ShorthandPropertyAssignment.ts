@@ -6,7 +6,7 @@ import {
   ShorthandPropertyAssignmentStructure,
   StructureKind,
 } from "../../../../structures";
-import { InitializerExpressionGetableNode, JSDocableNode, NamedNode, QuestionTokenableNode } from "../../base";
+import { ChildOrderableNode, InitializerExpressionGetableNode, JSDocableNode, NamedNode, QuestionTokenableNode } from "../../base";
 import { callBaseGetStructure } from "../../callBaseGetStructure";
 import { callBaseSet } from "../../callBaseSet";
 import { Expression } from "../Expression";
@@ -17,9 +17,9 @@ import { PropertyAssignment } from "./PropertyAssignment";
 // (See https://github.com/Microsoft/TypeScript/pull/5121/files)
 
 const createBase = <T extends typeof ObjectLiteralElement>(ctor: T) =>
-  JSDocableNode(InitializerExpressionGetableNode(
+  ChildOrderableNode(JSDocableNode(InitializerExpressionGetableNode(
     QuestionTokenableNode(NamedNode(ctor)),
-  ));
+  )));
 export const ShorthandPropertyAssignmentBase = createBase(ObjectLiteralElement);
 export class ShorthandPropertyAssignment extends ShorthandPropertyAssignmentBase<ts.ShorthandPropertyAssignment> {
   /**

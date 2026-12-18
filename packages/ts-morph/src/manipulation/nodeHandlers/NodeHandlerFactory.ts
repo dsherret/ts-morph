@@ -53,6 +53,7 @@ export interface ReplaceTreeChangingChildOrderOptions {
   parent: Node;
   oldIndex: number;
   newIndex: number;
+  isCommaSeparated?: boolean;
 }
 
 export interface ReplaceTreeUnwrappingNodeOptions {
@@ -129,10 +130,10 @@ export class NodeHandlerFactory {
   }
 
   getForChangingChildOrder(opts: ReplaceTreeChangingChildOrderOptions) {
-    const { parent: changingParent, oldIndex, newIndex } = opts;
+    const { parent: changingParent, oldIndex, newIndex, isCommaSeparated } = opts;
     const sourceFile = changingParent.getSourceFile();
     const compilerFactory = sourceFile._context.compilerFactory;
-    const changeChildOrderParentHandler = new ChangeChildOrderParentHandler(compilerFactory, { oldIndex, newIndex });
+    const changeChildOrderParentHandler = new ChangeChildOrderParentHandler(compilerFactory, { oldIndex, newIndex, isCommaSeparated });
 
     if (changingParent === sourceFile)
       return changeChildOrderParentHandler;

@@ -4,7 +4,7 @@ import { ExportSpecifierSpecificStructure, ExportSpecifierStructure, StructureKi
 import { isValidVariableName } from "../../../utils";
 import { Symbol } from "../../symbols";
 import { LocalTargetDeclarations } from "../aliases";
-import { JSDocableNode } from "../base";
+import { ChildOrderableNode, JSDocableNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
@@ -13,7 +13,8 @@ import { Identifier } from "../name";
 
 // todo: There's a lot of common code that could be shared with ImportSpecifier. It could be moved to a mixin.
 
-export const ExportSpecifierBase = JSDocableNode(Node);
+const createBase = <T extends typeof Node>(ctor: T) => ChildOrderableNode(JSDocableNode(ctor));
+export const ExportSpecifierBase = createBase(Node);
 export class ExportSpecifier extends ExportSpecifierBase<ts.ExportSpecifier> {
   /**
    * Sets the name of what's being exported.
