@@ -3,6 +3,7 @@ import { expect } from "chai";
 import { ArrowFunction, Node, VariableDeclarationKind } from "../../../../compiler";
 import { IndentationText } from "../../../../options";
 import { StructureKind } from "../../../../structures";
+import { WriterFunction } from "../../../../types";
 import { getInfoFromTextWithDescendant } from "../../testHelpers";
 
 function getInfoFromTextWithExpression(text: string) {
@@ -283,7 +284,10 @@ describe("ArrowFunction", () => {
       });
 
       it("should leave the arrow function unchanged when adding empty statements", () => {
-        for (const input of ["", [], [""], () => {}] as const) {
+        const emptyWriter: WriterFunction = writer => {
+          writer.write("");
+        };
+        for (const input of ["", [], [""], () => {}, emptyWriter] as const) {
           const { expression, sourceFile } = getInfoFromTextWithExpression("const f = () => 5;");
           expect(expression.addStatements(input)).to.deep.equal([]);
           expect(sourceFile.getFullText()).to.equal("const f = () => 5;");
@@ -304,6 +308,8 @@ describe("ArrowFunction", () => {
           ["const f = () => 5;", "}; const evil = 1;"],
           ["() => 5", "} /*"],
           ["const f = () => 5;", "} + { a: 1"],
+          ["() => 5", "if (true) {"],
+          ["const f = () => 5;", "if (true) {"],
         ]
       ) {
         it(`should leave ${text} and held nodes unchanged when adding invalid statement '${badStatement}'`, () => {
@@ -424,6 +430,52 @@ describe("ArrowFunction", () => {
         expression.insertStatements(0, "const x = 1;");
         expect(sourceFile.getFullText()).to.equal(expectedCode);
       });
+
+      for (
+        const [description, startCode, expectedCode] of [
+          [
+            "no-substitution template literal ending with closing backtick on a new line",
+            "const f = () => `hello\n`;",
+            "const f = () => {\n    const x = 1;\n    return `hello\n`;\n};",
+          ],
+          [
+            "CRLF template literal ending with closing backtick on a new line",
+            "const f = () => `hello\r\n`;",
+            "const f = () => {\n    const x = 1;\n    return `hello\r\n`;\n};",
+          ],
+          [
+            "template tail ending with closing backtick on a new line",
+            "const f = () => `a${1}\n`;",
+            "const f = () => {\n    const x = 1;\n    return `a${1}\n`;\n};",
+          ],
+          [
+            "line-continued string literal ending with closing quote on a new line",
+            "const f = () => \"hello\\\n\";",
+            "const f = () => {\n    const x = 1;\n    return \"hello\\\n\";\n};",
+          ],
+          [
+            "template literal followed by binary operator on closing line",
+            "const f = () => `hello\n` + 1;",
+            "const f = () => {\n    const x = 1;\n    return `hello\n` + 1;\n};",
+          ],
+          [
+            "code continuation line after a closed template literal",
+            "const f = () => `hello` +\n    1;",
+            "const f = () => {\n    const x = 1;\n    return `hello` +\n        1;\n};",
+          ],
+          [
+            "multiline expression inside template substitution",
+            "const f = () => `${\n    1\n}`;",
+            "const f = () => {\n    const x = 1;\n    return `${\n        1\n    }`;\n};",
+          ],
+        ]
+      ) {
+        it(`should preserve string value for ${description}`, () => {
+          const { expression, sourceFile } = getInfoFromTextWithExpression(startCode);
+          expression.insertStatements(0, "const x = 1;");
+          expect(sourceFile.getFullText()).to.equal(expectedCode);
+        });
+      }
 
       it("should handle JSX concise arrow functions", () => {
         const { descendant, sourceFile } = getInfoFromTextWithDescendant<ArrowFunction>(
@@ -614,9 +666,14 @@ describe("ArrowFunction", () => {
       });
 
       it("should leave the arrow function unchanged when setBodyText inserts invalid structure", () => {
-        const { expression, sourceFile } = getInfoFromTextWithExpression("() => 5");
-        expect(() => expression.setBodyText("} /*")).to.throw();
-        expect(sourceFile.getFullText()).to.equal("() => 5");
+        for (const badText of ["} /*", "if (true) {", "/* unclosed"]) {
+          const { expression, sourceFile } = getInfoFromTextWithExpression("() => 5");
+          const body = expression.getBody();
+          expect(() => expression.setBodyText(badText)).to.throw();
+          expect(sourceFile.getFullText()).to.equal("() => 5");
+          expect(expression.wasForgotten()).to.equal(false);
+          expect(body.wasForgotten()).to.equal(false);
+        }
       });
     });
 

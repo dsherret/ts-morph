@@ -1,4 +1,4 @@
-import { errors, ts } from "@ts-morph/common";
+import { errors, SyntaxKind, ts } from "@ts-morph/common";
 import { getNodesToReturn, getRangeWithoutCommentsFromArray, insertIntoParentTextRange, verifyAndGetIndex } from "../../../../manipulation";
 import type { StatementStructures } from "../../../../structures";
 import type { WriterFunction } from "../../../../types";
@@ -6,6 +6,7 @@ import { CharCodes, isNodeAmbientOrInAmbientContext } from "../../../../utils";
 import { Node } from "../../common/Node";
 import type { ArrowFunction } from "../../function";
 import type { InsertChildrenOptions, Statement } from "../../statement";
+import { ExtendedParser } from "../../utils";
 import { getBodyText } from "./getBodyText";
 
 interface ArrowFunctionBlockReplacementInfo {
@@ -49,7 +50,7 @@ export function insertStatementsIntoConciseArrowFunction(
   statementsPrinter.printTexts(writer, statements);
   let insertText = writer.toString();
 
-  if (insertText.length === 0)
+  if (insertText.length === 0 || insertText === info.childIndentText)
     return [];
 
   // match SyntaxList#insertChildText when inserting at the end of a block
@@ -128,11 +129,21 @@ function replaceConciseArrowFunctionBody(arrowFunction: ArrowFunction, info: Arr
     replacing: {
       textLength: info.replacingLength,
     },
-    customMappings: newParent => {
+    customMappings: (newParent, newSourceFile) => {
       const newArrowFunction = newParent as ts.ArrowFunction;
-      // ensure inserted text did not close the block early or alter the arrow function's body kind
-      if (!ts.isBlock(newArrowFunction.body) || newArrowFunction.body.end !== info.insertPos + newText.length)
+      const bodyChildren = ts.isBlock(newArrowFunction.body)
+        ? ExtendedParser.getCompilerChildren(newArrowFunction.body, newSourceFile)
+        : undefined;
+      const closeBrace = bodyChildren?.[bodyChildren.length - 1];
+      const expectedEnd = info.insertPos + newText.length;
+      // ensure inserted text did not close the block early, swallow the closing brace, or alter the body kind
+      if (
+        closeBrace?.kind !== SyntaxKind.CloseBraceToken
+        || closeBrace.getStart(newSourceFile) !== expectedEnd - 1
+        || closeBrace.end !== expectedEnd
+      ) {
         throw new errors.InvalidOperationError("The inserted text changed the structure of the arrow function.");
+      }
       return [];
     },
   });
@@ -204,7 +215,8 @@ function getReturnStatementText(arrowFunction: ArrowFunction, childIndentText: s
   const adjustedRemainder = shiftLinesIndentation(remainder, indentDelta, {
     indentText: indentUnit,
     indentSizeInSpaces,
-    isInStringAtPos: pos => sourceFile.isInStringAtPos(remainderStartPos + pos),
+    // check the preceding newline so lines starting with a closing string/template delimiter stay unindented
+    isInStringAtPos: pos => sourceFile.isInStringAtPos(remainderStartPos + pos - 1),
   });
 
   return `${childIndentText}return ${firstLine}${adjustedRemainder};`;
