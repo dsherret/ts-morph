@@ -2,6 +2,7 @@ import {
   CompilerOptions,
   errors,
   FileSystemHost,
+  FileUtils,
   InMemoryFileSystemHost,
   ModuleKind,
   ModuleResolutionKind,
@@ -9,6 +10,7 @@ import {
   ResolutionHosts,
   ScriptKind,
   ScriptTarget,
+  StandardizedFilePath,
   SyntaxKind,
   ts,
 } from "@ts-morph/common";
@@ -497,7 +499,208 @@ const test = new Test();`,
       assertHasSourceFiles(project, ["/main.ts", "/node_modules/first.d.ts", "/node_modules/library/node_modules/second.d.ts"]);
       assertHasDirectories(project, ["/", "/node_modules", "/node_modules/library", "/node_modules/library/node_modules"]);
     });
+
+    it("should not mark symlinked external library files outside node_modules as in project", () => {
+      const { project } = symlinkMonorepoSetup();
+
+      assertHasSourceFiles(project, ["/monorepo/package-b/index.ts", "/monorepo/package-b/local.ts"]);
+      assertHasDirectories(project, ["/monorepo/package-b"]);
+
+      const depFile = project.getSourceFileOrThrow("/monorepo/package-a/dependency.ts");
+      const helperFile = project.getSourceFileOrThrow("/monorepo/package-a/sub/helper.ts");
+      expect(depFile.isFromExternalLibrary()).to.be.true;
+      expect(helperFile.isFromExternalLibrary()).to.be.true;
+      expect(depFile.isInNodeModules()).to.be.false;
+      expect(
+        project.getSourceFileOrThrow("/monorepo/package-b/index.ts").getImportDeclarations()[0].getModuleSpecifierSourceFileOrThrow().getFilePath(),
+      ).to.equal("/monorepo/package-a/dependency.ts");
+    });
+
+    it("should not mark symlinked external library files as in project after program reset before resolution", () => {
+      const { project } = symlinkMonorepoSetup({ skipFileDependencyResolution: true });
+
+      project.getProgram().compilerObject;
+      project.getSourceFileOrThrow("/monorepo/package-b/index.ts").addStatements("export const extra = 2;");
+
+      const resolved = project.resolveSourceFileDependencies();
+      expect(resolved.map(f => f.getFilePath())).to.deep.equal(["/monorepo/package-b/local.ts"]);
+      assertHasSourceFiles(project, ["/monorepo/package-b/index.ts", "/monorepo/package-b/local.ts"]);
+      assertHasDirectories(project, ["/monorepo/package-b"]);
+      expect(project.getSourceFileOrThrow("/monorepo/package-a/dependency.ts").isFromExternalLibrary()).to.be.true;
+    });
+
+    it("should not mark symlinked external library files as in project after language service discovery and reset", () => {
+      const { project } = symlinkMonorepoSetup({ skipFileDependencyResolution: true });
+      const indexFile = project.getSourceFileOrThrow("/monorepo/package-b/index.ts");
+      const depImportName = indexFile.getImportDeclarations()[0].getNamedImports()[0].getNameNode();
+
+      project.getLanguageService().getDefinitions(depImportName);
+      indexFile.addStatements("export const extra = 2;");
+
+      const resolved = project.resolveSourceFileDependencies();
+      expect(resolved.map(f => f.getFilePath())).to.deep.equal(["/monorepo/package-b/local.ts"]);
+      assertHasSourceFiles(project, ["/monorepo/package-b/index.ts", "/monorepo/package-b/local.ts"]);
+      assertHasDirectories(project, ["/monorepo/package-b"]);
+      expect(project.getSourceFileOrThrow("/monorepo/package-a/dependency.ts").isFromExternalLibrary()).to.be.true;
+      expect(project.getSourceFileOrThrow("/monorepo/package-a/sub/helper.ts").isFromExternalLibrary()).to.be.true;
+    });
+
+    it("should not mark symlinked external library files as in project after language service discovery and adding a file", () => {
+      const { project } = symlinkMonorepoSetup({ skipFileDependencyResolution: true });
+      const indexFile = project.getSourceFileOrThrow("/monorepo/package-b/index.ts");
+      const depImportName = indexFile.getImportDeclarations()[0].getNamedImports()[0].getNameNode();
+
+      project.getLanguageService().getDefinitions(depImportName);
+      project.createSourceFile("/monorepo/package-b/extra.ts", "export const extra = 3;\n");
+
+      const resolved = project.resolveSourceFileDependencies();
+      expect(resolved.map(f => f.getFilePath())).to.deep.equal(["/monorepo/package-b/local.ts"]);
+      assertHasSourceFiles(project, [
+        "/monorepo/package-b/extra.ts",
+        "/monorepo/package-b/index.ts",
+        "/monorepo/package-b/local.ts",
+      ]);
+      assertHasDirectories(project, ["/monorepo/package-b"]);
+      expect(project.getSourceFileOrThrow("/monorepo/package-a/dependency.ts").isFromExternalLibrary()).to.be.true;
+    });
+
+    it("should not mark symlinked @types external library files outside node_modules as in project", () => {
+      const fileSystem = createSymlinkFileSystem([
+        { from: "/monorepo/node_modules/@types/my-types", to: "/monorepo/types-pkg" },
+      ]);
+      fileSystem.writeFileSync(
+        "/monorepo/types-pkg/package.json",
+        JSON.stringify({ name: "@types/my-types", version: "1.0.0", types: "index.d.ts" }),
+      );
+      fileSystem.writeFileSync("/monorepo/types-pkg/index.d.ts", "declare const MY_GLOBAL: number;\n");
+      fileSystem.writeFileSync(
+        "/monorepo/package-b/tsconfig.json",
+        JSON.stringify({ compilerOptions: { moduleResolution: "bundler", module: "esnext" }, files: ["index.ts"] }),
+      );
+      fileSystem.writeFileSync(
+        "/monorepo/package-b/index.ts",
+        `/// <reference types="my-types" />\nexport const value = MY_GLOBAL;\n`,
+      );
+
+      const project = new Project({
+        tsConfigFilePath: "/monorepo/package-b/tsconfig.json",
+        fileSystem,
+        skipLoadingLibFiles: true,
+      });
+
+      assertHasSourceFiles(project, ["/monorepo/package-b/index.ts"]);
+      assertHasDirectories(project, ["/monorepo/package-b"]);
+      expect(project.getSourceFileOrThrow("/monorepo/types-pkg/index.d.ts").isFromExternalLibrary()).to.be.true;
+    });
+
+    it("should include a symlinked workspace file when explicitly added or imported via relative path", () => {
+      const { project } = symlinkMonorepoSetup();
+
+      project.addSourceFileAtPath("/monorepo/package-a/dependency.ts");
+      project.resolveSourceFileDependencies();
+      assertHasSourceFiles(project, [
+        "/monorepo/package-b/index.ts",
+        "/monorepo/package-b/local.ts",
+        "/monorepo/package-a/dependency.ts",
+      ]);
+
+      const { project: relativeProject } = symlinkMonorepoSetup({
+        indexText: `import { dep } from "package-a";\nimport { dep as relDep } from "../package-a/dependency";\nexport const value = dep + relDep;\n`,
+      });
+      assertHasSourceFiles(relativeProject, [
+        "/monorepo/package-b/index.ts",
+        "/monorepo/package-a/dependency.ts",
+        "/monorepo/package-a/sub/helper.ts",
+      ]);
+    });
+
+    it("should not promote symlinked external library files when a glob matches an existing source beside the symlink target", () => {
+      const fileSystem = createSymlinkFileSystem([
+        { from: "/monorepo/node_modules/package-a", to: "/monorepo/package-a" },
+      ]);
+      fileSystem.writeFileSync(
+        "/monorepo/package-a/package.json",
+        JSON.stringify({ name: "package-a", version: "1.0.0", main: "dependency.ts" }),
+      );
+      fileSystem.writeFileSync("/monorepo/package-a/dependency.ts", "export const dep = 42;\n");
+      fileSystem.writeFileSync("/monorepo/main.ts", `import { dep } from "package-a";\nexport const value = dep;\n`);
+      fileSystem.writeFileSync(
+        "/monorepo/tsconfig.json",
+        JSON.stringify({ compilerOptions: { moduleResolution: "bundler", module: "esnext" }, files: ["main.ts"] }),
+      );
+
+      const project = new Project({ fileSystem, tsConfigFilePath: "/monorepo/tsconfig.json", skipLoadingLibFiles: true });
+      const sourceFiles = project.addSourceFilesAtPaths("/monorepo/*.ts");
+      expect(sourceFiles.map(file => file.getFilePath())).to.deep.equal(["/monorepo/main.ts"]);
+      expect(project.resolveSourceFileDependencies().map(file => file.getFilePath())).to.deep.equal([]);
+      assertHasSourceFiles(project, ["/monorepo/main.ts"]);
+    });
   });
+
+  function symlinkMonorepoSetup(options: ProjectOptions & { indexText?: string } = {}) {
+    const { indexText, ...projectOptions } = options;
+    const fileSystem = createSymlinkFileSystem([
+      { from: "/monorepo/node_modules/package-a", to: "/monorepo/package-a" },
+    ]);
+    fileSystem.writeFileSync(
+      "/monorepo/package.json",
+      JSON.stringify({ name: "monorepo", private: true, workspaces: ["package-a", "package-b"] }),
+    );
+    fileSystem.writeFileSync(
+      "/monorepo/package-a/package.json",
+      JSON.stringify({ name: "package-a", version: "1.0.0", main: "dependency.ts" }),
+    );
+    fileSystem.writeFileSync(
+      "/monorepo/package-a/dependency.ts",
+      `import { helper } from "./sub/helper";\nexport const dep = helper;\n`,
+    );
+    fileSystem.writeFileSync("/monorepo/package-a/sub/helper.ts", "export const helper = 42;\n");
+    fileSystem.writeFileSync(
+      "/monorepo/package-b/tsconfig.json",
+      JSON.stringify({ compilerOptions: { moduleResolution: "bundler", module: "esnext" }, files: ["index.ts"] }),
+    );
+    fileSystem.writeFileSync(
+      "/monorepo/package-b/index.ts",
+      indexText ?? `import { dep } from "package-a";\nimport { local } from "./local";\nexport const value = dep + local;\n`,
+    );
+    fileSystem.writeFileSync("/monorepo/package-b/local.ts", "export const local = 1;\n");
+
+    const project = new Project({
+      tsConfigFilePath: "/monorepo/package-b/tsconfig.json",
+      fileSystem,
+      skipLoadingLibFiles: true,
+      ...projectOptions,
+    });
+    return { project, fileSystem };
+  }
+
+  function createSymlinkFileSystem(symlinks: ReadonlyArray<{ from: string; to: string }>) {
+    const fileSystem = new InMemoryFileSystemHost();
+    for (const { from } of symlinks)
+      fileSystem.mkdirSync(FileUtils.getDirPath(from as StandardizedFilePath));
+
+    const resolveSymlinkPath = (path: string) => {
+      const standardizedPath = FileUtils.getStandardizedAbsolutePath(fileSystem, path);
+      for (const { from, to } of symlinks) {
+        if (standardizedPath === from)
+          return to;
+        if (standardizedPath.startsWith(`${from}/`))
+          return to + standardizedPath.slice(from.length);
+      }
+      return standardizedPath;
+    };
+    const origFileExistsSync = fileSystem.fileExistsSync.bind(fileSystem);
+    const origDirectoryExistsSync = fileSystem.directoryExistsSync.bind(fileSystem);
+    const origReadFileSync = fileSystem.readFileSync.bind(fileSystem);
+    const origReadDirSync = fileSystem.readDirSync.bind(fileSystem);
+
+    fileSystem.fileExistsSync = path => origFileExistsSync(resolveSymlinkPath(path));
+    fileSystem.directoryExistsSync = path => origDirectoryExistsSync(resolveSymlinkPath(path));
+    fileSystem.readFileSync = (path, encoding) => origReadFileSync(resolveSymlinkPath(path), encoding);
+    fileSystem.readDirSync = path => origReadDirSync(resolveSymlinkPath(path));
+    fileSystem.realpathSync = path => resolveSymlinkPath(path);
+    return fileSystem;
+  }
 
   function fileDependencyResolutionSetup(options: ProjectOptions = {}) {
     const fileSystem = new InMemoryFileSystemHost();

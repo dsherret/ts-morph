@@ -35,7 +35,7 @@ export class InProjectCoordinator {
   }
 
   /**
-   * Marks source files not in a not in project node_modules folder as being in the project.
+   * Marks source files not in a not-in-project node_modules folder or external library as being in the project.
    * @returns Source files that were marked as being in the project.
    */
   markSourceFilesAsInProjectForResolution() {
@@ -66,7 +66,7 @@ export class InProjectCoordinator {
       const filePath = sourceFile.getFilePath();
       const index = filePath.toLowerCase().lastIndexOf(nodeModulesSearchName);
       if (index === -1)
-        return true;
+        return !sourceFile.isFromExternalLibrary();
 
       // see if the node_modules directory is in the project
       const nodeModulesPath = filePath.substring(0, index + nodeModulesSearchName.length - 1) as StandardizedFilePath; // remove last slash
@@ -88,8 +88,22 @@ export class InProjectCoordinator {
     }
   }
 
+  /**
+   * Caches external library status for not-in-project source files discovered by the program
+   * before the program is reset.
+   */
+  memoizeExternalLibraryFiles() {
+    for (const sourceFile of this.#notInProjectFiles) {
+      if (!sourceFile.wasForgotten())
+        sourceFile._memoizeIsFromExternalLibraryIfTrue();
+    }
+  }
+
   #internalMarkSourceFileAsInProject(sourceFile: SourceFile) {
     (sourceFile as any)._inProject = true;
+    const filePath = sourceFile.getFilePath();
+    if (!isCompilerOwnedPath(filePath))
+      this.#compilerFactory.documentRegistry.addRootFile(filePath);
     this.markDirectoryAsInProject(sourceFile.getDirectory());
   }
 

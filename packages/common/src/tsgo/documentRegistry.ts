@@ -96,6 +96,7 @@ export class DocumentRegistry {
   readonly #api: API;
   readonly #resolveModuleName: ModuleNameResolver | undefined;
   readonly #versions = new Map<string, number>();
+  readonly #rootFiles = new Set<string>();
   readonly #retiredSnapshots: { snapshot: Snapshot; retiredAtGeneration: number }[] = [];
   readonly #pendingChanged = new Set<string>();
   readonly #pendingCreated = new Set<string>();
@@ -140,6 +141,7 @@ export class DocumentRegistry {
     this.#resolveModuleName = options.resolveModuleName;
     for (const fileName of Object.keys(options.files ?? {})) {
       this.#versions.set(fileName, 0);
+      this.#rootFiles.add(fileName);
       this.#addToCommonDirectory(fileName);
     }
     this.#configStale = false;
@@ -186,9 +188,24 @@ export class DocumentRegistry {
    * {@link languageService}, {@link program}, {@link checker} or
    * {@link getSourceFile}, so a batch of writes costs at most one reopen.
    */
-  setSourceFileText(fileName: string, text: string): void {
+  setSourceFileText(fileName: string, text: string, options?: { isRoot?: boolean }): void {
     this.#assertNotDisposed();
-    this.#write([{ fileName, text }]);
+    this.#write([{ fileName, text }], options?.isRoot ?? true);
+  }
+
+  /**
+   * Promotes an already-written or external file into the project's root files
+   * without opening a snapshot.
+   */
+  addRootFile(fileName: string): void {
+    this.#assertNotDisposed();
+    if (this.#rootFiles.has(fileName))
+      return;
+    this.#recordEdit();
+    this.#rootFiles.add(fileName);
+    if (!this.#pendingRootsRemoved.delete(fileName))
+      this.#pendingRootsAdded.add(fileName);
+    this.#addToCommonDirectory(fileName);
   }
 
   /**
@@ -197,9 +214,9 @@ export class DocumentRegistry {
    * The change waits with the others until the next semantic read, keeping
    * syntactic edits free of snapshot overhead.
    */
-  parseSourceFileText(fileName: string, text: string, scriptKind?: ScriptKind): SourceFile {
+  parseSourceFileText(fileName: string, text: string, scriptKind?: ScriptKind, options?: { isRoot?: boolean }): SourceFile {
     this.#assertNotDisposed();
-    this.#write([{ fileName, text }]);
+    this.#write([{ fileName, text }], options?.isRoot ?? true);
     return this.#parse(fileName, text, scriptKind);
   }
 
@@ -244,18 +261,23 @@ export class DocumentRegistry {
    */
   removeSourceFile(fileName: string, options: RemoveSourceFileOptions = {}): void {
     this.#assertNotDisposed();
-    if (!this.#versions.has(fileName))
+    const wasVersioned = this.#versions.delete(fileName);
+    const wasRoot = this.#rootFiles.delete(fileName);
+    if (!wasVersioned && !wasRoot)
       return;
     this.#recordEdit();
-    this.#versions.delete(fileName);
     this.#releaseLease(fileName);
-    this.#fs.removeFile!(fileName);
-    if (!this.#pendingRootsAdded.delete(fileName))
-      this.#pendingRootsRemoved.add(fileName);
-    this.#commonDirectoryStale = true;
+    if (wasVersioned)
+      this.#fs.removeFile!(fileName);
+    if (wasRoot) {
+      if (!this.#pendingRootsAdded.delete(fileName))
+        this.#pendingRootsRemoved.add(fileName);
+      this.#commonDirectoryStale = true;
+    }
     if (this.#pendingCreated.delete(fileName))
       return;
-    this.#queueChange(options.discardContents ? { deleted: [fileName] } : { changed: [fileName] });
+    if (wasVersioned)
+      this.#queueChange(options.discardContents ? { deleted: [fileName] } : { changed: [fileName] });
   }
 
   /** Returns the parsed file, or `undefined` when it is not in the project. */
@@ -382,6 +404,7 @@ export class DocumentRegistry {
     this.#project = undefined;
     this.#projectId = undefined;
     this.#versions.clear();
+    this.#rootFiles.clear();
     this.#pendingChanged.clear();
     this.#pendingCreated.clear();
     this.#pendingDeleted.clear();
@@ -391,7 +414,7 @@ export class DocumentRegistry {
     this.#api.close();
   }
 
-  #write(files: readonly { fileName: string; text: string }[]): void {
+  #write(files: readonly { fileName: string; text: string }[], isRoot = true): void {
     this.#recordEdit();
     // classify before writing so #flushPending sees the file system state prior to this batch
     const created = new Set<string>();
@@ -407,7 +430,8 @@ export class DocumentRegistry {
     this.#flushPending(created, changed);
 
     for (const { fileName, text } of files) {
-      if (!this.#versions.has(fileName)) {
+      if (isRoot && !this.#rootFiles.has(fileName)) {
+        this.#rootFiles.add(fileName);
         if (!this.#pendingRootsRemoved.delete(fileName))
           this.#pendingRootsAdded.add(fileName);
         this.#addToCommonDirectory(fileName);
@@ -541,7 +565,7 @@ export class DocumentRegistry {
     this.#commonDirectoryStale = false;
     const before = commonDirectoryOf(this.#commonDirectoryParts);
     let parts: string[] | undefined;
-    for (const fileName of this.#versions.keys()) {
+    for (const fileName of this.#rootFiles) {
       if (!declarationFileNameRegex.test(fileName))
         parts = narrowCommonDirectory(parts, fileName);
     }
@@ -620,7 +644,7 @@ export class DocumentRegistry {
       const moduleResolver = this.#ensureModuleResolver(compilerOptions);
       const created = this.#api.createSnapshot({
         createPrograms: [{
-          rootFiles: [...this.#versions.keys()],
+          rootFiles: [...this.#rootFiles],
           compilerOptions,
           ...moduleResolver != null ? { options: { moduleResolver } } : {},
         }],
@@ -635,7 +659,7 @@ export class DocumentRegistry {
         const moduleResolver = this.#ensureModuleResolver(compilerOptions);
         reconfigurePrograms = [{
           id: this.#projectId,
-          rootFiles: [...this.#versions.keys()],
+          rootFiles: [...this.#rootFiles],
           compilerOptions,
           ...moduleResolver != null ? { options: { moduleResolver } } : {},
         }];

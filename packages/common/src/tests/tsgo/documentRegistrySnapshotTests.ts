@@ -105,6 +105,7 @@ describe("DocumentRegistry snapshots", () => {
       parseSourceFileText: registry => registry.parseSourceFileText("/a.ts", "export class A { e() {} }\n"),
       parseSourceFileAt: registry => registry.parseSourceFileAt("/a.ts"),
       setSourceFileText: registry => registry.setSourceFileText("/a.ts", "export class A { f() {} }\n"),
+      addRootFile: registry => registry.addRootFile("/b.ts"),
       setCompilerOptions: registry => registry.setCompilerOptions({}),
       invalidateFileSystem: registry => registry.invalidateFileSystem(),
       removeSourceFile: registry => registry.removeSourceFile("/b.ts"),

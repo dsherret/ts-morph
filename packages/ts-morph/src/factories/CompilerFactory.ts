@@ -289,8 +289,10 @@ export class CompilerFactory {
       }
     }
 
-    if (sourceFile != null && options.markInProject)
+    if (sourceFile != null && options.markInProject) {
       sourceFile._markAsInProject();
+      this.documentRegistry.addRootFile(filePath);
+    }
 
     return sourceFile;
   }
@@ -307,10 +309,16 @@ export class CompilerFactory {
       const compilerSourceFile = this.documentRegistry.getSourceFile(fileName);
       return compilerSourceFile == null ? undefined : this.getSourceFile(compilerSourceFile, { markInProject: false });
     }
-    return this.addOrGetSourceFileFromFilePath(
-      this.#context.fileSystemWrapper.getStandardizedAbsolutePath(fileName),
-      { markInProject: false, scriptKind: undefined },
-    );
+    const filePath = this.#context.fileSystemWrapper.getStandardizedAbsolutePath(fileName);
+    const cached = this.#sourceFileCacheByFilePath.get(filePath);
+    if (cached != null)
+      return cached;
+    if (this.documentRegistry.snapshotsOpened > 0) {
+      const compilerSourceFile = this.documentRegistry.getSourceFile(fileName);
+      if (compilerSourceFile != null)
+        return this.getSourceFile(compilerSourceFile, { markInProject: false });
+    }
+    return this.addOrGetSourceFileFromFilePath(filePath, { markInProject: false, scriptKind: undefined });
   }
 
   /**
@@ -599,7 +607,7 @@ export class CompilerFactory {
     const hasBom = StringUtils.hasBom(text);
     if (hasBom)
       text = StringUtils.stripBom(text);
-    this.documentRegistry.setSourceFileText(filePath, text);
+    this.documentRegistry.setSourceFileText(filePath, text, { isRoot: options.markInProject });
 
     const sourceFile: SourceFile = new SourceFile(this.#context, () => {
       const compilerSourceFile = this.documentRegistry.parseSourceFileAt(filePath, options.scriptKind);
@@ -616,8 +624,10 @@ export class CompilerFactory {
     if (hasBom)
       sourceFile._hasBom = true;
 
-    if (options.markInProject)
+    if (options.markInProject) {
       sourceFile._markAsInProject();
+      this.documentRegistry.addRootFile(sourceFile.getFilePath());
+    }
     this.#fireSourceFileAdded(sourceFile);
 
     return sourceFile;
@@ -637,7 +647,9 @@ export class CompilerFactory {
    * derives it from the file extension.
    */
   createCompilerSourceFileFromText(filePath: StandardizedFilePath, text: string, scriptKind?: ScriptKind): ts.SourceFile {
-    return this.documentRegistry.parseSourceFileText(filePath, text, scriptKind);
+    const existing = this.#sourceFileCacheByFilePath.get(filePath);
+    const isRoot = existing == null || existing._isInProject();
+    return this.documentRegistry.parseSourceFileText(filePath, text, scriptKind, { isRoot });
   }
 
   /**
@@ -659,8 +671,10 @@ export class CompilerFactory {
         return createdSourceFile;
       });
 
-    if (options.markInProject)
+    if (options.markInProject) {
       sourceFile._markAsInProject();
+      this.documentRegistry.addRootFile(sourceFile.getFilePath());
+    }
 
     if (wasAdded)
       this.#fireSourceFileAdded(sourceFile);

@@ -7,7 +7,6 @@ import {
   getParseScriptTarget,
   isCompilerOwnedPath,
   LanguageVariant,
-  Memoize,
   ModuleResolutionKind,
   ScriptKind,
   ScriptTarget,
@@ -65,6 +64,7 @@ export const SourceFileBase: Constructor<ModuledNode> & Constructor<StatementedN
 );
 export class SourceFile extends SourceFileBase<ts.SourceFile> {
   #isSaved = false;
+  #isFromExternalLibrary: boolean | undefined;
   readonly #modifiedEventContainer = new EventContainer<SourceFile>();
   readonly #preModifiedEventContainer = new EventContainer<SourceFile>();
   // weak reference lets the cache be collected once no unresolved DocumentSpan or DefinitionInfo holds it
@@ -706,8 +706,10 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
   /**
    * Gets if the source file was discovered while loading an external library.
    */
-  @Memoize
   isFromExternalLibrary() {
+    if (this.#isFromExternalLibrary != null)
+      return this.#isFromExternalLibrary;
+
     // This needs to be memoized and stored before modification because the TypeScript
     // compiler does the following code:
     //
@@ -721,7 +723,23 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
     // asked of the registry rather than of the program, so that the project is not
     // opened to answer it: a file no open snapshot holds was discovered by nothing,
     // and how a file that is held got there does not change when it is edited
-    return this._context.compilerFactory.documentRegistry.isSourceFileFromExternalLibrary(this.getFilePath());
+    const registry = this._context.compilerFactory.documentRegistry;
+    if (registry.snapshotsOpened === 0)
+      return false;
+
+    return this.#isFromExternalLibrary = registry.isSourceFileFromExternalLibrary(this.getFilePath());
+  }
+
+  /**
+   * Caches `isFromExternalLibrary()` as true when the current compiler program discovered this file as external.
+   * @internal
+   */
+  _memoizeIsFromExternalLibraryIfTrue() {
+    if (this.#isFromExternalLibrary != null)
+      return;
+
+    if (this._context.compilerFactory.documentRegistry.isSourceFileFromExternalLibrary(this.getFilePath()))
+      this.#isFromExternalLibrary = true;
   }
 
   /**

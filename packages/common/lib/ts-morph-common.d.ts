@@ -825,14 +825,23 @@ export declare class DocumentRegistry {
      * {@link languageService}, {@link program}, {@link checker} or
      * {@link getSourceFile}, so a batch of writes costs at most one reopen.
      */
-    setSourceFileText(fileName: string, text: string): void;
+    setSourceFileText(fileName: string, text: string, options?: {
+        isRoot?: boolean;
+    }): void;
+    /**
+     * Promotes an already-written or external file into the project's root files
+     * without opening a snapshot.
+     */
+    addRootFile(fileName: string): void;
     /**
      * Writes a file's text and returns the parsed file, without opening the project.
      *
      * The change waits with the others until the next semantic read, keeping
      * syntactic edits free of snapshot overhead.
      */
-    parseSourceFileText(fileName: string, text: string, scriptKind?: ScriptKind): SourceFile;
+    parseSourceFileText(fileName: string, text: string, scriptKind?: ScriptKind, options?: {
+        isRoot?: boolean;
+    }): SourceFile;
     /**
      * Parses the text the registry already holds for a file, without opening the project.
      */
