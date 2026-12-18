@@ -804,6 +804,7 @@ describe("ImportDeclaration", () => {
 
     it("should set everything when specified", () => {
       const structure: OptionalKindAndTrivia<MakeRequired<ImportDeclarationStructure>> = {
+        docs: [{ description: "Test" }],
         isTypeOnly: true,
         defaultImport: "asdf",
         moduleSpecifier: "new",
@@ -817,7 +818,7 @@ describe("ImportDeclaration", () => {
       doTest(
         "import 'test';",
         structure,
-        `import type asdf, * as test from 'new' with {\n    type: "asdf"\n};`,
+        `/** Test */\nimport type asdf, * as test from 'new' with {\n    type: "asdf"\n};`,
       );
     });
 
@@ -844,6 +845,7 @@ describe("ImportDeclaration", () => {
     it("should work when is type only", () => {
       doTest(`import type { } from 'foo' with { type: 'asdf' }`, {
         kind: StructureKind.ImportDeclaration,
+        docs: [],
         isTypeOnly: true,
         defaultImport: undefined,
         moduleSpecifier: "foo",
@@ -860,6 +862,7 @@ describe("ImportDeclaration", () => {
     it("should work when has named imports", () => {
       doTest(`import { a } from 'foo'`, {
         kind: StructureKind.ImportDeclaration,
+        docs: [],
         isTypeOnly: false,
         defaultImport: undefined,
         moduleSpecifier: "foo",
@@ -875,8 +878,9 @@ describe("ImportDeclaration", () => {
     });
 
     it("should work when is a namespace import", () => {
-      doTest(`import * as ts from 'typescript'`, {
+      doTest(`/** Test */\nimport * as ts from 'typescript'`, {
         kind: StructureKind.ImportDeclaration,
+        docs: [{ kind: StructureKind.JSDoc, description: "Test", tags: [] }],
         isTypeOnly: false,
         defaultImport: undefined,
         moduleSpecifier: "typescript",
@@ -889,6 +893,7 @@ describe("ImportDeclaration", () => {
     it("should work for default imports", () => {
       doTest(`import bar from 'foo'`, {
         kind: StructureKind.ImportDeclaration,
+        docs: [],
         isTypeOnly: false,
         defaultImport: "bar",
         moduleSpecifier: "foo",
@@ -901,6 +906,7 @@ describe("ImportDeclaration", () => {
     it("should work for default with named imports", () => {
       doTest(`import bar, {test} from 'foo'`, {
         kind: StructureKind.ImportDeclaration,
+        docs: [],
         isTypeOnly: false,
         defaultImport: "bar",
         moduleSpecifier: "foo",

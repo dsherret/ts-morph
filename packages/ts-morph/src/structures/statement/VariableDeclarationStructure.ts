@@ -1,4 +1,10 @@
-import { BindingNamedNodeStructure, ExclamationTokenableNodeStructure, InitializerExpressionableNodeStructure, TypedNodeStructure } from "../base";
+import {
+  BindingNamedNodeStructure,
+  ExclamationTokenableNodeStructure,
+  InitializerExpressionableNodeStructure,
+  JSDocableNodeStructure,
+  TypedNodeStructure,
+} from "../base";
 import { KindedStructure, Structure } from "../Structure.generated";
 import { StructureKind } from "../StructureKind";
 
@@ -9,7 +15,8 @@ export interface VariableDeclarationStructure
     BindingNamedNodeStructure,
     InitializerExpressionableNodeStructure,
     TypedNodeStructure,
-    ExclamationTokenableNodeStructure
+    ExclamationTokenableNodeStructure,
+    JSDocableNodeStructure
 {
 }
 

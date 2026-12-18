@@ -66,4 +66,13 @@ describe("ExportDeclarationStructurePrinter", () => {
       );
     });
   });
+
+  describe("docs", () => {
+    it("should write docs", () => {
+      doTest(
+        { docs: [{ description: "Test" }], namedExports: ["test"], moduleSpecifier: "test" },
+        `/** Test */\nexport { test } from "test";`,
+      );
+    });
+  });
 });

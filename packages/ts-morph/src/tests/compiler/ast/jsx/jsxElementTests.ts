@@ -112,6 +112,16 @@ describe("JsxElement", () => {
       };
       doTest("const v = <div a1 a2><inner /></div>", structure, "const v = <newName attr>\n    <newElement />\n</newName>");
     });
+
+    it("should preserve type arguments when updating name and attributes", () => {
+      const structure: OptionalKindAndTrivia<MakeRequired<JsxElementStructure>> = {
+        attributes: [{ name: "attr" }],
+        bodyText: "<newElement />",
+        children: undefined,
+        name: "NewSelect",
+      };
+      doTest("const v = <Select<string> a1 a2><inner /></Select>", structure, "const v = <NewSelect<string> attr>\n    <newElement />\n</NewSelect>");
+    });
   });
 
   describe(nameof<JsxElement>("getStructure"), () => {

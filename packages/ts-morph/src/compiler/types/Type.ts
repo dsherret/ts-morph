@@ -523,8 +523,10 @@ export class Type<TType extends ts.Type = ts.Type> {
     if (hasEnumFlag)
       return true;
 
-    if (this.isEnumLiteral() && !this.isUnion())
-      return false;
+    if (this.isEnumLiteral()) {
+      // literal enums with a single distinct value collapse to a non-union EnumLiteral type equal to their own base type
+      return this._context.typeChecker.compilerObject.getBaseTypeOfLiteralType(this.compilerType) === this.compilerType;
+    }
 
     const symbol = this.getSymbol();
     if (symbol == null)

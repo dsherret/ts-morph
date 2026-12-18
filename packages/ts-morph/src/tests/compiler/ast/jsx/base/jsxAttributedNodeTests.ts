@@ -98,6 +98,14 @@ describe("JsxAttributedNode", () => {
       it("should insert the attributes at the end", () => {
         doTest(`var t = (<jsx attrib></jsx>);`, 1, [{ name: "attrib2" }], `<jsx attrib attrib2>`);
       });
+
+      it("should insert the attributes when type arguments exist and no attributes exist", () => {
+        doTest(`var t = (<jsx<string>></jsx>);`, 0, [{ name: "attrib" }], `<jsx<string> attrib>`);
+      });
+
+      it("should insert the attributes at the start when type arguments and attributes exist", () => {
+        doTest(`var t = (<jsx<string, number> attrib2></jsx>);`, 0, [{ name: "attrib1" }], `<jsx<string, number> attrib1 attrib2>`);
+      });
     });
 
     describe("self closing", () => {
@@ -113,6 +121,14 @@ describe("JsxAttributedNode", () => {
 
       it("should insert the attributes at the end", () => {
         doTest(`var t = (<jsx attrib />);`, 1, [{ name: "attrib2" }], `<jsx attrib attrib2 />`);
+      });
+
+      it("should insert the attributes when type arguments exist and no attributes exist", () => {
+        doTest(`var t = (<jsx<string> />);`, 0, [{ name: "attrib" }], `<jsx<string> attrib />`);
+      });
+
+      it("should insert the attributes at the start when type arguments and attributes exist", () => {
+        doTest(`var t = (<jsx<string, number> attrib2 />);`, 0, [{ name: "attrib1" }], `<jsx<string, number> attrib1 attrib2 />`);
       });
     });
   });
