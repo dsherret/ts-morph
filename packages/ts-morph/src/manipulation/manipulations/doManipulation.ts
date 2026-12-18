@@ -10,10 +10,18 @@ export function doManipulation(sourceFile: SourceFile, textManipulator: TextMani
   const oldFileText = sourceFile.getFullText();
   const newFileText = textManipulator.getNewText(oldFileText);
   try {
+    // reuse impliedNodeFormat on same-path edits to avoid walking ancestor directories for package.json
+    const sourceFileOptions = newFilePath == null
+      ? {
+        languageVersion: sourceFile.compilerNode.languageVersion,
+        impliedNodeFormat: sourceFile.compilerNode.impliedNodeFormat,
+      }
+      : undefined;
     const replacementSourceFile = sourceFile._context.compilerFactory.createCompilerSourceFileFromText(
       newFilePath || sourceFile.getFilePath(),
       newFileText,
       sourceFile.getScriptKind(),
+      sourceFileOptions,
     );
     nodeHandler.handleNode(sourceFile, replacementSourceFile, replacementSourceFile);
   } catch (err: any) {

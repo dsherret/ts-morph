@@ -39,7 +39,7 @@ import {
 } from "../compiler";
 import { CommentNodeParser } from "../compiler/ast/utils";
 import { Directory } from "../fileSystem";
-import { replaceSourceFileForCacheUpdate } from "../manipulation";
+import { ForgetChangedNodeHandler, replaceSourceFileForCacheUpdate } from "../manipulation";
 import { SourceFileCreateOptions } from "../Project";
 import { ProjectContext } from "../ProjectContext";
 import { OptionalKind, SourceFileStructure } from "../structures";
@@ -75,6 +75,7 @@ export class CompilerFactory {
   readonly #sourceFileAddedEventContainer = new EventContainer<SourceFile>();
   readonly #sourceFileRemovedEventContainer = new EventContainer<SourceFile>();
   readonly #onCompilerOptionsModified: () => void;
+  #isReplacingForMetadataUpdate = false;
 
   readonly documentRegistry: DocumentRegistry;
 
@@ -235,19 +236,29 @@ export class CompilerFactory {
    * Gets a source file from a file path. Will use the file path cache if the file exists.
    * @param filePath - File path to get the file from.
    */
-  addOrGetSourceFileFromFilePath(filePath: StandardizedFilePath, options: { markInProject: boolean; scriptKind: ScriptKind | undefined }):
+  addOrGetSourceFileFromFilePath(
+    filePath: StandardizedFilePath,
+    options: { markInProject: boolean; scriptKind: ScriptKind | undefined; sourceFileOptions?: ts.CreateSourceFileOptions | ts.ScriptTarget },
+  ):
     | SourceFile
     | undefined
   {
     filePath = this.#context.fileSystemWrapper.getStandardizedAbsolutePath(filePath);
+    const impliedNodeFormatOption = getImpliedNodeFormatOption(options.sourceFileOptions, this.#context.compilerOptions.get());
     let sourceFile = this.#sourceFileCacheByFilePath.get(filePath);
     if (sourceFile == null) {
       const fileText = this.#context.fileSystemWrapper.readFileIfExistsSync(filePath, this.#context.getEncoding());
       if (fileText != null) {
         this.#context.logger.log(`Loaded file: ${filePath}`);
-        sourceFile = this.#createSourceFileFromTextInternal(filePath, fileText, options);
+        sourceFile = this.#createSourceFileFromTextInternal(filePath, fileText, {
+          markInProject: options.markInProject,
+          scriptKind: options.scriptKind,
+          sourceFileOptions: impliedNodeFormatOption,
+        });
         sourceFile._setIsSaved(true); // source files loaded from the disk are saved to start with
       }
+    } else if (impliedNodeFormatOption != null && sourceFile.compilerNode.impliedNodeFormat !== impliedNodeFormatOption.impliedNodeFormat) {
+      this.#refreshSourceFileImpliedNodeFormat(sourceFile, impliedNodeFormatOption.impliedNodeFormat, { resetProgram: false });
     }
 
     if (sourceFile != null && options.markInProject)
@@ -364,19 +375,30 @@ export class CompilerFactory {
   #createSourceFileFromTextInternal(
     filePath: StandardizedFilePath,
     text: string,
-    options: { markInProject: boolean; scriptKind: ScriptKind | undefined },
+    options: { markInProject: boolean; scriptKind: ScriptKind | undefined; sourceFileOptions?: ts.CreateSourceFileOptions | ts.ScriptTarget },
   ): SourceFile {
     const hasBom = StringUtils.hasBom(text);
     if (hasBom)
       text = StringUtils.stripBom(text);
-    const sourceFile = this.getSourceFile(this.createCompilerSourceFileFromText(filePath, text, options.scriptKind), options);
+    const sourceFile = this.getSourceFile(this.createCompilerSourceFileFromText(filePath, text, options.scriptKind, options.sourceFileOptions), options);
     if (hasBom)
       sourceFile._hasBom = true;
     return sourceFile;
   }
 
-  createCompilerSourceFileFromText(filePath: StandardizedFilePath, text: string, scriptKind: ScriptKind | undefined): ts.SourceFile {
-    return this.documentRegistry.createOrUpdateSourceFile(filePath, this.#context.compilerOptions.get(), ts.ScriptSnapshot.fromString(text), scriptKind);
+  createCompilerSourceFileFromText(
+    filePath: StandardizedFilePath,
+    text: string,
+    scriptKind: ScriptKind | undefined,
+    sourceFileOptions?: ts.CreateSourceFileOptions | ts.ScriptTarget,
+  ): ts.SourceFile {
+    return this.documentRegistry.createOrUpdateSourceFile(
+      filePath,
+      this.#context.compilerOptions.get(),
+      ts.ScriptSnapshot.fromString(text),
+      scriptKind,
+      sourceFileOptions,
+    );
   }
 
   /**
@@ -408,9 +430,11 @@ export class CompilerFactory {
   }
 
   #addSourceFileToCache(sourceFile: SourceFile) {
-    this.#sourceFileCacheByFilePath.set(sourceFile.getFilePath(), sourceFile);
-    this.#context.fileSystemWrapper.removeFileDelete(sourceFile.getFilePath());
+    const filePath = sourceFile.getFilePath();
+    this.#sourceFileCacheByFilePath.set(filePath, sourceFile);
+    this.#context.fileSystemWrapper.removeFileDelete(filePath);
     this.#directoryCache.addSourceFile(sourceFile);
+    this.refreshImpliedNodeFormatsIfPackageJson(filePath);
   }
 
   /**
@@ -609,8 +633,14 @@ export class CompilerFactory {
       this.#sourceFileAddedEventContainer.fire(sourceFile);
     } else {
       this.#nodeCache.replaceKey(nodeToReplace, newNode);
-      if (node != null)
-        node._replaceCompilerNodeFromFactory(newNode);
+      if (node != null) {
+        if (this.#isReplacingForMetadataUpdate && nodeToReplace.kind === SyntaxKind.SourceFile)
+          (node as SourceFile)._replaceCompilerNodeForMetadataUpdateFromFactory(newNode as ts.SourceFile);
+        else
+          node._replaceCompilerNodeFromFactory(newNode);
+      }
+      if (!this.#isReplacingForMetadataUpdate && nodeToReplace.kind === SyntaxKind.SourceFile)
+        this.refreshImpliedNodeFormatsIfPackageJson((newNode as ts.SourceFile).fileName as StandardizedFilePath);
     }
   }
 
@@ -643,6 +673,7 @@ export class CompilerFactory {
       const wrappedSourceFile = this.#sourceFileCacheByFilePath.get(standardizedFilePath);
       this.#sourceFileCacheByFilePath.delete(standardizedFilePath);
       this.documentRegistry.removeSourceFile(standardizedFilePath);
+      this.refreshImpliedNodeFormatsIfPackageJson(standardizedFilePath);
       if (wrappedSourceFile != null)
         this.#sourceFileRemovedEventContainer.fire(wrappedSourceFile);
     }
@@ -715,6 +746,25 @@ export class CompilerFactory {
   }
 
   /**
+   * Refreshes cached source files under a package.json directory when their impliedNodeFormat changes.
+   */
+  refreshImpliedNodeFormatsIfPackageJson(filePath: StandardizedFilePath) {
+    const isCaseSensitive = this.#context.fileSystemWrapper.getFileSystem().isCaseSensitive?.() ?? true;
+    if (!isPackageJsonFilePath(filePath, isCaseSensitive))
+      return;
+
+    const dirPath = FileUtils.getDirPath(filePath);
+    const compilerOptions = this.#context.compilerOptions.get();
+    for (const [sfPath, sourceFile] of Array.from(this.#sourceFileCacheByFilePath.entries())) {
+      if (sfPath === filePath || !FileUtils.pathStartsWith(sfPath, dirPath))
+        continue;
+      const impliedNodeFormat = this.documentRegistry.getImpliedNodeFormat(sfPath, compilerOptions);
+      if (sourceFile.compilerNode.impliedNodeFormat !== impliedNodeFormat)
+        this.#refreshSourceFileImpliedNodeFormat(sourceFile, impliedNodeFormat, { resetProgram: true });
+    }
+  }
+
+  /**
    * Disposes all cached nodes, source files, directories, and event listeners.
    */
   dispose() {
@@ -728,4 +778,48 @@ export class CompilerFactory {
     this.#directoryCache.clear();
     this.documentRegistry.clear();
   }
+
+  #refreshSourceFileImpliedNodeFormat(sourceFile: SourceFile, impliedNodeFormat: ts.ResolutionMode, options: { resetProgram: boolean }) {
+    const replacementSourceFile = this.createCompilerSourceFileFromText(
+      sourceFile.getFilePath(),
+      sourceFile.getFullText(),
+      sourceFile.getScriptKind(),
+      {
+        languageVersion: sourceFile.compilerNode.languageVersion,
+        impliedNodeFormat,
+      },
+    );
+    const previousReplacing = this.#isReplacingForMetadataUpdate;
+    this.#isReplacingForMetadataUpdate = true;
+    try {
+      new ForgetChangedNodeHandler(this).handleNode(sourceFile, replacementSourceFile, replacementSourceFile);
+    } finally {
+      this.#isReplacingForMetadataUpdate = previousReplacing;
+    }
+
+    if (this.#context.hasLanguageService()) {
+      if (options.resetProgram)
+        this.#context.resetProgram();
+      else
+        this.#context.languageService._incrementProjectVersion();
+    }
+  }
+}
+
+function getImpliedNodeFormatOption(
+  sourceFileOptions: ts.CreateSourceFileOptions | ts.ScriptTarget | undefined,
+  compilerOptions: ts.CompilerOptions,
+): ts.CreateSourceFileOptions | undefined {
+  if (sourceFileOptions != null && typeof sourceFileOptions === "object" && "impliedNodeFormat" in sourceFileOptions) {
+    return {
+      languageVersion: compilerOptions.target ?? ts.ScriptTarget.Latest,
+      impliedNodeFormat: sourceFileOptions.impliedNodeFormat,
+    };
+  }
+  return undefined;
+}
+
+function isPackageJsonFilePath(filePath: StandardizedFilePath, isCaseSensitive: boolean) {
+  const baseName = FileUtils.getBaseName(filePath);
+  return isCaseSensitive ? baseName === "package.json" : baseName.toLowerCase() === "package.json";
 }

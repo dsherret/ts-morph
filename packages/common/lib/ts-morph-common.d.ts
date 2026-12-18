@@ -229,8 +229,15 @@ export declare class DocumentRegistry implements ts.DocumentRegistry {
      * @param compilationSettings - Compiler options to use.
      * @param scriptSnapshot - Script snapshot (text) of the file.
      * @param scriptKind - Script kind of the file.
+     * @param sourceFileOptions - Optional source file options or script target.
      */
-    createOrUpdateSourceFile(fileName: StandardizedFilePath, compilationSettings: ts.CompilerOptions, scriptSnapshot: ts.IScriptSnapshot, scriptKind: ts.ScriptKind | undefined): ts.SourceFile;
+    createOrUpdateSourceFile(fileName: StandardizedFilePath, compilationSettings: ts.CompilerOptions, scriptSnapshot: ts.IScriptSnapshot, scriptKind: ts.ScriptKind | undefined, sourceFileOptions?: ts.CreateSourceFileOptions | ts.ScriptTarget): ts.SourceFile;
+    /**
+     * Gets the implied Node module format for a file path under the provided compilation settings.
+     * @param fileName - Standardized file path to inspect.
+     * @param compilationSettings - Compiler options to use.
+     */
+    getImpliedNodeFormat(fileName: StandardizedFilePath, compilationSettings: ts.CompilerOptions): ts.ResolutionMode;
     /**
      * Removes the source file from the document registry.
      * @param fileName - File name to remove.
@@ -304,6 +311,7 @@ export interface TsSourceFileContainer {
     addOrGetSourceFileFromFilePath(filePath: StandardizedFilePath, opts: {
         markInProject: boolean;
         scriptKind: ts.ScriptKind | undefined;
+        sourceFileOptions?: ts.CreateSourceFileOptions | ts.ScriptTarget;
     }): Promise<ts.SourceFile | undefined>;
     /**
      * Synchronously adds or gets a source file from a file path.
@@ -313,6 +321,7 @@ export interface TsSourceFileContainer {
     addOrGetSourceFileFromFilePathSync(filePath: StandardizedFilePath, opts: {
         markInProject: boolean;
         scriptKind: ts.ScriptKind | undefined;
+        sourceFileOptions?: ts.CreateSourceFileOptions | ts.ScriptTarget;
     }): ts.SourceFile | undefined;
     /**
      * Gets the source file version of the specified source file.

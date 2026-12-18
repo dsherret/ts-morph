@@ -103,6 +103,13 @@ export class LanguageService {
     this.#program._reset(Array.from(this.#context.compilerFactory.getSourceFilePaths()), this.#compilerHost);
   }
 
+  /** @internal */
+  _incrementProjectVersion() {
+    if (this.#isDisposed)
+      return;
+    this.#projectVersion += 1;
+  }
+
   /**
    * Gets the language service's program.
    */

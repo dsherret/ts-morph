@@ -27,6 +27,7 @@ export interface TsSourceFileContainer {
   addOrGetSourceFileFromFilePath(filePath: StandardizedFilePath, opts: {
     markInProject: boolean;
     scriptKind: ts.ScriptKind | undefined;
+    sourceFileOptions?: ts.CreateSourceFileOptions | ts.ScriptTarget;
   }): Promise<ts.SourceFile | undefined>;
   /**
    * Synchronously adds or gets a source file from a file path.
@@ -36,6 +37,7 @@ export interface TsSourceFileContainer {
   addOrGetSourceFileFromFilePathSync(filePath: StandardizedFilePath, opts: {
     markInProject: boolean;
     scriptKind: ts.ScriptKind | undefined;
+    sourceFileOptions?: ts.CreateSourceFileOptions | ts.ScriptTarget;
   }): ts.SourceFile | undefined;
   /**
    * Gets the source file version of the specified source file.
