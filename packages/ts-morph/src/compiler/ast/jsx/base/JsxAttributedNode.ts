@@ -95,7 +95,8 @@ export function JsxAttributedNode<T extends Constructor<JsxAttributedNodeExtensi
       const originalChildrenCount = this.compilerNode.attributes.properties.length;
       index = verifyAndGetIndex(index, originalChildrenCount);
 
-      const insertPos = index === 0 ? this.getTagNameNode().getEnd() : this.getAttributes()[index - 1].getEnd();
+      const attributesSyntaxList = this.getNodeProperty("attributes").getFirstChildByKindOrThrow(SyntaxKind.SyntaxList);
+      const insertPos = index === 0 ? attributesSyntaxList.getPos() : this.getAttributes()[index - 1].getEnd();
       const writer = this._getWriterWithQueuedChildIndentation();
       const structuresPrinter = new SpaceFormattingStructuresPrinter(this._context.structurePrinterFactory.forJsxAttributeDecider());
       structuresPrinter.printText(writer, structures);
@@ -103,7 +104,7 @@ export function JsxAttributedNode<T extends Constructor<JsxAttributedNodeExtensi
       insertIntoParentTextRange({
         insertPos,
         newText: " " + writer.toString(),
-        parent: this.getNodeProperty("attributes").getFirstChildByKindOrThrow(SyntaxKind.SyntaxList),
+        parent: attributesSyntaxList,
       });
 
       return getNodesToReturn(originalChildrenCount, this.getAttributes(), index, false);

@@ -621,6 +621,7 @@ describe("ExportDeclaration", () => {
 
     it("should set everything when specified", () => {
       const structure: OptionalKindAndTrivia<MakeRequired<ExportDeclarationStructure>> = {
+        docs: [{ description: "Test" }],
         isTypeOnly: true,
         namedExports: [{ name: "test" }, { name: "test2", alias: "alias" }],
         namespaceExport: undefined,
@@ -630,7 +631,7 @@ describe("ExportDeclaration", () => {
       doTest(
         "export * from 'test';",
         structure,
-        "export type { test, test2 as alias } from 'asdf' with {\n    type: \"test\"\n};",
+        "/** Test */\nexport type { test, test2 as alias } from 'asdf' with {\n    type: \"test\"\n};",
       );
     });
 
@@ -697,6 +698,7 @@ describe("ExportDeclaration", () => {
     it("should work with is type only", () => {
       doTest(`export type { } from "./test";`, {
         kind: StructureKind.ExportDeclaration,
+        docs: [],
         isTypeOnly: true,
         moduleSpecifier: "./test",
         namedExports: [],
@@ -708,9 +710,10 @@ describe("ExportDeclaration", () => {
     it("should work with named export declarations", () => {
       doTest(`export { name } from "./test";`, {
         kind: StructureKind.ExportDeclaration,
+        docs: [],
         isTypeOnly: false,
         moduleSpecifier: "./test",
-        namedExports: [{ kind: StructureKind.ExportSpecifier, alias: undefined, name: "name", isTypeOnly: false }],
+        namedExports: [{ kind: StructureKind.ExportSpecifier, docs: [], alias: undefined, name: "name", isTypeOnly: false }],
         namespaceExport: undefined,
         attributes: undefined,
       });
@@ -719,6 +722,7 @@ describe("ExportDeclaration", () => {
     it("should work with namespace export declarations", () => {
       doTest(`export * from "./test" with { type: 'asdf' };`, {
         kind: StructureKind.ExportDeclaration,
+        docs: [],
         isTypeOnly: false,
         moduleSpecifier: "./test",
         namedExports: [],
@@ -728,8 +732,9 @@ describe("ExportDeclaration", () => {
     });
 
     it("should work with namespace export declarations with a name", () => {
-      doTest(`export * as ns from "./test";`, {
+      doTest(`/** Test */\nexport * as ns from "./test";`, {
         kind: StructureKind.ExportDeclaration,
+        docs: [{ kind: StructureKind.JSDoc, description: "Test", tags: [] }],
         isTypeOnly: false,
         moduleSpecifier: "./test",
         namedExports: [],

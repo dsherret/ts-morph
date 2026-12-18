@@ -10,6 +10,7 @@ import {
 } from "../../../structures";
 import { WriterFunction } from "../../../types";
 import { ModuleUtils } from "../../../utils";
+import { JSDocableNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
@@ -18,7 +19,7 @@ import { Statement } from "../statement";
 import { ExportSpecifier } from "./ExportSpecifier";
 import { SourceFile } from "./SourceFile";
 
-export const ExportDeclarationBase = Statement;
+export const ExportDeclarationBase = JSDocableNode(Statement);
 export class ExportDeclaration extends ExportDeclarationBase<ts.ExportDeclaration> {
   /** Gets if this export declaration is type only. */
   isTypeOnly() {

@@ -282,6 +282,44 @@ describe("LanguageService", () => {
     });
   });
 
+  describe(nameof<LanguageService>("findReferencesAsNodes"), () => {
+    it("should find referencing nodes across multiple files without tracking pre-modification spans", () => {
+      const { project, sourceFile } = getInfoFromText("export function myFunc() {}\nconst a = myFunc();", { filePath: "/a.ts" });
+      const otherFile = project.createSourceFile("/b.ts", "import { myFunc } from './a';\nconst b = myFunc();\nconst c = myFunc();");
+
+      let cacheAccessCount = 0;
+      for (const file of [sourceFile, otherFile]) {
+        const original = file._getPreModificationSpanCache.bind(file);
+        file._getPreModificationSpanCache = () => {
+          cacheAccessCount++;
+          return original();
+        };
+      }
+
+      const nodes = project.getLanguageService().findReferencesAsNodes(sourceFile.getFunctionOrThrow("myFunc").getNameNodeOrThrow());
+      expect(nodes.map(n => `${n.getSourceFile().getBaseName()}:${n.getParentOrThrow().getText()}`)).to.deep.equal([
+        "a.ts:myFunc()",
+        "b.ts:myFunc",
+        "b.ts:myFunc()",
+        "b.ts:myFunc()",
+      ]);
+      expect(cacheAccessCount).to.equal(0);
+    });
+
+    it("should include alias references when finding references on an imported binding", () => {
+      const { project } = getInfoFromText("export const value = 1;", { filePath: "/def.ts" });
+      const consumerFile = project.createSourceFile("/consumer.ts", "import { value } from './def';\nconst x = value;");
+      const importIdent = consumerFile.getImportDeclarations()[0].getNamedImports()[0].getNameNode();
+
+      const nodes = project.getLanguageService().findReferencesAsNodes(importIdent);
+      expect(nodes.map(n => `${n.getSourceFile().getBaseName()}:${n.getStart()}`)).to.deep.equal([
+        "consumer.ts:9",
+        "consumer.ts:41",
+        "def.ts:13",
+      ]);
+    });
+  });
+
   describe(nameof<LanguageService>("dispose"), () => {
     it("should dispose the underlying compiler language service once and be idempotent", () => {
       const { project } = getInfoFromText("export const x = 1;");

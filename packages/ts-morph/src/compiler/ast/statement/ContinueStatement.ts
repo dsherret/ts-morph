@@ -1,8 +1,10 @@
 import { errors, ts } from "@ts-morph/common";
+import { JSDocableNode } from "../base";
 import { Identifier } from "../name";
 import { Statement } from "./Statement";
 
-export class ContinueStatement extends Statement<ts.ContinueStatement> {
+export const ContinueStatementBase = JSDocableNode(Statement);
+export class ContinueStatement extends ContinueStatementBase<ts.ContinueStatement> {
   /**
    * Gets this continue statement's label or undefined if it does not exist.
    */

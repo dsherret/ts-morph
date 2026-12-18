@@ -27,9 +27,40 @@ describe("Type", () => {
     const text = `
 enum EmptyEnum { }
 enum MyEnum { value, value2, value3 }
+declare function getEnumValue(): number;
+enum SingleNumericEnum { A = 1 }
+enum SingleStringEnum { A = "a" }
+enum SingleUninitializedEnum { A }
+enum SingleComputedEnum { A = getEnumValue() }
+const enum SingleConstEnum { A = 1 }
+declare enum DeclareSingleEnum { A = 1 }
+declare enum DeclareSingleUninitializedEnum { A }
+enum DuplicateValueEnum { A = 1, B = 1 }
+enum MergedMultiEnum { A = 1 }
+enum MergedMultiEnum { B = 2 }
+enum MergedSingleEnum { A = 1 }
+enum MergedSingleEnum {}
 interface MyInterface { prop: string; }
 interface MyInterface2 { prop2: string; }
 class MyClass {}
+class EnumPropsClass {
+  singleNumericProp = SingleNumericEnum.A;
+  readonly singleNumericReadonlyProp = SingleNumericEnum.A;
+  readonly singleNumericAnnotatedReadonlyProp: SingleNumericEnum = SingleNumericEnum.A;
+  singleStringProp = SingleStringEnum.A;
+  singleUninitializedProp = SingleUninitializedEnum.A;
+  singleComputedProp = SingleComputedEnum.A;
+  singleConstProp = SingleConstEnum.A;
+  declareSingleProp = DeclareSingleEnum.A;
+  declareSingleUninitializedProp = DeclareSingleUninitializedEnum.A;
+  duplicateValueProp = DuplicateValueEnum.A;
+  readonly duplicateValueReadonlyProp = DuplicateValueEnum.A;
+  multiProp = MyEnum.value;
+  readonly multiReadonlyProp = MyEnum.value;
+  mergedMultiProp = MergedMultiEnum.A;
+  readonly mergedMultiReadonlyProp = MergedMultiEnum.A;
+  mergedSingleProp = MergedSingleEnum.A;
+}
 
 let anonymousType: { str: string; };
 let anyType: any;
@@ -46,6 +77,20 @@ let enumType: MyEnum;
 let enumIncompleteUnionType: MyEnum.value | MyEnum.value2;
 let enumCompleteUnionType: MyEnum.value | MyEnum.value2 | MyEnum.value3;
 let enumLiteralType: MyEnum.value;
+let singleNumericEnumType: SingleNumericEnum;
+const singleNumericEnumConstLiteral = SingleNumericEnum.A;
+let singleStringEnumType: SingleStringEnum;
+let singleUninitializedEnumType: SingleUninitializedEnum;
+let singleComputedEnumType: SingleComputedEnum;
+let singleConstEnumType: SingleConstEnum;
+let declareSingleEnumType: DeclareSingleEnum;
+let declareSingleUninitializedEnumType: DeclareSingleUninitializedEnum;
+let duplicateValueEnumType: DuplicateValueEnum;
+let mergedMultiEnumType: MergedMultiEnum;
+let mergedMultiEnumMemberType: MergedMultiEnum.A;
+let mergedSingleEnumType: MergedSingleEnum;
+let singleEnumWithUndefinedType: SingleNumericEnum | undefined;
+let singleEnumWithOtherEnumMemberType: SingleNumericEnum | MyEnum.value;
 let interfaceType: MyInterface;
 let intersectionType: MyInterface & MyInterface2;
 let unionType: string | number;
@@ -75,6 +120,8 @@ let stringWithPromiseType: Promise<string>;
     const typesByName: { [name: string]: Type } = {};
     for (const dec of sourceFile.getVariableDeclarations())
       typesByName[dec.getName()] = dec.getType();
+    for (const prop of sourceFile.getClassOrThrow("EnumPropsClass").getProperties())
+      typesByName[prop.getName()] = prop.getType();
 
     describe(nameof<Type>("compilerType"), () => {
       it("should get the compiler type", () => {
@@ -289,6 +336,14 @@ let stringWithPromiseType: Promise<string>;
       it("should not be for a number literal", () => {
         doTest("numberLiteralType", false);
       });
+
+      it("should get when it is a single-member literal enum", () => {
+        doTest("singleNumericEnumType", true);
+        doTest("singleNumericProp", true);
+        doTest("singleNumericReadonlyProp", true);
+        doTest("singleStringEnumType", true);
+        doTest("singleComputedEnumType", false);
+      });
     });
 
     describe(nameof<Type>("isStringLiteral"), () => {
@@ -375,6 +430,70 @@ let stringWithPromiseType: Promise<string>;
 
       it("should get when it's not an enum type", () => {
         doTest("enumLiteralType", false);
+      });
+
+      it("should get when it is a single-member enum type", () => {
+        doTest("singleNumericEnumType", true);
+        doTest("singleStringEnumType", true);
+        doTest("singleUninitializedEnumType", true);
+        doTest("singleComputedEnumType", true);
+        doTest("singleConstEnumType", true);
+        doTest("declareSingleEnumType", true);
+        doTest("declareSingleUninitializedEnumType", true);
+      });
+
+      it("should get for class properties with single-member enum default values", () => {
+        doTest("singleNumericProp", true);
+        doTest("singleNumericAnnotatedReadonlyProp", true);
+        doTest("singleStringProp", true);
+        doTest("singleUninitializedProp", true);
+        doTest("singleComputedProp", true);
+        doTest("singleConstProp", true);
+        doTest("declareSingleProp", true);
+        doTest("declareSingleUninitializedProp", true);
+      });
+
+      it("should not be for readonly or const enum member literal inferences", () => {
+        doTest("singleNumericReadonlyProp", false);
+        doTest("singleNumericEnumConstLiteral", false);
+        doTest("multiReadonlyProp", false);
+      });
+
+      it("should get for a multi-member enum property with a default value", () => {
+        doTest("multiProp", true);
+      });
+
+      it("should handle multi-member enums with duplicate values", () => {
+        doTest("duplicateValueEnumType", true);
+        doTest("duplicateValueProp", true);
+        doTest("duplicateValueReadonlyProp", false);
+      });
+
+      it("should handle merged enum declarations", () => {
+        doTest("mergedMultiEnumType", true);
+        doTest("mergedMultiProp", true);
+        doTest("mergedMultiEnumMemberType", false);
+        doTest("mergedMultiReadonlyProp", false);
+        doTest("mergedSingleEnumType", true);
+        doTest("mergedSingleProp", true);
+      });
+
+      it("should not be for unions containing a single-member enum", () => {
+        doTest("singleEnumWithUndefinedType", false);
+        doTest("singleEnumWithOtherEnumMemberType", false);
+      });
+
+      it("should get when a class property has a single-member enum default value (issue #1491)", () => {
+        const { sourceFile: reproFile } = getInfoFromTextWithTypeChecking(`
+export enum TestEnum {
+  A = 1,
+}
+export class TestClass {
+  p = TestEnum.A;
+}
+`);
+        const prop = reproFile.getClassOrThrow("TestClass").getPropertyOrThrow("p");
+        expect(prop.getType().isEnum()).to.be.true;
       });
     });
 

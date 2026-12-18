@@ -1,8 +1,10 @@
 import { errors, ts } from "@ts-morph/common";
+import { JSDocableNode } from "../base";
 import { Identifier } from "../name";
 import { Statement } from "./Statement";
 
-export class BreakStatement extends Statement<ts.BreakStatement> {
+export const BreakStatementBase = JSDocableNode(Statement);
+export class BreakStatement extends BreakStatementBase<ts.BreakStatement> {
   /**
    * Gets this break statement's label or undefined if it does not exist.
    */

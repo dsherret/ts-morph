@@ -38,6 +38,10 @@ describe("NamedImportExportSpecifierStructurePrinter", () => {
     it("should not write alias if it's whitespace", () => {
       doTest({ name: "test", alias: "  \n" }, "test");
     });
+
+    it("should write docs before type only export specifier", () => {
+      doTest({ docs: [{ description: "Test" }], name: "test", alias: "alias", isTypeOnly: true }, "/** Test */\n    type test as alias");
+    });
   });
 
   describe(nameof<NamedImportExportSpecifierStructurePrinter>("printTextsWithBraces"), () => {
@@ -53,6 +57,13 @@ describe("NamedImportExportSpecifierStructurePrinter", () => {
 
     it("should write with queued child identation", () => {
       doTest([{ name: "test\n", alias: "test2" }], `{ test\n    as test2 }`);
+    });
+
+    it("should write mixed export specifiers with and without docs", () => {
+      doTest(
+        [{ name: "a" }, { docs: [{ description: "Doc for b" }], name: "b", isTypeOnly: true }, { name: "c", alias: "d" }],
+        `{ a, /** Doc for b */\n    type b, c as d }`,
+      );
     });
   });
 });

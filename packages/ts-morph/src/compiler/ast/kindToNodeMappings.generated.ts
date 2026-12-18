@@ -197,8 +197,12 @@ export interface ImplementedKindToNodeMappings {
   [SyntaxKind.WithStatement]: compiler.WithStatement;
   [SyntaxKind.YieldExpression]: compiler.YieldExpression;
   [SyntaxKind.SemicolonToken]: compiler.Node<ts.Token<SyntaxKind.SemicolonToken>>;
+  [SyntaxKind.BigIntKeyword]: compiler.Node<ts.Token<SyntaxKind.BigIntKeyword>>;
   [SyntaxKind.InferKeyword]: compiler.Node<ts.Token<SyntaxKind.InferKeyword>>;
+  [SyntaxKind.IntrinsicKeyword]: compiler.Node<ts.Token<SyntaxKind.IntrinsicKeyword>>;
   [SyntaxKind.NeverKeyword]: compiler.Node<ts.Token<SyntaxKind.NeverKeyword>>;
+  [SyntaxKind.UnknownKeyword]: compiler.Node<ts.Token<SyntaxKind.UnknownKeyword>>;
+  [SyntaxKind.VoidKeyword]: compiler.Node<ts.Token<SyntaxKind.VoidKeyword>>;
   [SyntaxKind.AnyKeyword]: compiler.Expression;
   [SyntaxKind.BooleanKeyword]: compiler.Expression;
   [SyntaxKind.NumberKeyword]: compiler.Expression;

@@ -69,9 +69,10 @@ describe("SpreadAssignment", () => {
 
     it("should set everything", () => {
       const structure: OptionalKindAndTrivia<MakeRequired<SpreadAssignmentStructure>> = {
+        docs: [{ description: "Test" }],
         expression: "newExpression",
       };
-      test("const t = { ...assignment };", structure, "const t = { ...newExpression };");
+      test("const t = { ...assignment };", structure, "const t = {\n    /** Test */\n    ...newExpression };");
     });
   });
 
@@ -85,6 +86,15 @@ describe("SpreadAssignment", () => {
     it("should get", () => {
       doTest("const t = { ...assignment };", {
         kind: StructureKind.SpreadAssignment,
+        docs: [],
+        expression: "assignment",
+      });
+    });
+
+    it("should get with docs", () => {
+      doTest("const t = {\n    /** Test */\n    ...assignment\n};", {
+        kind: StructureKind.SpreadAssignment,
+        docs: [{ kind: StructureKind.JSDoc, description: "Test", tags: [] }],
         expression: "assignment",
       });
     });

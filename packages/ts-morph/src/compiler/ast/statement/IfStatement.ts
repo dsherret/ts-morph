@@ -1,8 +1,9 @@
 import { ts } from "@ts-morph/common";
+import { JSDocableNode } from "../base";
 import { ExpressionedNode } from "../expression";
 import { Statement } from "./Statement";
 
-export const IfStatementBase = ExpressionedNode(Statement);
+export const IfStatementBase = ExpressionedNode(JSDocableNode(Statement));
 export class IfStatement extends IfStatementBase<ts.IfStatement> {
   /**
    * Gets this if statement's then statement.
