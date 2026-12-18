@@ -1,9 +1,9 @@
-import { nameof } from "@ts-morph/common";
+import { nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
 import { ClassDeclaration, PropertyDeclaration, Scope } from "../../../../compiler";
 import { PropertyDeclarationStructure, StructureKind } from "../../../../structures";
 import { MakeRequired } from "../../../../typings";
-import { fillStructures, getInfoFromText, OptionalKindAndTrivia, OptionalTrivia } from "../../testHelpers";
+import { fillStructures, getInfoFromText, getInfoFromTextWithDescendant, OptionalKindAndTrivia, OptionalTrivia } from "../../testHelpers";
 
 describe("PropertyDeclaration", () => {
   function getFirstPropertyWithInfo(code: string) {
@@ -171,6 +171,15 @@ class T {
         "prop",
         "declare class Identifier {\n    method(): void;\n    method2(): void;\n}",
       );
+    });
+
+    it("should remove when it's in a class expression", () => {
+      const { descendant, sourceFile } = getInfoFromTextWithDescendant<PropertyDeclaration>(
+        "const C = class {\n    prop: string;\n    prop2: number;\n};",
+        SyntaxKind.PropertyDeclaration,
+      );
+      descendant.remove();
+      expect(sourceFile.getFullText()).to.equal("const C = class {\n    prop2: number;\n};");
     });
   });
 
