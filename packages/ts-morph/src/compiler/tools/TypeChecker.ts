@@ -129,8 +129,10 @@ export class TypeChecker {
   }
 
   /**
-   * Gets the aliased symbol of a symbol.
-   * @param symbol - Symbol to get the alias symbol of.
+   * Follows all aliases (ex. imports, re-exports, or `export default` aliases) to get the original symbol,
+   * or returns undefined if the symbol is not an alias.
+   * @param symbol - Symbol to get the aliased symbol of.
+   * @remarks Use `getImmediatelyAliasedSymbol()` to follow only a single alias.
    */
   getAliasedSymbol(symbol: Symbol): Symbol | undefined {
     if (!symbol.hasFlags(SymbolFlags.Alias))
