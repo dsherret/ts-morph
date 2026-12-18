@@ -4,9 +4,9 @@ import { Node } from "../../common";
 /**
  * @internal
  */
-export function getBodyTextWithoutLeadingIndentation(body: Node) {
+export function getBodyTextWithoutLeadingIndentation(body: Node, useChildSyntaxList = true) {
   const sourceFile = body._sourceFile;
-  const textArea = body.getChildSyntaxList() || body; // arrow functions don't have a syntax list
+  const textArea = useChildSyntaxList ? (body.getChildSyntaxList() || body) : body;
   const startPos = textArea.getNonWhitespaceStart();
   const endPos = Math.max(startPos, textArea._getTrailingTriviaNonWhitespaceEnd());
   const width = endPos - startPos;
