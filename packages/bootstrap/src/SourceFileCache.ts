@@ -156,7 +156,13 @@ export class SourceFileCache {
   }
 
   getChildDirectoriesOfDirectory(dirPath: StandardizedFilePath) {
-    return this.#fileSystemWrapper.getDirectories(dirPath);
+    try {
+      return this.#fileSystemWrapper.getDirectories(dirPath);
+    } catch (err) {
+      if (FileUtils.isNotExistsError(err))
+        return [];
+      throw err;
+    }
   }
 }
 

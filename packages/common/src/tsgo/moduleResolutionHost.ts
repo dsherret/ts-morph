@@ -62,13 +62,30 @@ export function createModuleResolutionHost(options: CreateModuleResolutionHostOp
       }
     },
     getCurrentDirectory: () => transactionalFileSystem.getCurrentDirectory(),
-    getDirectories: dirName => {
-      const dirPath = transactionalFileSystem.getStandardizedAbsolutePath(dirName);
-      const dirs = new Set<StandardizedFilePath>(transactionalFileSystem.readDirSync(dirPath).map(e => e.path));
-      for (const childDirPath of sourceFileContainer.getChildDirectoriesOfDirectory(dirPath))
-        dirs.add(childDirPath);
-      return Array.from(dirs);
-    },
+    getDirectories: dirName => getHostDirectories(transactionalFileSystem, sourceFileContainer, dirName),
     realpath: path => transactionalFileSystem.realpathSync(transactionalFileSystem.getStandardizedAbsolutePath(path)),
   };
+}
+
+function getHostDirectories(
+  transactionalFileSystem: TransactionalFileSystem,
+  sourceFileContainer: ModuleResolutionSourceFileContainer,
+  dirName: string,
+): StandardizedFilePath[] {
+  const dirPath = transactionalFileSystem.getStandardizedAbsolutePath(dirName);
+  const dirs = new Set<StandardizedFilePath>(getDirectoriesFromFileSystem(transactionalFileSystem, dirPath));
+  for (const childDirPath of sourceFileContainer.getChildDirectoriesOfDirectory(dirPath))
+    dirs.add(childDirPath);
+  return Array.from(dirs);
+}
+
+function getDirectoriesFromFileSystem(transactionalFileSystem: TransactionalFileSystem, dirPath: StandardizedFilePath) {
+  try {
+    return transactionalFileSystem.getDirectories(dirPath);
+  } catch (err) {
+    // match the compiler API behavior when reading a non-existent directory
+    if (FileUtils.isNotExistsError(err))
+      return [];
+    throw err;
+  }
 }
