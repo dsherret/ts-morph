@@ -108,6 +108,17 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
     this.#modifiedEventContainer.fire(this);
   }
 
+  /**
+   * Releases internal references when the owning project is disposed.
+   * @internal
+   */
+  _dispose() {
+    super._dispose();
+    this._referenceContainer.clear();
+    this.#modifiedEventContainer.clear();
+    this.#preModifiedEventContainer.clear();
+  }
+
   /** @internal */
   protected _clearInternals() {
     super._clearInternals();

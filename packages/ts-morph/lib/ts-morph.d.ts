@@ -1,3 +1,4 @@
+/// <reference lib="esnext.disposable" />
 import { errors, ts } from "@ts-morph/common";
 
 /** Holds the compiler options. */
@@ -164,10 +165,11 @@ export declare abstract class SettingsContainer<T extends object> {
    */
   set(settings: Partial<T>): void;
   /**
-   * Subscribe to modifications in the settings container.
+   * Subscribe or unsubscribe to modifications in the settings container.
    * @param action - Action to execute when the settings change.
+   * @param subscribe - Whether to subscribe or unsubscribe (defaults to true).
    */
-  onModified(action: () => void): void;
+  onModified(action: () => void, subscribe?: boolean): void;
 }
 
 /** Nominal type to denote a file path that has been standardized. */
@@ -728,6 +730,13 @@ export declare class Project {
     }): string;
   /** Gets a ts.ModuleResolutionHost for the project. */
   getModuleResolutionHost(): ts.ModuleResolutionHost;
+  /**
+   * Disposes the project, releasing the language service, program, cached nodes, and other compiler resources.
+   * Safe to call multiple times.
+   */
+  dispose(): void;
+  /** Disposes the project, releasing the language service, program, cached nodes, and other compiler resources. */
+  [globalThis.Symbol.dispose](): void;
 }
 
 /** Options for creating a project. */
@@ -9408,6 +9417,13 @@ export declare class LanguageService {
    * @param preferences - User preferences for refactoring.
    */
   getCodeFixesAtPosition(filePathOrSourceFile: string | SourceFile, start: number, end: number, errorCodes: ReadonlyArray<number>, formatOptions?: FormatCodeSettings, preferences?: UserPreferences): CodeFixAction[];
+  /**
+   * Disposes the language service, releasing the underlying compiler language service and program resources.
+   * Safe to call multiple times.
+   */
+  dispose(): void;
+  /** Disposes the language service, releasing the underlying compiler language service and program resources. */
+  [globalThis.Symbol.dispose](): void;
 }
 
 /** Options for emitting from a Program. */

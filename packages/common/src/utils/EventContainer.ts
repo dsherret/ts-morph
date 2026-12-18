@@ -26,6 +26,13 @@ export class EventContainer<EventArgType = undefined> {
   }
 
   /**
+   * Clears all subscriptions.
+   */
+  clear() {
+    this.#subscriptions.clear();
+  }
+
+  /**
    * Fire an event.
    */
   fire(arg: EventArgType) {

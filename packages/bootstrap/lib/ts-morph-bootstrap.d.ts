@@ -1,3 +1,4 @@
+/// <reference lib="esnext.disposable" />
 import { RuntimeDirEntry, ts } from "@ts-morph/common";
 
 /**
@@ -168,10 +169,11 @@ export declare abstract class SettingsContainer<T extends object> {
      */
     set(settings: Partial<T>): void;
     /**
-     * Subscribe to modifications in the settings container.
+     * Subscribe or unsubscribe to modifications in the settings container.
      * @param action - Action to execute when the settings change.
+     * @param subscribe - Whether to subscribe or unsubscribe (defaults to true).
      */
-    onModified(action: () => void): void;
+    onModified(action: () => void, subscribe?: boolean): void;
 }
 
 /**
@@ -392,6 +394,15 @@ export declare class Project {
      * Gets a ts.ModuleResolutionHost for the project.
      */
     getModuleResolutionHost(): ts.ModuleResolutionHost;
+    /**
+     * Disposes the project, releasing the language service, cached program, and cached source files.
+     * Safe to call multiple times.
+     */
+    dispose(): void;
+    /**
+     * Disposes the project, releasing the language service, cached program, and cached source files.
+     */
+    [Symbol.dispose](): void;
 }
 
 export { ts };
