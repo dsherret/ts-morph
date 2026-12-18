@@ -19,6 +19,7 @@ import {
   RenameLocation,
   TextChange,
 } from "./results";
+import { findDocumentSpanNode } from "./results/PreModificationSpanCache";
 
 /** @internal */
 export interface LanguageServiceCreationParams {
@@ -166,22 +167,35 @@ export class LanguageService {
    * @param node - Node.
    */
   findReferencesAsNodes(node: Node) {
-    const referencedSymbols = this.findReferences(node);
-    return Array.from(getReferencingNodes());
+    const referencedSymbols = this.compilerObject.findReferences(node._sourceFile.getFilePath(), node.getStart()) || [];
+    const results: Node[] = [];
+    let lastFileName: string | undefined;
+    let lastSourceFile: SourceFile | undefined;
 
-    function* getReferencingNodes() {
-      for (const referencedSymbol of referencedSymbols) {
-        const isAlias = referencedSymbol.getDefinition().getKind() === ts.ScriptElementKind.alias;
-        const references = referencedSymbol.getReferences();
-        for (let i = 0; i < references.length; i++) {
-          // the first reference always seems to be the main definition... the other definitions
-          // could be constructed in initializers or elsewhere
-          const reference = references[i];
-          if (isAlias || !reference.isDefinition() || i > 0)
-            yield reference.getNode();
+    for (const referencedSymbol of referencedSymbols) {
+      const isAlias = referencedSymbol.definition.kind === ts.ScriptElementKind.alias;
+      const references = referencedSymbol.references;
+      for (let i = 0; i < references.length; i++) {
+        // the first reference always seems to be the main definition... the other definitions
+        // could be constructed in initializers or elsewhere
+        const reference = references[i];
+        if (isAlias || !reference.isDefinition || i > 0) {
+          if (reference.fileName !== lastFileName) {
+            lastFileName = reference.fileName;
+            lastSourceFile = this.#context.compilerFactory.addOrGetSourceFileFromFilePath(
+              this.#context.fileSystemWrapper.getStandardizedAbsolutePath(reference.fileName),
+              {
+                markInProject: false,
+                scriptKind: undefined,
+              },
+            )!;
+          }
+          results.push(findDocumentSpanNode(lastSourceFile!, reference.textSpan.start, reference.textSpan.length));
         }
       }
     }
+
+    return results;
   }
 
   /**
