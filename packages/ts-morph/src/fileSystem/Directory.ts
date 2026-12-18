@@ -432,9 +432,7 @@ export class Directory {
 
   #emitInternal(options: { emitOnlyDtsFiles?: boolean; outDir?: string; declarationDir?: string } = {}) {
     const { emitOnlyDtsFiles = false } = options;
-    const isJsFile = options.outDir == null ? undefined : /\.js$/i;
-    const isMapFile = options.outDir == null ? undefined : /\.js\.map$/i;
-    const isDtsFile = options.declarationDir == null && options.outDir == null ? undefined : /\.d\.ts$/i;
+    const compilerOptions = this._context.compilerOptions.get();
     const getStandardizedPath = (path: string | undefined) =>
       path == null
         ? undefined
@@ -443,7 +441,9 @@ export class Directory {
       path == null
         ? undefined
         : FileUtils.pathJoin(path, dir.getBaseName());
-    const hasDeclarationDir = this._context.compilerOptions.get().declarationDir != null || options.declarationDir != null;
+    const hasDeclarationDir = compilerOptions.declarationDir != null || options.declarationDir != null;
+    const hasMapRoot = Boolean(compilerOptions.mapRoot);
+    const hasInlineSourceMap = Boolean(compilerOptions.inlineSourceMap);
 
     return emitDirectory(this, getStandardizedPath(options.outDir), getStandardizedPath(options.declarationDir));
 
@@ -461,13 +461,33 @@ export class Directory {
         }
 
         for (const outputFile of output.getOutputFiles()) {
-          let filePath = outputFile.getFilePath();
-          const fileText = outputFile.getWriteByteOrderMark() ? FileUtils.getTextWithByteOrderMark(outputFile.getText()) : outputFile.getText();
+          const originalFilePath = outputFile.getFilePath();
+          let filePath = originalFilePath;
+          let fileText = outputFile.getText();
+          const isJsFile = isJsFileRegex.test(originalFilePath);
+          const isJsMapFile = isJsMapFileRegex.test(originalFilePath);
+          const isDtsMapFile = isDtsMapFileRegex.test(originalFilePath);
+          const isDtsOutputFile = isDtsMapFile || isDtsFileRegex.test(originalFilePath);
 
-          if (outDir != null && (isJsFile!.test(filePath) || isMapFile!.test(filePath) || (!hasDeclarationDir && isDtsFile!.test(filePath))))
-            filePath = FileUtils.pathJoin(outDir, FileUtils.getBaseName(filePath));
-          else if (declarationDir != null && isDtsFile!.test(filePath))
-            filePath = FileUtils.pathJoin(declarationDir, FileUtils.getBaseName(filePath));
+          if (
+            outDir != null
+            && (isJsFile || isJsMapFile || isJsonFileRegex.test(originalFilePath) || (!hasDeclarationDir && isDtsOutputFile))
+          ) {
+            filePath = FileUtils.pathJoin(outDir, FileUtils.getBaseName(originalFilePath));
+          } else if (declarationDir != null && isDtsOutputFile) {
+            filePath = FileUtils.pathJoin(declarationDir, FileUtils.getBaseName(originalFilePath));
+          }
+
+          // when mapRoot is set, source map paths are relative to mapRoot rather than the emitted file location
+          if (filePath !== originalFilePath && !hasMapRoot) {
+            if (isJsMapFile || isDtsMapFile)
+              fileText = updateSourceMapSources(fileText, originalFilePath, filePath);
+            else if (isJsFile && hasInlineSourceMap)
+              fileText = updateInlineSourceMapSources(fileText, originalFilePath, filePath);
+          }
+
+          if (outputFile.getWriteByteOrderMark())
+            fileText = FileUtils.getTextWithByteOrderMark(fileText);
 
           yield { filePath, fileText };
         }
@@ -993,6 +1013,109 @@ export class Directory {
 
     return true;
   }
+}
+
+const isJsFileRegex = /\.([cm]?js|jsx)$/i;
+const isJsonFileRegex = /\.json$/i;
+const isJsMapFileRegex = /\.([cm]?js|jsx)\.map$/i;
+const isDtsFileRegex = /\.d\.([cm]?ts|json\.ts)$/i;
+const isDtsMapFileRegex = /\.d\.([cm]?ts|json\.ts)\.map$/i;
+const inlineSourceMapRegex = /(^|\r?\n)(\/\/[#@] sourceMappingURL=data:application\/json(?:;charset=[^;,]+)?;base64,)([A-Za-z0-9+/=]+)(\r?\n?)$/;
+const urlSchemeRegex = /^(?:[a-z][a-z0-9+.-]*:\/\/|data:)/i;
+
+function updateSourceMapSources(
+  sourceMapText: string,
+  originalFilePath: StandardizedFilePath,
+  newFilePath: StandardizedFilePath,
+) {
+  const originalDirPath = FileUtils.getDirPath(originalFilePath);
+  const newDirPath = FileUtils.getDirPath(newFilePath);
+  if (originalDirPath === newDirPath)
+    return sourceMapText;
+
+  let sourceMap: unknown;
+  try {
+    sourceMap = JSON.parse(sourceMapText);
+  } catch {
+    return sourceMapText;
+  }
+
+  if (sourceMap == null || typeof sourceMap !== "object")
+    return sourceMapText;
+
+  const map = sourceMap as { sourceRoot?: unknown; sources?: unknown };
+  // when sourceRoot is set, sources are resolved relative to sourceRoot rather than the map file's directory
+  if (typeof map.sourceRoot === "string" && map.sourceRoot.length > 0)
+    return sourceMapText;
+
+  if (!Array.isArray(map.sources))
+    return sourceMapText;
+
+  let changed = false;
+  const updatedSources = map.sources.map(source => {
+    if (typeof source !== "string" || source.length === 0 || isUrlOrAbsolutePath(source))
+      return source;
+
+    const absoluteSourcePath = FileUtils.pathJoin(originalDirPath, FileUtils.standardizeSlashes(source));
+    let updatedSource: string = FileUtils.getRelativePathTo(newDirPath, absoluteSourcePath);
+    if (FileUtils.pathIsAbsolute(updatedSource))
+      updatedSource = (updatedSource.startsWith("/") ? "file://" : "file:///") + updatedSource;
+
+    if (updatedSource !== source)
+      changed = true;
+    return updatedSource;
+  });
+
+  if (!changed)
+    return sourceMapText;
+
+  map.sources = updatedSources;
+  return JSON.stringify(map);
+}
+
+function updateInlineSourceMapSources(
+  fileText: string,
+  originalFilePath: StandardizedFilePath,
+  newFilePath: StandardizedFilePath,
+) {
+  const match = inlineSourceMapRegex.exec(fileText);
+  if (match == null)
+    return fileText;
+
+  let decodedSourceMap: string;
+  try {
+    decodedSourceMap = decodeBase64Utf8(match[3]);
+  } catch {
+    return fileText;
+  }
+
+  const updatedSourceMap = updateSourceMapSources(decodedSourceMap, originalFilePath, newFilePath);
+  if (updatedSourceMap === decodedSourceMap)
+    return fileText;
+
+  const encodedSourceMap = encodeBase64Utf8(updatedSourceMap);
+  return fileText.slice(0, match.index) + match[1] + match[2] + encodedSourceMap + match[4];
+}
+
+function isUrlOrAbsolutePath(source: string) {
+  return FileUtils.pathIsAbsolute(source) || urlSchemeRegex.test(source);
+}
+
+function decodeBase64Utf8(base64: string) {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++)
+    bytes[i] = binary.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+function encodeBase64Utf8(text: string) {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize)
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  return btoa(binary);
 }
 
 function getDirectoryCopyOptions(options: DirectoryCopyOptions | undefined) {
