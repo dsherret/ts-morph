@@ -6,7 +6,6 @@ import {
   getEmitModuleResolutionKind,
   LanguageVariant,
   libFolderInMemoryPath,
-  Memoize,
   ModuleResolutionKind,
   ScriptKind,
   ScriptTarget,
@@ -63,6 +62,7 @@ export const SourceFileBase: Constructor<ModuledNode> & Constructor<StatementedN
 );
 export class SourceFile extends SourceFileBase<ts.SourceFile> {
   #isSaved = false;
+  #isFromExternalLibrary: boolean | undefined;
   readonly #modifiedEventContainer = new EventContainer<SourceFile>();
   readonly #preModifiedEventContainer = new EventContainer<SourceFile>();
   /** @internal */
@@ -672,8 +672,10 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
   /**
    * Gets if the source file was discovered while loading an external library.
    */
-  @Memoize
   isFromExternalLibrary() {
+    if (this.#isFromExternalLibrary != null)
+      return this.#isFromExternalLibrary;
+
     // This needs to be memoized and stored before modification because the TypeScript
     // compiler does the following code:
     //
@@ -690,7 +692,7 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
       return false;
 
     const compilerProgram = this._context.program.compilerObject;
-    return compilerProgram.isSourceFileFromExternalLibrary(this.compilerNode);
+    return this.#isFromExternalLibrary = compilerProgram.isSourceFileFromExternalLibrary(this.compilerNode);
   }
 
   /**

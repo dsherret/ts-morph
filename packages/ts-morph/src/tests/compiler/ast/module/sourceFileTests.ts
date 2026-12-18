@@ -777,6 +777,31 @@ describe("SourceFile", () => {
       expect(librarySourceFile.isFromExternalLibrary()).to.be.true;
     });
 
+    it("should be after manipulating another source file in the project", () => {
+      const { sourceFile, librarySourceFile } = trueSetup();
+      sourceFile.addStatements("console;");
+      expect(librarySourceFile.isFromExternalLibrary()).to.be.true;
+    });
+
+    it("should not cache false before the compiler program is created", () => {
+      const fileSystem = getFileSystemHostWithFiles([
+        { filePath: "package.json", text: `{ "name": "testing", "version": "0.0.1" }` },
+        {
+          filePath: "node_modules/library/package.json",
+          text: `{ "name": "library", "version": "0.0.1", "main": "index.js", `
+            + `"typings": "index.d.ts", "typescript": { "definition": "index.d.ts" } }`,
+        },
+        { filePath: "node_modules/library/index.js", text: "export class Test {}" },
+        { filePath: "node_modules/library/index.d.ts", text: "export class Test {}" },
+      ], ["node_modules", "node_modules/library"]);
+      const { sourceFile, project } = getInfoFromText("import { Test } from 'library';", { host: fileSystem });
+      const definitions = project.getLanguageService().getDefinitions(sourceFile.getImportDeclarations()[0].getNamedImports()[0].getNameNode());
+      const librarySourceFile = definitions[0].getSourceFile();
+      expect(librarySourceFile.isFromExternalLibrary()).to.be.false;
+      project.getProgram().compilerObject;
+      expect(librarySourceFile.isFromExternalLibrary()).to.be.true;
+    });
+
     function trueSetup() {
       const fileSystem = getFileSystemHostWithFiles([
         { filePath: "package.json", text: `{ "name": "testing", "version": "0.0.1" }` },
@@ -793,7 +818,7 @@ describe("SourceFile", () => {
       const { sourceFile, project } = getInfoFromText(fileText, { host: fileSystem });
       const librarySourceFile = sourceFile.getImportDeclarations()[0].getModuleSpecifierSourceFileOrThrow();
       const referencedSourceFile = project.getSourceFileOrThrow("node_modules/other/referenced-file.d.ts");
-      return { librarySourceFile, referencedSourceFile };
+      return { sourceFile, librarySourceFile, referencedSourceFile };
     }
   });
 
