@@ -1524,15 +1524,38 @@ function myFunction(param: MyClass) {
       expect(fileC.getReferencingSourceFiles()).to.deep.equal([]);
     });
 
+    it("should resolve an import after replacing file text with the same unresolved import", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const fileA = project.createSourceFile("/a.ts", `import "./c";`);
+      expectResult(fileA, []);
+
+      fileA.replaceWithText(`import "./c";`);
+      const fileC = project.createSourceFile("/c.ts", "export const c = 1;");
+      expect(fileC.getReferencingSourceFiles()).to.deep.equal([fileA]);
+      expectResult(fileA, [fileC]);
+    });
+
+    it("should resolve an import after forgetting descendants without modifying the file", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const fileA = project.createSourceFile("/a.ts", `import "./c";`);
+      expectResult(fileA, []);
+
+      fileA.forgetDescendants();
+      const fileC = project.createSourceFile("/c.ts", "export const c = 1;");
+      expect(fileC.getReferencingSourceFiles()).to.deep.equal([fileA]);
+      expectResult(fileA, [fileC]);
+    });
+
     it("should resolve remaining unresolved imports after removing one unresolved import", () => {
       const project = new Project({ useInMemoryFileSystem: true });
       const fileA = project.createSourceFile("/a.ts", `import "./c";\nimport "./d";`);
       expectResult(fileA, []);
 
-      fileA.getImportDeclarations()[0].remove();
-      const fileD = project.createSourceFile("/d.ts", "export const d = 1;");
-      expect(fileD.getReferencingSourceFiles()).to.deep.equal([fileA]);
-      expectResult(fileA, [fileD]);
+      // remove the second import so the reverse loop encounters the forgotten literal first
+      fileA.getImportDeclarations()[1].remove();
+      const fileC = project.createSourceFile("/c.ts", "export const c = 1;");
+      expect(fileC.getReferencingSourceFiles()).to.deep.equal([fileA]);
+      expectResult(fileA, [fileC]);
     });
 
     it("should not throw when adding a source file after removing a file with an unresolved import", () => {

@@ -60,6 +60,7 @@ export class SourceFileReferenceContainer {
       const literal = this.#unresolvedLiterals[i];
       if (literal.wasForgotten()) {
         this.#unresolvedLiterals.splice(i, 1);
+        this.#sourceFile._context.lazyReferenceCoordinator.addDirtySourceFile(this.#sourceFile);
         continue;
       }
 
