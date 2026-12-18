@@ -86,15 +86,8 @@ export function TypeArgumentedNode<T extends Constructor<TypeArgumentedNodeExten
       index = verifyAndGetIndex(index, typeArguments.length);
 
       if (typeArguments.length === 0) {
-        // When the node has an expression (ex. the callee of a call expression or the
-        // expression of an `ExpressionWithTypeArguments` like `B(C)` in `class A extends B(C) {}`),
-        // insert directly after it. Otherwise fall back to the first identifier child.
-        const expression = Node.hasExpression(this) ? this.getExpression() : undefined;
-        const insertPos = expression != null
-          ? expression.getEnd()
-          : this.getFirstChildByKindOrThrow(SyntaxKind.Identifier).getEnd();
         insertIntoParentTextRange({
-          insertPos,
+          insertPos: getInsertPos(this),
           parent: this,
           newText: `<${argumentTexts.join(", ")}>`,
         });
@@ -139,4 +132,18 @@ export function TypeArgumentedNode<T extends Constructor<TypeArgumentedNodeExten
       }
     }
   };
+}
+
+function getInsertPos(node: TypeArgumentedNode & Node) {
+  if (Node.isCallExpression(node))
+    return (node.getQuestionDotTokenNode() ?? node.getExpression()).getEnd();
+  if (Node.isNewExpression(node) || Node.isExpressionWithTypeArguments(node))
+    return node.getExpression().getEnd();
+  if (Node.isTypeReference(node))
+    return node.getTypeName().getEnd();
+  if (Node.isTypeQuery(node))
+    return node.getExprName().getEnd();
+  if (Node.isImportTypeNode(node))
+    return (node.getQualifier() ?? node.getFirstChildByKindOrThrow(SyntaxKind.CloseParenToken)).getEnd();
+  return errors.throwNotImplementedForSyntaxKindError(node.compilerNode.kind, node);
 }

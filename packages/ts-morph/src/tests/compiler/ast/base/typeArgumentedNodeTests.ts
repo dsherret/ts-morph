@@ -1,6 +1,6 @@
 import { nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
-import { CallExpression, ClassDeclaration, TypeArgumentedNode } from "../../../../compiler";
+import { ClassDeclaration, TypeArgumentedNode } from "../../../../compiler";
 import { getInfoFromText } from "../../testHelpers";
 
 describe("TypeArgumentedNode", () => {
@@ -74,12 +74,122 @@ describe("TypeArgumentedNode", () => {
     });
 
     // Issue #1615: insertTypeArguments crashes on mixins
-    it("should add a type argument when extending a call expression", () => {
-      const { firstChild, sourceFile } = getInfoFromText<ClassDeclaration>("class A extends B(C) {}");
-      const extendsExpr = firstChild.getExtendsOrThrow();
-      const result = extendsExpr.addTypeArguments(["D"]);
-      expect(result.map(t => t.getText())).to.deep.equal(["D"]);
-      expect(sourceFile.getFullText()).to.equal("class A extends B(C)<D> {}");
+    describe("expressions with type arguments", () => {
+      function doTestExtends(code: string, texts: string[], expectedCode: string) {
+        const { firstChild, sourceFile } = getInfoFromText<ClassDeclaration>(code);
+        const extendsExpr = firstChild.getExtendsOrThrow();
+        const result = extendsExpr.addTypeArguments(texts);
+        expect(result.map(t => t.getText())).to.deep.equal(texts);
+        expect(sourceFile.getFullText()).to.equal(expectedCode);
+      }
+
+      it("should add a type argument when extending a call expression", () => {
+        doTestExtends("class A extends B(C) {}", ["D"], "class A extends B(C)<D> {}");
+      });
+
+      it("should add multiple type arguments when extending a call expression", () => {
+        doTestExtends("class A extends B(C) {}", ["D", "E"], "class A extends B(C)<D, E> {}");
+      });
+
+      it("should add a type argument when extending a generic call expression", () => {
+        doTestExtends("class A extends B<X>(C) {}", ["D"], "class A extends B<X>(C)<D> {}");
+      });
+
+      it("should add a type argument when extending a property access expression", () => {
+        doTestExtends("class A extends ns.B {}", ["D"], "class A extends ns.B<D> {}");
+      });
+
+      it("should insert before a trailing comment after the expression", () => {
+        doTestExtends("class A extends B(C) /* c */ {}", ["D"], "class A extends B(C)<D> /* c */ {}");
+      });
+    });
+
+    describe("node kinds without existing type arguments", () => {
+      function doTestCall(code: string, text: string, expectedCode: string) {
+        const { sourceFile } = getInfoFromText(code);
+        const callExpr = sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression)[0];
+        const result = callExpr.addTypeArgument(text);
+        expect(result.getText()).to.equal(text);
+        expect(sourceFile.getFullText()).to.equal(expectedCode);
+      }
+
+      it("should insert after ?. on optional chaining call expressions", () => {
+        doTestCall("foo?.();", "string", "foo?.<string>();");
+        doTestCall("a.b?.();", "string", "a.b?.<string>();");
+        doTestCall("a?.b();", "string", "a?.b<string>();");
+        doTestCall("a?.b?.();", "string", "a?.b?.<string>();");
+      });
+
+      it("should insert on non-property-access call expressions", () => {
+        doTestCall("fn()();", "string", "fn()<string>();");
+        doTestCall(`obj["method"]();`, "string", `obj["method"]<string>();`);
+        doTestCall("(fn)();", "string", "(fn)<string>();");
+        doTestCall("fn!();", "string", "fn!<string>();");
+        doTestCall("class C { #foo() {} m() { this.#foo(); } }", "string", "class C { #foo() {} m() { this.#foo<string>(); } }");
+      });
+
+      it("should insert on new expressions", () => {
+        for (
+          const [code, expected] of [
+            ["new Foo();", "new Foo<string>();"],
+            ["new ns.Foo();", "new ns.Foo<string>();"],
+            ["new (getCtor())();", "new (getCtor())<string>();"],
+          ]
+        ) {
+          const { sourceFile } = getInfoFromText(code);
+          const newExpr = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.NewExpression);
+          const result = newExpr.addTypeArgument("string");
+          expect(result.getText()).to.equal("string");
+          expect(sourceFile.getFullText()).to.equal(expected);
+        }
+      });
+
+      it("should insert on type reference nodes including qualified names", () => {
+        for (
+          const [code, expected] of [
+            ["type T = Foo;", "type T = Foo<string>;"],
+            ["type T = A.B;", "type T = A.B<string>;"],
+          ]
+        ) {
+          const { sourceFile } = getInfoFromText(code);
+          const typeRef = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.TypeReference);
+          const result = typeRef.addTypeArgument("string");
+          expect(result.getText()).to.equal("string");
+          expect(sourceFile.getFullText()).to.equal(expected);
+        }
+      });
+
+      it("should insert on type query nodes including qualified names", () => {
+        for (
+          const [code, expected] of [
+            ["type T = typeof Foo;", "type T = typeof Foo<string>;"],
+            ["type T = typeof A.B;", "type T = typeof A.B<string>;"],
+          ]
+        ) {
+          const { sourceFile } = getInfoFromText(code);
+          const typeQuery = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.TypeQuery);
+          const result = typeQuery.addTypeArgument("string");
+          expect(result.getText()).to.equal("string");
+          expect(sourceFile.getFullText()).to.equal(expected);
+        }
+      });
+
+      it("should insert on import type nodes with and without qualifiers", () => {
+        for (
+          const [code, expected] of [
+            [`type T = import("./a");`, `type T = import("./a")<string>;`],
+            [`type T = import("./a", { with: { type: "json" } });`, `type T = import("./a", { with: { type: "json" } })<string>;`],
+            [`type T = import("./a").Foo;`, `type T = import("./a").Foo<string>;`],
+            [`type T = import("./a").A.B;`, `type T = import("./a").A.B<string>;`],
+          ]
+        ) {
+          const { sourceFile } = getInfoFromText(code);
+          const importType = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ImportType);
+          const result = importType.addTypeArgument("string");
+          expect(result.getText()).to.equal("string");
+          expect(sourceFile.getFullText()).to.equal(expected);
+        }
+      });
     });
   });
 
