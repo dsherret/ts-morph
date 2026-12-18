@@ -4,7 +4,17 @@ import { Project, SourceFileCreateOptions } from "../Project";
 import { ProjectContext } from "../ProjectContext";
 import { OptionalKind, SourceFileStructure } from "../structures";
 import { WriterFunction } from "../types";
-import { ModuleUtils, setValueIfUndefined } from "../utils";
+import {
+  isDtsMapOutputFile,
+  isDtsOutputFile,
+  isJsMapOutputFile,
+  isJsonOutputFile,
+  isJsOutputFile,
+  ModuleUtils,
+  setValueIfUndefined,
+  updateInlineSourceMapSources,
+  updateSourceMapSources,
+} from "../utils";
 import { DirectoryEmitResult } from "./DirectoryEmitResult";
 
 export interface DirectoryAddOptions {
@@ -464,17 +474,17 @@ export class Directory {
           const originalFilePath = outputFile.getFilePath();
           let filePath = originalFilePath;
           let fileText = outputFile.getText();
-          const isJsFile = isJsFileRegex.test(originalFilePath);
-          const isJsMapFile = isJsMapFileRegex.test(originalFilePath);
-          const isDtsMapFile = isDtsMapFileRegex.test(originalFilePath);
-          const isDtsOutputFile = isDtsMapFile || isDtsFileRegex.test(originalFilePath);
+          const isJsFile = isJsOutputFile(originalFilePath);
+          const isJsMapFile = isJsMapOutputFile(originalFilePath);
+          const isDtsMapFile = isDtsMapOutputFile(originalFilePath);
+          const isDeclarationOutputFile = isDtsMapFile || isDtsOutputFile(originalFilePath);
 
           if (
             outDir != null
-            && (isJsFile || isJsMapFile || isJsonFileRegex.test(originalFilePath) || (!hasDeclarationDir && isDtsOutputFile))
+            && (isJsFile || isJsMapFile || isJsonOutputFile(originalFilePath) || (!hasDeclarationDir && isDeclarationOutputFile))
           ) {
             filePath = FileUtils.pathJoin(outDir, FileUtils.getBaseName(originalFilePath));
-          } else if (declarationDir != null && isDtsOutputFile) {
+          } else if (declarationDir != null && isDeclarationOutputFile) {
             filePath = FileUtils.pathJoin(declarationDir, FileUtils.getBaseName(originalFilePath));
           }
 
@@ -1074,109 +1084,6 @@ export class Directory {
 
     return true;
   }
-}
-
-const isJsFileRegex = /\.([cm]?js|jsx)$/i;
-const isJsonFileRegex = /\.json$/i;
-const isJsMapFileRegex = /\.([cm]?js|jsx)\.map$/i;
-const isDtsFileRegex = /\.d\.([cm]?ts|json\.ts)$/i;
-const isDtsMapFileRegex = /\.d\.([cm]?ts|json\.ts)\.map$/i;
-const inlineSourceMapRegex = /(^|\r?\n)(\/\/[#@] sourceMappingURL=data:application\/json(?:;charset=[^;,]+)?;base64,)([A-Za-z0-9+/=]+)(\r?\n?)$/;
-const urlSchemeRegex = /^(?:[a-z][a-z0-9+.-]*:\/\/|data:)/i;
-
-function updateSourceMapSources(
-  sourceMapText: string,
-  originalFilePath: StandardizedFilePath,
-  newFilePath: StandardizedFilePath,
-) {
-  const originalDirPath = FileUtils.getDirPath(originalFilePath);
-  const newDirPath = FileUtils.getDirPath(newFilePath);
-  if (originalDirPath === newDirPath)
-    return sourceMapText;
-
-  let sourceMap: unknown;
-  try {
-    sourceMap = JSON.parse(sourceMapText);
-  } catch {
-    return sourceMapText;
-  }
-
-  if (sourceMap == null || typeof sourceMap !== "object")
-    return sourceMapText;
-
-  const map = sourceMap as { sourceRoot?: unknown; sources?: unknown };
-  // when sourceRoot is set, sources are resolved relative to sourceRoot rather than the map file's directory
-  if (typeof map.sourceRoot === "string" && map.sourceRoot.length > 0)
-    return sourceMapText;
-
-  if (!Array.isArray(map.sources))
-    return sourceMapText;
-
-  let changed = false;
-  const updatedSources = map.sources.map(source => {
-    if (typeof source !== "string" || source.length === 0 || isUrlOrAbsolutePath(source))
-      return source;
-
-    const absoluteSourcePath = FileUtils.pathJoin(originalDirPath, FileUtils.standardizeSlashes(source));
-    let updatedSource: string = FileUtils.getRelativePathTo(newDirPath, absoluteSourcePath);
-    if (FileUtils.pathIsAbsolute(updatedSource))
-      updatedSource = (updatedSource.startsWith("/") ? "file://" : "file:///") + updatedSource;
-
-    if (updatedSource !== source)
-      changed = true;
-    return updatedSource;
-  });
-
-  if (!changed)
-    return sourceMapText;
-
-  map.sources = updatedSources;
-  return JSON.stringify(map);
-}
-
-function updateInlineSourceMapSources(
-  fileText: string,
-  originalFilePath: StandardizedFilePath,
-  newFilePath: StandardizedFilePath,
-) {
-  const match = inlineSourceMapRegex.exec(fileText);
-  if (match == null)
-    return fileText;
-
-  let decodedSourceMap: string;
-  try {
-    decodedSourceMap = decodeBase64Utf8(match[3]);
-  } catch {
-    return fileText;
-  }
-
-  const updatedSourceMap = updateSourceMapSources(decodedSourceMap, originalFilePath, newFilePath);
-  if (updatedSourceMap === decodedSourceMap)
-    return fileText;
-
-  const encodedSourceMap = encodeBase64Utf8(updatedSourceMap);
-  return fileText.slice(0, match.index) + match[1] + match[2] + encodedSourceMap + match[4];
-}
-
-function isUrlOrAbsolutePath(source: string) {
-  return FileUtils.pathIsAbsolute(source) || urlSchemeRegex.test(source);
-}
-
-function decodeBase64Utf8(base64: string) {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++)
-    bytes[i] = binary.charCodeAt(i);
-  return new TextDecoder().decode(bytes);
-}
-
-function encodeBase64Utf8(text: string) {
-  const bytes = new TextEncoder().encode(text);
-  let binary = "";
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize)
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-  return btoa(binary);
 }
 
 function getDirectoryCopyOptions(options: DirectoryCopyOptions | undefined) {
