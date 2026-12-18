@@ -200,10 +200,12 @@ export const kindToWrapperMappings: { [key: number]: unknown } = {
   [SyntaxKind.SemicolonToken]: compiler.Node,
   // keywords
   [SyntaxKind.AnyKeyword]: compiler.Expression,
+  [SyntaxKind.BigIntKeyword]: compiler.Node,
   [SyntaxKind.BooleanKeyword]: compiler.Expression,
   [SyntaxKind.FalseKeyword]: compiler.FalseLiteral,
   [SyntaxKind.ImportKeyword]: compiler.ImportExpression,
   [SyntaxKind.InferKeyword]: compiler.Node,
+  [SyntaxKind.IntrinsicKeyword]: compiler.Node,
   [SyntaxKind.NeverKeyword]: compiler.Node,
   [SyntaxKind.NullKeyword]: compiler.NullLiteral,
   [SyntaxKind.NumberKeyword]: compiler.Expression,
@@ -214,5 +216,7 @@ export const kindToWrapperMappings: { [key: number]: unknown } = {
   [SyntaxKind.ThisKeyword]: compiler.ThisExpression,
   [SyntaxKind.TrueKeyword]: compiler.TrueLiteral,
   [SyntaxKind.UndefinedKeyword]: compiler.Expression,
+  [SyntaxKind.UnknownKeyword]: compiler.Node,
   [SyntaxKind.VoidExpression]: compiler.VoidExpression,
+  [SyntaxKind.VoidKeyword]: compiler.Node,
 };
