@@ -45,12 +45,17 @@ export function getDeclarationFileStatements(mainFile: tsMorph.SourceFile) {
       if (tsMorph.Node.isVariableDeclaration(declaration)) {
         statements.push({
           ...declaration.getVariableStatementOrThrow().getStructure(),
+          isExported: true,
           declarations: [declaration.getStructure()],
         });
-      } else if (tsMorph.Node.isStatement(declaration))
-        statements.push(stripInternalTags((declaration as any).getStructure())); // todo: improve
-      else
+      } else if (tsMorph.Node.isStatement(declaration)) {
+        const structure = stripInternalTags((declaration as any).getStructure()); // todo: improve
+        if (tsMorph.Structure.isExportable(structure))
+          structure.isExported = true;
+        statements.push(structure);
+      } else {
         throw new Error(`Not handled scenario for ${declaration.getKindName()}`);
+      }
     }
   }
 
