@@ -317,9 +317,12 @@ export class Type<TType extends ts.Type = ts.Type> {
     const declarations = tupleTarget.labeledElementDeclarations;
     return tupleTarget.elementFlags.map((_, i) => {
       const decl = declarations?.[i];
-      if (decl == null)
+      if (decl == null || !ts.isIdentifier(decl.name) || (decl.flags & ts.NodeFlags.Synthesized) !== 0)
         return undefined;
-      return this._context.compilerFactory.getNodeFromCompilerNode(decl, this._context.compilerFactory.getSourceFileForNode(decl));
+      const sourceFile = this._context.compilerFactory.getSourceFileForNode(decl);
+      if (sourceFile == null)
+        return undefined;
+      return this._context.compilerFactory.getNodeFromCompilerNode(decl, sourceFile);
     });
   }
 
