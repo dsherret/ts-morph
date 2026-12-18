@@ -274,9 +274,11 @@ describe("Project", () => {
         ...Object.entries(files),
       ]);
       const host = ts.createCompilerHost(options);
+      host.useCaseSensitiveFileNames = () => true;
       host.getCurrentDirectory = () => "/";
       host.getDefaultLibFileName = () => libFolder + ts.getDefaultLibFileName(options);
       host.getDefaultLibLocation = () => libFolder;
+      host.directoryExists = () => false;
       host.fileExists = fileName => texts.has(fileName);
       host.readFile = fileName => texts.get(fileName);
       host.getSourceFile = (fileName, languageVersionOrOptions) => {
@@ -352,6 +354,73 @@ describe("Project", () => {
         expect(declaration).to.equal(sourceFile.getVariableDeclarationOrThrow("value"));
       });
     }
+
+    it("should honor moduleDetection force loaded from tsconfig.json", () => {
+      const fileSystem = testHelpers.getFileSystemHostWithFiles([
+        {
+          filePath: "/tsconfig.json",
+          text: JSON.stringify({
+            compilerOptions: {
+              module: "esnext",
+              moduleDetection: "force",
+              skipLibCheck: true,
+              types: [],
+            },
+          }),
+        },
+        { filePath: "/a.ts", text: "const value = 1;" },
+        { filePath: "/b.ts", text: "const value = 2;" },
+      ]);
+      const project = new Project({ fileSystem, tsConfigFilePath: "/tsconfig.json" });
+
+      expect(project.getPreEmitDiagnostics().map(d => d.getCode())).to.deep.equal([]);
+      expect(ts.isExternalModule(project.getSourceFileOrThrow("/a.ts").compilerNode)).to.equal(true);
+    });
+
+    it("should treat files as modules under module NodeNext when moduleDetection is omitted", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        compilerOptions: { module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext, types: [], skipLibCheck: true },
+      });
+      const sfA = project.createSourceFile("/a.ts", "const value = 1;");
+      project.createSourceFile("/b.ts", "const value = 2;");
+
+      expect(ts.isExternalModule(sfA.compilerNode)).to.equal(true);
+      expect(project.getPreEmitDiagnostics().map(d => d.getCode())).to.deep.equal([]);
+    });
+
+    it("should not crash when reclassifying top-level await with wrapped nodes", () => {
+      {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: { module: ts.ModuleKind.ESNext, moduleDetection: ts.ModuleDetectionKind.Legacy, types: [], skipLibCheck: true },
+        });
+        const sourceFile = project.createSourceFile("/a.ts", "const x = await (1);\nawait !x;");
+        const callExpr = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.CallExpression);
+        sourceFile.getDescendants();
+
+        project.compilerOptions.set({ moduleDetection: ts.ModuleDetectionKind.Force });
+
+        expect(callExpr.wasForgotten()).to.be.true;
+        expect(sourceFile.getDescendantsOfKind(SyntaxKind.AwaitExpression).length).to.equal(2);
+        expect(ts.isExternalModule(sourceFile.compilerNode)).to.equal(true);
+      }
+      {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: { module: ts.ModuleKind.ESNext, types: [], skipLibCheck: true },
+        });
+        const sourceFile = project.createSourceFile("/a.ts", "const x = await (1);");
+        const callExpr = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.CallExpression);
+        sourceFile.getDescendants();
+
+        sourceFile.move("/a.mts");
+
+        expect(callExpr.wasForgotten()).to.be.true;
+        expect(sourceFile.getDescendantsOfKind(SyntaxKind.AwaitExpression).length).to.equal(1);
+        expect(ts.isExternalModule(sourceFile.compilerNode)).to.equal(true);
+      }
+    });
   });
 
   describe(nameof<Project>("resolveSourceFileDependencies"), () => {

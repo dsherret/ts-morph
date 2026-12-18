@@ -77,4 +77,90 @@ describe("DocumentRegistry", () => {
     expect(actual.text).to.equal(text);
     expect(registry.getSourceFileVersion(actual)).to.equal("1");
   });
+
+  it("should unwrap compilation settings when passed a MinimalResolutionCacheHost", () => {
+    const { registry } = setup();
+    const options: ts.CompilerOptions = { target: ts.ScriptTarget.ES2015, moduleDetection: ts.ModuleDetectionKind.Force };
+    const host: ts.MinimalResolutionCacheHost = {
+      getCompilationSettings: () => options,
+      getCompilerHost: () => undefined,
+      fileExists: () => false,
+      readFile: () => undefined,
+    };
+    const fileName = "/file.ts";
+    const filePath = fileName as ts.Path;
+    const key = registry.getKeyForCompilationSettings(options);
+    const snapshot = ts.ScriptSnapshot.fromString("const value = 1;");
+
+    const acquired = registry.acquireDocument(fileName, host, snapshot, "0", ts.ScriptKind.TS);
+    expect(ts.isExternalModule(acquired)).to.equal(true);
+    expect(acquired.languageVersion).to.equal(ts.ScriptTarget.ES2015);
+
+    const updated = registry.updateDocument(fileName, host, ts.ScriptSnapshot.fromString("const value = 2;"), "1", ts.ScriptKind.TS);
+    expect(ts.isExternalModule(updated)).to.equal(true);
+    expect(updated.languageVersion).to.equal(ts.ScriptTarget.ES2015);
+
+    const acquiredKeyed = registry.acquireDocumentWithKey("/keyed.ts", "/keyed.ts" as ts.Path, host, key, snapshot, "0", ts.ScriptKind.TS);
+    expect(ts.isExternalModule(acquiredKeyed)).to.equal(true);
+    expect(acquiredKeyed.languageVersion).to.equal(ts.ScriptTarget.ES2015);
+
+    const updatedKeyed = registry.updateDocumentWithKey("/keyed.ts", "/keyed.ts" as ts.Path, host, key, snapshot, "1", ts.ScriptKind.TS);
+    expect(ts.isExternalModule(updatedKeyed)).to.equal(true);
+    expect(updatedKeyed.languageVersion).to.equal(ts.ScriptTarget.ES2015);
+  });
+
+  it("should forward explicit sourceFileOptions when acquiring or updating documents", () => {
+    const { registry } = setup();
+    const options: ts.CompilerOptions = { target: ts.ScriptTarget.ES2020, moduleDetection: ts.ModuleDetectionKind.Force };
+    const snapshot = ts.ScriptSnapshot.fromString("const value = 1;");
+
+    const withTarget = registry.acquireDocument("/target.ts", options, snapshot, "0", ts.ScriptKind.TS, ts.ScriptTarget.ES2015);
+    expect(withTarget.languageVersion).to.equal(ts.ScriptTarget.ES2015);
+    expect(ts.isExternalModule(withTarget)).to.equal(true);
+
+    const withCustomOptions = registry.updateDocument("/target.ts", options, snapshot, "1", ts.ScriptKind.TS, {
+      languageVersion: ts.ScriptTarget.ES2018,
+      impliedNodeFormat: ts.ModuleKind.ESNext,
+      setExternalModuleIndicator: () => {},
+    });
+    expect(withCustomOptions.languageVersion).to.equal(ts.ScriptTarget.ES2018);
+    expect(withCustomOptions.impliedNodeFormat).to.equal(ts.ModuleKind.ESNext);
+    expect(ts.isExternalModule(withCustomOptions)).to.equal(false);
+  });
+
+  it("should handle Auto mode, NodeNext implicit force, and JSON files", () => {
+    const { fileSystem, registry } = setup();
+
+    const mts = registry.createOrUpdateSourceFile(
+      fileSystem.getStandardizedAbsolutePath("/file.mts"),
+      { moduleDetection: ts.ModuleDetectionKind.Auto },
+      ts.ScriptSnapshot.fromString("const value = 1;"),
+      ts.ScriptKind.TS,
+    );
+    expect(ts.isExternalModule(mts)).to.equal(true);
+
+    const jsx = registry.createOrUpdateSourceFile(
+      fileSystem.getStandardizedAbsolutePath("/file.tsx"),
+      { moduleDetection: ts.ModuleDetectionKind.Auto, jsx: ts.JsxEmit.ReactJSX },
+      ts.ScriptSnapshot.fromString("const el = <div />;"),
+      ts.ScriptKind.TSX,
+    );
+    expect(ts.isExternalModule(jsx)).to.equal(true);
+
+    const nodeNext = registry.createOrUpdateSourceFile(
+      fileSystem.getStandardizedAbsolutePath("/nodeNext.ts"),
+      { module: ts.ModuleKind.NodeNext },
+      ts.ScriptSnapshot.fromString("const value = 1;"),
+      ts.ScriptKind.TS,
+    );
+    expect(ts.isExternalModule(nodeNext)).to.equal(true);
+
+    const json = registry.createOrUpdateSourceFile(
+      fileSystem.getStandardizedAbsolutePath("/data.json"),
+      { moduleDetection: ts.ModuleDetectionKind.Force },
+      ts.ScriptSnapshot.fromString(`{"a": 1}`),
+      ts.ScriptKind.JSON,
+    );
+    expect(ts.isExternalModule(json)).to.equal(false);
+  });
 });
