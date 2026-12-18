@@ -31,7 +31,12 @@ export class EventContainer<EventArgType = undefined> {
    * Fire an event.
    */
   fire(arg: EventArgType) {
-    for (const subscription of this.#subscriptions)
-      subscription(arg);
+    if (this.#subscriptions.size === 0)
+      return;
+
+    for (const subscription of [...this.#subscriptions]) {
+      if (this.#subscriptions.has(subscription))
+        subscription(arg);
+    }
   }
 }
