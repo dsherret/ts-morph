@@ -2389,6 +2389,8 @@ export declare class BindingElement extends BindingElementBase<ts.BindingElement
    * For example in `const { a: b } = { a: 5 }`, `a` would be the property name.
    */
   getPropertyNameNode(): PropertyName | undefined;
+  /** Removes this binding element. */
+  remove(): void;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.BindingElement>;
   /** @inheritdoc **/

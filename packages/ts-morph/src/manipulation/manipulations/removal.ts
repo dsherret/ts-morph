@@ -140,7 +140,8 @@ export function removeCommaSeparatedChild(child: Node) {
       return;
 
     const precedingComma = child.getPreviousSiblingIfKind(SyntaxKind.CommaToken);
-    if (precedingComma != null)
+    // keep the comma when it belongs to a preceding omitted expression (e.g. `[, a]` -> `[,]`)
+    if (precedingComma != null && precedingComma.getPreviousSiblingIfKind(SyntaxKind.OmittedExpression) == null)
       childrenToRemove.unshift(precedingComma);
   }
 }
