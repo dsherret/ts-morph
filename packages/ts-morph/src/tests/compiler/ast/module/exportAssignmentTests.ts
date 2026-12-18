@@ -1,7 +1,7 @@
 import { nameof } from "@ts-morph/common";
 import { expect } from "chai";
 import { ExportAssignment } from "../../../../compiler";
-import { ExportAssignmentSpecificStructure, ExportAssignmentStructure, StructureKind } from "../../../../structures";
+import { ExportAssignmentStructure, StructureKind } from "../../../../structures";
 import { WriterFunction } from "../../../../types";
 import { MakeRequired } from "../../../../typings";
 import { getInfoFromText, OptionalKindAndTrivia, OptionalTrivia } from "../../testHelpers";
@@ -77,7 +77,7 @@ describe("ExportAssignment", () => {
     });
   });
 
-  describe(nameof<ExportAssignment>("getStructure"), () => {
+  describe(nameof<ExportAssignment>("set"), () => {
     function doTest(text: string, structure: Partial<ExportAssignmentStructure>, expected: string) {
       const { firstChild, sourceFile } = getInfoFromText<ExportAssignment>(text);
       firstChild.set(structure);
@@ -99,7 +99,7 @@ describe("ExportAssignment", () => {
   });
 
   describe(nameof<ExportAssignment>("getStructure"), () => {
-    function doTest(text: string, expected: OptionalKindAndTrivia<MakeRequired<ExportAssignmentSpecificStructure>>) {
+    function doTest(text: string, expected: OptionalKindAndTrivia<MakeRequired<ExportAssignmentStructure>>) {
       const structure = getInfoFromText<ExportAssignment>(text).firstChild.getStructure();
       expect(structure).to.deep.equals(expected);
     }
@@ -107,6 +107,7 @@ describe("ExportAssignment", () => {
     it("should get structure for an export equals", () => {
       doTest("export = 5;", {
         kind: StructureKind.ExportAssignment,
+        docs: [],
         expression: "5",
         isExportEquals: true,
       });
@@ -115,6 +116,16 @@ describe("ExportAssignment", () => {
     it("should get structure for an export default", () => {
       doTest("export default 5;", {
         kind: StructureKind.ExportAssignment,
+        docs: [],
+        expression: "5",
+        isExportEquals: false,
+      });
+    });
+
+    it("should get structure with docs", () => {
+      doTest("/** Test */\nexport default 5;", {
+        kind: StructureKind.ExportAssignment,
+        docs: [{ kind: StructureKind.JSDoc, description: "Test", tags: [] }],
         expression: "5",
         isExportEquals: false,
       });
