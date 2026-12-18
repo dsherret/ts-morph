@@ -159,6 +159,19 @@ describe("BodyableNode", () => {
     it("should add the function body when it doesn't exist and has no semicolon", () => {
       doTest("function myFunction()", "function myFunction() {\n}");
     });
+
+    it("should add the function body without deleting following code when semicolon has leading space", () => {
+      doTest("function myFunction() ;\nconst x = 1;", "function myFunction() {\n}\nconst x = 1;");
+    });
+
+    it("should add the function body without deleting following code when semicolon has a leading comment", () => {
+      doTest("function myFunction() /* note */ ;\nconst x = 1;", "function myFunction() /* note */ {\n}\nconst x = 1;");
+      doTest("function myFunction() /* note */;\nconst x = 1;", "function myFunction() /* note */ {\n}\nconst x = 1;");
+    });
+
+    it("should add the function body when semicolon is on a new line", () => {
+      doTest("function myFunction()\n;\nconst x = 1;", "function myFunction()\n{\n}\nconst x = 1;");
+    });
   });
 
   describe(nameof<BodyableNode>("removeBody"), () => {
