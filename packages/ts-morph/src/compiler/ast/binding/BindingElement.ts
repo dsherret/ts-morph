@@ -1,4 +1,5 @@
 import { errors, ts } from "@ts-morph/common";
+import { removeCommaSeparatedChild } from "../../../manipulation";
 import { PropertyName } from "../aliases";
 import { BindingNamedNode, DotDotDotTokenableNode, InitializerExpressionableNode } from "../base";
 import { Node } from "../common";
@@ -61,5 +62,12 @@ export class BindingElement extends BindingElementBase<ts.BindingElement> {
    */
   getPropertyNameNode(): PropertyName | undefined {
     return this._getNodeFromCompilerNodeIfExists(this.compilerNode.propertyName);
+  }
+
+  /**
+   * Removes this binding element.
+   */
+  remove() {
+    removeCommaSeparatedChild(this);
   }
 }
