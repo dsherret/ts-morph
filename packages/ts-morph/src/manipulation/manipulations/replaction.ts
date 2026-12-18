@@ -1,6 +1,6 @@
-import { StandardizedFilePath } from "@ts-morph/common";
-import { Node, RenameLocation, SourceFile } from "../../compiler";
-import { NodeHandlerFactory } from "../nodeHandlers";
+import { StandardizedFilePath, ts } from "@ts-morph/common";
+import { ModuleDeclaration, Node, RenameLocation, SourceFile } from "../../compiler";
+import { NodeHandler, NodeHandlerFactory, NodeHandlerHelper, ParentFinderReplacementNodeHandler, StraightReplacementNodeHandler } from "../nodeHandlers";
 import { FullReplacementTextManipulator, InsertionTextManipulator, RenameLocationTextManipulator, UnchangedTextManipulator } from "../textManipulators";
 import { doManipulation } from "./doManipulation";
 
@@ -103,7 +103,7 @@ export function replaceSourceFileForFilePathMove(opts: ReplaceSourceFileForFileP
   doManipulation(
     sourceFile,
     new UnchangedTextManipulator(),
-    new NodeHandlerFactory().getForStraightReplacement(sourceFile._context.compilerFactory),
+    new NodeHandlerFactory().getForForgetChanged(sourceFile._context.compilerFactory),
     newFilePath,
   );
 }
@@ -114,4 +114,73 @@ export function replaceSourceFileForFilePathMove(opts: ReplaceSourceFileForFileP
  */
 export function replaceSourceFileForCacheUpdate(sourceFile: SourceFile) {
   replaceSourceFileForFilePathMove({ sourceFile, newFilePath: sourceFile.getFilePath() });
+}
+
+export interface ReplaceModuleDeclarationNameOptions {
+  moduleDeclaration: ModuleDeclaration;
+  start: number;
+  end: number;
+  newName: string;
+}
+
+/**
+ * Replaces a module declaration's name while preserving its inner body and descendants.
+ */
+export function replaceModuleDeclarationName(opts: ReplaceModuleDeclarationNameOptions) {
+  const { moduleDeclaration, start, end, newName } = opts;
+  const compilerFactory = moduleDeclaration._context.compilerFactory;
+  const straightHandler = new StraightReplacementNodeHandler(compilerFactory);
+  const helper = new NodeHandlerHelper(compilerFactory);
+
+  const handler: NodeHandler = {
+    handleNode(currentNode: Node, newNode: ts.Node, newSourceFile: ts.SourceFile) {
+      const currentModule = currentNode as ModuleDeclaration;
+      const newModule = newNode as ts.ModuleDeclaration;
+      const currentSourceFile = currentNode._sourceFile;
+      const [currentChildren, newChildren] = helper.getCompilerChildrenAsIterators(currentNode, newNode, newSourceFile);
+
+      while (!currentChildren.done && !newChildren.done && currentChildren.peek.end <= start && newChildren.peek.end <= start)
+        helper.handleForValues(straightHandler, currentChildren.next(), newChildren.next(), newSourceFile);
+
+      const oldCompilerInnerBody = getCompilerInnerBody(currentModule.compilerNode);
+      const oldInnerBody = oldCompilerInnerBody != null ? compilerFactory.getExistingNodeFromCompilerNode(oldCompilerInnerBody) : undefined;
+      const newCompilerInnerBody = getCompilerInnerBody(newModule);
+      const canPreserveInnerBody = oldInnerBody != null && newCompilerInnerBody != null && oldInnerBody.getKind() === newCompilerInnerBody.kind;
+
+      if (canPreserveInnerBody) {
+        const oldBodyParent = compilerFactory.getExistingNodeFromCompilerNode(oldInnerBody.compilerNode.parent);
+        straightHandler.handleNode(oldInnerBody, newCompilerInnerBody, newSourceFile);
+        if (oldBodyParent != null)
+          oldBodyParent._wrappedChildCount--;
+      }
+
+      while (!currentChildren.done)
+        helper.forgetNodeIfNecessary(currentChildren.next());
+
+      compilerFactory.replaceCompilerNode(currentNode, newNode);
+
+      if (canPreserveInnerBody) {
+        const newBodyParent = compilerFactory.getNodeFromCompilerNode(newCompilerInnerBody.parent, currentSourceFile);
+        newBodyParent._wrappedChildCount++;
+        compilerFactory.syncParentForgetPoint(newBodyParent, oldInnerBody);
+      }
+    },
+  };
+
+  doManipulation(
+    moduleDeclaration._sourceFile,
+    new InsertionTextManipulator({
+      insertPos: start,
+      replacingLength: end - start,
+      newText: newName,
+    }),
+    new ParentFinderReplacementNodeHandler(compilerFactory, handler, moduleDeclaration),
+  );
+}
+
+function getCompilerInnerBody(moduleDec: ts.ModuleDeclaration) {
+  let body: ts.ModuleBody | ts.JSDocNamespaceDeclaration | undefined = moduleDec.body;
+  while (body != null && ts.isModuleDeclaration(body))
+    body = body.body;
+  return body;
 }
