@@ -1,4 +1,4 @@
-import { SyntaxKind } from "@ts-morph/common";
+import { NewLineKind, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
 import { ArrayLiteralExpression, ModuleDeclaration } from "../../../compiler";
 import { OptionalKind, PropertyAssignmentStructure, StructureKind } from "../../../structures";
@@ -520,6 +520,88 @@ describe("insertIntoCommaSeparatedNodes", () => {
       expect(sourceFile.getFullText()).to.equal("const o = {\n    p1: 5\n    // 1\n};");
     });
 
+    it("should not add a trailing comma when inserting a comment after a trailing comment with useTrailingCommas enabled", () => {
+      const { sourceFile, project, objectLiteralExpression } = getObjectLiteralExpression("const o = {\n    p1: 5\n    // 1\n};");
+      project.manipulationSettings.set({ useTrailingCommas: true });
+      const existingComment = objectLiteralExpression.getPropertiesWithComments()[1];
+      const inserted = objectLiteralExpression.insertProperty(2, "// 2");
+      expect(sourceFile.getFullText()).to.equal("const o = {\n    p1: 5\n    // 1\n    // 2\n};");
+      expect(existingComment.wasForgotten()).to.be.false;
+      expect(inserted.getText()).to.equal("// 2");
+    });
+
+    it("should preserve an existing trailing comma after a comment when inserting a comment", () => {
+      const { sourceFile, objectLiteralExpression } = getObjectLiteralExpression("const o = {\n  a: 1\n  // mid\n  ,\n};");
+      const midComment = objectLiteralExpression.getPropertiesWithComments()[1];
+      const inserted = objectLiteralExpression.addProperty("// 2");
+      expect(sourceFile.getFullText()).to.equal("const o = {\n  a: 1,\n  // mid\n    // 2\n};");
+      expect(midComment.wasForgotten()).to.be.false;
+      expect(inserted.getText()).to.equal("// 2");
+    });
+
+    it("should preserve an existing trailing comma on the same line after a block comment when inserting a comment", () => {
+      const { sourceFile, objectLiteralExpression } = getObjectLiteralExpression("const o = {\n  a: 1\n  /* mid */,\n};");
+      const inserted = objectLiteralExpression.addProperty("// 2");
+      expect(sourceFile.getFullText()).to.equal("const o = {\n  a: 1,\n  /* mid */\n    // 2\n};");
+      expect(inserted.getText()).to.equal("// 2");
+    });
+
+    it("should not duplicate a comma when inserting a comment before a comment followed by a comma", () => {
+      const { sourceFile, objectLiteralExpression } = getObjectLiteralExpression("const o = {\n  a: 1\n  // mid\n  ,\n};");
+      objectLiteralExpression.insertProperty(1, "// 2");
+      expect(sourceFile.getFullText()).to.equal("const o = {\n  a: 1\n    // 2\n    // mid\n  ,\n};");
+    });
+
+    it("should not add extra commas when inserting a comment at index 0, between properties, or into an empty object", () => {
+      {
+        const { sourceFile, project, objectLiteralExpression } = getObjectLiteralExpression("const o = {\n    p1: 5,\n    p2: 6\n};");
+        project.manipulationSettings.set({ useTrailingCommas: true });
+        objectLiteralExpression.insertProperty(1, "// mid");
+        expect(sourceFile.getFullText()).to.equal("const o = {\n    p1: 5,\n    // mid\n    p2: 6\n};");
+      }
+      {
+        const { sourceFile, project, objectLiteralExpression } = getObjectLiteralExpression("const o = {\n    p1: 5,\n    // 1\n    p2: 6\n};");
+        project.manipulationSettings.set({ useTrailingCommas: true });
+        objectLiteralExpression.insertProperty(2, "// 2");
+        expect(sourceFile.getFullText()).to.equal("const o = {\n    p1: 5,\n    // 1\n    // 2\n    p2: 6\n};");
+      }
+      {
+        const { sourceFile, project, objectLiteralExpression } = getObjectLiteralExpression("const o = {\n    p1: 5\n};");
+        project.manipulationSettings.set({ useTrailingCommas: true });
+        objectLiteralExpression.insertProperty(0, "// top");
+        expect(sourceFile.getFullText()).to.equal("const o = {\n    // top\n    p1: 5\n};");
+      }
+      {
+        const { sourceFile, project, objectLiteralExpression } = getObjectLiteralExpression("const o = {\n};");
+        project.manipulationSettings.set({ useTrailingCommas: true });
+        objectLiteralExpression.insertProperty(0, "// only");
+        expect(sourceFile.getFullText()).to.equal("const o = {\n    // only\n};");
+      }
+    });
+
+    it("should add a trailing comma after a property followed by a comment when useTrailingCommas is enabled", () => {
+      const { sourceFile, project, objectLiteralExpression } = getObjectLiteralExpression("const o = {\n    p1: 5\n};");
+      project.manipulationSettings.set({ useTrailingCommas: true });
+      objectLiteralExpression.insertProperties(1, [{ kind: StructureKind.PropertyAssignment, name: "p2", initializer: "6" }, "// 1"]);
+      expect(sourceFile.getFullText()).to.equal("const o = {\n    p1: 5,\n    p2: 6,\n    // 1\n};");
+    });
+
+    it("should not add a trailing comma when inserting a comment via writer function or with CRLF line endings", () => {
+      {
+        const { sourceFile, objectLiteralExpression } = getObjectLiteralExpression("const o = {\n    p1: 5\n};");
+        objectLiteralExpression.insertProperty(1, writer => writer.write("// 1"));
+        expect(sourceFile.getFullText()).to.equal("const o = {\n    p1: 5\n    // 1\n};");
+      }
+      {
+        const { sourceFile, project, objectLiteralExpression } = getObjectLiteralExpression("const o = {\r\n    p1: 5\r\n};");
+        project.manipulationSettings.set({ newLineKind: NewLineKind.CarriageReturnLineFeed });
+        objectLiteralExpression.insertProperty(1, "// 1");
+        expect(sourceFile.getFullText()).to.equal("const o = {\r\n    p1: 5\r\n    // 1\r\n};");
+      }
+    });
+  });
+
+  describe("enum declaration", () => {
     it("should not add a trailing comma when inserting a comment after the last enum member", () => {
       const { sourceFile } = getInfoFromText("enum E {\n    A\n}");
       const enumDec = sourceFile.getEnumOrThrow("E");
@@ -533,6 +615,16 @@ describe("insertIntoCommaSeparatedNodes", () => {
       const enumDec = sourceFile.getEnumOrThrow("E");
       const inserted = enumDec.insertMember(2, "// 2");
       expect(sourceFile.getFullText()).to.equal("enum E {\n    A\n    // 1\n    // 2\n}");
+      expect(inserted.getText()).to.equal("// 2");
+    });
+
+    it("should preserve an existing trailing comma after comments when inserting a comment into an enum", () => {
+      const { sourceFile } = getInfoFromText("enum E {\n  a\n  // c\n  /* d */\n  ,\n}");
+      const enumDec = sourceFile.getEnumOrThrow("E");
+      const comments = enumDec.getMembersWithComments().slice(1);
+      const inserted = enumDec.addMember("// 2");
+      expect(sourceFile.getFullText()).to.equal("enum E {\n  a,\n  // c\n  /* d */\n    // 2\n}");
+      expect(comments.every(c => !c.wasForgotten())).to.be.true;
       expect(inserted.getText()).to.equal("// 2");
     });
   });

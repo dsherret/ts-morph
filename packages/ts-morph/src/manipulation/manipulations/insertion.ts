@@ -93,6 +93,7 @@ export function insertIntoCommaSeparatedNodes(opts: InsertIntoCommaSeparatedNode
   const previousNode = currentNodes[insertIndex - 1] as Node | undefined;
   const previousNonCommentNode = getPreviousNonCommentNode();
   const isNewTextOnlyTrivia = isOnlyTrivia(opts.newText);
+  let hasCommaAfterPreviousComment = false;
   if (previousNode != null && previousNonCommentNode != null && previousNode !== previousNonCommentNode) {
     const comma = getCommaAfterNode(previousNonCommentNode);
     // a comma after the comment can't be kept in place, so that uncommon case is rewritten below
@@ -100,6 +101,7 @@ export function insertIntoCommaSeparatedNodes(opts: InsertIntoCommaSeparatedNode
       insertAfterCommentNode(opts, previousNode, previousNonCommentNode, comma != null, isNewTextOnlyTrivia);
       return;
     }
+    hasCommaAfterPreviousComment = true;
   }
 
   const nextNode = currentNodes[insertIndex] as Node | undefined;
@@ -192,7 +194,7 @@ export function insertIntoCommaSeparatedNodes(opts: InsertIntoCommaSeparatedNode
         appendCommentNodeTexts();
       }
     } else {
-      if (!isNewTextOnlyTrivia)
+      if (!isNewTextOnlyTrivia || hasCommaAfterPreviousComment)
         text += ",";
       if (previousNonCommentNode === previousNode)
         appendNodeTrailingCommentRanges(previousNonCommentNode);
