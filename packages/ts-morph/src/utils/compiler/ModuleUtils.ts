@@ -74,7 +74,8 @@ export class ModuleUtils {
       return undefined;
 
     const program = context.program.compilerObject;
-    const resolvedModule = getResolvedModule(program, literal._sourceFile.compilerNode, literal.compilerNode);
+    const resolvedModule: ts.ResolvedModuleFull | undefined = (program as any)
+      .getResolvedModuleFromModuleSpecifier(literal.compilerNode, literal._sourceFile.compilerNode)?.resolvedModule;
     if (resolvedModule == null)
       return undefined;
 
@@ -84,18 +85,4 @@ export class ModuleUtils {
 
     return context.compilerFactory.getSourceFile(resolvedCompilerSourceFile, { markInProject: false });
   }
-}
-
-function getResolvedModule(
-  program: ts.Program,
-  sourceFile: ts.SourceFile,
-  literal: ts.StringLiteral,
-): ts.ResolvedModuleFull | undefined {
-  const programAny = program as any;
-  if (typeof programAny.getResolvedModuleFromModuleSpecifier === "function")
-    return programAny.getResolvedModuleFromModuleSpecifier(literal, sourceFile)?.resolvedModule;
-
-  // fallback for TypeScript versions prior to 5.0
-  const resolvedModules = (sourceFile as any).resolvedModules as Map<string, ts.ResolvedModuleFull | undefined> | undefined;
-  return resolvedModules?.get(literal.text);
 }
