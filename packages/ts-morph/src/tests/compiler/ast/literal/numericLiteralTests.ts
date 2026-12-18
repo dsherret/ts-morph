@@ -21,6 +21,26 @@ describe("NumericLiteral", () => {
     it("should get the correct literal value when in exponent notation", () => {
       doTest("const t = 1.23e-8;", 1.23e-8);
     });
+
+    it("should get the correct literal value when in exponent notation without a decimal point", () => {
+      doTest("const t = 1e-7;", 1e-7);
+      doTest("const t = 5e25;", 5e25);
+    });
+
+    it("should get the correct literal value for small decimals normalized to exponent notation", () => {
+      doTest("const t = 0.0000001;", 0.0000001);
+    });
+
+    it("should get the correct literal value for hex, binary, octal, and numeric separator literals", () => {
+      doTest("const t = 0xff;", 255);
+      doTest("const t = 0b101;", 5);
+      doTest("const t = 0o77;", 63);
+      doTest("const t = 1_000.5;", 1000.5);
+    });
+
+    it("should get Infinity for overflowing numeric literals", () => {
+      doTest("const t = 1e309;", Infinity);
+    });
   });
 
   describe(nameof<NumericLiteral>("setLiteralValue"), () => {
