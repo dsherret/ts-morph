@@ -349,4 +349,238 @@ describe("JSDocableNode", () => {
       doTest("/** Test *//**\n * Test2\n */class Identifier {}", ["Test", "\nTest2"]);
     });
   });
+
+  describe("supported JSDocable node kinds", () => {
+    const cases: { name: string; docCode: string; bareCode: string; kind: SyntaxKind; pickLast?: boolean }[] = [
+      {
+        name: "PropertyAssignment",
+        docCode: "const o = {\n    /** Doc */\n    a: 1,\n};",
+        bareCode: "const o = { a: 1 };",
+        kind: SyntaxKind.PropertyAssignment,
+      },
+      {
+        name: "ShorthandPropertyAssignment",
+        docCode: "const o = {\n    /** Doc */\n    a,\n};",
+        bareCode: "const o = { a };",
+        kind: SyntaxKind.ShorthandPropertyAssignment,
+      },
+      {
+        name: "SpreadAssignment",
+        docCode: "const o = {\n    /** Doc */\n    ...a,\n};",
+        bareCode: "const o = { ...a };",
+        kind: SyntaxKind.SpreadAssignment,
+      },
+      {
+        name: "ImportDeclaration",
+        docCode: "/** Doc */\nimport { a } from 'b';",
+        bareCode: "import { a } from 'b';",
+        kind: SyntaxKind.ImportDeclaration,
+      },
+      {
+        name: "ExportDeclaration",
+        docCode: "/** Doc */\nexport { a } from 'b';",
+        bareCode: "export { a } from 'b';",
+        kind: SyntaxKind.ExportDeclaration,
+      },
+      {
+        name: "ExportSpecifier",
+        docCode: "export {\n    /** Doc */\n    a,\n};",
+        bareCode: "export { a, b };",
+        kind: SyntaxKind.ExportSpecifier,
+      },
+      {
+        name: "ParameterDeclaration",
+        docCode: "function f(\n    /** Doc */\n    a: number,\n) {}",
+        bareCode: "function f(a: number) {}",
+        kind: SyntaxKind.Parameter,
+      },
+      {
+        name: "VariableDeclaration",
+        docCode: "const a = 1,\n    /** Doc */\n    b = 2;",
+        bareCode: "const a = 1, b = 2;",
+        kind: SyntaxKind.VariableDeclaration,
+        pickLast: true,
+      },
+      {
+        name: "Block",
+        docCode: "{\n    /** Doc */\n    { const x = 1; }\n}",
+        bareCode: "{ { const x = 1; } }",
+        kind: SyntaxKind.Block,
+        pickLast: true,
+      },
+      {
+        name: "BreakStatement",
+        docCode: "while (true) {\n    /** Doc */\n    break;\n}",
+        bareCode: "while (true) { break; }",
+        kind: SyntaxKind.BreakStatement,
+      },
+      {
+        name: "ContinueStatement",
+        docCode: "while (true) {\n    /** Doc */\n    continue;\n}",
+        bareCode: "while (true) { continue; }",
+        kind: SyntaxKind.ContinueStatement,
+      },
+      {
+        name: "DebuggerStatement",
+        docCode: "/** Doc */\ndebugger;",
+        bareCode: "debugger;",
+        kind: SyntaxKind.DebuggerStatement,
+      },
+      {
+        name: "DoStatement",
+        docCode: "/** Doc */\ndo {} while (false);",
+        bareCode: "do {} while (false);",
+        kind: SyntaxKind.DoStatement,
+      },
+      {
+        name: "EmptyStatement",
+        docCode: "/** Doc */\n;",
+        bareCode: ";",
+        kind: SyntaxKind.EmptyStatement,
+      },
+      {
+        name: "ForInStatement",
+        docCode: "/** Doc */\nfor (const k in o) {}",
+        bareCode: "for (const k in o) {}",
+        kind: SyntaxKind.ForInStatement,
+      },
+      {
+        name: "ForOfStatement",
+        docCode: "/** Doc */\nfor (const k of o) {}",
+        bareCode: "for (const k of o) {}",
+        kind: SyntaxKind.ForOfStatement,
+      },
+      {
+        name: "ForStatement",
+        docCode: "/** Doc */\nfor (;;) {}",
+        bareCode: "for (;;) {}",
+        kind: SyntaxKind.ForStatement,
+      },
+      {
+        name: "IfStatement",
+        docCode: "/** Doc */\nif (true) {}",
+        bareCode: "if (true) {}",
+        kind: SyntaxKind.IfStatement,
+      },
+      {
+        name: "ReturnStatement",
+        docCode: "function f() {\n    /** Doc */\n    return 1;\n}",
+        bareCode: "function f() { return 1; }",
+        kind: SyntaxKind.ReturnStatement,
+      },
+      {
+        name: "SwitchStatement",
+        docCode: "/** Doc */\nswitch (x) {}",
+        bareCode: "switch (x) {}",
+        kind: SyntaxKind.SwitchStatement,
+      },
+      {
+        name: "ThrowStatement",
+        docCode: "/** Doc */\nthrow new Error();",
+        bareCode: "throw new Error();",
+        kind: SyntaxKind.ThrowStatement,
+      },
+      {
+        name: "TryStatement",
+        docCode: "/** Doc */\ntry {} catch {}",
+        bareCode: "try {} catch {}",
+        kind: SyntaxKind.TryStatement,
+      },
+      {
+        name: "WhileStatement",
+        docCode: "/** Doc */\nwhile (true) {}",
+        bareCode: "while (true) {}",
+        kind: SyntaxKind.WhileStatement,
+      },
+      {
+        name: "WithStatement",
+        docCode: "/** Doc */\nwith (x) {}",
+        bareCode: "with (x) {}",
+        kind: SyntaxKind.WithStatement,
+      },
+      {
+        name: "ParenthesizedExpression",
+        docCode: "const x = /** Doc */ (1);",
+        bareCode: "const x = (1);",
+        kind: SyntaxKind.ParenthesizedExpression,
+      },
+      {
+        name: "FunctionTypeNode",
+        docCode: "type T =\n    /** Doc */\n    () => void;",
+        bareCode: "type T = () => void;",
+        kind: SyntaxKind.FunctionType,
+      },
+      {
+        name: "ConstructorTypeNode",
+        docCode: "type T =\n    /** Doc */\n    new () => void;",
+        bareCode: "type T = new () => void;",
+        kind: SyntaxKind.ConstructorType,
+      },
+    ];
+
+    for (const { name, docCode, bareCode, kind, pickLast } of cases) {
+      it(`should support Node.isJSDocable, getJsDocs, and addJsDoc for ${name}`, () => {
+        {
+          const { sourceFile } = getInfoFromText(docCode);
+          const descendants = sourceFile.getDescendantsOfKind(kind);
+          const node = pickLast ? descendants[descendants.length - 1] : descendants[0];
+          expect(Node.isJSDocable(node)).to.be.true;
+          if (Node.isJSDocable(node)) {
+            const docs = node.getJsDocs();
+            expect(docs.length).to.equal(1);
+            expect(docs[0].getDescription()).to.equal("Doc");
+          }
+        }
+        {
+          const { sourceFile } = getInfoFromText(bareCode);
+          const descendants = sourceFile.getDescendantsOfKind(kind);
+          const node = pickLast ? descendants[descendants.length - 1] : descendants[0];
+          expect(Node.isJSDocable(node)).to.be.true;
+          if (Node.isJSDocable(node)) {
+            expect(node.getJsDocs()).to.deep.equal([]);
+            const doc = node.addJsDoc("Description");
+            expect(doc).to.be.instanceOf(Node);
+            expect(node.getJsDocs()).to.deep.equal([doc]);
+            const secondDoc = node.addJsDoc("Second");
+            expect(node.getJsDocs()).to.deep.equal([doc, secondDoc]);
+          }
+        }
+      });
+    }
+
+    it("should format inline property assignments when adding js docs", () => {
+      const { sourceFile } = getInfoFromText("const o = { a: 1, b: 2 };");
+      const props = sourceFile.getDescendantsOfKind(SyntaxKind.PropertyAssignment);
+      props[1].addJsDoc("Second");
+      expect(sourceFile.getFullText()).to.equal("const o = { a: 1,\n    /** Second */\n    b: 2 };");
+      props[0].addJsDoc("First");
+      expect(sourceFile.getFullText()).to.equal("const o = {\n    /** First */\n    a: 1,\n    /** Second */\n    b: 2 };");
+    });
+
+    it("should handle variable declarations in catch clauses and for-of loops", () => {
+      {
+        const { sourceFile } = getInfoFromText("try {} catch (e) {}");
+        const varDecl = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.VariableDeclaration);
+        const doc = varDecl.addJsDoc("Error");
+        expect(varDecl.getJsDocs()).to.deep.equal([doc]);
+      }
+      {
+        const { sourceFile } = getInfoFromText("for (const item of items) {}");
+        const varDecl = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.VariableDeclaration);
+        const doc = varDecl.addJsDoc("Item");
+        expect(varDecl.getJsDocs()).to.deep.equal([doc]);
+      }
+    });
+
+    it("should return false from Node.isJSDocable for non-JSDocable nodes", () => {
+      const { sourceFile } = getInfoFromText("import { a } from 'b'; const { c } = obj; function f<T>() { const x = a + c; switch (x) { default: break; } }");
+      expect(Node.isJSDocable(undefined)).to.be.false;
+      expect(Node.isJSDocable(sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ImportSpecifier))).to.be.false;
+      expect(Node.isJSDocable(sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.BindingElement))).to.be.false;
+      expect(Node.isJSDocable(sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.TypeParameter))).to.be.false;
+      expect(Node.isJSDocable(sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.BinaryExpression))).to.be.false;
+      expect(Node.isJSDocable(sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.Identifier))).to.be.false;
+      expect(Node.isJSDocable(sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.DefaultClause))).to.be.false;
+    });
+  });
 });

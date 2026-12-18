@@ -1114,6 +1114,42 @@ class MyClass {
         },
       );
     });
+
+    it("should narrow keyword type tokens to their specific token types", () => {
+      const { sourceFile } = getInfoFromText("type T = bigint | never | unknown | void;\ntype I = intrinsic;");
+
+      const bigIntKeyword = sourceFile.getFirstDescendantByKind(SyntaxKind.BigIntKeyword);
+      assert<IsExact<typeof bigIntKeyword, Node<ts.Token<SyntaxKind.BigIntKeyword>> | undefined>>(true);
+      expect(bigIntKeyword?.getText()).to.equal("bigint");
+
+      const intrinsicKeyword = sourceFile.getFirstDescendantByKind(SyntaxKind.IntrinsicKeyword);
+      assert<IsExact<typeof intrinsicKeyword, Node<ts.Token<SyntaxKind.IntrinsicKeyword>> | undefined>>(true);
+      expect(intrinsicKeyword?.getText()).to.equal("intrinsic");
+
+      const neverKeyword = sourceFile.getFirstDescendantByKind(SyntaxKind.NeverKeyword);
+      assert<IsExact<typeof neverKeyword, Node<ts.Token<SyntaxKind.NeverKeyword>> | undefined>>(true);
+      expect(neverKeyword?.getText()).to.equal("never");
+
+      const unknownKeyword = sourceFile.getFirstDescendantByKind(SyntaxKind.UnknownKeyword);
+      assert<IsExact<typeof unknownKeyword, Node<ts.Token<SyntaxKind.UnknownKeyword>> | undefined>>(true);
+      expect(unknownKeyword?.getText()).to.equal("unknown");
+
+      const voidKeyword = sourceFile.getFirstDescendantByKind(SyntaxKind.VoidKeyword);
+      assert<IsExact<typeof voidKeyword, Node<ts.Token<SyntaxKind.VoidKeyword>> | undefined>>(true);
+      expect(voidKeyword?.getText()).to.equal("void");
+
+      const bigIntKeywords = sourceFile.getDescendantsOfKind(SyntaxKind.BigIntKeyword);
+      assert<IsExact<typeof bigIntKeywords, Node<ts.Token<SyntaxKind.BigIntKeyword>>[]>>(true);
+      expect(bigIntKeywords.map(k => k.getText())).to.deep.equal(["bigint"]);
+
+      const bigIntOrThrow = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.BigIntKeyword);
+      assert<IsExact<typeof bigIntOrThrow, Node<ts.Token<SyntaxKind.BigIntKeyword>>>>(true);
+      expect(bigIntOrThrow.getText()).to.equal("bigint");
+
+      const asUnknown = (unknownKeyword as Node | undefined)?.asKind(SyntaxKind.UnknownKeyword);
+      assert<IsExact<typeof asUnknown, Node<ts.Token<SyntaxKind.UnknownKeyword>> | undefined>>(true);
+      expect(asUnknown?.getText()).to.equal("unknown");
+    });
   });
 
   describe(nameof<Node>("getFirstDescendantByKindOrThrow"), () => {

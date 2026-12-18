@@ -3154,6 +3154,8 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isAsExpression: (node: Node | undefined) => node is AsExpression;
   /** Gets if the node is an AwaitExpression. */
   static readonly isAwaitExpression: (node: Node | undefined) => node is AwaitExpression;
+  /** Gets if the node is a BigIntKeyword. */
+  static readonly isBigIntKeyword: (node: Node | undefined) => node is Node<ts.Token<SyntaxKind.BigIntKeyword>>;
   /** Gets if the node is a BigIntLiteral. */
   static readonly isBigIntLiteral: (node: Node | undefined) => node is BigIntLiteral;
   /** Gets if the node is a BinaryExpression. */
@@ -3250,6 +3252,8 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isInferKeyword: (node: Node | undefined) => node is Node<ts.Token<SyntaxKind.InferKeyword>>;
   /** Gets if the node is a InterfaceDeclaration. */
   static readonly isInterfaceDeclaration: (node: Node | undefined) => node is InterfaceDeclaration;
+  /** Gets if the node is a IntrinsicKeyword. */
+  static readonly isIntrinsicKeyword: (node: Node | undefined) => node is Node<ts.Token<SyntaxKind.IntrinsicKeyword>>;
   /** Gets if the node is a JSDoc. */
   static readonly isJSDoc: (node: Node | undefined) => node is JSDoc;
   /** Gets if the node is a JSDocAllType. */
@@ -3270,6 +3274,8 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isJSDocFunctionType: (node: Node | undefined) => node is JSDocFunctionType;
   /** Gets if the node is a JSDocImplementsTag. */
   static readonly isJSDocImplementsTag: (node: Node | undefined) => node is JSDocImplementsTag;
+  /** Gets if the node is a JSDocImportTag. */
+  static readonly isJSDocImportTag: (node: Node | undefined) => node is JSDocImportTag;
   /** Gets if the node is a JSDocLink. */
   static readonly isJSDocLink: (node: Node | undefined) => node is JSDocLink;
   /** Gets if the node is a JSDocLinkCode. */
@@ -3468,6 +3474,8 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isTypeOfExpression: (node: Node | undefined) => node is TypeOfExpression;
   /** Gets if the node is a UndefinedKeyword. */
   static readonly isUndefinedKeyword: (node: Node | undefined) => node is Expression;
+  /** Gets if the node is a UnknownKeyword. */
+  static readonly isUnknownKeyword: (node: Node | undefined) => node is Node<ts.Token<SyntaxKind.UnknownKeyword>>;
   /** Gets if the node is a VariableDeclaration. */
   static readonly isVariableDeclaration: (node: Node | undefined) => node is VariableDeclaration;
   /** Gets if the node is a VariableDeclarationList. */
@@ -3476,6 +3484,8 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isVariableStatement: (node: Node | undefined) => node is VariableStatement;
   /** Gets if the node is a VoidExpression. */
   static readonly isVoidExpression: (node: Node | undefined) => node is VoidExpression;
+  /** Gets if the node is a VoidKeyword. */
+  static readonly isVoidKeyword: (node: Node | undefined) => node is Node<ts.Token<SyntaxKind.VoidKeyword>>;
   /** Gets if the node is a WhileStatement. */
   static readonly isWhileStatement: (node: Node | undefined) => node is WhileStatement;
   /** Gets if the node is a WithStatement. */
@@ -4193,8 +4203,6 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static isIterationStatement(node: Node | undefined): node is IterationStatement;
   /** Gets if the node is a JSDocableNode. */
   static isJSDocable<T extends Node>(node: T | undefined): node is JSDocableNode & JSDocableNodeExtensionType & T;
-  /** Gets if the node is a JSDocImportTag. */
-  static isJSDocImportTag(node: Node | undefined): node is JSDocImportTag;
   /** Gets if the node is a JSDocPropertyLikeTag. */
   static isJSDocPropertyLikeTag<T extends Node>(node: T | undefined): node is JSDocPropertyLikeTag & JSDocPropertyLikeTagExtensionType & T;
   /** Gets if the node is a JSDocTag. */
@@ -5674,7 +5682,7 @@ export declare class ObjectLiteralExpression extends ObjectLiteralExpressionBase
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ObjectLiteralExpression>>;
 }
 
-declare const PropertyAssignmentBase: Constructor<InitializerExpressionGetableNode> & Constructor<QuestionTokenableNode> & Constructor<PropertyNamedNode> & typeof ObjectLiteralElement;
+declare const PropertyAssignmentBase: Constructor<JSDocableNode> & Constructor<InitializerExpressionGetableNode> & Constructor<QuestionTokenableNode> & Constructor<PropertyNamedNode> & typeof ObjectLiteralElement;
 
 export declare class PropertyAssignment extends PropertyAssignmentBase<ts.PropertyAssignment> {
   /**
@@ -5701,7 +5709,7 @@ export declare class PropertyAssignment extends PropertyAssignmentBase<ts.Proper
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.PropertyAssignment>>;
 }
 
-declare const ShorthandPropertyAssignmentBase: Constructor<InitializerExpressionGetableNode> & Constructor<QuestionTokenableNode> & Constructor<NamedNode> & typeof ObjectLiteralElement;
+declare const ShorthandPropertyAssignmentBase: Constructor<JSDocableNode> & Constructor<InitializerExpressionGetableNode> & Constructor<QuestionTokenableNode> & Constructor<NamedNode> & typeof ObjectLiteralElement;
 
 export declare class ShorthandPropertyAssignment extends ShorthandPropertyAssignmentBase<ts.ShorthandPropertyAssignment> {
   /** Gets if the shorthand property assignment has an object assignment initializer. */
@@ -5747,7 +5755,7 @@ export declare class ShorthandPropertyAssignment extends ShorthandPropertyAssign
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ShorthandPropertyAssignment>>;
 }
 
-declare const SpreadAssignmentBase: Constructor<ExpressionedNode> & typeof ObjectLiteralElement;
+declare const SpreadAssignmentBase: Constructor<ExpressionedNode> & Constructor<JSDocableNode> & typeof ObjectLiteralElement;
 
 export declare class SpreadAssignment extends SpreadAssignmentBase<ts.SpreadAssignment> {
   /**
@@ -5772,7 +5780,7 @@ export declare class OmittedExpression extends OmittedExpressionBase<ts.OmittedE
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.OmittedExpression>>;
 }
 
-declare const ParenthesizedExpressionBase: Constructor<ExpressionedNode> & typeof Expression;
+declare const ParenthesizedExpressionBase: Constructor<ExpressionedNode> & Constructor<JSDocableNode> & typeof Expression;
 
 export declare class ParenthesizedExpression extends ParenthesizedExpressionBase<ts.ParenthesizedExpression> {
   /** @inheritdoc **/
@@ -6004,7 +6012,7 @@ export interface OverloadableNode {
 }
 
 type OverloadableNodeExtensionType = Node & BodyableNode;
-declare const ParameterDeclarationBase: Constructor<OverrideableNode> & Constructor<QuestionTokenableNode> & Constructor<DecoratableNode> & Constructor<ScopeableNode> & Constructor<ReadonlyableNode> & Constructor<ModifierableNode> & Constructor<DotDotDotTokenableNode> & Constructor<TypedNode> & Constructor<InitializerExpressionableNode> & Constructor<BindingNamedNode> & typeof Node;
+declare const ParameterDeclarationBase: Constructor<JSDocableNode> & Constructor<OverrideableNode> & Constructor<QuestionTokenableNode> & Constructor<DecoratableNode> & Constructor<ScopeableNode> & Constructor<ReadonlyableNode> & Constructor<ModifierableNode> & Constructor<DotDotDotTokenableNode> & Constructor<TypedNode> & Constructor<InitializerExpressionableNode> & Constructor<BindingNamedNode> & typeof Node;
 
 export declare class ParameterDeclaration extends ParameterDeclarationBase<ts.ParameterDeclaration> {
   /** Gets if it's a rest parameter. */
@@ -6042,6 +6050,12 @@ export declare class ParameterDeclaration extends ParameterDeclarationBase<ts.Pa
    * @param textOrWriterFunction - Text or writer function to set the type with.
    */
   setType(textOrWriterFunction: string | WriterFunction): this;
+  /**
+   * Inserts JS docs.
+   * @param index - Child index to insert at.
+   * @param structures - Structures to insert.
+   */
+  insertJsDocs(index: number, structures: ReadonlyArray<OptionalKind<JSDocStructure> | string | WriterFunction>): JSDoc[];
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.ParameterDeclaration>;
   /** @inheritdoc **/
@@ -6368,7 +6382,7 @@ export declare class JsxNamespacedName extends JsxNamespacedNameBase<ts.JsxNames
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.JsxNamespacedName>>;
 }
 
-declare const JsxOpeningElementBase: Constructor<JsxAttributedNode> & Constructor<JsxTagNamedNode> & typeof Expression;
+declare const JsxOpeningElementBase: Constructor<TypeArgumentedNode> & Constructor<JsxAttributedNode> & Constructor<JsxTagNamedNode> & typeof Expression;
 
 export declare class JsxOpeningElement extends JsxOpeningElementBase<ts.JsxOpeningElement> {
   /** @inheritdoc **/
@@ -6384,7 +6398,7 @@ export declare class JsxOpeningFragment extends Expression<ts.JsxOpeningFragment
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.JsxOpeningFragment>>;
 }
 
-declare const JsxSelfClosingElementBase: Constructor<JsxAttributedNode> & Constructor<JsxTagNamedNode> & typeof PrimaryExpression;
+declare const JsxSelfClosingElementBase: Constructor<TypeArgumentedNode> & Constructor<JsxAttributedNode> & Constructor<JsxTagNamedNode> & typeof PrimaryExpression;
 
 export declare class JsxSelfClosingElement extends JsxSelfClosingElementBase<ts.JsxSelfClosingElement> {
   /**
@@ -6623,8 +6637,12 @@ export interface ImplementedKindToNodeMappings {
   [SyntaxKind.WithStatement]: WithStatement;
   [SyntaxKind.YieldExpression]: YieldExpression;
   [SyntaxKind.SemicolonToken]: Node<ts.Token<SyntaxKind.SemicolonToken>>;
+  [SyntaxKind.BigIntKeyword]: Node<ts.Token<SyntaxKind.BigIntKeyword>>;
   [SyntaxKind.InferKeyword]: Node<ts.Token<SyntaxKind.InferKeyword>>;
+  [SyntaxKind.IntrinsicKeyword]: Node<ts.Token<SyntaxKind.IntrinsicKeyword>>;
   [SyntaxKind.NeverKeyword]: Node<ts.Token<SyntaxKind.NeverKeyword>>;
+  [SyntaxKind.UnknownKeyword]: Node<ts.Token<SyntaxKind.UnknownKeyword>>;
+  [SyntaxKind.VoidKeyword]: Node<ts.Token<SyntaxKind.VoidKeyword>>;
   [SyntaxKind.AnyKeyword]: Expression;
   [SyntaxKind.BooleanKeyword]: Expression;
   [SyntaxKind.NumberKeyword]: Expression;
@@ -6959,7 +6977,7 @@ export declare class ExportAssignment extends ExportAssignmentBase<ts.ExportAssi
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ExportAssignment>>;
 }
 
-declare const ExportDeclarationBase: typeof Statement;
+declare const ExportDeclarationBase: Constructor<JSDocableNode> & typeof Statement;
 
 export declare class ExportDeclaration extends ExportDeclarationBase<ts.ExportDeclaration> {
   /** Gets if this export declaration is type only. */
@@ -7043,7 +7061,7 @@ export declare class ExportDeclaration extends ExportDeclarationBase<ts.ExportDe
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ExportDeclaration>>;
 }
 
-declare const ExportSpecifierBase: typeof Node;
+declare const ExportSpecifierBase: Constructor<JSDocableNode> & typeof Node;
 
 export declare class ExportSpecifier extends ExportSpecifierBase<ts.ExportSpecifier> {
   /** Sets the name of what's being exported. */
@@ -7179,7 +7197,7 @@ export declare class ImportClause extends ImportClauseBase<ts.ImportClause> {
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ImportClause>>;
 }
 
-declare const ImportDeclarationBase: typeof Statement;
+declare const ImportDeclarationBase: Constructor<JSDocableNode> & typeof Statement;
 
 export declare class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaration> {
   /** Gets if this import declaration is type only. */
@@ -7887,7 +7905,7 @@ export declare class QualifiedName extends Node<ts.QualifiedName> {
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.QualifiedName>>;
 }
 
-declare const BlockBase: Constructor<TextInsertableNode> & Constructor<StatementedNode> & typeof Statement;
+declare const BlockBase: Constructor<JSDocableNode> & Constructor<TextInsertableNode> & Constructor<StatementedNode> & typeof Statement;
 
 export declare class Block extends BlockBase<ts.Block> {
   /** @inheritdoc **/
@@ -7896,7 +7914,9 @@ export declare class Block extends BlockBase<ts.Block> {
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.Block>>;
 }
 
-export declare class BreakStatement extends Statement<ts.BreakStatement> {
+declare const BreakStatementBase: Constructor<JSDocableNode> & typeof Statement;
+
+export declare class BreakStatement extends BreakStatementBase<ts.BreakStatement> {
   /** Gets this break statement's label or undefined if it does not exist. */
   getLabel(): Identifier | undefined;
   /** Gets this break statement's label or throw if it does not exist. */
@@ -7957,7 +7977,9 @@ export declare class CatchClause extends CatchClauseBase<ts.CatchClause> {
 export declare class CommentStatement extends Statement<CompilerCommentStatement> {
 }
 
-export declare class ContinueStatement extends Statement<ts.ContinueStatement> {
+declare const ContinueStatementBase: Constructor<JSDocableNode> & typeof Statement;
+
+export declare class ContinueStatement extends ContinueStatementBase<ts.ContinueStatement> {
   /** Gets this continue statement's label or undefined if it does not exist. */
   getLabel(): Identifier | undefined;
   /** Gets this continue statement's label or throw if it does not exist. */
@@ -7968,7 +7990,7 @@ export declare class ContinueStatement extends Statement<ts.ContinueStatement> {
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ContinueStatement>>;
 }
 
-declare const DebuggerStatementBase: typeof Statement;
+declare const DebuggerStatementBase: Constructor<JSDocableNode> & typeof Statement;
 
 export declare class DebuggerStatement extends DebuggerStatementBase<ts.DebuggerStatement> {
   /** @inheritdoc **/
@@ -7997,7 +8019,7 @@ export declare class DoStatement extends DoStatementBase<ts.DoStatement> {
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.DoStatement>>;
 }
 
-declare const EmptyStatementBase: typeof Statement;
+declare const EmptyStatementBase: Constructor<JSDocableNode> & typeof Statement;
 
 export declare class EmptyStatement extends EmptyStatementBase<ts.EmptyStatement> {
   /** @inheritdoc **/
@@ -8058,7 +8080,7 @@ export declare class ForStatement extends ForStatementBase<ts.ForStatement> {
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ForStatement>>;
 }
 
-declare const IfStatementBase: Constructor<ExpressionedNode> & typeof Statement;
+declare const IfStatementBase: Constructor<ExpressionedNode> & Constructor<JSDocableNode> & typeof Statement;
 
 export declare class IfStatement extends IfStatementBase<ts.IfStatement> {
   /** Gets this if statement's then statement. */
@@ -8071,7 +8093,9 @@ export declare class IfStatement extends IfStatementBase<ts.IfStatement> {
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.IfStatement>>;
 }
 
-export declare class IterationStatement<T extends ts.IterationStatement = ts.IterationStatement> extends Statement<T> {
+declare const IterationStatementBase: Constructor<JSDocableNode> & typeof Statement;
+
+export declare class IterationStatement<T extends ts.IterationStatement = ts.IterationStatement> extends IterationStatementBase<T> {
   /** Gets this iteration statement's statement. */
   getStatement(): Statement;
 }
@@ -8098,7 +8122,7 @@ export declare class NotEmittedStatement extends NotEmittedStatementBase<ts.NotE
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.NotEmittedStatement>>;
 }
 
-declare const ReturnStatementBase: Constructor<ExpressionableNode> & typeof Statement;
+declare const ReturnStatementBase: Constructor<ExpressionableNode> & Constructor<JSDocableNode> & typeof Statement;
 
 export declare class ReturnStatement extends ReturnStatementBase<ts.ReturnStatement> {
   /** @inheritdoc **/
@@ -8519,7 +8543,7 @@ export interface KindToNodeMappingsWithCommentStatements extends ImplementedKind
   [SyntaxKind.MultiLineCommentTrivia]: CommentStatement;
 }
 
-declare const SwitchStatementBase: Constructor<ExpressionedNode> & typeof Statement;
+declare const SwitchStatementBase: Constructor<ExpressionedNode> & Constructor<JSDocableNode> & typeof Statement;
 
 export declare class SwitchStatement extends SwitchStatementBase<ts.SwitchStatement> {
   /** Gets this switch statement's case block. */
@@ -8542,7 +8566,7 @@ export declare class SwitchStatement extends SwitchStatementBase<ts.SwitchStatem
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.SwitchStatement>>;
 }
 
-declare const ThrowStatementBase: Constructor<ExpressionedNode> & typeof Statement;
+declare const ThrowStatementBase: Constructor<ExpressionedNode> & Constructor<JSDocableNode> & typeof Statement;
 
 export declare class ThrowStatement extends ThrowStatementBase<ts.ThrowStatement> {
   /** @inheritdoc **/
@@ -8551,7 +8575,7 @@ export declare class ThrowStatement extends ThrowStatementBase<ts.ThrowStatement
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ThrowStatement>>;
 }
 
-declare const TryStatementBase: typeof Statement;
+declare const TryStatementBase: Constructor<JSDocableNode> & typeof Statement;
 
 export declare class TryStatement extends TryStatementBase<ts.TryStatement> {
   /** Gets this try statement's try block. */
@@ -8630,7 +8654,7 @@ export declare class WhileStatement extends WhileStatementBase<ts.WhileStatement
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.WhileStatement>>;
 }
 
-declare const WithStatementBase: Constructor<ExpressionedNode> & typeof Statement;
+declare const WithStatementBase: Constructor<ExpressionedNode> & Constructor<JSDocableNode> & typeof Statement;
 
 export declare class WithStatement extends WithStatementBase<ts.WithStatement> {
   /** Gets this with statement's statement. */
@@ -8699,7 +8723,7 @@ export declare class ExpressionWithTypeArguments extends ExpressionWithTypeArgum
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ExpressionWithTypeArguments>>;
 }
 
-declare const FunctionOrConstructorTypeNodeBaseBase: Constructor<TypeParameteredNode> & Constructor<SignaturedDeclaration> & typeof TypeNode;
+declare const FunctionOrConstructorTypeNodeBaseBase: Constructor<JSDocableNode> & Constructor<TypeParameteredNode> & Constructor<SignaturedDeclaration> & typeof TypeNode;
 
 export declare class FunctionOrConstructorTypeNodeBase<T extends ts.FunctionOrConstructorTypeNode = ts.FunctionOrConstructorTypeNode> extends FunctionOrConstructorTypeNodeBaseBase<T> {
 }
@@ -9055,7 +9079,7 @@ export declare class UnionTypeNode extends TypeNode<ts.UnionTypeNode> {
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.UnionTypeNode>>;
 }
 
-declare const VariableDeclarationBase: Constructor<ExportGetableNode> & Constructor<ExclamationTokenableNode> & Constructor<TypedNode> & Constructor<InitializerExpressionableNode> & Constructor<BindingNamedNode> & typeof Node;
+declare const VariableDeclarationBase: Constructor<JSDocableNode> & Constructor<ExportGetableNode> & Constructor<ExclamationTokenableNode> & Constructor<TypedNode> & Constructor<InitializerExpressionableNode> & Constructor<BindingNamedNode> & typeof Node;
 
 export declare class VariableDeclaration extends VariableDeclarationBase<ts.VariableDeclaration> {
   /** Removes this variable declaration. */
@@ -9551,6 +9575,7 @@ export declare class CombinedCodeActions {
 
 /** Definition info. */
 export declare class DefinitionInfo<TCompilerObject extends ts.DefinitionInfo = ts.DefinitionInfo> extends DocumentSpan<TCompilerObject> {
+  #private;
   protected constructor();
   /** Gets the kind. */
   getKind(): ts.ScriptElementKind;
@@ -9616,6 +9641,7 @@ export declare class DiagnosticWithLocation extends Diagnostic<ts.DiagnosticWith
 
 /** Document span. */
 export declare class DocumentSpan<TCompilerObject extends ts.DocumentSpan = ts.DocumentSpan> {
+  #private;
   protected constructor();
   /** Gets the compiler object. */
   get compilerObject(): TCompilerObject;
@@ -10561,20 +10587,20 @@ export interface ExpressionedNodeStructure {
   expression: string | WriterFunction;
 }
 
-export interface PropertyAssignmentStructure extends Structure, PropertyAssignmentSpecificStructure, PropertyNamedNodeStructure {
+export interface PropertyAssignmentStructure extends Structure, PropertyAssignmentSpecificStructure, PropertyNamedNodeStructure, JSDocableNodeStructure {
 }
 
 interface PropertyAssignmentSpecificStructure extends KindedStructure<StructureKind.PropertyAssignment> {
   initializer: string | WriterFunction;
 }
 
-export interface ShorthandPropertyAssignmentStructure extends Structure, ShorthandPropertyAssignmentSpecificStructure, NamedNodeStructure {
+export interface ShorthandPropertyAssignmentStructure extends Structure, ShorthandPropertyAssignmentSpecificStructure, NamedNodeStructure, JSDocableNodeStructure {
 }
 
 interface ShorthandPropertyAssignmentSpecificStructure extends KindedStructure<StructureKind.ShorthandPropertyAssignment> {
 }
 
-export interface SpreadAssignmentStructure extends Structure, SpreadAssignmentSpecificStructure, ExpressionedNodeStructure {
+export interface SpreadAssignmentStructure extends Structure, SpreadAssignmentSpecificStructure, ExpressionedNodeStructure, JSDocableNodeStructure {
 }
 
 interface SpreadAssignmentSpecificStructure extends KindedStructure<StructureKind.SpreadAssignment> {
@@ -10596,7 +10622,7 @@ interface FunctionDeclarationOverloadSpecificStructure extends KindedStructure<S
 export interface FunctionLikeDeclarationStructure extends SignaturedDeclarationStructure, TypeParameteredNodeStructure, JSDocableNodeStructure, StatementedNodeStructure {
 }
 
-export interface ParameterDeclarationStructure extends Structure, BindingNamedNodeStructure, TypedNodeStructure, ReadonlyableNodeStructure, DecoratableNodeStructure, QuestionTokenableNodeStructure, ScopeableNodeStructure, InitializerExpressionableNodeStructure, ParameterDeclarationSpecificStructure, OverrideableNodeStructure {
+export interface ParameterDeclarationStructure extends Structure, BindingNamedNodeStructure, TypedNodeStructure, ReadonlyableNodeStructure, DecoratableNodeStructure, JSDocableNodeStructure, QuestionTokenableNodeStructure, ScopeableNodeStructure, InitializerExpressionableNodeStructure, ParameterDeclarationSpecificStructure, OverrideableNodeStructure {
 }
 
 interface ParameterDeclarationSpecificStructure extends KindedStructure<StructureKind.Parameter> {
@@ -10693,7 +10719,7 @@ interface ExportAssignmentSpecificStructure extends KindedStructure<StructureKin
   expression: string | WriterFunction;
 }
 
-export interface ExportDeclarationStructure extends Structure, ExportDeclarationSpecificStructure {
+export interface ExportDeclarationStructure extends Structure, ExportDeclarationSpecificStructure, JSDocableNodeStructure {
 }
 
 interface ExportDeclarationSpecificStructure extends KindedStructure<StructureKind.ExportDeclaration> {
@@ -10704,7 +10730,7 @@ interface ExportDeclarationSpecificStructure extends KindedStructure<StructureKi
   attributes?: OptionalKind<ImportAttributeStructure>[] | undefined;
 }
 
-export interface ExportSpecifierStructure extends Structure, ExportSpecifierSpecificStructure {
+export interface ExportSpecifierStructure extends Structure, ExportSpecifierSpecificStructure, JSDocableNodeStructure {
 }
 
 interface ExportSpecifierSpecificStructure extends KindedStructure<StructureKind.ExportSpecifier> {
@@ -10721,7 +10747,7 @@ interface ImportAttributeStructureSpecificStructure extends KindedStructure<Stru
   value: string;
 }
 
-export interface ImportDeclarationStructure extends Structure, ImportDeclarationSpecificStructure {
+export interface ImportDeclarationStructure extends Structure, ImportDeclarationSpecificStructure, JSDocableNodeStructure {
 }
 
 interface ImportDeclarationSpecificStructure extends KindedStructure<StructureKind.ImportDeclaration> {
@@ -10765,7 +10791,7 @@ export interface StatementedNodeStructure {
   statements?: (string | WriterFunction | StatementStructures)[] | string | WriterFunction;
 }
 
-export interface VariableDeclarationStructure extends Structure, VariableDeclarationSpecificStructure, BindingNamedNodeStructure, InitializerExpressionableNodeStructure, TypedNodeStructure, ExclamationTokenableNodeStructure {
+export interface VariableDeclarationStructure extends Structure, VariableDeclarationSpecificStructure, BindingNamedNodeStructure, InitializerExpressionableNodeStructure, TypedNodeStructure, ExclamationTokenableNodeStructure, JSDocableNodeStructure {
 }
 
 interface VariableDeclarationSpecificStructure extends KindedStructure<StructureKind.VariableDeclaration> {

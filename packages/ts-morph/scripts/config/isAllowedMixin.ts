@@ -16,6 +16,7 @@ export function isAllowedMixin(name: string) {
     case "BodyableNode":
     case "ModuledNode":
     case "ReferenceFindableNode":
+    case "TypeArgumentedNode":
       return false;
     default:
       return true;

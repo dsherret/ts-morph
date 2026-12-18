@@ -638,12 +638,22 @@ describe("Project", () => {
       const { moduleResolutionHost, fileSystem, project } = setup();
       fileSystem.mkdirSync("/dir1");
       fileSystem.mkdirSync("/dir2");
+      fileSystem.writeFileSync("/file.ts", "");
       project.createSourceFile("/dir3/test.ts");
       expect(moduleResolutionHost.getDirectories!("/")).to.deep.equal([
         "/dir1",
         "/dir2",
         "/dir3",
       ]);
+    });
+
+    it("should read directories inside an unsaved nested folder and return empty array for missing folders", () => {
+      const { moduleResolutionHost, project } = setup();
+      project.createSourceFile("/node_modules/@types/node/index.d.ts", "");
+      expect(moduleResolutionHost.getDirectories!("/node_modules/@types")).to.deep.equal([
+        "/node_modules/@types/node",
+      ]);
+      expect(moduleResolutionHost.getDirectories!("/does-not-exist")).to.deep.equal([]);
     });
 
     it("should get the real path", () => {
@@ -671,6 +681,18 @@ describe("Project", () => {
       const symbol = typeChecker.getSymbolAtLocation(sourceFile)!;
       const tExport = symbol.exports!.get(ts.escapeLeadingUnderscores("t"))!;
       expect(tExport.getName()).to.equal("t");
+    });
+
+    it("should not throw DirectoryNotFoundError when creating a program with unsaved files under /node_modules/@types", () => {
+      const project = createProjectSync({
+        useInMemoryFileSystem: true,
+        compilerOptions: { types: ["*"] },
+      });
+      project.createSourceFile("/node_modules/@types/custom/index.d.ts", "declare const CUSTOM_GLOBAL: string;");
+      project.createSourceFile("file.ts", "export const value: string = CUSTOM_GLOBAL;");
+
+      const program = project.createProgram();
+      expect(ts.getPreEmitDiagnostics(program)).to.deep.equal([]);
     });
 
     it("should resolve ESM-only conditional package exports under NodeNext", () => {

@@ -11,6 +11,7 @@ export class VariableDeclarationStructurePrinter extends NodePrinter<OptionalKin
   }
 
   protected printTextInternal(writer: CodeBlockWriter, structure: OptionalKind<VariableDeclarationStructure>) {
+    this.factory.forJSDoc().printDocs(writer, structure.docs);
     writer.write(structure.name);
     writer.conditionalWrite(structure.hasExclamationToken, "!");
     this.factory.forTypedNode(":").printText(writer, structure);

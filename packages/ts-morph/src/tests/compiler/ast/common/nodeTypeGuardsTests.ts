@@ -1,4 +1,4 @@
-import { nameof, SyntaxKind } from "@ts-morph/common";
+import { nameof, SyntaxKind, ts } from "@ts-morph/common";
 import { expect } from "chai";
 import { assert, IsExact } from "conditional-type-checks";
 import { ClassDeclaration, ExpressionStatement, FunctionDeclaration, Node, TypeAliasDeclaration, VariableStatement } from "../../../../compiler";
@@ -209,6 +209,48 @@ describe("Node", () => {
       const literalType = nullTypeAlias.getTypeNodeOrThrow().asKindOrThrow(SyntaxKind.LiteralType);
       expect(Node.isTypeNode(literalType)).to.be.true;
       expect(Node.isTypeNode(literalType.getLiteral())).to.be.false;
+    });
+  });
+
+  describe("keyword type token guards", () => {
+    it("should narrow BigIntKeyword, IntrinsicKeyword, UnknownKeyword, and VoidKeyword", () => {
+      const { sourceFile } = getInfoFromText("type A = bigint;\ntype B = intrinsic;\ntype C = unknown;\ntype D = void;\nvoid 0;");
+      const [typeA, typeB, typeC, typeD] = sourceFile.getTypeAliases();
+
+      const bigIntNode: Node | undefined = typeA.getTypeNode();
+      expect(Node.isBigIntKeyword(bigIntNode)).to.be.true;
+      expect(Node.isBigIntKeyword(undefined)).to.be.false;
+      expect(Node.isBigIntKeyword(typeB.getTypeNode())).to.be.false;
+      if (Node.isBigIntKeyword(bigIntNode))
+        assert<IsExact<typeof bigIntNode, Node<ts.Token<SyntaxKind.BigIntKeyword>>>>(true);
+
+      const intrinsicNode: Node | undefined = typeB.getTypeNode();
+      expect(Node.isIntrinsicKeyword(intrinsicNode)).to.be.true;
+      expect(Node.isIntrinsicKeyword(undefined)).to.be.false;
+      expect(Node.isIntrinsicKeyword(bigIntNode)).to.be.false;
+      if (Node.isIntrinsicKeyword(intrinsicNode))
+        assert<IsExact<typeof intrinsicNode, Node<ts.Token<SyntaxKind.IntrinsicKeyword>>>>(true);
+
+      const unknownNode: Node | undefined = typeC.getTypeNode();
+      expect(Node.isUnknownKeyword(unknownNode)).to.be.true;
+      expect(Node.isUnknownKeyword(undefined)).to.be.false;
+      expect(Node.isUnknownKeyword(bigIntNode)).to.be.false;
+      if (Node.isUnknownKeyword(unknownNode))
+        assert<IsExact<typeof unknownNode, Node<ts.Token<SyntaxKind.UnknownKeyword>>>>(true);
+
+      const voidTypeNode: Node | undefined = typeD.getTypeNode();
+      expect(Node.isVoidKeyword(voidTypeNode)).to.be.true;
+      expect(Node.isVoidKeyword(undefined)).to.be.false;
+      expect(Node.isVoidKeyword(bigIntNode)).to.be.false;
+      if (Node.isVoidKeyword(voidTypeNode))
+        assert<IsExact<typeof voidTypeNode, Node<ts.Token<SyntaxKind.VoidKeyword>>>>(true);
+
+      const voidExpr = sourceFile.getStatements()[4].asKindOrThrow(SyntaxKind.ExpressionStatement).getExpression();
+      const voidToken: Node | undefined = voidExpr.getFirstChildByKind(SyntaxKind.VoidKeyword);
+      expect(Node.isVoidKeyword(voidToken)).to.be.true;
+      expect(Node.isTypeNode(voidToken)).to.be.false;
+      if (Node.isVoidKeyword(voidToken))
+        assert<IsExact<typeof voidToken, Node<ts.Token<SyntaxKind.VoidKeyword>>>>(true);
     });
   });
 });
