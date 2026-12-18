@@ -1,5 +1,11 @@
-import { ArrayUtils, ts } from "@ts-morph/common";
-import { getEndIndexFromArray, getNodesToReturn, insertIntoParentTextRange, verifyAndGetIndex } from "../../../manipulation";
+import { ArrayUtils, StringUtils, ts } from "@ts-morph/common";
+import {
+  getEndIndexFromArray,
+  getNodesToReturn,
+  getPosAtStartOfLineOrNonWhitespace,
+  insertIntoParentTextRange,
+  verifyAndGetIndex,
+} from "../../../manipulation";
 import { JSDocableNodeStructure, JSDocStructure, OptionalKind } from "../../../structures";
 import { Constructor } from "../../../types";
 import { WriterFunction } from "../../../types";
@@ -62,19 +68,35 @@ export function JSDocableNode<T extends Constructor<JSDocableNodeExtensionType>>
       if (ArrayUtils.isNullOrEmpty(structures))
         return [];
 
-      const writer = this._getWriterWithQueuedIndentation();
-      const structurePrinter = this._context.structurePrinterFactory.forJSDoc();
-      structurePrinter.printDocs(writer, structures);
-      writer.write(""); // final indentation
-      const code = writer.toString();
       const nodes = this.getJsDocs();
       index = verifyAndGetIndex(index, nodes.length);
 
-      const insertPos = index === nodes.length ? this.getStart() : nodes[index].getStart();
+      const fullText = this._sourceFile.getFullText();
+      const targetPos = index === nodes.length ? this.getStart() : nodes[index].getStart();
+      const lineStartOrNonWhitespacePos = getPosAtStartOfLineOrNonWhitespace(fullText, targetPos);
+      const isFirstOnLine = lineStartOrNonWhitespacePos === 0
+        || fullText[lineStartOrNonWhitespacePos - 1] === "\n"
+        || fullText[lineStartOrNonWhitespacePos - 1] === "\r";
+      const insertPos = isFirstOnLine ? targetPos : Math.max(this.getPos(), lineStartOrNonWhitespacePos);
+      const replacingLength = targetPos - insertPos;
+
+      const writer = this._getWriter();
+      if (isFirstOnLine)
+        writer.queueIndentationLevel(this.getIndentationLevel());
+      else {
+        writer.newLine();
+        writer.setIndentationLevel(getInlineIndentationLevel(this, fullText, targetPos));
+      }
+
+      const structurePrinter = this._context.structurePrinterFactory.forJSDoc();
+      structurePrinter.printDocs(writer, structures);
+      writer.write(""); // final indentation
+
       insertIntoParentTextRange({
         insertPos,
         parent: this,
-        newText: code,
+        newText: writer.toString(),
+        replacing: replacingLength > 0 ? { textLength: replacingLength } : undefined,
       });
 
       return getNodesToReturn(nodes, this.getJsDocs(), index, false);
@@ -97,4 +119,23 @@ export function JSDocableNode<T extends Constructor<JSDocableNodeExtensionType>>
       });
     }
   };
+}
+
+function getInlineIndentationLevel(node: Node, fullText: string, pos: number) {
+  const indentationLevel = node.getIndentationLevel();
+  const lineStart = StringUtils.getLineStartFromPos(fullText, pos);
+
+  // find the outermost ancestor starting on the same line so we get the line's child indentation
+  // without double-indenting through inline intermediate parents (ex. VariableDeclaration in `const fn = ...`)
+  let lineContainer: Node | undefined;
+  let parent = node.getParent();
+  while (parent != null && !Node.isSourceFile(parent) && parent.getStartLinePos() === lineStart) {
+    lineContainer = parent;
+    parent = parent.getParent();
+  }
+
+  if (lineContainer != null)
+    return Math.max(indentationLevel, lineContainer.getChildIndentationLevel());
+
+  return indentationLevel;
 }
