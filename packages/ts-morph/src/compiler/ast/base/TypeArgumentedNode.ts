@@ -86,14 +86,8 @@ export function TypeArgumentedNode<T extends Constructor<TypeArgumentedNodeExten
       index = verifyAndGetIndex(index, typeArguments.length);
 
       if (typeArguments.length === 0) {
-        // For property access expressions like `this.foo()`, the identifier is nested
-        // inside the PropertyAccessExpression, not a direct child of the CallExpression
-        const expression = Node.hasExpression(this) ? this.getExpression() : undefined;
-        const identifier = Node.isPropertyAccessExpression(expression)
-          ? expression.getLastChildByKindOrThrow(SyntaxKind.Identifier)
-          : this.getFirstChildByKindOrThrow(SyntaxKind.Identifier);
         insertIntoParentTextRange({
-          insertPos: identifier.getEnd(),
+          insertPos: getInsertPos(this),
           parent: this,
           newText: `<${argumentTexts.join(", ")}>`,
         });
@@ -138,4 +132,18 @@ export function TypeArgumentedNode<T extends Constructor<TypeArgumentedNodeExten
       }
     }
   };
+}
+
+function getInsertPos(node: TypeArgumentedNode & Node) {
+  if (Node.isCallExpression(node))
+    return (node.getQuestionDotTokenNode() ?? node.getExpression()).getEnd();
+  if (Node.isNewExpression(node) || Node.isExpressionWithTypeArguments(node))
+    return node.getExpression().getEnd();
+  if (Node.isTypeReference(node))
+    return node.getTypeName().getEnd();
+  if (Node.isTypeQuery(node))
+    return node.getExprName().getEnd();
+  if (Node.isImportTypeNode(node))
+    return (node.getQualifier() ?? node.getFirstChildByKindOrThrow(SyntaxKind.CloseParenToken)).getEnd();
+  return errors.throwNotImplementedForSyntaxKindError(node.compilerNode.kind, node);
 }
