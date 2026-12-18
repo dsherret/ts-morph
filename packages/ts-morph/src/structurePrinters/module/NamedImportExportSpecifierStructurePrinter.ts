@@ -42,8 +42,10 @@ export class NamedImportExportSpecifierStructurePrinter extends NodePrinter<Name
     else if (structure instanceof Function)
       structure(specifierWriter);
     else {
+      if ("docs" in structure)
+        this.factory.forJSDoc().printDocs(specifierWriter, structure.docs);
       if (structure.isTypeOnly)
-        writer.write("type ");
+        specifierWriter.write("type ");
       specifierWriter.write(structure.name);
 
       if (!StringUtils.isNullOrWhitespace(structure.alias)) {

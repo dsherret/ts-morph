@@ -444,6 +444,7 @@ abstract class Test<T extends string = number, U> extends Base implements IBase 
             parameters: [{
               kind: StructureKind.Parameter,
               decorators: [],
+              docs: [],
               hasQuestionToken: false,
               hasOverrideKeyword: false,
               initializer: undefined,
@@ -466,6 +467,7 @@ abstract class Test<T extends string = number, U> extends Base implements IBase 
             parameters: [{
               kind: StructureKind.Parameter,
               decorators: [],
+              docs: [],
               hasQuestionToken: false,
               hasOverrideKeyword: false,
               initializer: undefined,
@@ -548,6 +550,7 @@ class Test {
             parameters: [{
               kind: StructureKind.Parameter,
               decorators: [],
+              docs: [],
               hasQuestionToken: false,
               hasOverrideKeyword: false,
               initializer: undefined,
@@ -567,6 +570,7 @@ class Test {
             parameters: [{
               kind: StructureKind.Parameter,
               decorators: [],
+              docs: [],
               hasQuestionToken: false,
               hasOverrideKeyword: false,
               initializer: undefined,
@@ -651,6 +655,7 @@ class Test<T extends string = number, U> extends Base implements IBase {
             parameters: [{
               kind: StructureKind.Parameter,
               decorators: [],
+              docs: [],
               hasQuestionToken: false,
               hasOverrideKeyword: false,
               initializer: undefined,
@@ -662,6 +667,7 @@ class Test<T extends string = number, U> extends Base implements IBase {
             }, {
               kind: StructureKind.Parameter,
               decorators: [],
+              docs: [],
               hasQuestionToken: true,
               hasOverrideKeyword: false,
               initializer: undefined,
@@ -673,6 +679,7 @@ class Test<T extends string = number, U> extends Base implements IBase {
             }, {
               kind: StructureKind.Parameter,
               decorators: [],
+              docs: [],
               hasQuestionToken: false,
               hasOverrideKeyword: false,
               initializer: undefined,
@@ -684,6 +691,7 @@ class Test<T extends string = number, U> extends Base implements IBase {
             }, {
               kind: StructureKind.Parameter,
               decorators: [],
+              docs: [],
               hasQuestionToken: false,
               hasOverrideKeyword: false,
               initializer: undefined,
@@ -740,6 +748,7 @@ class Test<T extends string = number, U> extends Base implements IBase {
             parameters: [{
               kind: StructureKind.Parameter,
               decorators: [],
+              docs: [],
               hasQuestionToken: false,
               hasOverrideKeyword: false,
               initializer: undefined,
@@ -773,6 +782,7 @@ class Test<T extends string = number, U> extends Base implements IBase {
             parameters: [{
               kind: StructureKind.Parameter,
               decorators: [],
+              docs: [],
               hasQuestionToken: false,
               hasOverrideKeyword: false,
               initializer: undefined,
@@ -829,6 +839,7 @@ class Test {
             parameters: [{
               kind: StructureKind.Parameter,
               decorators: [],
+              docs: [],
               hasQuestionToken: false,
               hasOverrideKeyword: false,
               initializer: undefined,
@@ -845,6 +856,7 @@ class Test {
             parameters: [{
               kind: StructureKind.Parameter,
               decorators: [],
+              docs: [],
               hasQuestionToken: false,
               hasOverrideKeyword: false,
               initializer: undefined,
@@ -866,6 +878,7 @@ class Test {
             parameters: [{
               kind: StructureKind.Parameter,
               decorators: [],
+              docs: [],
               hasQuestionToken: false,
               hasOverrideKeyword: false,
               initializer: undefined,
@@ -885,6 +898,7 @@ class Test {
             parameters: [{
               kind: StructureKind.Parameter,
               decorators: [],
+              docs: [],
               hasQuestionToken: false,
               hasOverrideKeyword: false,
               initializer: undefined,

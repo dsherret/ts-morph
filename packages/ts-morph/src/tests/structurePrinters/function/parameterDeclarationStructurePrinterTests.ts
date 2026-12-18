@@ -22,5 +22,12 @@ describe("ParameterDeclarationStructurePrinter", () => {
         "(p: string\n    | number, p1)",
       );
     });
+
+    it("should print docs", () => {
+      doTest(
+        [{ docs: [{ description: "Param doc" }], name: "p", type: "string" }, { name: "p1" }],
+        "(/** Param doc */\n    p: string, p1)",
+      );
+    });
   });
 });

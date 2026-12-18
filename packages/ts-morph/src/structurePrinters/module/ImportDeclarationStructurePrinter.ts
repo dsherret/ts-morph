@@ -17,6 +17,7 @@ export class ImportDeclarationStructurePrinter extends NodePrinter<OptionalKind<
     if (hasNamedImport && structure.namespaceImport != null)
       throw new errors.InvalidOperationError("An import declaration cannot have both a namespace import and a named import.");
 
+    this.factory.forJSDoc().printDocs(writer, structure.docs);
     writer.write("import");
 
     // type only

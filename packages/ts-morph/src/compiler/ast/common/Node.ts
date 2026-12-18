@@ -3079,20 +3079,35 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   static isJSDocable<T extends compiler.Node>(node: T | undefined): node is compiler.JSDocableNode & compiler.JSDocableNodeExtensionType & T {
     switch (node?.getKind()) {
       case SyntaxKind.ArrowFunction:
+      case SyntaxKind.Block:
+      case SyntaxKind.BreakStatement:
       case SyntaxKind.CallSignature:
       case SyntaxKind.CaseClause:
       case SyntaxKind.ClassDeclaration:
       case SyntaxKind.ClassExpression:
       case SyntaxKind.ClassStaticBlockDeclaration:
       case SyntaxKind.Constructor:
+      case SyntaxKind.ConstructorType:
       case SyntaxKind.ConstructSignature:
+      case SyntaxKind.ContinueStatement:
+      case SyntaxKind.DebuggerStatement:
+      case SyntaxKind.DoStatement:
+      case SyntaxKind.EmptyStatement:
       case SyntaxKind.EnumDeclaration:
       case SyntaxKind.EnumMember:
       case SyntaxKind.ExportAssignment:
+      case SyntaxKind.ExportDeclaration:
+      case SyntaxKind.ExportSpecifier:
       case SyntaxKind.ExpressionStatement:
+      case SyntaxKind.ForInStatement:
+      case SyntaxKind.ForOfStatement:
+      case SyntaxKind.ForStatement:
       case SyntaxKind.FunctionDeclaration:
       case SyntaxKind.FunctionExpression:
+      case SyntaxKind.FunctionType:
       case SyntaxKind.GetAccessor:
+      case SyntaxKind.IfStatement:
+      case SyntaxKind.ImportDeclaration:
       case SyntaxKind.ImportEqualsDeclaration:
       case SyntaxKind.IndexSignature:
       case SyntaxKind.InterfaceDeclaration:
@@ -3101,11 +3116,23 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       case SyntaxKind.MethodSignature:
       case SyntaxKind.ModuleDeclaration:
       case SyntaxKind.NamedTupleMember:
+      case SyntaxKind.Parameter:
+      case SyntaxKind.ParenthesizedExpression:
+      case SyntaxKind.PropertyAssignment:
       case SyntaxKind.PropertyDeclaration:
       case SyntaxKind.PropertySignature:
+      case SyntaxKind.ReturnStatement:
       case SyntaxKind.SetAccessor:
+      case SyntaxKind.ShorthandPropertyAssignment:
+      case SyntaxKind.SpreadAssignment:
+      case SyntaxKind.SwitchStatement:
+      case SyntaxKind.ThrowStatement:
+      case SyntaxKind.TryStatement:
       case SyntaxKind.TypeAliasDeclaration:
+      case SyntaxKind.VariableDeclaration:
       case SyntaxKind.VariableStatement:
+      case SyntaxKind.WhileStatement:
+      case SyntaxKind.WithStatement:
         return true;
       default:
         return false;

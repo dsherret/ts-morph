@@ -424,6 +424,15 @@ describe("ExportSpecifier", () => {
         "name",
       );
     });
+
+    it("should set docs and type only", () => {
+      doTest(
+        `export { name } from './file';`,
+        { docs: [{ description: "Test" }], isTypeOnly: true },
+        `export {\n    /** Test */\n    type name } from './file';`,
+        "name",
+      );
+    });
   });
 
   describe(nameof<ExportSpecifier>("getStructure"), () => {
@@ -435,6 +444,7 @@ describe("ExportSpecifier", () => {
     it("should get structure when no alias", () => {
       doTest(`export { name } from "./test";`, {
         kind: StructureKind.ExportSpecifier,
+        docs: [],
         alias: undefined,
         name: "name",
         isTypeOnly: false,
@@ -444,6 +454,7 @@ describe("ExportSpecifier", () => {
     it("should get structure when has alias", () => {
       doTest(`export { name as alias } from "./test";`, {
         kind: StructureKind.ExportSpecifier,
+        docs: [],
         alias: "alias",
         name: "name",
         isTypeOnly: false,
@@ -451,8 +462,9 @@ describe("ExportSpecifier", () => {
     });
 
     it("should get when has type only", () => {
-      doTest(`export { type a } from 'foo'`, {
+      doTest(`export { /** Test */ type a } from 'foo'`, {
         kind: StructureKind.ExportSpecifier,
+        docs: [{ kind: StructureKind.JSDoc, description: "Test", tags: [] }],
         name: "a",
         alias: undefined,
         isTypeOnly: true,

@@ -12,10 +12,11 @@ import { FunctionDeclarationStructure, FunctionLikeDeclarationStructure, Functio
 import { InterfaceDeclarationStructure, CallSignatureDeclarationStructure, ConstructSignatureDeclarationStructure, MethodSignatureStructure,
     IndexSignatureDeclarationStructure, PropertySignatureStructure } from "../interface";
 import { JsxElementStructure, JsxSelfClosingElementStructure, JsxAttributedNodeStructure } from "../jsx";
-import { ExportAssignmentStructure, ExportDeclarationStructure, ImportDeclarationStructure, ModuleDeclarationStructure, SourceFileStructure } from "../module";
-import { VariableStatementStructure, StatementedNodeStructure } from "../statement";
+import { ExportAssignmentStructure, ExportDeclarationStructure, ExportSpecifierStructure, ImportDeclarationStructure, ModuleDeclarationStructure, SourceFileStructure } from "../module";
+import { VariableStatementStructure, StatementedNodeStructure, VariableDeclarationStructure } from "../statement";
 import { TypeAliasDeclarationStructure } from "../type";
 import { OptionalKind } from "../types";
+import { PropertyAssignmentStructure, ShorthandPropertyAssignmentStructure, SpreadAssignmentStructure } from "../expression";
 
 /**
  * Iterates over the elements in the provided array.
@@ -62,6 +63,8 @@ export function forEachStructureChild<TStructure>(structure: Structures | Readon
       return forExportAssignment(structure, callback);
     case StructureKind.ExportDeclaration:
       return forExportDeclaration(structure, callback);
+    case StructureKind.ExportSpecifier:
+      return forExportSpecifier(structure, callback);
     case StructureKind.FunctionOverload:
       return forFunctionDeclarationOverload(structure, callback);
     case StructureKind.Function:
@@ -90,16 +93,24 @@ export function forEachStructureChild<TStructure>(structure: Structures | Readon
       return forModuleDeclaration(structure, callback);
     case StructureKind.Parameter:
       return forParameterDeclaration(structure, callback);
+    case StructureKind.PropertyAssignment:
+      return forPropertyAssignment(structure, callback);
     case StructureKind.Property:
       return forPropertyDeclaration(structure, callback);
     case StructureKind.PropertySignature:
       return forPropertySignature(structure, callback);
     case StructureKind.SetAccessor:
       return forSetAccessorDeclaration(structure, callback);
+    case StructureKind.ShorthandPropertyAssignment:
+      return forShorthandPropertyAssignment(structure, callback);
     case StructureKind.SourceFile:
       return forSourceFile(structure, callback);
+    case StructureKind.SpreadAssignment:
+      return forSpreadAssignment(structure, callback);
     case StructureKind.TypeAlias:
       return forTypeAliasDeclaration(structure, callback);
+    case StructureKind.VariableDeclaration:
+      return forVariableDeclaration(structure, callback);
     case StructureKind.VariableStatement:
       return forVariableStatement(structure, callback);
     default:
@@ -214,8 +225,14 @@ function forExportAssignment<TStructure>(structure: ExportAssignmentStructure, c
 
 /** @generated */
 function forExportDeclaration<TStructure>(structure: ExportDeclarationStructure, callback: (structure: Structures) => TStructure | void): TStructure | undefined {
-  return forAllIfStructure(structure.namedExports, callback, StructureKind.ExportSpecifier)
+  return forJSDocableNode(structure, callback)
+    || forAllIfStructure(structure.namedExports, callback, StructureKind.ExportSpecifier)
     || forAll(structure.attributes, callback, StructureKind.ImportAttribute);
+}
+
+/** @generated */
+function forExportSpecifier<TStructure>(structure: ExportSpecifierStructure, callback: (structure: Structures) => TStructure | void): TStructure | undefined {
+  return forJSDocableNode(structure, callback);
 }
 
 /** @generated */
@@ -239,7 +256,8 @@ function forGetAccessorDeclaration<TStructure>(structure: GetAccessorDeclaration
 
 /** @generated */
 function forImportDeclaration<TStructure>(structure: ImportDeclarationStructure, callback: (structure: Structures) => TStructure | void): TStructure | undefined {
-  return forAllIfStructure(structure.namedImports, callback, StructureKind.ImportSpecifier)
+  return forJSDocableNode(structure, callback)
+    || forAllIfStructure(structure.namedImports, callback, StructureKind.ImportSpecifier)
     || forAll(structure.attributes, callback, StructureKind.ImportAttribute);
 }
 
@@ -316,7 +334,13 @@ function forModuleDeclaration<TStructure>(structure: ModuleDeclarationStructure,
 
 /** @generated */
 function forParameterDeclaration<TStructure>(structure: ParameterDeclarationStructure, callback: (structure: Structures) => TStructure | void): TStructure | undefined {
-  return forDecoratableNode(structure, callback);
+  return forDecoratableNode(structure, callback)
+    || forJSDocableNode(structure, callback);
+}
+
+/** @generated */
+function forPropertyAssignment<TStructure>(structure: PropertyAssignmentStructure, callback: (structure: Structures) => TStructure | void): TStructure | undefined {
+  return forJSDocableNode(structure, callback);
 }
 
 /** @generated */
@@ -337,14 +361,29 @@ function forSetAccessorDeclaration<TStructure>(structure: SetAccessorDeclaration
 }
 
 /** @generated */
+function forShorthandPropertyAssignment<TStructure>(structure: ShorthandPropertyAssignmentStructure, callback: (structure: Structures) => TStructure | void): TStructure | undefined {
+  return forJSDocableNode(structure, callback);
+}
+
+/** @generated */
 function forSourceFile<TStructure>(structure: SourceFileStructure, callback: (structure: Structures) => TStructure | void): TStructure | undefined {
   return forStatementedNode(structure, callback);
+}
+
+/** @generated */
+function forSpreadAssignment<TStructure>(structure: SpreadAssignmentStructure, callback: (structure: Structures) => TStructure | void): TStructure | undefined {
+  return forJSDocableNode(structure, callback);
 }
 
 /** @generated */
 function forTypeAliasDeclaration<TStructure>(structure: TypeAliasDeclarationStructure, callback: (structure: Structures) => TStructure | void): TStructure | undefined {
   return forTypeParameteredNode(structure, callback)
     || forJSDocableNode(structure, callback);
+}
+
+/** @generated */
+function forVariableDeclaration<TStructure>(structure: VariableDeclarationStructure, callback: (structure: Structures) => TStructure | void): TStructure | undefined {
+  return forJSDocableNode(structure, callback);
 }
 
 /** @generated */

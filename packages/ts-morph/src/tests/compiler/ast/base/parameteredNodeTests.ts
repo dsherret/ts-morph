@@ -134,6 +134,7 @@ describe("ParameteredNode", () => {
     it("should insert everything in the structure", () => {
       const structure: OptionalKindAndTrivia<MakeRequired<ParameterDeclarationStructure>> = {
         name: "param",
+        docs: [{ description: "Test" }],
         decorators: [{ name: "dec" }],
         hasQuestionToken: true,
         initializer: "[5]",
@@ -143,7 +144,7 @@ describe("ParameteredNode", () => {
         hasOverrideKeyword: true,
         type: "number[]",
       };
-      doTest("function identifier() {}", 0, [structure], "function identifier(@dec public override readonly ...param?: number[] = [5]) {}");
+      doTest("function identifier() {}", 0, [structure], "function identifier(/** Test */\n    @dec public override readonly ...param?: number[] = [5]) {}");
     });
   });
 

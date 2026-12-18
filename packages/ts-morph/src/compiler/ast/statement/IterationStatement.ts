@@ -1,7 +1,9 @@
 import { ts } from "@ts-morph/common";
+import { JSDocableNode } from "../base";
 import { Statement } from "./Statement";
 
-export class IterationStatement<T extends ts.IterationStatement = ts.IterationStatement> extends Statement<T> {
+export const IterationStatementBase = JSDocableNode(Statement);
+export class IterationStatement<T extends ts.IterationStatement = ts.IterationStatement> extends IterationStatementBase<T> {
   /**
    * Gets this iteration statement's statement.
    */
