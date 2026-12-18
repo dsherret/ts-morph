@@ -89,6 +89,15 @@ describe("ChildOrderableNode", () => {
           "/** Docs2 */\nenum Identifier2 {}\n\n/** Docs1 */\nenum Identifier1 {}",
         );
       });
+
+      it("should preserve leading and trailing comments when reordering statements in a source file", () => {
+        doTest(
+          "// header\nenum Identifier1 {} // trailing\nenum Identifier2 {}",
+          2,
+          0,
+          "enum Identifier2 {}\n\n// header\nenum Identifier1 {} // trailing",
+        );
+      });
     });
 
     describe("class member", () => {
@@ -97,6 +106,81 @@ describe("ChildOrderableNode", () => {
         (sourceFile.getClasses()[0].getChildSyntaxListOrThrow().getChildren()[oldIndex] as any as ChildOrderableNode).setOrder(newIndex);
         expect(sourceFile.getFullText()).to.equal(expectedCode);
       }
+
+      it("should keep a standalone comment in the syntax list when moving an accessor with JSDoc", () => {
+        const { sourceFile } = getInfoFromText("class C {\n    constructor() {}\n    // note\n\n    /** docs */\n    get value() { return 1; }\n}");
+        const classDec = sourceFile.getClassOrThrow("C");
+        const accessor = classDec.getGetAccessorOrThrow("value");
+        const comment = classDec.getMembersWithComments()[1];
+        accessor.setOrder(0);
+        expect(sourceFile.getFullText()).to.equal("class C {\n    /** docs */\n    get value() { return 1; }\n\n    constructor() {}\n    // note\n}");
+        expect(classDec.getMembersWithComments()[0]).to.equal(accessor);
+        expect(classDec.getMembersWithComments()[2]).to.equal(comment);
+      });
+
+      it("should move a member with its trailing comment", () => {
+        doTest("class C {\n    a = 1; // note  \n    b = 2;\n}", 0, 1, "class C {\n    b = 2;\n    a = 1; // note  \n}");
+      });
+
+      it("should move a member to the start past a preceding member with a trailing comment", () => {
+        doTest("class C {\n    a = 1; // note\n\n    b = 2;\n}", 1, 0, "class C {\n    b = 2;\n    a = 1; // note\n}");
+      });
+
+      it("should move the last member with its trailing comment to the start", () => {
+        doTest("class C {\n    a = 1;\n    b = 2; // end\n}", 1, 0, "class C {\n    b = 2; // end\n    a = 1;\n}");
+      });
+
+      it("should keep trailing comment directives on their member's line without crashing", () => {
+        for (const comment of ["// @ts-expect-error", "// @ts-ignore", "/* @ts-expect-error */", "/** @ts-expect-error */"]) {
+          const { sourceFile } = getInfoFromText(`class C {\n    a = 1; ${comment}\n    b: number = "s";\n    c = 3;\n}`);
+          const classDec = sourceFile.getClassOrThrow("C");
+          const propB = classDec.getPropertyOrThrow("b");
+          // pre-populate children cache to ensure JSDoc attachment doesn't change child counts
+          propB.getChildren();
+          propB.setOrder(2);
+          expect(sourceFile.getFullText()).to.equal(`class C {\n    a = 1; ${comment}\n    c = 3;\n    b: number = "s";\n}`);
+        }
+      });
+
+      it("should keep a member with a trailing directive when moving it", () => {
+        for (const comment of ["// @ts-expect-error", "//// @ts-ignore", "/* @ts-ignore\n     ordinary */"]) {
+          doTest(
+            `class C {\n    a = 1; ${comment}\n    b = 2;\n}`,
+            0,
+            1,
+            `class C {\n    b = 2;\n    a = 1; ${comment}\n}`,
+          );
+        }
+      });
+
+      it("should preserve the indentation of a leading block comment", () => {
+        doTest("class C {\n    /* note */\n    a = 1;\n    b = 2;\n}", 2, 0, "class C {\n    b = 2;\n    /* note */\n    a = 1;\n}");
+      });
+
+      it("should handle moving past a standalone multi-line comment", () => {
+        doTest(
+          "class C {\n    /*\n     * multi-line\n     */\n    a = 1;\n    b = 2;\n}",
+          2,
+          0,
+          "class C {\n    b = 2;\n    /*\n     * multi-line\n     */\n    a = 1;\n}",
+        );
+      });
+
+      it("should keep trailing comments on the opening brace line when reordering members", () => {
+        doTest("class C { // header\n    a = 1;\n    b = 2;\n}", 0, 1, "class C { // header\n    b = 2;\n    a = 1;\n}");
+        doTest("class C { // header\n    a = 1;\n    b = 2;\n}", 1, 0, "class C { // header\n    b = 2;\n    a = 1;\n}");
+        doTest("class C { /* header */\n    a = 1;\n    b = 2;\n}", 0, 1, "class C { /* header */\n    b = 2;\n    a = 1;\n}");
+      });
+
+      it("should keep JSDoc attached when it follows a standalone comment on the same line", () => {
+        const { sourceFile } = getInfoFromText("class C {\n    a = 1;\n    /* note */ /** docs */\n    b = 2;\n}");
+        const classDec = sourceFile.getClassOrThrow("C");
+        const propB = classDec.getPropertyOrThrow("b");
+        propB.getChildren();
+        propB.setOrder(0);
+        expect(sourceFile.getFullText()).to.equal("class C {\n /** docs */\n    b = 2;\n    a = 1;\n    /* note */\n}");
+        expect(propB.getJsDocs().map(d => d.getText())).to.deep.equal(["/** docs */"]);
+      });
 
       it("should change the order of the members when there's two, moving first to last", () => {
         doTest("class C {\n    prop: string;\n\n    method() {}\n}", 0, 1, "class C {\n    method() {}\n\n    prop: string;\n}");

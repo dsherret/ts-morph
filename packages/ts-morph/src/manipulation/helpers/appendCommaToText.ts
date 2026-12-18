@@ -67,3 +67,15 @@ export function getAppendCommaPos(text: string) {
     scanner.setText(undefined);
   }
 }
+
+/**
+ * Gets whether the text contains only whitespace and comments (no syntax tokens).
+ */
+export function isOnlyTrivia(text: string) {
+  scanner.setText(text);
+  try {
+    return scanner.scan() === ts.SyntaxKind.EndOfFileToken;
+  } finally {
+    scanner.setText(undefined);
+  }
+}
