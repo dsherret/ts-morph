@@ -450,6 +450,20 @@ describe("SourceFile", () => {
       expect(sourceFile.getFullText()).to.equal(`import {Identifier} from "../Identifier";`);
     });
 
+    it("should resolve unresolved imports across multiple source files when the target file is added", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const fileA = project.createSourceFile("/a.ts", `import "./c";`);
+      const fileB = project.createSourceFile("/b.ts", `import "./c";`);
+
+      expect(fileA.getReferencedSourceFiles()).to.deep.equal([]);
+      expect(fileB.getReferencedSourceFiles()).to.deep.equal([]);
+
+      const fileC = project.createSourceFile("/c.ts", "export const c = 1;");
+      expect(fileC.getReferencingSourceFiles().map(f => f.getFilePath()).sort()).to.deep.equal(["/a.ts", "/b.ts"]);
+      expect(fileA.getReferencedSourceFiles()).to.deep.equal([fileC]);
+      expect(fileB.getReferencedSourceFiles()).to.deep.equal([fileC]);
+    });
+
     it("should update a module specifier to a source file that was moved to the location of the module specifier", () => {
       const fileText = `import {Identifier} from "./Identifier";`;
       const { sourceFile, project } = getInfoFromText(fileText);

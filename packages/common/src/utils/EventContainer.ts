@@ -7,16 +7,14 @@ export type EventContainerSubscription<EventArgType> = (arg: EventArgType) => vo
  * Event container for event subscriptions.
  */
 export class EventContainer<EventArgType = undefined> {
-  readonly #subscriptions: EventContainerSubscription<EventArgType>[] = [];
+  readonly #subscriptions = new Set<EventContainerSubscription<EventArgType>>();
 
   /**
    * Subscribe to an event being fired.
    * @param subscription - Subscription.
    */
   subscribe(subscription: EventContainerSubscription<EventArgType>) {
-    const index = this.#getIndex(subscription);
-    if (index === -1)
-      this.#subscriptions.push(subscription);
+    this.#subscriptions.add(subscription);
   }
 
   /**
@@ -24,20 +22,16 @@ export class EventContainer<EventArgType = undefined> {
    * @param subscription - Subscription.
    */
   unsubscribe(subscription: EventContainerSubscription<EventArgType>) {
-    const index = this.#getIndex(subscription);
-    if (index >= 0)
-      this.#subscriptions.splice(index, 1);
+    this.#subscriptions.delete(subscription);
   }
 
   /**
    * Fire an event.
    */
   fire(arg: EventArgType) {
-    for (const subscription of this.#subscriptions)
-      subscription(arg);
-  }
-
-  #getIndex(subscription: EventContainerSubscription<EventArgType>) {
-    return this.#subscriptions.indexOf(subscription);
+    for (const subscription of [...this.#subscriptions]) {
+      if (this.#subscriptions.has(subscription))
+        subscription(arg);
+    }
   }
 }
