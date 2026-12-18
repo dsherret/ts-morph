@@ -1,6 +1,7 @@
 import { ArrayUtils, errors, SymbolFlags, ts } from "@ts-morph/common";
 import { ProjectContext } from "../../ProjectContext";
 import { JSDocTagInfo, Node } from "../ast";
+import { SymbolDisplayPart } from "../tools";
 import { Type } from "../types";
 
 export class Symbol {
@@ -255,6 +256,15 @@ export class Symbol {
    */
   getFullyQualifiedName() {
     return this.#context.typeChecker.getFullyQualifiedName(this);
+  }
+
+  /**
+   * Gets the documentation comment of the symbol.
+   */
+  getDocumentationComment(): SymbolDisplayPart[] {
+    const typeChecker = this.#context.hasTypeChecker() ? this.#context.typeChecker.compilerObject : undefined;
+    const docs = this.compilerSymbol.getDocumentationComment(typeChecker);
+    return docs.map(d => this.#context.compilerFactory.getSymbolDisplayPart(d));
   }
 
   /** Gets the JS doc tag infos of the symbol. */
