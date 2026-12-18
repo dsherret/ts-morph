@@ -40,6 +40,7 @@ interface CopyDirectoryOperation extends OperationBase<"copy"> {
 class Directory {
   readonly operations: Operation[] = [];
   readonly inboundOperations: (MoveDirectoryOperation | CopyDirectoryOperation)[] = [];
+  readonly #queuedDeleteFiles = new Set<StandardizedFilePath>();
 
   #isDeleted = false;
   #wasEverDeleted = false;
@@ -175,19 +176,18 @@ class Directory {
     return descendants;
   }
 
-  isFileQueuedForDelete(filePath: StandardizedFilePath) {
-    return this.#hasOperation(operation => operation.kind === "deleteFile" && operation.filePath === filePath);
+  queueFileDelete(operation: DeleteFileOperation) {
+    this.operations.push(operation);
+    this.#queuedDeleteFiles.add(operation.filePath);
   }
 
-  #hasOperation(operationMatches: (operation: Operation) => boolean) {
-    for (const operation of this.operations) {
-      if (operationMatches(operation))
-        return true;
-    }
-    return false;
+  isFileQueuedForDelete(filePath: StandardizedFilePath) {
+    return this.#queuedDeleteFiles.has(filePath);
   }
 
   dequeueFileDelete(filePath: StandardizedFilePath) {
+    if (!this.#queuedDeleteFiles.delete(filePath))
+      return;
     this.#removeMatchingOperations(operation => operation.kind === "deleteFile" && operation.filePath === filePath);
   }
 
@@ -238,7 +238,7 @@ export class TransactionalFileSystem {
 
   queueFileDelete(filePath: StandardizedFilePath) {
     const parentDir = this.#getOrCreateParentDirectory(filePath);
-    parentDir.operations.push({
+    parentDir.queueFileDelete({
       kind: "deleteFile",
       index: this.#getNextOperationIndex(),
       filePath,

@@ -77,6 +77,7 @@ export class CompilerFactory {
   readonly #directoryCache: DirectoryCache;
   readonly #sourceFileAddedEventContainer = new EventContainer<SourceFile>();
   readonly #sourceFileRemovedEventContainer = new EventContainer<SourceFile>();
+  readonly #sourceFileMovedEventContainer = new EventContainer<SourceFile>();
   // set only while createSourceFiles is running — see there for why
   #deferredSourceFilesAdded: SourceFile[] | undefined;
   readonly #onCompilerOptionsModified: () => void;
@@ -173,6 +174,18 @@ export class CompilerFactory {
       this.#sourceFileRemovedEventContainer.subscribe(subscription);
     else
       this.#sourceFileRemovedEventContainer.unsubscribe(subscription);
+  }
+
+  /**
+   * Occurs when a source file is moved to a new file path in the cache.
+   * @param subscription - Subscription.
+   * @param subscribe - Whether to subscribe or unsubscribe (default to true).
+   */
+  onSourceFileMoved(subscription: (sourceFile: SourceFile) => void, subscribe = true) {
+    if (subscribe)
+      this.#sourceFileMovedEventContainer.subscribe(subscription);
+    else
+      this.#sourceFileMovedEventContainer.unsubscribe(subscription);
   }
 
   /**
@@ -883,11 +896,12 @@ export class CompilerFactory {
       const sourceFile = node! as SourceFile;
       // the file is moving off this path, so the compiler drops what it holds for
       // it rather than reading the copy still sitting on the file system
-      this.#removeCompilerNodeFromCache(nodeToReplace, { discardContents: true });
-      sourceFile._replaceCompilerNodeFromFactory(newNode as ts.SourceFile);
+      this.#removeCompilerNodeFromCache(nodeToReplace, { discardContents: true, isMove: true });
+      sourceFile._replaceCompilerNodeFromFactory(newNode as ts.SourceFile, false);
       this.#nodeCache.set(newNode, sourceFile);
       this.#addSourceFileToCache(sourceFile);
-      this.#fireSourceFileAdded(sourceFile);
+      sourceFile._fireModified();
+      this.#sourceFileMovedEventContainer.fire(sourceFile);
     } else {
       this.#nodeCache.replaceKey(nodeToReplace, newNode);
       if (node != null)
@@ -916,7 +930,7 @@ export class CompilerFactory {
    * @param compilerNode - Compiler node to remove.
    * @param options - How a source file's removal is reported to the compiler.
    */
-  #removeCompilerNodeFromCache(compilerNode: ts.Node, options?: RemoveSourceFileOptions) {
+  #removeCompilerNodeFromCache(compilerNode: ts.Node, options?: RemoveSourceFileOptions & { isMove?: boolean }) {
     this.#nodeCache.removeByKey(compilerNode);
 
     if (compilerNode.kind === SyntaxKind.SourceFile) {
@@ -936,7 +950,7 @@ export class CompilerFactory {
       const wrappedSourceFile = this.#sourceFileCacheByFilePath.get(standardizedFilePath);
       this.#sourceFileCacheByFilePath.delete(standardizedFilePath);
       this.documentRegistry.removeSourceFile(standardizedFilePath, options);
-      if (wrappedSourceFile != null)
+      if (wrappedSourceFile != null && !options?.isMove)
         this.#sourceFileRemovedEventContainer.fire(wrappedSourceFile);
     }
   }
@@ -1014,6 +1028,7 @@ export class CompilerFactory {
     this.#context.compilerOptions.onModified(this.#onCompilerOptionsModified, false);
     this.#sourceFileAddedEventContainer.clear();
     this.#sourceFileRemovedEventContainer.clear();
+    this.#sourceFileMovedEventContainer.clear();
     for (const node of this.#nodeCache.getValues())
       node._dispose();
     for (const sourceFile of this.#sourceFileCacheByFilePath.values()) {

@@ -21,6 +21,7 @@ import {
   insertIntoTextRange,
   replaceNodeText,
   replaceSourceFileForFilePathMove,
+  replaceSourceFileTextForForgetChanged,
   replaceSourceFileTextForFormatting,
 } from "../../../manipulation";
 import { getNextMatchingPos, getPreviousMatchingPos } from "../../../manipulation/textSeek";
@@ -112,11 +113,17 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    *
    * WARNING: This should only be called by the compiler factory!
    */
-  _replaceCompilerNodeFromFactory(compilerNode: ts.SourceFile) {
+  _replaceCompilerNodeFromFactory(compilerNode: ts.SourceFile, fireModified = true) {
     super._replaceCompilerNodeFromFactory(compilerNode);
     this.#filePath = compilerNode.fileName as string as StandardizedFilePath; // a file that moved is a new node at a new path
     this._context.resetProgram(); // make sure the program has the latest source file
     this.#isSaved = false;
+    if (fireModified)
+      this.#modifiedEventContainer.fire(this);
+  }
+
+  /** @internal */
+  _fireModified() {
     this.#modifiedEventContainer.fire(this);
   }
 
@@ -126,7 +133,7 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    */
   _dispose() {
     super._dispose();
-    this._referenceContainer.clear();
+    this._referenceContainer.dispose();
     this.#modifiedEventContainer.clear();
     this.#preModifiedEventContainer.clear();
     this.#preModificationSpanCache = undefined;
@@ -365,20 +372,34 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    */
   move(filePath: string, options: SourceFileMoveOptions = {}): SourceFile {
     this.#throwIfCompilerOwned();
-    const oldDirPath = this.getDirectoryPath();
-    const sourceFileReferences = this._getReferencesForMoveInternal();
     const oldFilePath = this.getFilePath();
+    const oldDirPath = this.getDirectoryPath();
+    const standardizedNewFilePath = this._context.fileSystemWrapper.getStandardizedAbsolutePath(filePath, oldDirPath);
+    if (standardizedNewFilePath === oldFilePath)
+      return this;
 
-    if (!this._moveInternal(filePath, options))
+    const oldExt = ModuleUtils.getModuleFileExtension(oldFilePath);
+    const oldImpliedNodeFormat = this._getImpliedNodeFormat();
+    const sourceFileReferences = this._getReferencesForMoveInternal();
+
+    if (!this._moveInternal(standardizedNewFilePath, options))
       return this;
 
     this._context.fileSystemWrapper.queueFileDelete(oldFilePath);
-    this._updateReferencesForMoveInternal(sourceFileReferences, oldDirPath);
-
-    // ignore any modifications in other source files
-    this._context.lazyReferenceCoordinator.clearDirtySourceFiles();
-    // need to add the current source file as being dirty because it was removed and added to the cache in the move
-    this._context.lazyReferenceCoordinator.addDirtySourceFile(this);
+    SourceFile._updateReferencesForBatchMoveInternal([{
+      sourceFile: this,
+      oldDirPath,
+      oldExt,
+      oldImpliedNodeFormat,
+      references: sourceFileReferences,
+    }]);
+    this._context.lazyReferenceCoordinator.finalizeMovedSourceFile({
+      sourceFile: this,
+      oldFilePath,
+      oldDirPath,
+      oldExt,
+      oldImpliedNodeFormat,
+    });
 
     return this;
   }
@@ -405,9 +426,11 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
       this._context.compilerFactory.throwIfFileExists(filePath, "Did you mean to provide the overwrite option?");
     }
 
-    replaceSourceFileForFilePathMove({
-      newFilePath: filePath,
-      sourceFile: this,
+    this._context.lazyReferenceCoordinator.runSuppressingMoveModification(this, () => {
+      replaceSourceFileForFilePathMove({
+        newFilePath: filePath,
+        sourceFile: this,
+      });
     });
 
     if (markAsInProject)
@@ -427,14 +450,68 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
   }
 
   /** @internal */
-  _updateReferencesForMoveInternal(sourceFileReferences: SourceFileReferences, oldDirPath: string) {
-    const { literalReferences, referencingLiterals } = sourceFileReferences;
+  _getImpliedNodeFormat(): ts.ModuleKind | undefined {
+    return getImpliedNodeFormatForFile(this.getFilePath(), this._context.getModuleResolutionHost());
+  }
 
-    // update the literals in this file if the directory has changed
-    if (oldDirPath !== this.getDirectoryPath())
-      updateStringLiteralReferences(literalReferences);
-    // update the string literals in other files
-    updateStringLiteralReferences(referencingLiterals.map(node => [node, this] as [StringLiteral, SourceFile]));
+  /** @internal */
+  _updateReferencesForMoveInternal(sourceFileReferences: SourceFileReferences, oldDirPath: string) {
+    SourceFile._updateReferencesForBatchMoveInternal([{
+      sourceFile: this,
+      oldDirPath,
+      oldExt: ModuleUtils.getModuleFileExtension(this.getFilePath()),
+      oldImpliedNodeFormat: this._getImpliedNodeFormat(),
+      references: sourceFileReferences,
+    }]);
+  }
+
+  /** @internal */
+  static _updateReferencesForBatchMoveInternal(
+    entries: ReadonlyArray<{
+      sourceFile: SourceFile;
+      oldDirPath: string;
+      oldExt: string;
+      oldImpliedNodeFormat: ts.ModuleKind | undefined;
+      references: SourceFileReferences;
+    }>,
+  ) {
+    if (entries.length === 0)
+      return;
+
+    const context = entries[0].sourceFile._context;
+    const hasCustomResolutionHost = context.hasCustomResolutionHost();
+    const literalUpdates: [StringLiteral, SourceFile][] = [];
+    const referencingSourceFilesToMarkDirty = new Set<SourceFile>();
+
+    for (const { sourceFile, oldDirPath, oldExt, oldImpliedNodeFormat, references } of entries) {
+      const targetChangedFormatOrExt = oldExt !== ModuleUtils.getModuleFileExtension(sourceFile.getFilePath())
+        || oldImpliedNodeFormat !== sourceFile._getImpliedNodeFormat();
+
+      // update the literals in this file if the directory has changed
+      if (oldDirPath !== sourceFile.getDirectoryPath()) {
+        for (const literalReference of references.literalReferences)
+          literalUpdates.push(literalReference);
+      }
+
+      // update the string literals in other files
+      for (const referencingLiteral of references.referencingLiterals) {
+        if (referencingLiteral.wasForgotten())
+          continue;
+        if (ModuleUtils.isModuleSpecifierRelative(referencingLiteral.getLiteralText())) {
+          literalUpdates.push([referencingLiteral, sourceFile]);
+          if (targetChangedFormatOrExt || hasCustomResolutionHost)
+            referencingSourceFilesToMarkDirty.add(referencingLiteral._sourceFile);
+        } else {
+          referencingSourceFilesToMarkDirty.add(referencingLiteral._sourceFile);
+        }
+      }
+    }
+
+    updateStringLiteralReferences(literalUpdates, { suppressMoveDirty: true });
+
+    const lazyReferenceCoordinator = context.lazyReferenceCoordinator;
+    for (const sourceFile of referencingSourceFilesToMarkDirty)
+      lazyReferenceCoordinator.addDirtySourceFile(sourceFile);
   }
 
   /**
@@ -1181,12 +1258,66 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
   }
 }
 
-function updateStringLiteralReferences(nodeReferences: ReadonlyArray<[StringLiteral, SourceFile]>) {
+function updateStringLiteralReferences(
+  nodeReferences: ReadonlyArray<[StringLiteral, SourceFile]>,
+  options?: { suppressMoveDirty?: boolean },
+) {
+  const seenLiterals = new Set<StringLiteral>();
+  const editsBySourceFile = new Map<SourceFile, { start: number; end: number; newText: string }[]>();
+
   for (const [stringLiteral, sourceFile] of nodeReferences) {
+    if (seenLiterals.has(stringLiteral) || stringLiteral.wasForgotten() || sourceFile.wasForgotten())
+      continue;
+    seenLiterals.add(stringLiteral);
+
     const literalText = stringLiteral.getLiteralText();
     if (!ModuleUtils.isModuleSpecifierRelative(literalText))
       continue;
-    stringLiteral.setLiteralValue(getUpdatedModuleSpecifier(stringLiteral._sourceFile, sourceFile, literalText));
+
+    const importer = stringLiteral._sourceFile;
+    const updatedSpecifier = getUpdatedModuleSpecifier(importer, sourceFile, literalText);
+    const newEscapedText = StringUtils.escapeForWithinString(updatedSpecifier, stringLiteral.getQuoteKind());
+    const start = stringLiteral.getStart() + 1;
+    const end = start + stringLiteral.getWidth() - 2;
+    if (importer.getFullText().slice(start, end) === newEscapedText)
+      continue;
+
+    let edits = editsBySourceFile.get(importer);
+    if (edits == null) {
+      edits = [];
+      editsBySourceFile.set(importer, edits);
+    }
+    edits.push({ start, end, newText: newEscapedText });
+  }
+
+  for (const [sourceFile, edits] of editsBySourceFile) {
+    const applyEdits = () => {
+      if (edits.length === 1) {
+        const edit = edits[0];
+        replaceNodeText({
+          sourceFile,
+          start: edit.start,
+          replacingLength: edit.end - edit.start,
+          newText: edit.newText,
+        });
+      } else {
+        edits.sort((a, b) => a.start - b.start);
+        const oldText = sourceFile.getFullText();
+        let newText = "";
+        let lastIndex = 0;
+        for (const edit of edits) {
+          newText += oldText.slice(lastIndex, edit.start) + edit.newText;
+          lastIndex = edit.end;
+        }
+        newText += oldText.slice(lastIndex);
+        replaceSourceFileTextForForgetChanged({ sourceFile, newText });
+      }
+    };
+
+    if (options?.suppressMoveDirty)
+      sourceFile._context.lazyReferenceCoordinator.runSuppressingMoveModification(sourceFile, applyEdits);
+    else
+      applyEdits();
   }
 }
 

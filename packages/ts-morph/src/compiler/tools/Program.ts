@@ -320,7 +320,9 @@ export class Program {
    * Gets the emit module resolution kind.
    */
   getEmitModuleResolutionKind(): ModuleResolutionKind {
-    return getEmitModuleResolutionKind(this.compilerObject.getCompilerOptions());
+    if (this.#isDisposed)
+      throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Program.");
+    return getEmitModuleResolutionKind(this.#context.compilerOptions.get());
   }
 
   /**
