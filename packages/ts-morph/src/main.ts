@@ -48,6 +48,17 @@ const {
   NotSupportedError,
   PathNotFoundError,
 } = errors;
+type ArgumentError = errors.ArgumentError;
+type ArgumentNullOrWhitespaceError = errors.ArgumentNullOrWhitespaceError;
+type ArgumentOutOfRangeError = errors.ArgumentOutOfRangeError;
+type ArgumentTypeError = errors.ArgumentTypeError;
+type BaseError = errors.BaseError;
+type DirectoryNotFoundError = errors.DirectoryNotFoundError;
+type FileNotFoundError = errors.FileNotFoundError;
+type InvalidOperationError = errors.InvalidOperationError;
+type NotImplementedError = errors.NotImplementedError;
+type NotSupportedError = errors.NotSupportedError;
+type PathNotFoundError = errors.PathNotFoundError;
 export {
   ArgumentError,
   ArgumentNullOrWhitespaceError,
