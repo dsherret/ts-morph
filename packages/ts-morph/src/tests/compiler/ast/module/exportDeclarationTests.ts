@@ -89,6 +89,19 @@ describe("ExportDeclaration", () => {
     it("should set the namespace export when a named export", () => {
       doTest("export { test } from 'test';", "ns", "export * as ns from 'test';");
     });
+
+    it("should change * as ns to * when setting empty or whitespace", () => {
+      doTest("export * as ns from 'test';", "", "export * from 'test';");
+      doTest("export * as ns from 'test';", "   ", "export * from 'test';");
+    });
+
+    it("should do nothing when already * and setting empty", () => {
+      doTest("export * from 'test';", "", "export * from 'test';");
+    });
+
+    it("should change named export to * when setting empty", () => {
+      doTest("export { test } from 'test';", "", "export * from 'test';");
+    });
   });
 
   describe(nameof<ExportDeclaration>("getNamespaceExport"), () => {
@@ -572,6 +585,15 @@ describe("ExportDeclaration", () => {
 
     it("should remove the namespace export and module specifier when specifying", () => {
       doTest("export * from 'test';", { namedExports: [], moduleSpecifier: undefined }, "export { };");
+      doTest("export * as ns from 'test';", { namedExports: [], moduleSpecifier: undefined }, "export { };");
+    });
+
+    it("should replace * as ns with empty named exports when specifying namedExports: []", () => {
+      doTest("export * as ns from 'test';", { namedExports: [] }, "export { } from 'test';");
+    });
+
+    it("should clear the namespace export name when specifying namespaceExport: undefined", () => {
+      doTest("export * as ns from 'test';", { namespaceExport: undefined }, "export * from 'test';");
     });
 
     it("should add the namespace export and set module specifier when specifying", () => {
