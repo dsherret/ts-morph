@@ -627,8 +627,10 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     let node: Node = this;
     if (Node.isBodyable(node) || Node.isBodied(node)) {
       do {
-        const bodyNode = Node.isBodyable(node) ? node.getBody() : node.getBody();
+        const bodyNode = node.getBody();
         if (bodyNode == null)
+          return undefined;
+        if (Node.isArrowFunction(node) && !Node.isBlock(bodyNode))
           return undefined;
         node = bodyNode;
       } while ((Node.isBodyable(node) || Node.isBodied(node)) && (node.compilerNode as ts.Block).statements == null);
@@ -2213,11 +2215,18 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     this.getSymbol(); // binds the node
   }
 
+  // the optional `readonly _?: never` on the method when `T` already matches the shape keeps
+  // TypeScript from narrowing the false branch to `never` while preserving assignability
   /**
    * Gets if the node has an expression.
    * @param node - Node to check.
    */
-  static hasExpression<T extends compiler.Node>(node: T): node is T & { getExpression(): compiler.Expression } {
+  static hasExpression<T extends compiler.Node>(
+    node: T,
+  ): node is [T] extends [{ getExpression(): compiler.Expression }]
+    ? T & { getExpression: { (): compiler.Expression; readonly _?: never } }
+    : { getExpression(): compiler.Expression } & T
+  {
     // this method is manually maintained
     return (node as any).getExpression?.() != null;
   }
@@ -2226,7 +2235,12 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * Gets if the node has a name.
    * @param node - Node to check.
    */
-  static hasName<T extends compiler.Node>(node: T): node is T & { getName(): string; getNameNode(): compiler.Node } {
+  static hasName<T extends compiler.Node>(
+    node: T,
+  ): node is T & ([T] extends [{ getName(): string; getNameNode(): compiler.Node }]
+    ? { getName: { (): string; readonly _?: never }; getNameNode(): compiler.Node }
+    : { getName(): string; getNameNode(): compiler.Node })
+  {
     // this method is manually maintained
     return typeof (node as any).getName?.() === "string";
   }
@@ -2235,7 +2249,12 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * Gets if the node has a body.
    * @param node - Node to check.
    */
-  static hasBody<T extends compiler.Node>(node: T): node is T & { getBody(): compiler.Node } {
+  static hasBody<T extends compiler.Node>(
+    node: T,
+  ): node is [T] extends [{ getBody(): compiler.Node }]
+    ? T & { getBody: { (): compiler.Node; readonly _?: never } }
+    : { getBody(): compiler.Node } & T
+  {
     // this method is manually maintained
     return (node as any).getBody?.() != null;
   }
@@ -2244,7 +2263,12 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * Gets if the node has a structure.
    * @param node - Node to check.
    */
-  static hasStructure<T extends compiler.Node>(node: T): node is T & { getStructure(): Structures } {
+  static hasStructure<T extends compiler.Node>(
+    node: T,
+  ): node is T & ([T] extends [{ getStructure(): Structures }]
+    ? { getStructure: { (): Structures; readonly _?: never } }
+    : { getStructure(): Structures })
+  {
     // automatically generated: run `deno task code-generate` to update
     switch (node?.getKind()) {
       case SyntaxKind.CallSignature:

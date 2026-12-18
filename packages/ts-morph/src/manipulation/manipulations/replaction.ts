@@ -27,6 +27,17 @@ export function replaceNodeText(opts: ReplaceNodeTextOptions) {
 }
 
 /**
+ * Replaces the full text in a source file while keeping unchanged nodes and forgetting any changed nodes.
+ */
+export function replaceSourceFileTextForForgetChanged(opts: { sourceFile: SourceFile; newText: string }) {
+  doManipulation(
+    opts.sourceFile,
+    new FullReplacementTextManipulator(opts.newText),
+    new NodeHandlerFactory().getForForgetChanged(opts.sourceFile._context.compilerFactory),
+  );
+}
+
+/**
  * Replaces the text in a source file and assumes only the nodes will shift (no tree structure should change).
  *
  * This is very useful when making formatting changes that won't change the AST structure.

@@ -1,4 +1,4 @@
-import { FileUtils, StandardizedFilePath } from "@ts-morph/common";
+import { FileUtils, StandardizedFilePath, ts } from "@ts-morph/common";
 import { SourceFile } from "../compiler";
 import { Directory } from "../fileSystem";
 import { CompilerFactory } from "./CompilerFactory";
@@ -35,7 +35,7 @@ export class InProjectCoordinator {
   }
 
   /**
-   * Marks source files not in a not in project node_modules folder as being in the project.
+   * Marks source files not in a not-in-project node_modules folder or external library as being in the project.
    * @returns Source files that were marked as being in the project.
    */
   markSourceFilesAsInProjectForResolution() {
@@ -61,7 +61,7 @@ export class InProjectCoordinator {
       const filePath = sourceFile.getFilePath();
       const index = filePath.toLowerCase().lastIndexOf(nodeModulesSearchName);
       if (index === -1)
-        return true;
+        return !sourceFile.isFromExternalLibrary();
 
       // see if the node_modules directory is in the project
       const nodeModulesPath = filePath.substring(0, index + nodeModulesSearchName.length - 1) as StandardizedFilePath; // remove last slash
@@ -80,6 +80,17 @@ export class InProjectCoordinator {
 
       // otherwise, don't mark it as in the project
       return false;
+    }
+  }
+
+  /**
+   * Caches external library status for not-in-project source files discovered by the program
+   * before the program is reset.
+   */
+  memoizeExternalLibraryFiles(compilerProgram: ts.Program) {
+    for (const sourceFile of this.#notInProjectFiles) {
+      if (!sourceFile.wasForgotten())
+        sourceFile._memoizeIsFromExternalLibraryIfTrue(compilerProgram);
     }
   }
 
