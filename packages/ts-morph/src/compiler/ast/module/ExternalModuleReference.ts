@@ -30,8 +30,10 @@ export class ExternalModuleReference extends ExternalModuleReferenceBase<ts.Exte
     if (expression == null)
       return undefined;
     const symbol = expression.getSymbol();
-    if (symbol == null)
-      return undefined;
-    return ModuleUtils.getReferencedSourceFileFromSymbol(symbol);
+    if (symbol != null)
+      return ModuleUtils.getReferencedSourceFileFromSymbol(symbol);
+    if (Node.isStringLiteral(expression))
+      return ModuleUtils.getReferencedSourceFileFromResolvedModule(expression);
+    return undefined;
   }
 }

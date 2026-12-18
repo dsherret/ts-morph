@@ -5,6 +5,7 @@ import {
   errors,
   FileSystemHost,
   FileUtils,
+  getNormalizedCompilerOptions,
   InMemoryFileSystemHost,
   Memoize,
   RealFileSystemHost,
@@ -161,9 +162,11 @@ export class Project {
     this.#fileSystemWrapper = objs.fileSystemWrapper;
 
     // initialize the compiler options
-    const tsCompilerOptions = getCompilerOptions();
     this.compilerOptions = new CompilerOptionsContainer();
-    this.compilerOptions.set(tsCompilerOptions);
+    if (tsConfigResolver != null)
+      this.compilerOptions.set(tsConfigResolver.getCompilerOptions());
+    if (options.compilerOptions != null)
+      this.compilerOptions.set(options.compilerOptions);
 
     // initialize the source file cache
     this.#sourceFileCache = new SourceFileCache(this.#fileSystemWrapper, this.compilerOptions);
@@ -171,7 +174,7 @@ export class Project {
     // initialize the compiler resolution host
     const resolutionHost = !options.resolutionHost
       ? undefined
-      : options.resolutionHost(this.getModuleResolutionHost(), () => this.compilerOptions.get());
+      : options.resolutionHost(this.getModuleResolutionHost(), () => getNormalizedCompilerOptions(this.compilerOptions.get(), this.#fileSystemWrapper));
     // setup context
     const newLineKind = "\n";
     const { languageServiceHost, compilerHost } = createHosts({
@@ -188,19 +191,6 @@ export class Project {
     this.#languageServiceHost = languageServiceHost;
     this.#compilerHost = compilerHost;
     this.#configFileParsingDiagnostics = tsConfigResolver?.getErrors() ?? [];
-
-    function getCompilerOptions(): ts.CompilerOptions {
-      return {
-        ...getTsConfigCompilerOptions(),
-        ...(options.compilerOptions || {}) as ts.CompilerOptions,
-      };
-    }
-
-    function getTsConfigCompilerOptions() {
-      if (tsConfigResolver == null)
-        return {};
-      return tsConfigResolver.getCompilerOptions();
-    }
   }
 
   /** Gets the compiler options for modification. */
@@ -441,7 +431,7 @@ export class Project {
     const oldProgram = this.#oldProgram;
     const program = ts.createProgram({
       rootNames: Array.from(this.#sourceFileCache.getSourceFilePaths()),
-      options: this.compilerOptions.get(),
+      options: getNormalizedCompilerOptions(this.compilerOptions.get(), this.#fileSystemWrapper),
       host: this.#compilerHost,
       oldProgram,
       configFileParsingDiagnostics: this.#configFileParsingDiagnostics,

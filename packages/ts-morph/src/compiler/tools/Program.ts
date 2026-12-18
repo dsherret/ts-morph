@@ -1,4 +1,4 @@
-import { errors, getEmitModuleResolutionKind, ModuleResolutionKind, nameof, ts } from "@ts-morph/common";
+import { errors, getEmitModuleResolutionKind, getNormalizedCompilerOptions, ModuleResolutionKind, nameof, ts } from "@ts-morph/common";
 import { ProjectContext } from "../../ProjectContext";
 import { SourceFile } from "../ast/module";
 import { Diagnostic, DiagnosticWithLocation, EmitResult, MemoryEmitResult, MemoryEmitResultFile } from "./results";
@@ -96,7 +96,7 @@ export class Program {
       if (this.#createdCompilerObject == null) {
         this.#createdCompilerObject = ts.createProgram(
           typeof rootNames === "function" ? rootNames() : rootNames,
-          this.#context.compilerOptions.get(),
+          getNormalizedCompilerOptions(this.#context.compilerOptions.get(), this.#context.fileSystemWrapper),
           host,
           this.#oldProgram,
           this.#configFileParsingDiagnostics,

@@ -6,6 +6,7 @@ import { runtime } from "../runtimes";
 import { ScriptTarget, ts } from "../typescript";
 import { nameof } from "../utils";
 import { getHostDirectories } from "./getHostDirectories";
+import { getNormalizedCompilerOptions } from "./getNormalizedCompilerOptions";
 import { ResolutionHost } from "./ResolutionHost";
 import { TsSourceFileContainer } from "./TsSourceFileContainer";
 
@@ -52,7 +53,7 @@ export function createHosts(options: CreateHostsOptions) {
     sourceFileContainer.containsSourceFileAtPath(path)
     || transactionalFileSystem.fileExistsSync(path);
   const languageServiceHost: ts.LanguageServiceHost = {
-    getCompilationSettings: () => compilerOptions.get(),
+    getCompilationSettings: () => getNormalizedCompilerOptions(compilerOptions.get(), transactionalFileSystem),
     getNewLine,
     getProjectVersion,
     getScriptFileNames: () => Array.from(sourceFileContainer.getSourceFilePaths()),

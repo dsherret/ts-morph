@@ -162,10 +162,9 @@ export class ExportDeclaration extends ExportDeclarationBase<ts.ExportDeclaratio
     if (stringLiteral == null)
       return undefined;
     const symbol = stringLiteral.getSymbol();
-    if (symbol == null)
-      return undefined;
-    const declaration = symbol.getDeclarations()[0];
-    return declaration != null && Node.isSourceFile(declaration) ? declaration : undefined;
+    if (symbol != null)
+      return ModuleUtils.getReferencedSourceFileFromSymbol(symbol);
+    return ModuleUtils.getReferencedSourceFileFromResolvedModule(stringLiteral);
   }
 
   /**
