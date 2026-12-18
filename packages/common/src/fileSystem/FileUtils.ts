@@ -278,6 +278,11 @@ export class FileUtils {
    */
   static toAbsoluteGlob(glob: string, cwd: string) {
     // adapted from https://github.com/micromatch/to-absolute-glob
+    // check to see if glob is negated (and not a leading negated-extglob)
+    const isNegated = FileUtils.isNegatedGlob(glob);
+    if (isNegated)
+      glob = glob.slice(1); // remove the leading "!"
+
     // trim starting ./ from glob patterns
     if (glob.slice(0, 2) === "./")
       glob = glob.slice(2);
@@ -288,11 +293,6 @@ export class FileUtils {
 
     // store last character before glob is modified
     const suffix = glob.slice(-1);
-
-    // check to see if glob is negated (and not a leading negated-extglob)
-    const isNegated = FileUtils.isNegatedGlob(glob);
-    if (isNegated)
-      glob = glob.slice(1); // remove the leading "!"
 
     // make glob absolute
     if (!isAbsolutePath(glob) || glob.slice(0, 1) === "\\")

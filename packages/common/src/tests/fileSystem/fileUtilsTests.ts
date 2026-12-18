@@ -232,4 +232,17 @@ describe("FileUtils", () => {
       doTest("path/file.JS.MAP", ".JS.MAP");
     });
   });
+
+  describe(nameof(FileUtils, "toAbsoluteGlob"), () => {
+    it("should strip ./ after leading ! for negated globs", () => {
+      expect(FileUtils.toAbsoluteGlob("!./dir/a.d.ts", "/")).to.equal("!/dir/a.d.ts");
+      expect(FileUtils.toAbsoluteGlob("!./a.d.ts", "/dir")).to.equal("!/dir/a.d.ts");
+      expect(FileUtils.toAbsoluteGlob("!.", "/dir")).to.equal("!/dir");
+    });
+
+    it("should preserve absolute negated globs and negated extglobs", () => {
+      expect(FileUtils.toAbsoluteGlob("!/dir/a.d.ts", "/other")).to.equal("!/dir/a.d.ts");
+      expect(FileUtils.toAbsoluteGlob("!(foo|bar).ts", "/dir")).to.equal("/dir/!(foo|bar).ts");
+    });
+  });
 });

@@ -462,6 +462,35 @@ describe("Directory", () => {
       const sourceFiles = directory.addSourceFilesAtPaths("/otherDir/**/*.ts");
       expect(sourceFiles.map(s => s.getFilePath())).to.deep.equal(["/otherDir/file.ts"]);
     });
+
+    it("should exclude files matching negated relative and absolute globs", () => {
+      const fs = getFileSystemHostWithFiles([
+        { filePath: "dir/a.ts", text: "" },
+        { filePath: "dir/a.d.ts", text: "" },
+        { filePath: "dir/sub/b.ts", text: "" },
+        { filePath: "otherDir/c.ts", text: "" },
+      ], ["dir", "dir/sub", "otherDir"]);
+
+      const project1 = new Project({ fileSystem: fs });
+      const dir1 = project1.addDirectoryAtPath("dir");
+      expect(dir1.addSourceFilesAtPaths(["**/*.ts", "!**/*.d.ts"]).map(s => s.getFilePath())).to.deep.equal([
+        "/dir/a.ts",
+        "/dir/sub/b.ts",
+      ]);
+
+      const project2 = new Project({ fileSystem: fs });
+      const dir2 = project2.addDirectoryAtPath("dir");
+      expect(dir2.addSourceFilesAtPaths(["**/*.ts", "!/dir/a.d.ts", "!./sub/**/*.ts"]).map(s => s.getFilePath())).to.deep.equal([
+        "/dir/a.ts",
+      ]);
+
+      const project3 = new Project({ fileSystem: fs });
+      const dir3 = project3.addDirectoryAtPath("dir");
+      expect(dir3.addSourceFilesAtPaths(["../**/*.ts", "!../otherDir/**/*.ts", "!**/*.d.ts"]).map(s => s.getFilePath())).to.deep.equal([
+        "/dir/a.ts",
+        "/dir/sub/b.ts",
+      ]);
+    });
   });
 
   describe(nameof<Directory>("createDirectory"), () => {
