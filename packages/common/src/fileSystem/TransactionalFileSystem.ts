@@ -585,10 +585,8 @@ export class TransactionalFileSystem {
   #fileDeletedInMemory(filePath: StandardizedFilePath) {
     if (this.#isPathQueuedForDeletion(filePath))
       return true;
-    const parentDir = this.#getParentDirectoryIfExists(filePath);
-    if (parentDir != null && parentDir.getWasEverDeleted())
-      return true;
-    return false;
+    const nearestDir = this.#getNearestTrackedDirectory(FileUtils.getDirPath(filePath));
+    return nearestDir != null && nearestDir.getWasEverDeleted();
   }
 
   directoryExistsSync(dirPath: StandardizedFilePath) {
@@ -596,8 +594,8 @@ export class TransactionalFileSystem {
       return false;
     if (this.#isPathDirectoryInQueueThatExists(dirPath))
       return true;
-    const dir = this.#getDirectoryIfExists(dirPath);
-    if (dir != null && dir.getWasEverDeleted())
+    const nearestDir = this.#getNearestTrackedDirectory(dirPath);
+    if (nearestDir != null && nearestDir.getWasEverDeleted())
       return false;
     return this.#fileSystem.directoryExistsSync(dirPath);
   }
@@ -640,20 +638,24 @@ export class TransactionalFileSystem {
   #verifyCanReadFile(filePath: StandardizedFilePath) {
     if (this.#isPathQueuedForDeletion(filePath))
       throw new errors.InvalidOperationError(`Cannot read file at ${filePath} when it is queued for deletion.`);
-    if (this.#getOrCreateParentDirectory(filePath).getWasEverDeleted())
+    if (this.#getNearestTrackedDirectory(FileUtils.getDirPath(filePath))?.getWasEverDeleted())
       throw new errors.InvalidOperationError(`Cannot read file at ${filePath} because one of its ancestor directories was once deleted or moved.`);
   }
 
   readDirSync(dirPath: StandardizedFilePath): DirEntry[] {
-    const dir = this.#getOrCreateDirectory(dirPath);
-    if (dir.getIsDeleted())
-      throw new errors.InvalidOperationError(`Cannot read directory at ${dirPath} when it is queued for deletion.`);
-    if (dir.getWasEverDeleted())
-      throw new errors.InvalidOperationError(`Cannot read directory at ${dirPath} because one of its ancestor directories was once deleted or moved.`);
+    const nearestDir = this.#getNearestTrackedDirectory(dirPath);
+    if (nearestDir != null) {
+      if (nearestDir.getIsDeleted())
+        throw new errors.InvalidOperationError(`Cannot read directory at ${dirPath} when it is queued for deletion.`);
+      if (nearestDir.getWasEverDeleted())
+        throw new errors.InvalidOperationError(`Cannot read directory at ${dirPath} because one of its ancestor directories was once deleted or moved.`);
+    }
 
     const uniqueDirPaths = new Map<StandardizedFilePath, DirEntry>();
-    for (const entry of dir.getChildrenEntriesIterator())
-      uniqueDirPaths.set(entry.path, entry);
+    if (nearestDir != null && nearestDir.path === dirPath) {
+      for (const entry of nearestDir.getChildrenEntriesIterator())
+        uniqueDirPaths.set(entry.path, entry);
+    }
     for (const runtimeDirEntry of this.#fileSystem.readDirSync(dirPath)) {
       const standardizedChildDirOrFilePath = this.getStandardizedAbsolutePath(runtimeDirEntry.name);
       if (!this.#isPathQueuedForDeletion(standardizedChildDirOrFilePath)) {
@@ -712,13 +714,13 @@ export class TransactionalFileSystem {
   }
 
   readFileOrNotExists(filePath: StandardizedFilePath, encoding: string) {
-    if (this.#isPathQueuedForDeletion(filePath))
+    if (this.#fileDeletedInMemory(filePath))
       return false;
     return FileUtils.readFileOrNotExists(this.#fileSystem, filePath, encoding);
   }
 
   readFileOrNotExistsSync(filePath: StandardizedFilePath, encoding: string) {
-    if (this.#isPathQueuedForDeletion(filePath))
+    if (this.#fileDeletedInMemory(filePath))
       return false;
     return FileUtils.readFileOrNotExistsSync(this.#fileSystem, filePath, encoding);
   }
@@ -750,11 +752,12 @@ export class TransactionalFileSystem {
     if (pathDir != null)
       return pathDir.getIsDeleted();
 
-    // check if the provided path is a file or if it or its parent is deleted
-    const parentDir = this.#getParentDirectoryIfExists(path);
-    if (parentDir == null)
+    // check if the provided path is a file or if an ancestor is deleted
+    const parentDirPath = FileUtils.getDirPath(path);
+    const nearestDir = this.#getNearestTrackedDirectory(parentDirPath);
+    if (nearestDir == null)
       return false;
-    return parentDir.isFileQueuedForDelete(path) || parentDir.getIsDeleted();
+    return (nearestDir.path === parentDirPath && nearestDir.isFileQueuedForDelete(path)) || nearestDir.getIsDeleted();
   }
 
   #removeDirAndSubDirs(dir: Directory) {
@@ -779,12 +782,22 @@ export class TransactionalFileSystem {
     return this.#operationIndex++;
   }
 
-  #getParentDirectoryIfExists(filePath: StandardizedFilePath) {
-    return this.#getDirectoryIfExists(FileUtils.getDirPath(filePath));
-  }
-
   #getOrCreateParentDirectory(filePath: StandardizedFilePath) {
     return this.#getOrCreateDirectory(FileUtils.getDirPath(filePath));
+  }
+
+  #getNearestTrackedDirectory(dirPath: StandardizedFilePath) {
+    while (true) {
+      const dir = this.#getDirectoryIfExists(dirPath);
+      if (dir != null)
+        return dir;
+      if (FileUtils.isRootDirPath(dirPath))
+        return undefined;
+      const parentDirPath = FileUtils.getDirPath(dirPath);
+      if (parentDirPath === dirPath)
+        return undefined;
+      dirPath = parentDirPath;
+    }
   }
 
   #getDirectoryIfExists(dirPath: StandardizedFilePath) {

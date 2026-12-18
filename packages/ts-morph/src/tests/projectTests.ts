@@ -591,6 +591,22 @@ const test = new Test();`,
   });
 
   describe(nameof<Project>("addDirectoryAtPathIfExists"), () => {
+    it("should return undefined repeatedly after attempting to add a missing source file", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const dirPath = "/some/path/that/doesnt/exist";
+
+      expect(project.addDirectoryAtPathIfExists(dirPath, { recursive: true })).to.be.undefined;
+      expect(project.addSourceFileAtPathIfExists(`${dirPath}/file.ts`)).to.be.undefined;
+      expect(project.addDirectoryAtPathIfExists(dirPath, { recursive: true })).to.be.undefined;
+      expect(project.addDirectoryAtPathIfExists("/some", { recursive: true })).to.be.undefined;
+      expect(project.getDirectories()).to.deep.equal([]);
+
+      project.getFileSystem().mkdirSync(dirPath);
+      const directory = project.addDirectoryAtPathIfExists(dirPath, { recursive: true });
+      expect(directory).to.not.be.undefined;
+      expect(project.addDirectoryAtPathIfExists(dirPath, { recursive: true })).to.equal(directory);
+    });
+
     it("should throw if the directory doesn't exist", () => {
       const fileSystem = testHelpers.getFileSystemHostWithFiles([]);
       const project = new Project({ fileSystem });
@@ -914,6 +930,15 @@ const test = new Test();`,
       const sourceFile = project.addSourceFileAtPathIfExists("file.ts");
       expect(sourceFile).to.not.be.undefined;
       expect(sourceFile!.getLanguageVersion()).to.equal(ScriptTarget.Latest);
+    });
+
+    it("should return undefined for an untracked descendant file after deleting its ancestor directory", () => {
+      const fileSystem = testHelpers.getFileSystemHostWithFiles([{ filePath: "/dir/sub/file.ts", text: "const x = 1;" }]);
+      const project = new Project({ fileSystem });
+      const dir = project.addDirectoryAtPath("/dir");
+      dir.delete();
+
+      expect(project.addSourceFileAtPathIfExists("/dir/sub/file.ts")).to.be.undefined;
     });
   });
 
