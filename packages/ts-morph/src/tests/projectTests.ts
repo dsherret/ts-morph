@@ -1437,6 +1437,60 @@ describe("Project", () => {
         const result = await resultPromise;
         expect(result).to.equal(5);
       });
+
+      it("should forget nodes and pop the forget point when the promise rejects", async () => {
+        const project = new Project({ useInMemoryFileSystem: true });
+        const sourceFile = project.createSourceFile("file.ts", "class A {} class B {}");
+        let classA!: ClassDeclaration;
+        let classB!: ClassDeclaration;
+        let caughtError: unknown;
+
+        try {
+          await project.forgetNodesCreatedInBlock(async remember => {
+            await Promise.resolve();
+            classA = sourceFile.getClassOrThrow("A");
+            classB = sourceFile.getClassOrThrow("B");
+            remember(classB);
+            throw new Error("boom");
+          });
+        } catch (err) {
+          caughtError = err;
+        }
+
+        expect(caughtError).to.be.instanceOf(Error);
+        expect((caughtError as Error).message).to.equal("boom");
+        expect(classA.wasForgotten()).to.be.true;
+        expect(classB.wasForgotten()).to.be.false;
+
+        // verify the forget stack did not leak and a subsequent block does not affect outside nodes
+        const outsideClassA = sourceFile.getClassOrThrow("A");
+        await project.forgetNodesCreatedInBlock(async () => {
+          await Promise.resolve();
+        });
+        expect(outsideClassA.wasForgotten()).to.be.false;
+      });
+
+      it("should forget other nodes if the promise resolves to a forgotten node", async () => {
+        const project = new Project({ useInMemoryFileSystem: true });
+        const sourceFile = project.createSourceFile("file.ts", "class A {} class B {}");
+        let classA!: ClassDeclaration;
+        let caughtError: unknown;
+
+        try {
+          await project.forgetNodesCreatedInBlock(async () => {
+            await Promise.resolve();
+            classA = sourceFile.getClassOrThrow("A");
+            const classB = sourceFile.getClassOrThrow("B");
+            classB.forget();
+            return classB;
+          });
+        } catch (err) {
+          caughtError = err;
+        }
+
+        expect(caughtError).to.be.instanceOf(errors.InvalidOperationError);
+        expect(classA.wasForgotten()).to.be.true;
+      });
     });
   });
 
