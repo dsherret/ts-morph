@@ -9141,13 +9141,21 @@ export declare class Symbol {
   getName(): string;
   /** Gets the escaped name. */
   getEscapedName(): string;
-  /** Gets the aliased symbol or throws if it doesn't exist. */
+  /**
+   * Follows all aliases (ex. imports, re-exports, or `export default` aliases) to get the original symbol,
+   * or throws if this symbol is not an alias.
+   * @remarks Use `getImmediatelyAliasedSymbolOrThrow()` to follow only a single alias.
+   */
   getAliasedSymbolOrThrow(message?: string | (() => string)): Symbol;
   /** Follows a single alias to get the immediately aliased symbol or returns undefined if it doesn't exist. */
   getImmediatelyAliasedSymbol(): Symbol | undefined;
   /** Follows a single alias to get the immediately aliased symbol or throws if it doesn't exist. */
   getImmediatelyAliasedSymbolOrThrow(message?: string | (() => string)): Symbol;
-  /** Gets the aliased symbol or returns undefined if it doesn't exist. */
+  /**
+   * Follows all aliases (ex. imports, re-exports, or `export default` aliases) to get the original symbol,
+   * or returns undefined if this symbol is not an alias.
+   * @remarks Use `getImmediatelyAliasedSymbol()` to follow only a single alias.
+   */
   getAliasedSymbol(): Symbol | undefined;
   /**
    * Gets the export symbol of the symbol if its a local symbol with a corresponding export symbol. Otherwise returns the current symbol.
@@ -9863,8 +9871,10 @@ export declare class TypeChecker {
    */
   getSymbolAtLocation(node: Node): Symbol | undefined;
   /**
-   * Gets the aliased symbol of a symbol.
-   * @param symbol - Symbol to get the alias symbol of.
+   * Follows all aliases (ex. imports, re-exports, or `export default` aliases) to get the original symbol,
+   * or returns undefined if the symbol is not an alias.
+   * @param symbol - Symbol to get the aliased symbol of.
+   * @remarks Use `getImmediatelyAliasedSymbol()` to follow only a single alias.
    */
   getAliasedSymbol(symbol: Symbol): Symbol | undefined;
   /**
