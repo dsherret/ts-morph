@@ -2,7 +2,13 @@ import { nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
 import {
   CallSignatureDeclaration,
+  ClassDeclaration,
+  ClassExpression,
+  ConstructSignatureDeclaration,
   FunctionDeclaration,
+  FunctionExpression,
+  MethodDeclaration,
+  MethodSignature,
   TypeAliasDeclaration,
   TypeParameterDeclaration,
   TypeParameteredNode,
@@ -107,6 +113,62 @@ describe("TypeParameteredNode", () => {
       const { descendant, sourceFile } = getInfoFromTextWithDescendant<CallSignatureDeclaration>(startCode, SyntaxKind.CallSignature);
       descendant.insertTypeParameter(0, { name: "T" });
       expect(sourceFile.getFullText()).to.equal("interface Identifier {\n    <T>(): void;\n}\n");
+    });
+
+    it("should insert when none exists for a construct signature declaration", () => {
+      const startCode = "interface Identifier {\n    new (): Foo;\n}\n";
+      const { descendant, sourceFile } = getInfoFromTextWithDescendant<ConstructSignatureDeclaration>(startCode, SyntaxKind.ConstructSignature);
+      descendant.insertTypeParameter(0, { name: "T" });
+      expect(sourceFile.getFullText()).to.equal("interface Identifier {\n    new <T>(): Foo;\n}\n");
+    });
+
+    it("should insert when none exists for an anonymous function declaration", () => {
+      const { firstChild, sourceFile } = getInfoFromText<FunctionDeclaration>("export default function() {}");
+      firstChild.insertTypeParameter(0, "T");
+      expect(sourceFile.getFullText()).to.equal("export default function<T>() {}");
+
+      const { firstChild: genFn, sourceFile: genSf } = getInfoFromText<FunctionDeclaration>("export default function*() {}");
+      genFn.insertTypeParameter(0, "T");
+      expect(genSf.getFullText()).to.equal("export default function*<T>() {}");
+    });
+
+    it("should insert when none exists for an anonymous function expression", () => {
+      const { descendant, sourceFile } = getInfoFromTextWithDescendant<FunctionExpression>("const f = function() {};", SyntaxKind.FunctionExpression);
+      descendant.insertTypeParameter(0, "T");
+      expect(sourceFile.getFullText()).to.equal("const f = function<T>() {};");
+
+      const { descendant: genDesc, sourceFile: genSf } = getInfoFromTextWithDescendant<FunctionExpression>(
+        "const f = function*() {};",
+        SyntaxKind.FunctionExpression,
+      );
+      genDesc.insertTypeParameter(0, "T");
+      expect(genSf.getFullText()).to.equal("const f = function*<T>() {};");
+    });
+
+    it("should insert when none exists for an anonymous class declaration or expression", () => {
+      const { firstChild, sourceFile } = getInfoFromText<ClassDeclaration>("export default class extends Base {}");
+      firstChild.insertTypeParameter(0, "T");
+      expect(sourceFile.getFullText()).to.equal("export default class<T> extends Base {}");
+
+      const { descendant, sourceFile: exprSf } = getInfoFromTextWithDescendant<ClassExpression>("const C = class {};", SyntaxKind.ClassExpression);
+      descendant.insertTypeParameter(0, "T");
+      expect(exprSf.getFullText()).to.equal("const C = class<T> {};");
+    });
+
+    it("should insert after the question token for an optional method signature or declaration", () => {
+      const { descendant: methodSig, sourceFile: sigSf } = getInfoFromTextWithDescendant<MethodSignature>(
+        "interface I { foo?(): void; }",
+        SyntaxKind.MethodSignature,
+      );
+      methodSig.insertTypeParameter(0, "T");
+      expect(sigSf.getFullText()).to.equal("interface I { foo?<T>(): void; }");
+
+      const { descendant: methodDec, sourceFile: decSf } = getInfoFromTextWithDescendant<MethodDeclaration>(
+        "class C { foo?(): void {} }",
+        SyntaxKind.MethodDeclaration,
+      );
+      methodDec.insertTypeParameter(0, "T");
+      expect(decSf.getFullText()).to.equal("class C { foo?<T>(): void {} }");
     });
 
     function doTest(startCode: string, insertIndex: number, structure: OptionalKind<TypeParameterDeclarationStructure> | string, expectedCode: string) {
