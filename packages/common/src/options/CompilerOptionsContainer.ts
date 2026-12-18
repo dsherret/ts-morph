@@ -1,3 +1,4 @@
+import { FileUtils } from "../fileSystem";
 import { ts } from "../typescript";
 import { SettingsContainer } from "./SettingsContainer";
 
@@ -16,7 +17,7 @@ export class CompilerOptionsContainer extends SettingsContainer<ts.CompilerOptio
    * @param settings - Compiler options to set.
    */
   set(settings: Partial<ts.CompilerOptions>) {
-    super.set(settings);
+    super.set(getSettingsWithPathsBasePath(settings, this._settings));
   }
 
   /**
@@ -25,4 +26,25 @@ export class CompilerOptionsContainer extends SettingsContainer<ts.CompilerOptio
   getEncoding() {
     return this._settings.charset || "utf-8";
   }
+}
+
+function getSettingsWithPathsBasePath(
+  settings: Partial<ts.CompilerOptions>,
+  currentSettings: ts.CompilerOptions,
+): Partial<ts.CompilerOptions> {
+  const configFilePath = "configFilePath" in settings ? settings.configFilePath : currentSettings.configFilePath;
+  if (typeof configFilePath !== "string" || configFilePath.length === 0)
+    return settings;
+
+  // keep pathsBasePath aligned with the tsconfig directory when paths are set programmatically
+  if ("paths" in settings && !("pathsBasePath" in settings)) {
+    if (settings.paths != null)
+      return { ...settings, pathsBasePath: FileUtils.getDirPath(configFilePath) };
+    if (currentSettings.pathsBasePath != null)
+      return { ...settings, pathsBasePath: undefined };
+  } else if ("configFilePath" in settings && !("pathsBasePath" in settings) && currentSettings.paths != null && currentSettings.pathsBasePath == null) {
+    return { ...settings, pathsBasePath: FileUtils.getDirPath(configFilePath) };
+  }
+
+  return settings;
 }

@@ -101,10 +101,12 @@ export class SourceFileReferenceContainer {
       const importTypeSymbol = grandParent.getSymbol();
       if (importTypeSymbol != null)
         return ModuleUtils.getReferencedSourceFileFromSymbol(importTypeSymbol);
+      return ModuleUtils.getReferencedSourceFileFromResolvedModule(literal);
     } else if (Node.isCallExpression(parent)) {
       const literalSymbol = literal.getSymbol();
       if (literalSymbol != null)
         return ModuleUtils.getReferencedSourceFileFromSymbol(literalSymbol);
+      return ModuleUtils.getReferencedSourceFileFromResolvedModule(literal);
     } else {
       this.#sourceFile._context.logger.warn(`Unknown import string literal parent: ${parent.getKindName()}`);
     }

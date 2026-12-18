@@ -52,6 +52,51 @@ describe("TsConfigResolver", () => {
       fs.writeFileSync("base.json", `{ "compilerOptions": { "rootDir": "/test" } }`);
       expect(getCompilerOptions(fs)).to.deep.equal({ rootDir: "/test", target: 1, configFilePath: "/tsconfig.json" });
     });
+
+    it("should get paths, pathsBasePath, and baseUrl compiler options", () => {
+      const fs = new InMemoryFileSystemHost();
+      fs.writeFileSync(
+        "/repo/src/tsconfig.json",
+        `{ "compilerOptions": { "baseUrl": ".", "paths": { "vs/*": ["./vs/*"] } } }`,
+      );
+      const fileSystemWrapper = new TransactionalFileSystem({
+        fileSystem: fs,
+        libFolderPath: undefined,
+        skipLoadingLibFiles: false,
+      });
+      const resolver = new TsConfigResolver(
+        fileSystemWrapper,
+        fileSystemWrapper.getStandardizedAbsolutePath("/repo/src/tsconfig.json"),
+        "utf-8",
+      );
+      expect(resolver.getCompilerOptions()).to.deep.equal({
+        baseUrl: "/repo/src",
+        paths: { "vs/*": ["./vs/*"] },
+        pathsBasePath: "/repo/src",
+        configFilePath: "/repo/src/tsconfig.json",
+      });
+    });
+
+    it("should get paths and pathsBasePath from an extended base tsconfig in another directory", () => {
+      const fs = new InMemoryFileSystemHost();
+      fs.writeFileSync("/repo/tsconfig.base.json", `{ "compilerOptions": { "paths": { "vs/*": ["./src/vs/*"] } } }`);
+      fs.writeFileSync("/repo/src/tsconfig.json", `{ "extends": "../tsconfig.base.json" }`);
+      const fileSystemWrapper = new TransactionalFileSystem({
+        fileSystem: fs,
+        libFolderPath: undefined,
+        skipLoadingLibFiles: false,
+      });
+      const resolver = new TsConfigResolver(
+        fileSystemWrapper,
+        fileSystemWrapper.getStandardizedAbsolutePath("/repo/src/tsconfig.json"),
+        "utf-8",
+      );
+      expect(resolver.getCompilerOptions()).to.deep.equal({
+        paths: { "vs/*": ["./src/vs/*"] },
+        pathsBasePath: "/repo",
+        configFilePath: "/repo/src/tsconfig.json",
+      });
+    });
   });
 
   describe(nameof<TsConfigResolver>("getErrors"), () => {

@@ -267,6 +267,14 @@ export declare class DocumentRegistry implements ts.DocumentRegistry {
     getSourceFileVersion(sourceFile: ts.SourceFile): string;
 }
 
+/**
+ * Resolves relative path-mapping base options (`baseUrl`, `pathsBasePath`) against the
+ * tsconfig directory or current working directory so module resolution produces absolute paths.
+ * @param compilerOptions - Compiler options to normalize.
+ * @param transactionalFileSystem - File system to resolve paths against.
+ */
+export declare function getNormalizedCompilerOptions(compilerOptions: ts.CompilerOptions, transactionalFileSystem: TransactionalFileSystem): ts.CompilerOptions;
+
 /** Host for implementing custom module and/or type reference directive resolution. */
 export interface ResolutionHost {
     resolveModuleNames?: ts.LanguageServiceHost["resolveModuleNames"];

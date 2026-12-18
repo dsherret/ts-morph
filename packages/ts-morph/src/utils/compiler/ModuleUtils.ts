@@ -1,5 +1,5 @@
 import { CompilerOptions, StringUtils, SyntaxKind, ts } from "@ts-morph/common";
-import { SourceFile, Symbol } from "../../compiler";
+import { SourceFile, StringLiteral, Symbol } from "../../compiler";
 
 export class ModuleUtils {
   private constructor() {
@@ -57,4 +57,35 @@ export class ModuleUtils {
       return undefined;
     return declarations[0] as SourceFile;
   }
+
+  static getReferencedSourceFileFromResolvedModule(literal: StringLiteral): SourceFile | undefined {
+    const context = literal._context;
+    if (!context.hasLanguageService())
+      return undefined;
+
+    const program = context.program.compilerObject;
+    const resolvedModule = getResolvedModule(program, literal._sourceFile.compilerNode, literal.compilerNode);
+    if (resolvedModule == null)
+      return undefined;
+
+    const resolvedCompilerSourceFile = program.getSourceFile(resolvedModule.resolvedFileName);
+    if (resolvedCompilerSourceFile == null)
+      return undefined;
+
+    return context.compilerFactory.getSourceFile(resolvedCompilerSourceFile, { markInProject: false });
+  }
+}
+
+function getResolvedModule(
+  program: ts.Program,
+  sourceFile: ts.SourceFile,
+  literal: ts.StringLiteral,
+): ts.ResolvedModuleFull | undefined {
+  const programAny = program as any;
+  if (typeof programAny.getResolvedModuleFromModuleSpecifier === "function")
+    return programAny.getResolvedModuleFromModuleSpecifier(literal, sourceFile)?.resolvedModule;
+
+  // fallback for TypeScript versions prior to 5.0
+  const resolvedModules = (sourceFile as any).resolvedModules as Map<string, ts.ResolvedModuleFull | undefined> | undefined;
+  return resolvedModules?.get(literal.text);
 }
