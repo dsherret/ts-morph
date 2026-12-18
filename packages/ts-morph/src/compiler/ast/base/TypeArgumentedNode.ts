@@ -93,7 +93,7 @@ export function TypeArgumentedNode<T extends Constructor<TypeArgumentedNodeExten
         });
       } else {
         insertIntoCommaSeparatedNodes({
-          parent: this.getFirstChildByKindOrThrow(SyntaxKind.LessThanToken).getNextSiblingIfKindOrThrow(SyntaxKind.SyntaxList),
+          parent: typeArguments[0].getParentSyntaxListOrThrow(),
           currentNodes: typeArguments,
           insertIndex: index,
           newText: argumentTexts.join(", "),
@@ -145,5 +145,7 @@ function getInsertPos(node: TypeArgumentedNode & Node) {
     return node.getExprName().getEnd();
   if (Node.isImportTypeNode(node))
     return (node.getQualifier() ?? node.getFirstChildByKindOrThrow(SyntaxKind.CloseParenToken)).getEnd();
+  if (Node.isJsxOpeningElement(node) || Node.isJsxSelfClosingElement(node))
+    return node.getTagNameNode().getEnd();
   return errors.throwNotImplementedForSyntaxKindError(node.compilerNode.kind, node);
 }
