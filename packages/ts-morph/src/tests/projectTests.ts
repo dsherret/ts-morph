@@ -256,6 +256,173 @@ describe("Project", () => {
     });
   });
 
+  describe("module detection", () => {
+    const duplicateDeclarations = { "/a.ts": "const value = 1;", "/b.ts": "const value = 2;" };
+
+    function setup(files: Record<string, string>, mode: ts.ModuleDetectionKind) {
+      const options = { module: ts.ModuleKind.ESNext, moduleDetection: mode, types: [], skipLibCheck: true };
+      const project = new Project({ useInMemoryFileSystem: true, compilerOptions: options });
+      for (const [fileName, text] of Object.entries(files))
+        project.createSourceFile(fileName, text);
+      return { project, options };
+    }
+
+    function getNativeDiagnosticCodes(files: Record<string, string>, options: ts.CompilerOptions) {
+      const libFolder = "/node_modules/typescript/lib/";
+      const texts = new Map<string, string>([
+        ...getLibFiles().map(file => [libFolder + file.fileName, file.text] as const),
+        ...Object.entries(files),
+      ]);
+      const host = ts.createCompilerHost(options);
+      host.useCaseSensitiveFileNames = () => true;
+      host.getCurrentDirectory = () => "/";
+      host.getDefaultLibFileName = () => libFolder + ts.getDefaultLibFileName(options);
+      host.getDefaultLibLocation = () => libFolder;
+      host.directoryExists = () => false;
+      host.fileExists = fileName => texts.has(fileName);
+      host.readFile = fileName => texts.get(fileName);
+      host.getSourceFile = (fileName, languageVersionOrOptions) => {
+        const text = texts.get(fileName);
+        return text == null ? undefined : ts.createSourceFile(fileName, text, languageVersionOrOptions, true);
+      };
+      const program = ts.createProgram(Object.keys(files), options, host);
+      return ts.getPreEmitDiagnostics(program).map(d => d.code);
+    }
+
+    for (const mode of [ts.ModuleDetectionKind.Force, ts.ModuleDetectionKind.Legacy]) {
+      it(`should report duplicate declarations like native TypeScript in ${ts.ModuleDetectionKind[mode]} mode`, () => {
+        const { project, options } = setup(duplicateDeclarations, mode);
+        const expected = getNativeDiagnosticCodes(duplicateDeclarations, options);
+
+        expect(expected).to.deep.equal(mode === ts.ModuleDetectionKind.Force ? [] : [2451, 2451]);
+        expect(project.getPreEmitDiagnostics().map(d => d.getCode())).to.deep.equal(expected);
+      });
+    }
+
+    it("should diagnose an unimported type from another forced module like native TypeScript", () => {
+      const files = { "/a.ts": "interface Shared { value: number }", "/b.ts": "const item: Shared = { value: 1 };" };
+      const { project, options } = setup(files, ts.ModuleDetectionKind.Force);
+      const expected = getNativeDiagnosticCodes(files, options);
+
+      expect(expected).to.deep.equal([2304]);
+      expect(project.getPreEmitDiagnostics().map(d => d.getCode())).to.deep.equal(expected);
+    });
+
+    it("should preserve declaration-file globals in Force mode", () => {
+      const files = { "/global.d.ts": "interface Global { value: number }", "/a.ts": "const item: Global = { value: 1 };" };
+      const { project, options } = setup(files, ts.ModuleDetectionKind.Force);
+      const expected = getNativeDiagnosticCodes(files, options);
+
+      expect(expected).to.deep.equal([]);
+      expect(project.getPreEmitDiagnostics().map(d => d.getCode())).to.deep.equal(expected);
+      expect(ts.isExternalModule(project.getSourceFileOrThrow("global.d.ts").compilerNode)).to.equal(false);
+    });
+
+    it("should preserve forced module isolation after manipulating an already checked source file", () => {
+      const { project, options } = setup(duplicateDeclarations, ts.ModuleDetectionKind.Force);
+      project.getPreEmitDiagnostics(); // warm the program before reparsing
+      const sourceFile = project.getSourceFileOrThrow("a.ts");
+      const declaration = sourceFile.getVariableDeclarationOrThrow("value");
+      declaration.setInitializer("3");
+      const files = { ...duplicateDeclarations, "/a.ts": sourceFile.getFullText() };
+
+      expect(getNativeDiagnosticCodes(files, options)).to.deep.equal([]);
+      expect(project.getPreEmitDiagnostics().map(d => d.getCode())).to.deep.equal([]);
+      expect(ts.isExternalModule(sourceFile.compilerNode)).to.equal(true);
+      expect(declaration).to.equal(sourceFile.getVariableDeclarationOrThrow("value"));
+    });
+
+    const transitions = [
+      [ts.ModuleDetectionKind.Legacy, ts.ModuleDetectionKind.Force],
+      [ts.ModuleDetectionKind.Force, ts.ModuleDetectionKind.Legacy],
+    ];
+    for (const [from, to] of transitions) {
+      it(`should reclassify warmed source files when changing from ${ts.ModuleDetectionKind[from]} to ${ts.ModuleDetectionKind[to]}`, () => {
+        const { project, options } = setup(duplicateDeclarations, from);
+        project.getPreEmitDiagnostics();
+        project.getLanguageService().compilerObject.getSemanticDiagnostics("/a.ts");
+        const sourceFile = project.getSourceFileOrThrow("a.ts");
+        const declaration = sourceFile.getVariableDeclarationOrThrow("value");
+        project.compilerOptions.set({ moduleDetection: to });
+        const expected = getNativeDiagnosticCodes(duplicateDeclarations, { ...options, moduleDetection: to });
+
+        expect(expected).to.deep.equal(to === ts.ModuleDetectionKind.Force ? [] : [2451, 2451]);
+        expect(project.getPreEmitDiagnostics().map(d => d.getCode())).to.deep.equal(expected);
+        expect(ts.isExternalModule(sourceFile.compilerNode)).to.equal(to === ts.ModuleDetectionKind.Force);
+        expect(project.getLanguageService().compilerObject.getSemanticDiagnostics("/a.ts").map(d => d.code))
+          .to.deep.equal(to === ts.ModuleDetectionKind.Force ? [] : [2451]);
+        expect(declaration).to.equal(sourceFile.getVariableDeclarationOrThrow("value"));
+      });
+    }
+
+    it("should honor moduleDetection force loaded from tsconfig.json", () => {
+      const fileSystem = testHelpers.getFileSystemHostWithFiles([
+        {
+          filePath: "/tsconfig.json",
+          text: JSON.stringify({
+            compilerOptions: {
+              module: "esnext",
+              moduleDetection: "force",
+              skipLibCheck: true,
+              types: [],
+            },
+          }),
+        },
+        { filePath: "/a.ts", text: "const value = 1;" },
+        { filePath: "/b.ts", text: "const value = 2;" },
+      ]);
+      const project = new Project({ fileSystem, tsConfigFilePath: "/tsconfig.json" });
+
+      expect(project.getPreEmitDiagnostics().map(d => d.getCode())).to.deep.equal([]);
+      expect(ts.isExternalModule(project.getSourceFileOrThrow("/a.ts").compilerNode)).to.equal(true);
+    });
+
+    it("should treat files as modules under module NodeNext when moduleDetection is omitted", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        compilerOptions: { module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext, types: [], skipLibCheck: true },
+      });
+      const sfA = project.createSourceFile("/a.ts", "const value = 1;");
+      project.createSourceFile("/b.ts", "const value = 2;");
+
+      expect(ts.isExternalModule(sfA.compilerNode)).to.equal(true);
+      expect(project.getPreEmitDiagnostics().map(d => d.getCode())).to.deep.equal([]);
+    });
+
+    it("should not crash when reclassifying top-level await with wrapped nodes", () => {
+      {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: { module: ts.ModuleKind.ESNext, moduleDetection: ts.ModuleDetectionKind.Legacy, types: [], skipLibCheck: true },
+        });
+        const sourceFile = project.createSourceFile("/a.ts", "const x = await (1);\nawait !x;");
+        const callExpr = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.CallExpression);
+        sourceFile.getDescendants();
+
+        project.compilerOptions.set({ moduleDetection: ts.ModuleDetectionKind.Force });
+
+        expect(callExpr.wasForgotten()).to.be.true;
+        expect(sourceFile.getDescendantsOfKind(SyntaxKind.AwaitExpression).length).to.equal(2);
+        expect(ts.isExternalModule(sourceFile.compilerNode)).to.equal(true);
+      }
+      {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: { module: ts.ModuleKind.ESNext, types: [], skipLibCheck: true },
+        });
+        const sourceFile = project.createSourceFile("/a.ts", "const x = await (1);");
+        const callExpr = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.CallExpression);
+        sourceFile.getDescendants();
+
+        sourceFile.move("/a.mts");
+
+        expect(callExpr.wasForgotten()).to.be.true;
+        expect(sourceFile.getDescendantsOfKind(SyntaxKind.AwaitExpression).length).to.equal(1);
+        expect(ts.isExternalModule(sourceFile.compilerNode)).to.equal(true);
+      }
+    });
+  });
+
   describe(nameof<Project>("resolveSourceFileDependencies"), () => {
     it("should resolve file dependencies once specified", () => {
       const { project, initialFiles, resolvedFiles } = fileDependencyResolutionSetup({ skipFileDependencyResolution: true });
@@ -317,6 +484,21 @@ describe("Project", () => {
       expect(result.map(s => s.getFilePath())).to.deep.equal([...resolvedFiles, ...nodeModuleFiles]);
       assertHasSourceFiles(project, [...initialFiles, ...resolvedFiles, ...nodeModuleFiles]);
       assertHasDirectories(project, [...initialDirectories, ...resolvedDirectories, "/node_modules/library"]);
+    });
+
+    it("should not promote dependency files when a glob matches an existing source beside node_modules", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync("/app/main.ts", "/// <reference path='node_modules/library/index.d.ts' />");
+      fileSystem.writeFileSync("/app/node_modules/library/index.d.ts", "");
+      fileSystem.mkdirSync("/app/ordinary");
+      fileSystem.writeFileSync("/app/tsconfig.json", JSON.stringify({ files: ["main.ts"] }));
+      const project = new Project({ fileSystem, tsConfigFilePath: "/app/tsconfig.json", skipLoadingLibFiles: true });
+
+      const sourceFiles = project.addSourceFilesAtPaths("/app/*.ts");
+      expect(sourceFiles.map(file => file.getFilePath())).to.deep.equal(["/app/main.ts"]);
+      expect(project.resolveSourceFileDependencies().map(file => file.getFilePath())).to.deep.equal([]);
+      assertHasSourceFiles(project, ["/app/main.ts"]);
+      assertHasDirectories(project, ["/app", "/app/ordinary"]);
     });
 
     it("should ignore handle nested node_modules directories", () => {
@@ -439,6 +621,22 @@ describe("Project", () => {
   });
 
   describe(nameof<Project>("addDirectoryAtPathIfExists"), () => {
+    it("should return undefined repeatedly after attempting to add a missing source file", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const dirPath = "/some/path/that/doesnt/exist";
+
+      expect(project.addDirectoryAtPathIfExists(dirPath, { recursive: true })).to.be.undefined;
+      expect(project.addSourceFileAtPathIfExists(`${dirPath}/file.ts`)).to.be.undefined;
+      expect(project.addDirectoryAtPathIfExists(dirPath, { recursive: true })).to.be.undefined;
+      expect(project.addDirectoryAtPathIfExists("/some", { recursive: true })).to.be.undefined;
+      expect(project.getDirectories()).to.deep.equal([]);
+
+      project.getFileSystem().mkdirSync(dirPath);
+      const directory = project.addDirectoryAtPathIfExists(dirPath, { recursive: true });
+      expect(directory).to.not.be.undefined;
+      expect(project.addDirectoryAtPathIfExists(dirPath, { recursive: true })).to.equal(directory);
+    });
+
     it("should throw if the directory doesn't exist", () => {
       const fileSystem = testHelpers.getFileSystemHostWithFiles([]);
       const project = new Project({ fileSystem });
@@ -763,9 +961,42 @@ describe("Project", () => {
       expect(sourceFile).to.not.be.undefined;
       expect(sourceFile!.getLanguageVersion()).to.equal(ScriptTarget.Latest);
     });
+
+    it("should return undefined for an untracked descendant file after deleting its ancestor directory", () => {
+      const fileSystem = testHelpers.getFileSystemHostWithFiles([{ filePath: "/dir/sub/file.ts", text: "const x = 1;" }]);
+      const project = new Project({ fileSystem });
+      const dir = project.addDirectoryAtPath("/dir");
+      dir.delete();
+
+      expect(project.addSourceFileAtPathIfExists("/dir/sub/file.ts")).to.be.undefined;
+    });
   });
 
   describe(nameof<Project>("addSourceFilesAtPaths"), () => {
+    it("should add descendant directories whose name differs from node_modules only by case", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const fs = project.getFileSystem();
+      fs.writeFileSync("/p/main.ts", "");
+      fs.mkdirSync("/p/Node_Modules/keep");
+      fs.mkdirSync("/p/node_modules/skip");
+
+      project.addSourceFilesAtPaths("/p/*.ts");
+      expect(project.getDirectory("/p/Node_Modules/keep")).to.not.be.undefined;
+      expect(project.getDirectory("/p/node_modules/skip")).to.be.undefined;
+    });
+
+    it("should add descendants of an explicitly matched node_modules directory", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const fs = project.getFileSystem();
+      fs.writeFileSync("/app/main.ts", "");
+      fs.writeFileSync("/app/node_modules/library/index.ts", "");
+      fs.mkdirSync("/app/node_modules/library/ordinary");
+
+      const sourceFiles = project.addSourceFilesAtPaths(["/app/*.ts", "/app/node_modules/library/*.ts"]);
+      expect(sourceFiles.map(file => file.getFilePath())).to.deep.equal(["/app/main.ts", "/app/node_modules/library/index.ts"]);
+      expect(project.getDirectory("/app/node_modules/library/ordinary")).to.not.be.undefined;
+    });
+
     it("should add based on a string file glob", () => {
       const project = new Project({ useInMemoryFileSystem: true });
       const fs = project.getFileSystem();

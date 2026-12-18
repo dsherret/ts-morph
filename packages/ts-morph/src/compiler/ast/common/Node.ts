@@ -6,6 +6,7 @@ import {
   getNextNonWhitespacePos,
   getPreviousMatchingPos,
   getPreviousNonWhitespacePos,
+  getRealEnd,
   getTextFromTextChanges,
   hasNewLineInRange,
   insertIntoParentTextRange,
@@ -14,7 +15,7 @@ import {
 } from "../../../manipulation";
 import { Project } from "../../../Project";
 import { ProjectContext } from "../../../ProjectContext";
-import { Structure, Structures } from "../../../structures";
+import { Structures } from "../../../structures";
 import { WriterFunction } from "../../../types";
 import { CharCodes, getParentSyntaxList, getTextFromStringOrWriter, isStringKind, printNode, PrintNodeOptions } from "../../../utils";
 import { Symbol } from "../../symbols";
@@ -633,6 +634,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       || Node.isCaseClause(this)
       || Node.isDefaultClause(this)
       || Node.isJsxElement(this)
+      || Node.isUnionTypeNode(this)
     ) {
       return node.getFirstChildByKind(SyntaxKind.SyntaxList);
     }
@@ -1410,7 +1412,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   /** @internal */
   replaceWithText(textOrWriterFunction: string | WriterFunction, writer: CodeBlockWriter): Node;
   replaceWithText(textOrWriterFunction: string | WriterFunction, writer?: CodeBlockWriter): Node {
-    const newText = getTextFromStringOrWriter(writer || this._getWriterWithQueuedIndentation(), textOrWriterFunction);
+    const newText = getTextFromStringOrWriter(writer || getReplaceWithTextWriter(this), textOrWriterFunction);
     if (Node.isSourceFile(this)) {
       this.replaceText([this.getPos(), this.getEnd()], newText);
       return this;
@@ -1429,7 +1431,17 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       },
     });
 
-    return parent.getChildren()[childIndex];
+    const children = parent.getChildren();
+    const sourceFile = parent._sourceFile.compilerNode;
+    const limit = Math.min(childIndex, children.length);
+    for (let i = 0; i < limit; i++) {
+      const child = children[i];
+      const childStart = child.getKind() === SyntaxKind.JsxText ? child.getPos() : child.getStart(true);
+      if (childStart < start && getRealEnd(child.compilerNode, sourceFile) > start)
+        return child;
+    }
+
+    return children[childIndex];
   }
 
   /**
@@ -1518,7 +1530,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     } else {
       const parent = this.getParentSyntaxList() || this.getParentOrThrow();
       const childIndex = this.getChildIndex();
-      const start = this.getStart(true);
+      const start = getNodeStart(compilerNode);
       const end = this.getEnd();
 
       ts.transform(compilerNode, [transformerFactory], this._context.compilerOptions.get());
@@ -1536,6 +1548,8 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     }
 
     function innerVisit(node: ts.Node, context: ts.TransformationContext) {
+      const originalNode = node;
+      const initialTransformationCount = transformations.length;
       const traversal: TransformTraversalControl = {
         factory: context.factory,
         visitChildren() {
@@ -1545,23 +1559,20 @@ export class Node<NodeType extends ts.Node = ts.Node> {
         currentNode: node,
       };
       const resultNode = visitNode(traversal);
-      handleTransformation(node, resultNode);
+      handleTransformation(originalNode, node, resultNode, initialTransformationCount);
       return resultNode;
     }
 
-    function handleTransformation(oldNode: ts.Node, newNode: ts.Node) {
+    function handleTransformation(originalNode: ts.Node, oldNode: ts.Node, newNode: ts.Node, initialTransformationCount: number) {
       if (oldNode === newNode && (newNode as any).emitNode == null)
         return;
 
-      const start = oldNode.getStart(compilerSourceFile, true);
-      const end = oldNode.end;
-      let lastTransformation: Transformation | undefined;
+      const start = getNodeStart(originalNode);
+      const end = originalNode.end;
 
-      // remove any prior transformations nested within this transformation
-      while ((lastTransformation = transformations[transformations.length - 1]) && lastTransformation.start > start)
-        transformations.pop();
+      transformations.length = initialTransformationCount;
 
-      const wrappedNode = compilerFactory.getExistingNodeFromCompilerNode(oldNode);
+      const wrappedNode = compilerFactory.getExistingNodeFromCompilerNode(originalNode);
       transformations.push({
         start,
         end,
@@ -1571,7 +1582,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       // It's very difficult and expensive to tell about changes that could have happened to the descendants
       // via updating properties. For this reason, descendant nodes will always be forgotten.
       if (wrappedNode != null) {
-        if (oldNode.kind !== newNode.kind)
+        if (originalNode.kind !== newNode.kind)
           wrappedNode.forget();
         else
           wrappedNode.forgetDescendants();
@@ -1591,6 +1602,11 @@ export class Node<NodeType extends ts.Node = ts.Node> {
 
       finalText += fileText.substring(lastPos, replaceRange[1]);
       return finalText;
+    }
+
+    function getNodeStart(node: ts.Node) {
+      // leading whitespace is part of JsxText's content, so getStart() would skip it
+      return node.kind === ts.SyntaxKind.JsxText ? node.pos : node.getStart(compilerSourceFile, true);
     }
   }
 
@@ -1949,7 +1965,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * @internal
    */
   _getCompilerChildrenOfKind(kind: SyntaxKind) {
-    const children: readonly ts.Node[] = useParseTreeSearchForKind(this, kind) ? this._getCompilerForEachChildren() : this._getCompilerChildren();
+    const children: readonly ts.Node[] = useParseTreeSearchForChildrenOfKind(this, kind) ? this._getCompilerForEachChildren() : this._getCompilerChildren();
     return children.filter(c => c.kind === kind);
   }
 
@@ -2221,8 +2237,75 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * @param node - Node to check.
    */
   static hasStructure<T extends compiler.Node>(node: T): node is T & { getStructure(): Structures } {
-    // this method is manually maintained
-    return typeof (node as any).getStructure === "function";
+    // automatically generated: run `deno task code-generate` to update
+    switch (node?.getKind()) {
+      case SyntaxKind.CallSignature:
+      case SyntaxKind.ClassDeclaration:
+      case SyntaxKind.ClassStaticBlockDeclaration:
+      case SyntaxKind.Constructor:
+      case SyntaxKind.ConstructSignature:
+      case SyntaxKind.Decorator:
+      case SyntaxKind.EnumDeclaration:
+      case SyntaxKind.EnumMember:
+      case SyntaxKind.ExportAssignment:
+      case SyntaxKind.ExportDeclaration:
+      case SyntaxKind.ExportSpecifier:
+      case SyntaxKind.FunctionDeclaration:
+      case SyntaxKind.GetAccessor:
+      case SyntaxKind.ImportAttribute:
+      case SyntaxKind.ImportDeclaration:
+      case SyntaxKind.ImportSpecifier:
+      case SyntaxKind.IndexSignature:
+      case SyntaxKind.InterfaceDeclaration:
+      case SyntaxKind.JSDoc:
+      case SyntaxKind.JSDocAugmentsTag:
+      case SyntaxKind.JSDocAuthorTag:
+      case SyntaxKind.JSDocCallbackTag:
+      case SyntaxKind.JSDocClassTag:
+      case SyntaxKind.JSDocDeprecatedTag:
+      case SyntaxKind.JSDocEnumTag:
+      case SyntaxKind.JSDocImplementsTag:
+      case SyntaxKind.JSDocImportTag:
+      case SyntaxKind.JSDocOverloadTag:
+      case SyntaxKind.JSDocOverrideTag:
+      case SyntaxKind.JSDocParameterTag:
+      case SyntaxKind.JSDocPrivateTag:
+      case SyntaxKind.JSDocPropertyTag:
+      case SyntaxKind.JSDocProtectedTag:
+      case SyntaxKind.JSDocPublicTag:
+      case SyntaxKind.JSDocReadonlyTag:
+      case SyntaxKind.JSDocReturnTag:
+      case SyntaxKind.JSDocSatisfiesTag:
+      case SyntaxKind.JSDocSeeTag:
+      case SyntaxKind.JSDocTag:
+      case SyntaxKind.JSDocTemplateTag:
+      case SyntaxKind.JSDocThisTag:
+      case SyntaxKind.JSDocThrowsTag:
+      case SyntaxKind.JSDocTypedefTag:
+      case SyntaxKind.JSDocTypeTag:
+      case SyntaxKind.JsxAttribute:
+      case SyntaxKind.JsxElement:
+      case SyntaxKind.JsxSelfClosingElement:
+      case SyntaxKind.JsxSpreadAttribute:
+      case SyntaxKind.MethodDeclaration:
+      case SyntaxKind.MethodSignature:
+      case SyntaxKind.ModuleDeclaration:
+      case SyntaxKind.Parameter:
+      case SyntaxKind.PropertyAssignment:
+      case SyntaxKind.PropertyDeclaration:
+      case SyntaxKind.PropertySignature:
+      case SyntaxKind.SetAccessor:
+      case SyntaxKind.ShorthandPropertyAssignment:
+      case SyntaxKind.SourceFile:
+      case SyntaxKind.SpreadAssignment:
+      case SyntaxKind.TypeAliasDeclaration:
+      case SyntaxKind.TypeParameter:
+      case SyntaxKind.VariableDeclaration:
+      case SyntaxKind.VariableStatement:
+        return true;
+      default:
+        return false;
+    }
   }
 
   /** Creates a type guard for syntax kinds. */
@@ -4111,7 +4194,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       case SyntaxKind.UnionType:
         return true;
       default:
-        return false;
+        return node != null && ts.isTypeNode(node.compilerNode) && node.compilerNode.parent?.kind !== SyntaxKind.VoidExpression;
     }
   }
 
@@ -4136,6 +4219,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       case SyntaxKind.ClassDeclaration:
       case SyntaxKind.ClassExpression:
       case SyntaxKind.Constructor:
+      case SyntaxKind.ConstructorType:
       case SyntaxKind.ConstructSignature:
       case SyntaxKind.FunctionDeclaration:
       case SyntaxKind.FunctionExpression:
@@ -4293,63 +4377,30 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isWithStatement: (node: compiler.Node | undefined) => node is compiler.WithStatement = Node.is(SyntaxKind.WithStatement);
   /** Gets if the node is a YieldExpression. */
   static readonly isYieldExpression: (node: compiler.Node | undefined) => node is compiler.YieldExpression = Node.is(SyntaxKind.YieldExpression);
-
-  /** @internal */
-  static _hasStructure(node: compiler.Node | undefined): node is compiler.Node & { getStructure(): Structure; } {
-    switch (node?.getKind()) {
-      case SyntaxKind.CallSignature:
-      case SyntaxKind.ClassDeclaration:
-      case SyntaxKind.ClassStaticBlockDeclaration:
-      case SyntaxKind.Constructor:
-      case SyntaxKind.ConstructSignature:
-      case SyntaxKind.Decorator:
-      case SyntaxKind.EnumDeclaration:
-      case SyntaxKind.EnumMember:
-      case SyntaxKind.ExportAssignment:
-      case SyntaxKind.ExportDeclaration:
-      case SyntaxKind.ExportSpecifier:
-      case SyntaxKind.FunctionDeclaration:
-      case SyntaxKind.GetAccessor:
-      case SyntaxKind.ImportAttribute:
-      case SyntaxKind.ImportDeclaration:
-      case SyntaxKind.ImportSpecifier:
-      case SyntaxKind.IndexSignature:
-      case SyntaxKind.InterfaceDeclaration:
-      case SyntaxKind.JSDoc:
-      case SyntaxKind.JsxAttribute:
-      case SyntaxKind.JsxElement:
-      case SyntaxKind.JsxNamespacedName:
-      case SyntaxKind.JsxSelfClosingElement:
-      case SyntaxKind.JsxSpreadAttribute:
-      case SyntaxKind.MethodDeclaration:
-      case SyntaxKind.MethodSignature:
-      case SyntaxKind.ModuleDeclaration:
-      case SyntaxKind.Parameter:
-      case SyntaxKind.PropertyAssignment:
-      case SyntaxKind.PropertyDeclaration:
-      case SyntaxKind.PropertySignature:
-      case SyntaxKind.SetAccessor:
-      case SyntaxKind.ShorthandPropertyAssignment:
-      case SyntaxKind.SourceFile:
-      case SyntaxKind.SpreadAssignment:
-      case SyntaxKind.TypeAliasDeclaration:
-      case SyntaxKind.TypeParameter:
-      case SyntaxKind.VariableDeclaration:
-      case SyntaxKind.VariableStatement:
-        return true;
-      default:
-        return false;
-    }
-  }
 }
 
 function getWrappedCondition(thisNode: Node, condition: ((c: Node) => boolean) | undefined): ((c: ts.Node) => boolean) | undefined {
   return condition == null ? undefined : ((c: ts.Node) => condition(thisNode._getNodeFromCompilerNode(c)));
 }
 
+function getReplaceWithTextWriter(node: Node) {
+  // these nodes start inside a template literal without an opening backtick, so
+  // the writer can't tell that indenting their newlines would change the string
+  switch (node.getKind()) {
+    case SyntaxKind.TemplateSpan:
+    case SyntaxKind.TemplateLiteralTypeSpan:
+    case SyntaxKind.TemplateMiddle:
+    case SyntaxKind.TemplateTail:
+      return node._getWriter();
+    default:
+      return node._getWriterWithQueuedIndentation();
+  }
+}
+
 function insertWhiteSpaceTextAtPos(node: Node, insertPos: number, textOrWriterFunction: string | WriterFunction, methodName: string) {
   const parent = Node.isSourceFile(node) ? node.getChildSyntaxListOrThrow() : node.getParentSyntaxList() || node.getParentOrThrow();
-  const newText = getTextFromStringOrWriter(node._getWriterWithQueuedIndentation(), textOrWriterFunction);
+  // do not queue indentation so caller-specified whitespace after newlines is preserved verbatim
+  const newText = getTextFromStringOrWriter(node._getWriter(), textOrWriterFunction);
 
   if (!/^[\s\r\n]*$/.test(newText))
     throw new errors.InvalidOperationError(`Cannot insert non-whitespace into ${methodName}.`);
@@ -4381,6 +4432,25 @@ function* getCompilerDescendantsIterator(node: ts.Node, sourceFile: ts.SourceFil
     yield child;
     yield* getCompilerDescendantsIterator(child, sourceFile);
   }
+}
+
+function useParseTreeSearchForChildrenOfKind(thisNode: Node, searchingKind: SyntaxKind) {
+  if (useParseTreeSearchForKind(thisNode, searchingKind))
+    return true;
+
+  // literal tokens appear inside syntax lists (ex. array elements, call arguments, jsx children)
+  // so search via forEachChild, except on syntax lists and jsdoc nodes where getChildren() is needed
+  const thisKind = thisNode.compilerNode.kind;
+  return isLiteralTokenKind(searchingKind)
+    && thisKind !== SyntaxKind.SyntaxList
+    && !(thisKind >= SyntaxKind.FirstJSDocNode && thisKind <= SyntaxKind.LastJSDocNode);
+}
+
+function isLiteralTokenKind(kind: SyntaxKind) {
+  return (kind >= SyntaxKind.FirstLiteralToken && kind <= SyntaxKind.LastLiteralToken)
+    || kind === SyntaxKind.TrueKeyword
+    || kind === SyntaxKind.FalseKeyword
+    || kind === SyntaxKind.NullKeyword;
 }
 
 /**

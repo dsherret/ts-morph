@@ -8,6 +8,7 @@ import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
 import { TypeParameterDeclaration } from "../type/TypeParameterDeclaration";
+import { addParensToArrowFunctionIfNecessary } from "./helpers";
 
 export type TypeParameteredNodeExtensionType = Node<ts.Node & { typeParameters?: ts.NodeArray<ts.TypeParameterDeclaration> }>;
 
@@ -104,11 +105,16 @@ export function TypeParameteredNode<T extends Constructor<TypeParameteredNodeExt
       structurePrinter.printTexts(writer, structures);
 
       if (typeParameters.length === 0) {
-        insertIntoParentTextRange({
-          insertPos: getInsertPos(this),
-          parent: this,
-          newText: `<${writer.toString()}>`,
-        });
+        if (Node.isArrowFunction(this) && this._sourceFile.getLanguageVariant() === ts.LanguageVariant.JSX && structures.length === 1)
+          writer.write(",");
+        const typeParametersText = `<${writer.toString()}>`;
+        if (!addParensToArrowFunctionIfNecessary(this, { getNewText: parameterText => `${typeParametersText}(${parameterText})` })) {
+          insertIntoParentTextRange({
+            insertPos: getInsertPos(this),
+            parent: this,
+            newText: typeParametersText,
+          });
+        }
       } else {
         insertIntoCommaSeparatedNodes({
           parent: this.getFirstChildByKindOrThrow(SyntaxKind.LessThanToken).getNextSiblingIfKindOrThrow(SyntaxKind.SyntaxList),
@@ -145,7 +151,7 @@ function getInsertPos(node: TypeParameteredNode & Node) {
   const namedNode = node as any as (NamedNode & Node);
   if (namedNode.getNameNode != null)
     return namedNode.getNameNode().getEnd();
-  else if (Node.isCallSignatureDeclaration(node) || Node.isFunctionTypeNode(node))
+  else if (Node.isCallSignatureDeclaration(node) || Node.isFunctionTypeNode(node) || Node.isConstructorTypeNode(node) || Node.isArrowFunction(node))
     return node.getFirstChildByKindOrThrow(SyntaxKind.OpenParenToken).getStart();
   else
     throw new errors.NotImplementedError(`Not implemented scenario inserting type parameters for node with kind ${node.getKindName()}.`);

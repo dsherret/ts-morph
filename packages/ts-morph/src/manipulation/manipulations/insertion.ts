@@ -1,6 +1,7 @@
 import { StringUtils, SyntaxKind, ts } from "@ts-morph/common";
 import { CodeBlockWriter } from "../../codeBlockWriter";
 import { Node, SourceFile } from "../../compiler";
+import { ExtendedParser } from "../../compiler/ast/utils";
 import { Structure } from "../../structures";
 import {
   appendCommaToText,
@@ -8,6 +9,7 @@ import {
   getInsertPosFromIndex,
   getNodesToReturn,
   getRangeWithoutCommentsFromArray,
+  isOnlyTrivia,
   verifyAndGetIndex,
 } from "../helpers";
 import { NodeHandlerFactory } from "../nodeHandlers";
@@ -90,6 +92,18 @@ export function insertIntoCommaSeparatedNodes(opts: InsertIntoCommaSeparatedNode
   const { currentNodes, insertIndex, parent } = opts;
   const previousNode = currentNodes[insertIndex - 1] as Node | undefined;
   const previousNonCommentNode = getPreviousNonCommentNode();
+  const isNewTextOnlyTrivia = isOnlyTrivia(opts.newText);
+  let hasCommaAfterPreviousComment = false;
+  if (previousNode != null && previousNonCommentNode != null && previousNode !== previousNonCommentNode) {
+    const comma = getCommaAfterNode(previousNonCommentNode);
+    // a comma after the comment can't be kept in place, so that uncommon case is rewritten below
+    if (comma == null || comma.getStart() < previousNode.getEnd()) {
+      insertAfterCommentNode(opts, previousNode, previousNonCommentNode, comma != null, isNewTextOnlyTrivia);
+      return;
+    }
+    hasCommaAfterPreviousComment = true;
+  }
+
   const nextNode = currentNodes[insertIndex] as Node | undefined;
   const nextNonCommentNode = getNextNonCommentNode();
   const separator = opts.useNewLines ? parent._context.manipulationSettings.getNewLineKindAsString() : " ";
@@ -98,6 +112,8 @@ export function insertIntoCommaSeparatedNodes(opts: InsertIntoCommaSeparatedNode
     parentNextSibling.getKind() === SyntaxKind.CloseBraceToken || parentNextSibling.getKind() === SyntaxKind.CloseBracketToken
   );
   let { newText } = opts;
+  let trailingCommentsEnd = previousNode?.getEnd() ?? 0;
+  let endsWithLineComment = false;
 
   if (previousNode != null) {
     prependCommaAndSeparator();
@@ -109,14 +125,21 @@ export function insertIntoCommaSeparatedNodes(opts: InsertIntoCommaSeparatedNode
     else
       appendIndentation();
 
-    const nextEndStart = nextNode == null ? (isContained ? parentNextSibling!.getStart(true) : parent.getEnd()) : nextNode.getStart(true);
+    const nextStart = nextNode == null ? (isContained ? parentNextSibling!.getStart(true) : parent.getEnd()) : nextNode.getStart(true);
+    const nextEndStart = Math.max(nextStart, trailingCommentsEnd);
+    // keep any comments between the copied text and the next node, except
+    // after a comment node where this range may hold the separating comma
+    const keepsFollowingText = (previousNonCommentNode == null || previousNonCommentNode === previousNode)
+      && parent.getSourceFile().getFullText().substring(trailingCommentsEnd, nextEndStart).trim().length > 0;
+    if (keepsFollowingText)
+      newText = newText.trimEnd();
     const insertPos = (previousNonCommentNode || previousNode).getEnd();
-    insertIntoParentTextRange({
+    insertKeepingCommentNodes({
       insertPos,
       newText,
       parent,
-      replacing: { textLength: nextEndStart - insertPos },
-    });
+      replacing: { textLength: (keepsFollowingText ? trailingCommentsEnd : nextEndStart) - insertPos },
+    }, previousNonCommentNode == null ? [] : currentNodes.slice(currentNodes.indexOf(previousNonCommentNode) + 1, insertIndex));
   } else if (nextNode != null) {
     if (opts.useNewLines || opts.surroundWithSpaces)
       prependSeparator();
@@ -163,22 +186,53 @@ export function insertIntoCommaSeparatedNodes(opts: InsertIntoCommaSeparatedNode
     const previousNodeNextSibling = previousNonCommentNode.getNextSibling();
     let text = "";
     if (previousNodeNextSibling != null && previousNodeNextSibling.getKind() === SyntaxKind.CommaToken) {
-      appendNodeTrailingCommentRanges(previousNonCommentNode);
-      text += ",";
       if (previousNonCommentNode === previousNode)
-        appendNodeTrailingCommentRanges(previousNodeNextSibling);
-      else
+        appendCommaWithSurroundingComments(previousNodeNextSibling);
+      else {
+        appendNodeTrailingCommentRanges(previousNonCommentNode);
+        text += ",";
         appendCommentNodeTexts();
+      }
     } else {
-      text += ",";
+      if (!isNewTextOnlyTrivia || hasCommaAfterPreviousComment)
+        text += ",";
       if (previousNonCommentNode === previousNode)
         appendNodeTrailingCommentRanges(previousNonCommentNode);
       else
         appendCommentNodeTexts();
     }
 
-    prependSeparator();
+    if (endsWithLineComment && !opts.useNewLines && !StringUtils.startsWithNewLine(newText))
+      newText = getNewLineWithChildIndentation() + newText;
+    else
+      prependSeparator();
     newText = text + newText;
+
+    function appendCommaWithSurroundingComments(comma: Node) {
+      const commentsBeforeComma = originalSourceFileText.substring(previousNonCommentNode!.getEnd(), comma.getStart()).trimEnd();
+      const commentRangesBeforeComma = [...previousNonCommentNode!.getTrailingCommentRanges(), ...comma.getLeadingCommentRanges()];
+      const lastCommentBeforeComma = commentRangesBeforeComma[commentRangesBeforeComma.length - 1];
+      const commentRangesAfterComma = comma.getTrailingCommentRanges();
+      const lastCommentAfterComma = commentRangesAfterComma[commentRangesAfterComma.length - 1];
+      const commentsEnd = lastCommentAfterComma?.getEnd() ?? comma.getEnd();
+      const commentsAfterComma = originalSourceFileText.substring(comma.getEnd(), commentsEnd);
+
+      // a comma placed after a line comment would become part of the comment
+      if (lastCommentBeforeComma?.getKind() === SyntaxKind.SingleLineCommentTrivia) {
+        text += "," + commentsBeforeComma;
+        if (commentsAfterComma.length > 0)
+          text += getNewLineWithChildIndentation() + commentsAfterComma.trimStart();
+      } else {
+        text += commentsBeforeComma + "," + commentsAfterComma;
+      }
+
+      trailingCommentsEnd = commentsEnd;
+      endsWithLineComment = (lastCommentAfterComma ?? lastCommentBeforeComma)?.getKind() === SyntaxKind.SingleLineCommentTrivia;
+    }
+
+    function getNewLineWithChildIndentation() {
+      return parent._context.manipulationSettings.getNewLineKindAsString() + parent.getParentOrThrow().getChildIndentationText();
+    }
 
     function appendCommentNodeTexts() {
       const lastCommentRangeEnd = getLastCommentRangeEnd(previousNode!) || previousNode!.getEnd();
@@ -195,6 +249,10 @@ export function insertIntoCommaSeparatedNodes(opts: InsertIntoCommaSeparatedNode
     function getLastCommentRangeEnd(node: Node) {
       const commentRanges = node.getTrailingCommentRanges();
       const lastCommentRange = commentRanges[commentRanges.length - 1];
+      if (lastCommentRange != null) {
+        trailingCommentsEnd = lastCommentRange.getEnd();
+        endsWithLineComment = lastCommentRange.getKind() === SyntaxKind.SingleLineCommentTrivia;
+      }
       return lastCommentRange?.getEnd();
     }
   }
@@ -221,7 +279,8 @@ export function insertIntoCommaSeparatedNodes(opts: InsertIntoCommaSeparatedNode
   }
 
   function appendCommaAndSeparator() {
-    newText = appendCommaToText(newText);
+    if (!isNewTextOnlyTrivia)
+      newText = appendCommaToText(newText);
     appendSeparator();
   }
 
@@ -388,4 +447,94 @@ export function insertIntoBracesOrSourceFileWithGetChildrenWithComments(opts: In
     // get the previous member in order to get the implementation signature + 1
     return startChildren[index - 1].getChildIndex() + 1;
   }
+}
+
+function insertAfterCommentNode(
+  opts: InsertIntoCommaSeparatedNodesOptions,
+  commentNode: Node,
+  previousNonCommentNode: Node,
+  hasComma: boolean,
+  isNewTextOnlyTrivia: boolean,
+) {
+  const { currentNodes, insertIndex, parent } = opts;
+
+  const nextNode = currentNodes[insertIndex] as Node | undefined;
+  const hasNextNonCommentNode = currentNodes.slice(insertIndex).some(node => !Node.isCommentNode(node));
+  const newLine = parent._context.manipulationSettings.getNewLineKindAsString();
+  const commentsEnd = getTrailingCommentsEnd(commentNode);
+  const parentNextSibling = parent.getNextSibling();
+  const followingStart = nextNode?.getStart(true) ?? parentNextSibling?.getStart(true) ?? parent.getEnd();
+  const replaceEnd = Math.max(commentsEnd, followingStart);
+  const fullText = parent._sourceFile.getFullText();
+  const keepsFollowingText = fullText.substring(commentsEnd, replaceEnd).trim().length > 0;
+
+  let newText = opts.newText;
+  if (!StringUtils.startsWithNewLine(newText))
+    newText = newLine + newText;
+  if (!isNewTextOnlyTrivia && (hasNextNonCommentNode || opts.useTrailingCommas))
+    newText = appendCommaToText(newText);
+  if (keepsFollowingText)
+    newText = newText.trimEnd();
+  else {
+    if (!StringUtils.endsWithNewLine(newText))
+      newText += newLine;
+    newText += nextNode != null ? parent.getParentOrThrow().getChildIndentationText() : parent.getParentOrThrow().getIndentationText();
+  }
+
+  // add the comma in the same manipulation so a failed insert leaves the text unchanged
+  // (the new text could otherwise parse as a continuation of the previous node, ex. `1\n[k]`)
+  const needsComma = !hasComma && !isNewTextOnlyTrivia;
+  const insertPos = needsComma ? previousNonCommentNode.getEnd() : commentsEnd;
+  if (needsComma)
+    newText = "," + fullText.substring(insertPos, commentsEnd) + newText;
+
+  insertKeepingCommentNodes({
+    insertPos,
+    newText,
+    parent,
+    replacing: { textLength: (keepsFollowingText ? commentsEnd : replaceEnd) - insertPos },
+  }, needsComma ? currentNodes.slice(currentNodes.indexOf(previousNonCommentNode) + 1, insertIndex) : []);
+}
+
+function insertKeepingCommentNodes(insertOpts: InsertIntoParentTextRangeOptions, commentNodes: Node[]) {
+  if (commentNodes.length === 0) {
+    insertIntoParentTextRange(insertOpts);
+    return;
+  }
+
+  const { insertPos, parent } = insertOpts;
+  const commentTexts = commentNodes.map(node => node.getText());
+  const descendants = Array.from(parent._getDescendantsIterator());
+  const originalCompilerNodes = descendants.map(node => node.compilerNode);
+
+  try {
+    insertIntoParentTextRange({
+      ...insertOpts,
+      customMappings: (newParentNode, newSourceFile) => {
+        const newCommentNodes = ExtendedParser.getCompilerChildren(newParentNode, newSourceFile)
+          .filter(node => node.pos >= insertPos && (node.kind === SyntaxKind.SingleLineCommentTrivia || node.kind === SyntaxKind.MultiLineCommentTrivia));
+        return commentNodes
+          .map((currentNode, i) => ({ currentNode, newNode: newCommentNodes[i], text: commentTexts[i] }))
+          .filter(({ currentNode, newNode, text }) => newNode?.kind === currentNode.getKind() && newNode.getText(newSourceFile) === text)
+          .map(({ currentNode, newNode }) => ({ currentNode, newNode }));
+      },
+    });
+  } catch (err) {
+    // the source file keeps its old tree on failure, so point the moved nodes back at it
+    descendants.forEach((node, i) => {
+      if (!node.wasForgotten() && node.compilerNode !== originalCompilerNodes[i])
+        parent._context.compilerFactory.replaceCompilerNode(node, originalCompilerNodes[i]);
+    });
+    throw err;
+  }
+}
+
+function getCommaAfterNode(node: Node) {
+  const nextToken = node.getNextSiblings().find(sibling => !Node.isCommentNode(sibling));
+  return nextToken?.getKind() === SyntaxKind.CommaToken ? nextToken : undefined;
+}
+
+function getTrailingCommentsEnd(node: Node) {
+  const commentRanges = node.getTrailingCommentRanges();
+  return commentRanges[commentRanges.length - 1]?.getEnd() ?? node.getEnd();
 }

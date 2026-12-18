@@ -1,4 +1,4 @@
-import { createHosts, EditorSettings, errors, ObjectUtils, ResolutionHost, ts } from "@ts-morph/common";
+import { createHosts, EditorSettings, errors, ObjectUtils, ResolutionHost, StringUtils, SyntaxKind, ts } from "@ts-morph/common";
 import { getTextFromTextChanges } from "../../manipulation";
 import { ProjectContext } from "../../ProjectContext";
 import { fillDefaultEditorSettings, fillDefaultFormatCodeSettings } from "../../utils";
@@ -313,6 +313,14 @@ export class LanguageService {
       settings = this.#context.manipulationSettings.getEditorSettings();
     else
       fillDefaultEditorSettings(settings, this.#context.manipulationSettings);
+    const sourceFile = typeof filePathOrSourceFile === "string"
+      ? this.#context.compilerFactory.getSourceFileFromCacheFromFilePath(filePath)
+      : filePathOrSourceFile;
+    if (sourceFile != null) {
+      const indentation = getIndentationAfterLocalExport(sourceFile.compilerNode, position, settings);
+      if (indentation != null)
+        return indentation;
+    }
     return this.compilerObject.getIndentationAtPosition(filePath, position, settings);
   }
 
@@ -452,4 +460,145 @@ export class LanguageService {
   #getFilledUserPreferences(userPreferences: UserPreferences) {
     return Object.assign(this.#context.getUserPreferences(), userPreferences);
   }
+}
+
+// TypeScript's SmartIndenter treats semicolon-terminated local export declarations
+// (`export { T };`, `export type { T };`, `export {};`) as incomplete because they
+// lack a moduleSpecifier, adding an extra indentation level to whatever follows them.
+function getIndentationAfterLocalExport(sourceFile: ts.SourceFile, position: number, settings: EditorSettings): number | undefined {
+  if (settings.indentStyle === ts.IndentStyle.None || settings.indentStyle === ts.IndentStyle.Block)
+    return undefined;
+  const text = sourceFile.text;
+  if (position < 0 || position > text.length)
+    return undefined;
+
+  const match = findPrecedingLocalExportDeclaration(sourceFile, position);
+  if (match == null)
+    return undefined;
+
+  const { exportDecl, nextStatement } = match;
+  if (isInsideMultiLineComment(text, exportDecl.end, position))
+    return undefined;
+
+  const parent = exportDecl.parent;
+  if (ts.isSourceFile(parent))
+    return settings.baseIndentSize ?? 0;
+
+  if (ts.isModuleBlock(parent)) {
+    const positionLine = sourceFile.getLineAndCharacterOfPosition(position).line;
+    const blockStartLine = sourceFile.getLineAndCharacterOfPosition(parent.getStart(sourceFile)).line;
+    let indentationDelta = positionLine !== blockStartLine ? (settings.indentSize ?? 4) : 0;
+
+    if (nextStatement != null) {
+      const nextStart = nextStatement.getStart(sourceFile);
+      if (text[nextStart] === "{" && positionLine === sourceFile.getLineAndCharacterOfPosition(nextStart).line)
+        indentationDelta = 0;
+    } else if (text[parent.end - 1] === "}" && positionLine === sourceFile.getLineAndCharacterOfPosition(parent.end - 1).line) {
+      indentationDelta = 0;
+    }
+
+    let container: ts.Node = parent.parent;
+    while (container.parent != null && ts.isModuleDeclaration(container.parent))
+      container = container.parent;
+
+    return getLineIndentationColumn(sourceFile, container.getStart(sourceFile), settings) + indentationDelta;
+  }
+
+  return undefined;
+}
+
+function findPrecedingLocalExportDeclaration(
+  sourceFile: ts.SourceFile,
+  position: number,
+): { exportDecl: ts.ExportDeclaration; nextStatement: ts.Statement | undefined } | undefined {
+  let statements = sourceFile.statements;
+  while (statements.length > 0) {
+    let low = 0;
+    let high = statements.length - 1;
+    let index = -1;
+    while (low <= high) {
+      const mid = (low + high) >> 1;
+      if (statements[mid].getStart(sourceFile) < position) {
+        index = mid;
+        low = mid + 1;
+      } else {
+        high = mid - 1;
+      }
+    }
+
+    // skip zero-width statements created by syntax errors
+    while (index >= 0 && statements[index].getStart(sourceFile) >= statements[index].end)
+      index--;
+
+    if (index < 0)
+      return undefined;
+
+    const statement = statements[index];
+    if (position < statement.end) {
+      if (!ts.isModuleDeclaration(statement))
+        return undefined;
+
+      let body = statement.body;
+      while (body != null && ts.isModuleDeclaration(body))
+        body = body.body;
+
+      if (body == null || !ts.isModuleBlock(body) || position <= body.getStart(sourceFile))
+        return undefined;
+
+      statements = body.statements;
+      continue;
+    }
+
+    if (ts.isExportDeclaration(statement) && statement.moduleSpecifier == null && sourceFile.text[statement.end - 1] === ";") {
+      let nextStatement: ts.Statement | undefined;
+      for (let i = index + 1; i < statements.length; i++) {
+        if (statements[i].getStart(sourceFile) < statements[i].end) {
+          nextStatement = statements[i];
+          break;
+        }
+      }
+      return { exportDecl: statement, nextStatement };
+    }
+
+    return undefined;
+  }
+
+  return undefined;
+}
+
+function isInsideMultiLineComment(text: string, searchPos: number, position: number) {
+  return hasContainingMultiLineComment(ts.getTrailingCommentRanges(text, searchPos))
+    || hasContainingMultiLineComment(ts.getLeadingCommentRanges(text, searchPos));
+
+  function hasContainingMultiLineComment(ranges: ts.CommentRange[] | undefined) {
+    if (ranges == null)
+      return false;
+    for (const range of ranges) {
+      if (
+        range.kind === SyntaxKind.MultiLineCommentTrivia
+        && range.pos < position
+        && (position < range.end || (position === range.end && position === text.length))
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+}
+
+function getLineIndentationColumn(sourceFile: ts.SourceFile, pos: number, settings: EditorSettings) {
+  const text = sourceFile.text;
+  const lineStart = StringUtils.getLineStartFromPos(text, pos);
+  const tabSize = settings.tabSize ?? 4;
+  let column = 0;
+  for (let i = lineStart; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === " ")
+      column += 1;
+    else if (ch === "\t")
+      column += tabSize - (column % tabSize);
+    else
+      break;
+  }
+  return column;
 }
