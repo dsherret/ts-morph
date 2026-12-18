@@ -228,7 +228,7 @@ describe("Project", () => {
       it("should skip loading lib files when true", () => {
         const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
         const sourceFile = project.createSourceFile("test.ts", "const t: String = '';");
-        expect(project.getPreEmitDiagnostics().length).to.equal(10);
+        expect(project.getPreEmitDiagnostics().length).to.equal(12);
 
         const varDeclType = sourceFile.getVariableDeclarationOrThrow("t").getType();
         expect(varDeclType.getSymbol()).to.be.undefined;
@@ -317,6 +317,21 @@ describe("Project", () => {
       expect(result.map(s => s.getFilePath())).to.deep.equal([...resolvedFiles, ...nodeModuleFiles]);
       assertHasSourceFiles(project, [...initialFiles, ...resolvedFiles, ...nodeModuleFiles]);
       assertHasDirectories(project, [...initialDirectories, ...resolvedDirectories, "/node_modules/library"]);
+    });
+
+    it("should not promote dependency files when a glob matches an existing source beside node_modules", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync("/app/main.ts", "/// <reference path='node_modules/library/index.d.ts' />");
+      fileSystem.writeFileSync("/app/node_modules/library/index.d.ts", "");
+      fileSystem.mkdirSync("/app/ordinary");
+      fileSystem.writeFileSync("/app/tsconfig.json", JSON.stringify({ files: ["main.ts"] }));
+      const project = new Project({ fileSystem, tsConfigFilePath: "/app/tsconfig.json", skipLoadingLibFiles: true });
+
+      const sourceFiles = project.addSourceFilesAtPaths("/app/*.ts");
+      expect(sourceFiles.map(file => file.getFilePath())).to.deep.equal(["/app/main.ts"]);
+      expect(project.resolveSourceFileDependencies().map(file => file.getFilePath())).to.deep.equal([]);
+      assertHasSourceFiles(project, ["/app/main.ts"]);
+      assertHasDirectories(project, ["/app", "/app/ordinary"]);
     });
 
     it("should ignore handle nested node_modules directories", () => {
@@ -766,6 +781,30 @@ describe("Project", () => {
   });
 
   describe(nameof<Project>("addSourceFilesAtPaths"), () => {
+    it("should add descendant directories whose name differs from node_modules only by case", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const fs = project.getFileSystem();
+      fs.writeFileSync("/p/main.ts", "");
+      fs.mkdirSync("/p/Node_Modules/keep");
+      fs.mkdirSync("/p/node_modules/skip");
+
+      project.addSourceFilesAtPaths("/p/*.ts");
+      expect(project.getDirectory("/p/Node_Modules/keep")).to.not.be.undefined;
+      expect(project.getDirectory("/p/node_modules/skip")).to.be.undefined;
+    });
+
+    it("should add descendants of an explicitly matched node_modules directory", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const fs = project.getFileSystem();
+      fs.writeFileSync("/app/main.ts", "");
+      fs.writeFileSync("/app/node_modules/library/index.ts", "");
+      fs.mkdirSync("/app/node_modules/library/ordinary");
+
+      const sourceFiles = project.addSourceFilesAtPaths(["/app/*.ts", "/app/node_modules/library/*.ts"]);
+      expect(sourceFiles.map(file => file.getFilePath())).to.deep.equal(["/app/main.ts", "/app/node_modules/library/index.ts"]);
+      expect(project.getDirectory("/app/node_modules/library/ordinary")).to.not.be.undefined;
+    });
+
     it("should add based on a string file glob", () => {
       const project = new Project({ useInMemoryFileSystem: true });
       const fs = project.getFileSystem();
@@ -1035,9 +1074,9 @@ describe("Project", () => {
 
       const writeLog = fileSystem.getWriteLog();
       expect(writeLog[0].filePath).to.equal("/dist/file1.js");
-      expect(writeLog[0].fileText).to.equal("var num1 = 1;\n");
+      expect(writeLog[0].fileText).to.equal("\"use strict\";\nconst num1 = 1;\n");
       expect(writeLog[1].filePath).to.equal("/dist/file2.js");
-      expect(writeLog[1].fileText).to.equal("var num2 = 2;\n");
+      expect(writeLog[1].fileText).to.equal("\"use strict\";\nconst num2 = 2;\n");
       expect(writeLog.length).to.equal(2);
     });
 
@@ -1047,14 +1086,14 @@ describe("Project", () => {
 
       const writeLog = fileSystem.getWriteLog();
       expect(writeLog[0].filePath).to.equal("/dist/file1.js");
-      expect(writeLog[0].fileText).to.equal("var num1 = 1;\n");
+      expect(writeLog[0].fileText).to.equal("\"use strict\";\nconst num1 = 1;\n");
       expect(writeLog.length).to.equal(1);
     });
 
     it("should emit with bom if specified", async () => {
       const { project, fileSystem } = emitSetup({ noLib: true, outDir: "dist", emitBOM: true });
       await project.emit({ targetSourceFile: project.getSourceFile("file1.ts") });
-      expect(fileSystem.getWriteLog()[0].fileText).to.equal("\uFEFFvar num1 = 1;\n");
+      expect(fileSystem.getWriteLog()[0].fileText).to.equal("\uFEFF\"use strict\";\nconst num1 = 1;\n");
     });
 
     it("should only emit the declaration file when specified", async () => {
@@ -1098,9 +1137,9 @@ describe("Project", () => {
 
       const writeLog = fileSystem.getWriteLog();
       expect(writeLog[0].filePath).to.equal("/dist/file1.js");
-      expect(writeLog[0].fileText).to.equal(`var num1 = "1";\n`);
+      expect(writeLog[0].fileText).to.equal(`"use strict";\nconst num1 = "1";\n`);
       expect(writeLog[1].filePath).to.equal("/dist/file2.js");
-      expect(writeLog[1].fileText).to.equal(`var num2 = "2";\n`);
+      expect(writeLog[1].fileText).to.equal(`"use strict";\nconst num2 = "2";\n`);
       expect(writeLog.length).to.equal(2);
     });
   });
@@ -1113,16 +1152,16 @@ describe("Project", () => {
 
       const writeLog = fileSystem.getWriteLog();
       expect(writeLog[0].filePath).to.equal("/dist/file1.js");
-      expect(writeLog[0].fileText).to.equal("var num1 = 1;\n");
+      expect(writeLog[0].fileText).to.equal("\"use strict\";\nconst num1 = 1;\n");
       expect(writeLog[1].filePath).to.equal("/dist/file2.js");
-      expect(writeLog[1].fileText).to.equal("var num2 = 2;\n");
+      expect(writeLog[1].fileText).to.equal("\"use strict\";\nconst num2 = 2;\n");
       expect(writeLog.length).to.equal(2);
     });
 
     it("should emit with bom if specified", () => {
       const { project, fileSystem } = emitSetup({ noLib: true, outDir: "dist", emitBOM: true });
       project.emitSync({ targetSourceFile: project.getSourceFile("file1.ts") });
-      expect(fileSystem.getWriteLog()[0].fileText).to.equal("\uFEFFvar num1 = 1;\n");
+      expect(fileSystem.getWriteLog()[0].fileText).to.equal("\uFEFF\"use strict\";\nconst num1 = 1;\n");
     });
   });
 
@@ -1137,9 +1176,9 @@ describe("Project", () => {
 
       const files = result.getFiles();
       expect(files[0].filePath).to.equal("/dist/file1.js");
-      expect(files[0].text).to.equal("var num1 = 1;\n");
+      expect(files[0].text).to.equal("\"use strict\";\nconst num1 = 1;\n");
       expect(files[1].filePath).to.equal("/dist/file2.js");
-      expect(files[1].text).to.equal("var num2 = 2;\n");
+      expect(files[1].text).to.equal("\"use strict\";\nconst num2 = 2;\n");
       expect(files.length).to.equal(2);
     });
   });

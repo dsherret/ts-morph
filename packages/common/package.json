@@ -1,6 +1,6 @@
 {
   "name": "@ts-morph/common",
-  "version": "0.28.1",
+  "version": "0.29.1",
   "description": "Common functionality for ts-morph packages.",
   "main": "dist/ts-morph-common.js",
   "author": "David Sherret",
@@ -19,7 +19,7 @@
     "rollup": "rollup --config"
   },
   "dependencies": {
-    "minimatch": "^10.0.1",
+    "minimatch": "^11.0.1",
     "path-browserify": "^1.0.1",
     "tinyglobby": "^0.2.14"
   },
@@ -35,7 +35,7 @@
     "rollup": "=4.40.0",
     "ts-node": "^10.9.2",
     "tslib": "^2.8.1",
-    "typescript": "5.9.2"
+    "typescript": "6.0.2"
   },
   "publishConfig": {
     "access": "public"

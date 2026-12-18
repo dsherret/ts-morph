@@ -633,6 +633,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       || Node.isCaseClause(this)
       || Node.isDefaultClause(this)
       || Node.isJsxElement(this)
+      || Node.isUnionTypeNode(this)
     ) {
       return node.getFirstChildByKind(SyntaxKind.SyntaxList);
     }
@@ -1403,15 +1404,14 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * This will forget the current node and return a new node that can be asserted or type guarded to the correct type.
    * @param textOrWriterFunction - Text or writer function to replace with.
    * @returns The new node.
-   * @remarks This will replace the text from the `Node#getStart(true)` (or `Node#getPos()` if `replaceFullText` is true) position (start position with js docs) to `Node#getEnd()`.
+   * @remarks This will replace the text from the `Node#getStart(true)` position (start position with js docs) to `Node#getEnd()`.
    * Use `Node#getText(true)` to get all the text that will be replaced.
    */
   replaceWithText(textOrWriterFunction: string | WriterFunction): Node;
   /** @internal */
   replaceWithText(textOrWriterFunction: string | WriterFunction, writer: CodeBlockWriter): Node;
-  replaceWithText(textOrWriterFunction: string | WriterFunction, writer: CodeBlockWriter, replaceFullText: boolean): Node;
-  replaceWithText(textOrWriterFunction: string | WriterFunction, writer?: CodeBlockWriter, replaceFullText?: boolean): Node {
-    const newText = getTextFromStringOrWriter(writer || this._getWriterWithQueuedIndentation(), textOrWriterFunction);
+  replaceWithText(textOrWriterFunction: string | WriterFunction, writer?: CodeBlockWriter): Node {
+    const newText = getTextFromStringOrWriter(writer || getReplaceWithTextWriter(this), textOrWriterFunction);
     if (Node.isSourceFile(this)) {
       this.replaceText([this.getPos(), this.getEnd()], newText);
       return this;
@@ -1420,7 +1420,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     const parent = this.getParentSyntaxList() || this.getParentOrThrow();
     const childIndex = this.getChildIndex();
 
-    const start = replaceFullText ? this.getPos() : this.getStart(true);
+    const start = this.getStart(true);
     insertIntoParentTextRange({
       parent,
       insertPos: start,
@@ -1554,7 +1554,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       if (oldNode === newNode && (newNode as any).emitNode == null)
         return;
 
-      const start = oldNode.kind === ts.SyntaxKind.JsxText ? oldNode.pos : oldNode.getStart(compilerSourceFile, true);
+      const start = oldNode.getStart(compilerSourceFile, true);
       const end = oldNode.end;
       let lastTransformation: Transformation | undefined;
 
@@ -4346,6 +4346,20 @@ export class Node<NodeType extends ts.Node = ts.Node> {
 
 function getWrappedCondition(thisNode: Node, condition: ((c: Node) => boolean) | undefined): ((c: ts.Node) => boolean) | undefined {
   return condition == null ? undefined : ((c: ts.Node) => condition(thisNode._getNodeFromCompilerNode(c)));
+}
+
+function getReplaceWithTextWriter(node: Node) {
+  // these nodes start inside a template literal without an opening backtick, so
+  // the writer can't tell that indenting their newlines would change the string
+  switch (node.getKind()) {
+    case SyntaxKind.TemplateSpan:
+    case SyntaxKind.TemplateLiteralTypeSpan:
+    case SyntaxKind.TemplateMiddle:
+    case SyntaxKind.TemplateTail:
+      return node._getWriter();
+    default:
+      return node._getWriterWithQueuedIndentation();
+  }
 }
 
 function insertWhiteSpaceTextAtPos(node: Node, insertPos: number, textOrWriterFunction: string | WriterFunction, methodName: string) {
