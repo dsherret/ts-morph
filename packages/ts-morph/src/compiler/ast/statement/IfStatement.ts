@@ -1,6 +1,4 @@
-import { SyntaxKind, ts } from "@ts-morph/common";
-import { removeStatementedNodeChildren } from "../../../manipulation";
-import { Node } from "../common";
+import { ts } from "@ts-morph/common";
 import { ExpressionedNode } from "../expression";
 import { Statement } from "./Statement";
 
@@ -18,16 +16,5 @@ export class IfStatement extends IfStatementBase<ts.IfStatement> {
    */
   getElseStatement(): Statement | undefined {
     return this._getNodeFromCompilerNodeIfExists(this.compilerNode.elseStatement);
-  }
-
-  /** @inheritdoc */
-  remove() {
-    // need to also remove the else keyword if it exists
-    const nodes: Node[] = [];
-    if (Node.isIfStatement(this.getParentOrThrow()))
-      nodes.push(this.getPreviousSiblingIfKindOrThrow(SyntaxKind.ElseKeyword));
-    nodes.push(this);
-
-    removeStatementedNodeChildren(nodes);
   }
 }

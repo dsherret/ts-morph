@@ -1,6 +1,7 @@
-import { nameof, SyntaxKind } from "@ts-morph/common";
+import { nameof, NewLineKind, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
 import { ClassDeclaration, FunctionDeclaration, JSDocableNode, Node, VariableStatement } from "../../../../compiler";
+import { IndentationText } from "../../../../options";
 import { JSDocableNodeStructure, JSDocStructure, OptionalKind } from "../../../../structures";
 import { WriterFunction } from "../../../../types";
 import { getInfoFromText, getInfoFromTextWithDescendant } from "../../testHelpers";
@@ -181,6 +182,132 @@ describe("JSDocableNode", () => {
     it("should add at the end", () => {
       doTest("/**\n * Desc1\n */\nfunction identifier() {}", { description: "\nDesc2" }, "/**\n * Desc1\n */\n/**\n * Desc2\n */\nfunction identifier() {}");
     });
+
+    it("should indent a js doc and its inline member on separate lines without leaving trailing whitespace", () => {
+      const { sourceFile } = getInfoFromText("interface I { value: string; }");
+      sourceFile.getInterfaceOrThrow("I").getPropertyOrThrow("value").addJsDoc("Description");
+      expect(sourceFile.getFullText()).to.equal("interface I {\n    /** Description */\n    value: string; }");
+    });
+
+    it("should handle an inline member with no space before it", () => {
+      const { sourceFile } = getInfoFromText("interface I {value: string;}");
+      sourceFile.getInterfaceOrThrow("I").getPropertyOrThrow("value").addJsDoc("Description");
+      expect(sourceFile.getFullText()).to.equal("interface I {\n    /** Description */\n    value: string;}");
+    });
+
+    it("should use the configured newline and indentation for an inline member", () => {
+      const { sourceFile, project } = getInfoFromText("interface I { value: string; }");
+      project.manipulationSettings.set({
+        newLineKind: NewLineKind.CarriageReturnLineFeed,
+        indentationText: IndentationText.Tab,
+      });
+      sourceFile.getInterfaceOrThrow("I").getPropertyOrThrow("value").addJsDoc("Description");
+      expect(sourceFile.getFullText()).to.equal("interface I {\r\n\t/** Description */\r\n\tvalue: string; }");
+    });
+
+    it("should indent a js doc within a nested inline type", () => {
+      const { sourceFile } = getInfoFromText("interface I {\n    nested: { value: string }\n}");
+      const node = sourceFile.getDescendantsOfKind(SyntaxKind.PropertySignature).pop()!;
+      node.addJsDoc("Description");
+      expect(sourceFile.getFullText()).to.equal("interface I {\n    nested: {\n        /** Description */\n        value: string }\n}");
+    });
+
+    it("should indent inline members inside already-indented non-list containers", () => {
+      {
+        const { sourceFile } = getInfoFromText("namespace N {\n    interface I { value: string; }\n}");
+        sourceFile.getModuleOrThrow("N").getInterfaceOrThrow("I").getPropertyOrThrow("value").addJsDoc("Description");
+        expect(sourceFile.getFullText()).to.equal("namespace N {\n    interface I {\n        /** Description */\n        value: string; }\n}");
+      }
+      {
+        const { sourceFile } = getInfoFromText("namespace N {\n    class C { method() {} }\n}");
+        sourceFile.getModuleOrThrow("N").getClassOrThrow("C").getMethodOrThrow("method").addJsDoc("Description");
+        expect(sourceFile.getFullText()).to.equal("namespace N {\n    class C {\n        /** Description */\n        method() {} }\n}");
+      }
+      {
+        const { sourceFile } = getInfoFromText("namespace N {\n    enum E { A, B }\n}");
+        sourceFile.getModuleOrThrow("N").getEnumOrThrow("E").getMemberOrThrow("A").addJsDoc("Description");
+        expect(sourceFile.getFullText()).to.equal("namespace N {\n    enum E {\n        /** Description */\n        A, B }\n}");
+      }
+      {
+        const { sourceFile } = getInfoFromText("class C {\n    method() { const x = 1; }\n}");
+        sourceFile.getClassOrThrow("C").getMethodOrThrow("method").getVariableStatements()[0].addJsDoc("Description");
+        expect(sourceFile.getFullText()).to.equal("class C {\n    method() {\n        /** Description */\n        const x = 1; }\n}");
+      }
+      {
+        const { sourceFile } = getInfoFromText("function f() {\n    const fn = () => 1;\n}");
+        sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ArrowFunction).addJsDoc("Description");
+        expect(sourceFile.getFullText()).to.equal("function f() {\n    const fn =\n        /** Description */\n        () => 1;\n}");
+      }
+    });
+
+    it("should handle same-line siblings in multiline containers and at top level", () => {
+      {
+        const { sourceFile } = getInfoFromText("interface I {\n    first: string; value: number;\n}");
+        sourceFile.getInterfaceOrThrow("I").getPropertyOrThrow("value").addJsDoc("Description");
+        expect(sourceFile.getFullText()).to.equal("interface I {\n    first: string;\n    /** Description */\n    value: number;\n}");
+      }
+      {
+        const { sourceFile } = getInfoFromText("class A {} class B {}");
+        sourceFile.getClassOrThrow("B").addJsDoc("Description");
+        expect(sourceFile.getFullText()).to.equal("class A {}\n/** Description */\nclass B {}");
+      }
+    });
+
+    it("should check the insertion position when a node already has a js doc", () => {
+      {
+        const { sourceFile } = getInfoFromText("const fn = /** First */\n    () => 1;");
+        const fn = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ArrowFunction);
+        fn.addJsDoc("Second");
+        expect(sourceFile.getFullText()).to.equal("const fn = /** First */\n    /** Second */\n    () => 1;");
+        fn.insertJsDoc(0, "Zero");
+        expect(sourceFile.getFullText()).to.equal("const fn =\n    /** Zero */\n    /** First */\n    /** Second */\n    () => 1;");
+      }
+      {
+        const { sourceFile } = getInfoFromText("class C {\n    /** First */ method() {}\n}");
+        const method = sourceFile.getClassOrThrow("C").getMethodOrThrow("method");
+        method.addJsDoc("Second");
+        expect(sourceFile.getFullText()).to.equal("class C {\n    /** First */\n    /** Second */\n    method() {}\n}");
+      }
+      {
+        const { sourceFile } = getInfoFromText("class C {\n    /** First */ method() {}\n}");
+        const method = sourceFile.getClassOrThrow("C").getMethodOrThrow("method");
+        method.insertJsDoc(0, "Zero");
+        expect(sourceFile.getFullText()).to.equal("class C {\n    /** Zero */\n    /** First */ method() {}\n}");
+      }
+    });
+
+    it("should recognize js doc added to a 2-space nested inline type literal", () => {
+      const { sourceFile, project } = getInfoFromText("interface Foo {\n  someLitral: { someString: string }\n}");
+      project.manipulationSettings.set({ indentationText: IndentationText.TwoSpaces });
+      const prop = sourceFile.getDescendantsOfKind(SyntaxKind.PropertySignature).pop()!;
+      const doc = prop.addJsDoc("Description");
+      expect(doc).to.be.instanceOf(Node);
+      expect(prop.getJsDocs()).to.deep.equal([doc]);
+      expect(prop.print()).to.contain("/** Description */");
+      expect(sourceFile.getFullText()).to.equal("interface Foo {\n  someLitral: {\n    /** Description */\n    someString: string }\n}");
+    });
+
+    for (
+      const { name, code, kind } of [
+        { name: "inline type literal", code: "interface I { nested: { value: string } }", kind: SyntaxKind.PropertySignature },
+        { name: "inline interface", code: "interface I { value: string; }", kind: SyntaxKind.PropertySignature },
+        { name: "same-line member", code: "interface I { first: string; value: number; }", kind: SyntaxKind.PropertySignature },
+        { name: "inline class method", code: "class C { method() {} }", kind: SyntaxKind.MethodDeclaration },
+      ]
+    ) {
+      it(`should recognize the first js doc: ${name}`, () => {
+        const { sourceFile } = getInfoFromText(code);
+        const node = sourceFile.getDescendantsOfKind(kind).pop()! as Node & JSDocableNode;
+        const doc = node.addJsDoc("Description");
+
+        expect(doc).to.be.instanceOf(Node);
+        expect(node.getJsDocs()).to.deep.equal([doc]);
+        expect(node.print()).to.contain("/** Description */");
+
+        const secondDoc = node.addJsDoc("Second");
+        expect(node.getJsDocs()).to.deep.equal([doc, secondDoc]);
+      });
+    }
   });
 
   describe(nameof<ClassDeclaration>("set"), () => {

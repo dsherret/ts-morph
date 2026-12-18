@@ -12,19 +12,36 @@ export class RenameLocationTextManipulator implements TextManipulator {
 
   getNewText(inputText: string) {
     // get the rename locations in reverse order
-    const renameLocations = [...this.#renameLocations].sort((a, b) => b.getTextSpan().getStart() - a.getTextSpan().getStart());
+    const renameLocations = [...this.#renameLocations].sort((a, b) => {
+      const aSpan = a.getTextSpan();
+      const bSpan = b.getTextSpan();
+      return bSpan.getStart() - aSpan.getStart()
+        || bSpan.getLength() - aSpan.getLength()
+        || Number(hasAffix(b)) - Number(hasAffix(a));
+    });
     let currentPos = inputText.length;
     let result = "";
+    let prevStart: number | undefined;
+    let prevEnd: number | undefined;
 
     for (let i = 0; i < renameLocations.length; i++) {
       const renameLocation = renameLocations[i];
       const textSpan = renameLocation.getTextSpan();
+      const start = textSpan.getStart();
+      const end = textSpan.getEnd();
+
+      // skip duplicate or overlapping spans from the language service
+      if ((start === prevStart && end === prevEnd) || end > currentPos)
+        continue;
+
       result = (renameLocation.getPrefixText() || "")
         + this.#newName
         + (renameLocation.getSuffixText() || "")
-        + inputText.substring(textSpan.getEnd(), currentPos)
+        + inputText.substring(end, currentPos)
         + result;
-      currentPos = textSpan.getStart();
+      currentPos = start;
+      prevStart = start;
+      prevEnd = end;
     }
 
     return inputText.substring(0, currentPos) + result;
@@ -36,4 +53,8 @@ export class RenameLocationTextManipulator implements TextManipulator {
 
     return "..." + newText.substring(this.#renameLocations[0].getTextSpan().getStart());
   }
+}
+
+function hasAffix(renameLocation: RenameLocation) {
+  return Boolean(renameLocation.getPrefixText() || renameLocation.getSuffixText());
 }
