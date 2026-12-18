@@ -1,12 +1,13 @@
-import { ts } from "@ts-morph/common";
-import { insertIntoParentTextRange, removeChildren, removeCommaSeparatedChild } from "../../../manipulation";
-import { ParameterDeclarationSpecificStructure, ParameterDeclarationStructure, StructureKind } from "../../../structures";
+import { ArrayUtils, ts } from "@ts-morph/common";
+import { insertIntoParentTextRange, removeChildren, removeCommaSeparatedChild, verifyAndGetIndex } from "../../../manipulation";
+import { JSDocStructure, OptionalKind, ParameterDeclarationSpecificStructure, ParameterDeclarationStructure, StructureKind } from "../../../structures";
 import { WriterFunction } from "../../../types";
 import {
   BindingNamedNode,
   DecoratableNode,
   DotDotDotTokenableNode,
   InitializerExpressionableNode,
+  JSDocableNode,
   ModifierableNode,
   OverrideableNode,
   QuestionTokenableNode,
@@ -20,9 +21,9 @@ import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common/Node";
 
 const createBase = <T extends typeof Node>(ctor: T) =>
-  OverrideableNode(QuestionTokenableNode(DecoratableNode(ScopeableNode(ReadonlyableNode(ModifierableNode(
+  OverrideableNode(QuestionTokenableNode(DecoratableNode(JSDocableNode(ScopeableNode(ReadonlyableNode(ModifierableNode(
     DotDotDotTokenableNode(TypedNode(InitializerExpressionableNode(BindingNamedNode(ctor)))),
-  ))))));
+  )))))));
 export const ParameterDeclarationBase = createBase(Node);
 export class ParameterDeclaration extends ParameterDeclarationBase<ts.ParameterDeclaration> {
   /**
@@ -131,6 +132,20 @@ export class ParameterDeclaration extends ParameterDeclarationBase<ts.ParameterD
     addParensIfNecessary(this);
     super.setType.call(this, textOrWriterFunction);
     return this;
+  }
+
+  /**
+   * Inserts JS docs.
+   * @param index - Child index to insert at.
+   * @param structures - Structures to insert.
+   */
+  insertJsDocs(index: number, structures: ReadonlyArray<OptionalKind<JSDocStructure> | string | WriterFunction>) {
+    if (ArrayUtils.isNullOrEmpty(structures))
+      return [];
+
+    verifyAndGetIndex(index, this.getJsDocs().length);
+    addParensIfNecessary(this);
+    return super.insertJsDocs(index, structures);
   }
 }
 

@@ -30,6 +30,7 @@ export class ParameterDeclarationStructurePrinter extends NodePrinter<OptionalKi
       );
     }
 
+    this.factory.forJSDoc().printDocs(writer, structure.docs);
     this.factory.forDecorator().printTextsInline(writer, structure.decorators);
     this.factory.forModifierableNode().printText(writer, structure);
     writer.conditionalWrite(structure.isRestParameter, "...");

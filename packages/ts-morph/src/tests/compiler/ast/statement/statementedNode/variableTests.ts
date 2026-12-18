@@ -74,6 +74,7 @@ describe("StatementedNode", () => {
 
     it("should insert everything from the structure", () => {
       const varStructure: OptionalKindAndTrivia<MakeRequired<VariableDeclarationStructure>> = {
+        docs: [{ description: "Var doc" }],
         hasExclamationToken: true,
         name: "v",
         initializer: "5",
@@ -87,7 +88,7 @@ describe("StatementedNode", () => {
         isDefaultExport: false,
         isExported: true,
       };
-      const expectedText = "/** Testing */\nexport var v!: number = 5;\n";
+      const expectedText = "/** Testing */\nexport var /** Var doc */\n    v!: number = 5;\n";
       doTest("", 0, [structure], expectedText);
     });
   });

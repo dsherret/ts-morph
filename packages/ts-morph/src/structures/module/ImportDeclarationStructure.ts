@@ -1,11 +1,12 @@
 import { WriterFunction } from "../../types";
+import { JSDocableNodeStructure } from "../base";
 import { KindedStructure, Structure } from "../Structure.generated";
 import { StructureKind } from "../StructureKind";
 import { OptionalKind } from "../types";
 import { ImportAttributeStructure } from "./ImportAttributeStructure";
 import { ImportSpecifierStructure } from "./ImportSpecifierStructure";
 
-export interface ImportDeclarationStructure extends Structure, ImportDeclarationSpecificStructure {
+export interface ImportDeclarationStructure extends Structure, ImportDeclarationSpecificStructure, JSDocableNodeStructure {
 }
 
 export interface ImportDeclarationSpecificStructure extends KindedStructure<StructureKind.ImportDeclaration> {

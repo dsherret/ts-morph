@@ -1,15 +1,15 @@
 import { errors, SyntaxKind, ts } from "@ts-morph/common";
 import { removeChildren, removeCommaSeparatedChild } from "../../../manipulation";
 import { StructureKind, VariableDeclarationSpecificStructure, VariableDeclarationStructure } from "../../../structures";
-import { BindingNamedNode, ExclamationTokenableNode, ExportGetableNode, InitializerExpressionableNode, TypedNode } from "../base";
+import { BindingNamedNode, ExclamationTokenableNode, ExportGetableNode, InitializerExpressionableNode, JSDocableNode, TypedNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
 
 const createBase = <T extends typeof Node>(ctor: T) =>
-  ExportGetableNode(ExclamationTokenableNode(
+  JSDocableNode(ExportGetableNode(ExclamationTokenableNode(
     TypedNode(InitializerExpressionableNode(BindingNamedNode(ctor))),
-  ));
+  )));
 export const VariableDeclarationBase = createBase(Node);
 export class VariableDeclaration extends VariableDeclarationBase<ts.VariableDeclaration> {
   /**

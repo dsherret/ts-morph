@@ -38,6 +38,10 @@ describe("NamedImportExportSpecifierStructurePrinter", () => {
     it("should not write alias if it's whitespace", () => {
       doTest({ name: "test", alias: "  \n" }, "test");
     });
+
+    it("should write docs before type only export specifier", () => {
+      doTest({ docs: [{ description: "Test" }], name: "test", alias: "alias", isTypeOnly: true }, "/** Test */\n    type test as alias");
+    });
   });
 
   describe(nameof<NamedImportExportSpecifierStructurePrinter>("printTextsWithBraces"), () => {

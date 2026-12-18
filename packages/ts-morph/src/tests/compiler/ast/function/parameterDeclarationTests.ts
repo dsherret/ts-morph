@@ -154,6 +154,7 @@ describe("ParameterDeclaration", () => {
     it("should get for parameter that doesn't have anything", () => {
       doTest("function f(param) {}", {
         kind: StructureKind.Parameter,
+        docs: [],
         name: "param",
         type: undefined,
         hasQuestionToken: false,
@@ -168,8 +169,9 @@ describe("ParameterDeclaration", () => {
 
     it("should get for parameter that has everything", () => {
       // not semantically correct, but good enough for testing
-      doTest("function g(@dec public override readonly ...matrix?: boolean = true) {}", {
+      doTest("function g(/** Test */ @dec public override readonly ...matrix?: boolean = true) {}", {
         kind: StructureKind.Parameter,
+        docs: [{ kind: StructureKind.JSDoc, description: "Test", tags: [] }],
         hasQuestionToken: true,
         hasOverrideKeyword: true,
         name: "matrix",
@@ -235,6 +237,43 @@ describe("ParameterDeclaration", () => {
 
     it("should set the type when there is parens in an arrow function", () => {
       doTest("const t = (u) => '';", "any", "const t = (u: any) => '';");
+    });
+  });
+
+  describe(nameof<ParameterDeclaration>("insertJsDocs"), () => {
+    it("should add parens when inserting a js doc on an unparenthesized arrow function parameter", () => {
+      const { descendant, sourceFile } = getInfoFromTextWithDescendant<ParameterDeclaration>("const t = u => '';", SyntaxKind.Parameter);
+      const doc = descendant.addJsDoc("Description");
+      expect(descendant.wasForgotten()).to.be.false;
+      expect(descendant.getJsDocs()).to.deep.equal([doc]);
+      expect(sourceFile.getFullText()).to.equal("const t = (\n    /** Description */\n    u) => '';");
+    });
+
+    it("should keep existing parens when inserting a js doc on an arrow function parameter", () => {
+      const { descendant, sourceFile } = getInfoFromTextWithDescendant<ParameterDeclaration>("const t = (u) => '';", SyntaxKind.Parameter);
+      const doc = descendant.addJsDoc("Description");
+      expect(descendant.wasForgotten()).to.be.false;
+      expect(descendant.getJsDocs()).to.deep.equal([doc]);
+      expect(sourceFile.getFullText()).to.equal("const t = (\n    /** Description */\n    u) => '';");
+    });
+
+    it("should not add parens when inserting an empty js docs array", () => {
+      const { descendant, sourceFile } = getInfoFromTextWithDescendant<ParameterDeclaration>("const t = u => '';", SyntaxKind.Parameter);
+      expect(descendant.insertJsDocs(0, [])).to.deep.equal([]);
+      expect(sourceFile.getFullText()).to.equal("const t = u => '';");
+    });
+
+    it("should not add parens when index is out of range", () => {
+      const { descendant, sourceFile } = getInfoFromTextWithDescendant<ParameterDeclaration>("const t = u => '';", SyntaxKind.Parameter);
+      expect(() => descendant.insertJsDocs(5, ["Description"])).to.throw();
+      expect(sourceFile.getFullText()).to.equal("const t = u => '';");
+    });
+
+    it("should add parens when setting docs via set()", () => {
+      const { descendant, sourceFile } = getInfoFromTextWithDescendant<ParameterDeclaration>("const t = u => '';", SyntaxKind.Parameter);
+      descendant.set({ docs: ["Description"] });
+      expect(descendant.getJsDocs().length).to.equal(1);
+      expect(sourceFile.getFullText()).to.equal("const t = (\n    /** Description */\n    u) => '';");
     });
   });
 });
