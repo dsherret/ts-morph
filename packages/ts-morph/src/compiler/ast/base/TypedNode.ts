@@ -109,8 +109,14 @@ export function TypedNode<T extends Constructor<TypedNodeExtensionType>>(Base: T
     }
 
     removeType() {
-      if (this.getKind() === SyntaxKind.TypeAliasDeclaration)
-        throw new errors.NotSupportedError(`Cannot remove the type of a type alias. Use ${nameof<TypedNode>("setType")} instead.`);
+      switch (this.getKind()) {
+        case SyntaxKind.TypeAliasDeclaration:
+          throw new errors.NotSupportedError(`Cannot remove the type of a type alias. Use ${nameof<TypedNode>("setType")} instead.`);
+        case SyntaxKind.AsExpression:
+        case SyntaxKind.SatisfiesExpression:
+        case SyntaxKind.TypeAssertionExpression:
+          throw new errors.NotSupportedError(`Cannot remove the type of a ${this.getKindName()}. Use ${nameof<TypedNode>("setType")} instead.`);
+      }
 
       const typeNode = this.getTypeNode();
       if (typeNode == null)

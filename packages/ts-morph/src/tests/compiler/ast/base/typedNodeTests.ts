@@ -5,6 +5,7 @@ import {
   ClassDeclaration,
   FunctionDeclaration,
   InterfaceDeclaration,
+  NamedTupleMember,
   Node,
   PropertyDeclaration,
   SatisfiesExpression,
@@ -139,8 +140,37 @@ describe("TypedNode", () => {
           `const x = <string>a; const y = 1;`,
           SyntaxKind.TypeAssertionExpression,
         );
+        descendant.setType("number | undefined");
+        expect(descendant.wasForgotten()).to.be.false;
+        expect(sourceFile.getFullText()).to.equal(`const x = <number | undefined>a; const y = 1;`);
+      });
+
+      it("should throw NotSupportedError when setting empty type on type expressions", () => {
+        const { descendant: asExpr } = getInfoFromTextWithDescendant<AsExpression>(`const x = a as string;`, SyntaxKind.AsExpression);
+        expect(() => asExpr.setType("")).to.throw(errors.NotSupportedError);
+
+        const { descendant: satisfiesExpr } = getInfoFromTextWithDescendant<SatisfiesExpression>(
+          `const x = a satisfies string;`,
+          SyntaxKind.SatisfiesExpression,
+        );
+        expect(() => satisfiesExpr.setType("")).to.throw(errors.NotSupportedError);
+
+        const { descendant: assertionExpr } = getInfoFromTextWithDescendant<TypeAssertion>(`const x = <string>a;`, SyntaxKind.TypeAssertionExpression);
+        expect(() => assertionExpr.setType("")).to.throw(errors.NotSupportedError);
+      });
+    });
+
+    describe("named tuple member", () => {
+      it("should set the type of a named tuple member", () => {
+        const { descendant, sourceFile } = getInfoFromTextWithDescendant<NamedTupleMember>(`type T = [a: string];`, SyntaxKind.NamedTupleMember);
         descendant.setType("number");
-        expect(sourceFile.getFullText()).to.equal(`const x = <number>a; const y = 1;`);
+        expect(sourceFile.getFullText()).to.equal(`type T = [a: number];`);
+      });
+
+      it("should set the type of a rest named tuple member", () => {
+        const { descendant, sourceFile } = getInfoFromTextWithDescendant<NamedTupleMember>(`type T = [...a: string[]];`, SyntaxKind.NamedTupleMember);
+        descendant.setType("number[]");
+        expect(sourceFile.getFullText()).to.equal(`type T = [...a: number[]];`);
       });
     });
 
@@ -166,6 +196,10 @@ describe("TypedNode", () => {
 
       it("should set with array binding pattern", () => {
         doTest(`function Identifier([foo]) {}`, "number[]", `function Identifier([foo]: number[]) {}`);
+      });
+
+      it("should set on a rest parameter", () => {
+        doTest(`function Identifier(...args) {}`, "string[]", `function Identifier(...args: string[]) {}`);
       });
 
       it("should set when explicit", () => {
@@ -215,6 +249,11 @@ describe("TypedNode", () => {
         doTest(`var identifier;`, "number", `var identifier: number;`);
       });
 
+      it("should set with binding pattern and exclamation token", () => {
+        doTest(`const { a } = foo;`, "{ a: number }", `const { a }: { a: number } = foo;`);
+        doTest(`let x!;`, "number", `let x!: number;`);
+      });
+
       it("should set when type exists", () => {
         doTest(`var identifier: string;`, "number", `var identifier: number;`);
       });
@@ -254,7 +293,21 @@ describe("TypedNode", () => {
 
     it("should throw an error when removing a type alias", () => {
       const { firstChild } = getInfoFromText<TypeAliasDeclaration>(`type Identifier = string;`);
-      expect(() => firstChild.removeType()).to.throw();
+      expect(() => firstChild.removeType()).to.throw(errors.NotSupportedError);
+    });
+
+    it("should throw NotSupportedError when removing the type of type expressions", () => {
+      const { descendant: asExpr } = getInfoFromTextWithDescendant<AsExpression>(`const x = a as string;`, SyntaxKind.AsExpression);
+      expect(() => asExpr.removeType()).to.throw(errors.NotSupportedError);
+
+      const { descendant: satisfiesExpr } = getInfoFromTextWithDescendant<SatisfiesExpression>(
+        `const x = a satisfies string;`,
+        SyntaxKind.SatisfiesExpression,
+      );
+      expect(() => satisfiesExpr.removeType()).to.throw(errors.NotSupportedError);
+
+      const { descendant: assertionExpr } = getInfoFromTextWithDescendant<TypeAssertion>(`const x = <string>a;`, SyntaxKind.TypeAssertionExpression);
+      expect(() => assertionExpr.removeType()).to.throw(errors.NotSupportedError);
     });
   });
 
