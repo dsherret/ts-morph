@@ -476,6 +476,15 @@ describe("StatementedNode", () => {
       doSourceFileTest("if (true) {\n    console.log(6);\n}\n", [0, 0], "");
     });
 
+    it("should preserve a blank line when removing consecutive statements adjacent to or spanning a blank line", () => {
+      doSourceFileTest("import a from 'a';\nimport b from 'b';\nimport c from 'c';\n\nconst x = 1;\n", [1, 2], "import a from 'a';\n\nconst x = 1;\n");
+      doSourceFileTest("import a from 'a';\nimport b from 'b';\n\nconst c = 1;\nconst d = 2;\n", [1, 2], "import a from 'a';\n\nconst d = 2;\n");
+    });
+
+    it("should not preserve blank lines that belonged to a removed body declaration", () => {
+      doSourceFileTest("const a = 1;\n\nfunction f() {}\n\nconst b = 2;\n", [1, 1], "const a = 1;\nconst b = 2;\n");
+    });
+
     function doFirstChildTest<T extends Node>(code: string, range: [number, number], expectedCode: string, kind?: SyntaxKind) {
       const { sourceFile, firstChild } = getInfoFromTextWithSyntax<T>(code, kind);
       const nodes = (firstChild as any as StatementedNode).removeStatements(range);

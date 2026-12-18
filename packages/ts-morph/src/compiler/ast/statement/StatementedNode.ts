@@ -21,6 +21,7 @@ import {
 } from "../../../structures";
 import { Constructor, WriterFunction } from "../../../types";
 import { getNodeByNameOrFindFunction, getNotFoundErrorMessageForNameOrFindFunction, isNodeAmbientOrInAmbientContext, nodeHasName } from "../../../utils";
+import { insertChildrenIntoConciseArrowFunction, insertStatementsIntoConciseArrowFunction, isConciseArrowFunction } from "../base/helpers";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { ClassDeclaration } from "../class";
@@ -518,10 +519,13 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
     }
 
     addStatements(textOrWriterFunction: string | WriterFunction | ReadonlyArray<string | WriterFunction | StatementStructures>) {
-      return this.insertStatements(this._getCompilerStatementsWithComments().length, textOrWriterFunction);
+      return this.insertStatements(getEndStatementIndex(this), textOrWriterFunction);
     }
 
     insertStatements(index: number, statements: string | WriterFunction | ReadonlyArray<string | WriterFunction | StatementStructures>) {
+      if (isConciseArrowFunction(this))
+        return insertStatementsIntoConciseArrowFunction(this, index, statements);
+
       addBodyIfNotExists(this);
       const writerFunction = (writer: CodeBlockWriter) => {
         const statementsPrinter = this._context.structurePrinterFactory.forStatement({ isAmbient: isNodeAmbientOrInAmbientContext(this) });
@@ -565,7 +569,7 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
     }
 
     addClasses(structures: ReadonlyArray<OptionalKind<ClassDeclarationStructure>>) {
-      return this.insertClasses(this._getCompilerStatementsWithComments().length, structures);
+      return this.insertClasses(getEndStatementIndex(this), structures);
     }
 
     insertClass(index: number, structure: OptionalKind<ClassDeclarationStructure>) {
@@ -613,7 +617,7 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
     }
 
     addEnums(structures: ReadonlyArray<OptionalKind<EnumDeclarationStructure>>) {
-      return this.insertEnums(this._getCompilerStatementsWithComments().length, structures);
+      return this.insertEnums(getEndStatementIndex(this), structures);
     }
 
     insertEnum(index: number, structure: OptionalKind<EnumDeclarationStructure>) {
@@ -660,7 +664,7 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
     }
 
     addFunctions(structures: ReadonlyArray<OptionalKind<FunctionDeclarationStructure>>) {
-      return this.insertFunctions(this._getCompilerStatementsWithComments().length, structures);
+      return this.insertFunctions(getEndStatementIndex(this), structures);
     }
 
     insertFunction(index: number, structure: OptionalKind<FunctionDeclarationStructure>) {
@@ -718,7 +722,7 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
     }
 
     addInterfaces(structures: ReadonlyArray<OptionalKind<InterfaceDeclarationStructure>>) {
-      return this.insertInterfaces(this._getCompilerStatementsWithComments().length, structures);
+      return this.insertInterfaces(getEndStatementIndex(this), structures);
     }
 
     insertInterface(index: number, structure: OptionalKind<InterfaceDeclarationStructure>) {
@@ -765,7 +769,7 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
     }
 
     addModules(structures: ReadonlyArray<OptionalKind<ModuleDeclarationStructure>>) {
-      return this.insertModules(this._getCompilerStatementsWithComments().length, structures);
+      return this.insertModules(getEndStatementIndex(this), structures);
     }
 
     insertModule(index: number, structure: OptionalKind<ModuleDeclarationStructure>) {
@@ -813,7 +817,7 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
     }
 
     addTypeAliases(structures: ReadonlyArray<OptionalKind<TypeAliasDeclarationStructure>>) {
-      return this.insertTypeAliases(this._getCompilerStatementsWithComments().length, structures);
+      return this.insertTypeAliases(getEndStatementIndex(this), structures);
     }
 
     insertTypeAlias(index: number, structure: OptionalKind<TypeAliasDeclarationStructure>) {
@@ -888,7 +892,7 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
     }
 
     addVariableStatements(structures: ReadonlyArray<OptionalKind<VariableStatementStructure>>) {
-      return this.insertVariableStatements(this._getCompilerStatementsWithComments().length, structures);
+      return this.insertVariableStatements(getEndStatementIndex(this), structures);
     }
 
     insertVariableStatement(index: number, structure: OptionalKind<VariableStatementStructure>) {
@@ -995,15 +999,19 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
           return undefined;
         else
           return body.compilerNode as ts.Block;
-      } else if (Node.isBodyable(this) || Node.isBodied(this))
-        return this.getBody()?.compilerNode as ts.Block | undefined;
-      else if (Node.isBlock(this) || Node.isModuleBlock(this))
+      } else if (Node.isBodyable(this) || Node.isBodied(this)) {
+        const body = this.getBody()?.compilerNode;
+        return body != null && ts.isBlock(body) ? body : undefined;
+      } else if (Node.isBlock(this) || Node.isModuleBlock(this))
         return this.compilerNode;
       else
         throw new errors.NotImplementedError(`Could not find the statements for node kind: ${this.getKindName()}, text: ${this.getText()}`);
     }
 
     _insertChildren<TNode extends Node>(opts: InsertChildrenOptions) {
+      if (isConciseArrowFunction(this))
+        return insertChildrenIntoConciseArrowFunction<TNode>(this, opts);
+
       addBodyIfNotExists(this);
 
       return insertIntoBracesOrSourceFileWithGetChildren<TNode>({
@@ -1044,4 +1052,10 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
 function addBodyIfNotExists(node: Node) {
   if (Node.isBodyable(node) && !node.hasBody())
     node.addBody();
+}
+
+function getEndStatementIndex(node: Node & { _getCompilerStatementsWithComments(): ts.Statement[] }) {
+  if (isConciseArrowFunction(node))
+    return 1;
+  return node._getCompilerStatementsWithComments().length;
 }

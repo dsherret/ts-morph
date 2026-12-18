@@ -1,4 +1,4 @@
-import { errors, nameof } from "@ts-morph/common";
+import { errors, ModuleKind, ModuleResolutionKind, nameof } from "@ts-morph/common";
 import { expect } from "chai";
 import { Program } from "../../../compiler";
 import { getFileSystemHostWithFiles } from "../../testHelpers";
@@ -69,5 +69,27 @@ describe("Program", () => {
       const librarySourceFile = sourceFile.getImportDeclarations()[0].getModuleSpecifierSourceFileOrThrow();
       return { program: project.getProgram(), librarySourceFile };
     }
+  });
+
+  describe(nameof<Program>("getEmitModuleResolutionKind"), () => {
+    it("should return the module resolution kind without creating the compiler program", () => {
+      const { project } = getInfoFromText("", {
+        compilerOptions: {
+          module: ModuleKind.ESNext,
+          moduleResolution: ModuleResolutionKind.Bundler,
+        },
+      });
+      const program = project.getProgram();
+      expect(program._isCompilerProgramCreated()).to.be.false;
+      expect(program.getEmitModuleResolutionKind()).to.equal(ModuleResolutionKind.Bundler);
+      expect(program._isCompilerProgramCreated()).to.be.false;
+    });
+
+    it("should throw after the program is disposed", () => {
+      const { project } = getInfoFromText("");
+      const program = project.getProgram();
+      project.dispose();
+      expect(() => program.getEmitModuleResolutionKind()).to.throw(errors.InvalidOperationError);
+    });
   });
 });

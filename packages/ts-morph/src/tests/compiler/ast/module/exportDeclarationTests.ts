@@ -540,6 +540,10 @@ describe("ExportDeclaration", () => {
     it("should remove the export declaration", () => {
       doTest("export * from 'i';\nexport * from 'j';\nexport * from 'k';\n", 1, "export * from 'i';\nexport * from 'k';\n");
     });
+
+    it("should preserve a following blank line when removing the last export declaration before a statement", () => {
+      doTest("export * from 'i';\nexport * from 'j';\n\nconst x = 1;\n", 1, "export * from 'i';\n\nconst x = 1;\n");
+    });
   });
 
   describe(nameof<ExportDeclaration>("toNamespaceExport"), () => {

@@ -41,6 +41,7 @@ export class ProjectContext {
   readonly #compilerOptions: CompilerOptionsContainer;
   readonly #customTypeChecker: TypeChecker | undefined;
   readonly #project: Project | undefined;
+  readonly #hasCustomResolutionHost: boolean;
   #isDisposed = false;
 
   get project(): Project {
@@ -60,12 +61,13 @@ export class ProjectContext {
 
   constructor(params: ProjectContextCreationParams) {
     this.#project = params.project;
+    this.#hasCustomResolutionHost = params.resolutionHost != null;
     this.fileSystemWrapper = params.fileSystemWrapper;
     this.#compilerOptions = params.compilerOptionsContainer;
     this.compilerFactory = new CompilerFactory(this);
     this.inProjectCoordinator = new InProjectCoordinator(this.compilerFactory);
     this.structurePrinterFactory = new StructurePrinterFactory(() => this.manipulationSettings.getFormatCodeSettings());
-    this.lazyReferenceCoordinator = new LazyReferenceCoordinator(this.compilerFactory);
+    this.lazyReferenceCoordinator = new LazyReferenceCoordinator(this);
     this.directoryCoordinator = new DirectoryCoordinator(this.compilerFactory, params.fileSystemWrapper);
     this.#languageService = params.createLanguageService
       ? new LanguageService({
@@ -125,6 +127,13 @@ export class ProjectContext {
    */
   hasLanguageService() {
     return this.#languageService != null;
+  }
+
+  /**
+   * Gets if a custom resolution host was provided.
+   */
+  hasCustomResolutionHost() {
+    return this.#hasCustomResolutionHost;
   }
 
   /**
@@ -228,7 +237,7 @@ export class ProjectContext {
     } finally {
       this.compilerFactory.dispose();
       this.inProjectCoordinator.clear();
-      this.lazyReferenceCoordinator.clearDirtySourceFiles();
+      this.lazyReferenceCoordinator.dispose();
     }
   }
 
