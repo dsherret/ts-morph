@@ -11,7 +11,11 @@
   "types": "lib/ts-morph-bootstrap.d.ts",
   "author": "David Sherret",
   "license": "MIT",
-  "repository": "git+https://github.com/dsherret/ts-morph.git",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dsherret/ts-morph.git",
+    "directory": "packages/bootstrap"
+  },
   "scripts": {
     "build": "deno task build:declarations && deno task build:node",
     "build:node": "rimraf dist && deno task rollup",
