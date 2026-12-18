@@ -151,7 +151,7 @@ function getInsertPos(node: TypeParameteredNode & Node) {
   const namedNode = node as any as (NamedNode & Node);
   if (namedNode.getNameNode != null)
     return namedNode.getNameNode().getEnd();
-  else if (Node.isCallSignatureDeclaration(node) || Node.isFunctionTypeNode(node) || Node.isArrowFunction(node))
+  else if (Node.isCallSignatureDeclaration(node) || Node.isFunctionTypeNode(node) || Node.isConstructorTypeNode(node) || Node.isArrowFunction(node))
     return node.getFirstChildByKindOrThrow(SyntaxKind.OpenParenToken).getStart();
   else
     throw new errors.NotImplementedError(`Not implemented scenario inserting type parameters for node with kind ${node.getKindName()}.`);

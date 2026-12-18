@@ -174,17 +174,28 @@ export declare abstract class SettingsContainer<T extends object> {
 export type StandardizedFilePath = string & {
       _standardizedFilePathBrand: undefined;
   };
-declare const ArgumentError: typeof errors.ArgumentError;
-declare const ArgumentNullOrWhitespaceError: typeof errors.ArgumentNullOrWhitespaceError;
-declare const ArgumentOutOfRangeError: typeof errors.ArgumentOutOfRangeError;
-declare const ArgumentTypeError: typeof errors.ArgumentTypeError;
-declare const BaseError: typeof errors.BaseError;
-declare const DirectoryNotFoundError: typeof errors.DirectoryNotFoundError;
-declare const FileNotFoundError: typeof errors.FileNotFoundError;
-declare const InvalidOperationError: typeof errors.InvalidOperationError;
-declare const NotImplementedError: typeof errors.NotImplementedError;
-declare const NotSupportedError: typeof errors.NotSupportedError;
-declare const PathNotFoundError: typeof errors.PathNotFoundError;
+export declare const ArgumentError: typeof errors.ArgumentError;
+export type ArgumentError = errors.ArgumentError;
+export declare const ArgumentNullOrWhitespaceError: typeof errors.ArgumentNullOrWhitespaceError;
+export type ArgumentNullOrWhitespaceError = errors.ArgumentNullOrWhitespaceError;
+export declare const ArgumentOutOfRangeError: typeof errors.ArgumentOutOfRangeError;
+export type ArgumentOutOfRangeError = errors.ArgumentOutOfRangeError;
+export declare const ArgumentTypeError: typeof errors.ArgumentTypeError;
+export type ArgumentTypeError = errors.ArgumentTypeError;
+export declare const BaseError: typeof errors.BaseError;
+export type BaseError = errors.BaseError;
+export declare const DirectoryNotFoundError: typeof errors.DirectoryNotFoundError;
+export type DirectoryNotFoundError = errors.DirectoryNotFoundError;
+export declare const FileNotFoundError: typeof errors.FileNotFoundError;
+export type FileNotFoundError = errors.FileNotFoundError;
+export declare const InvalidOperationError: typeof errors.InvalidOperationError;
+export type InvalidOperationError = errors.InvalidOperationError;
+export declare const NotImplementedError: typeof errors.NotImplementedError;
+export type NotImplementedError = errors.NotImplementedError;
+export declare const NotSupportedError: typeof errors.NotSupportedError;
+export type NotSupportedError = errors.NotSupportedError;
+export declare const PathNotFoundError: typeof errors.PathNotFoundError;
+export type PathNotFoundError = errors.PathNotFoundError;
 
 export declare class Directory {
   #private;
@@ -948,7 +959,7 @@ export type LocalTargetDeclarations = SourceFile | ClassDeclaration | InterfaceD
  * Declarations that can be exported from a module.
  * @remarks This may be missing some types. Please open an issue if this returns a type not listed here.
  */
-export type ExportedDeclarations = ClassDeclaration | InterfaceDeclaration | EnumDeclaration | FunctionDeclaration | VariableDeclaration | TypeAliasDeclaration | ModuleDeclaration | Expression | SourceFile;
+export type ExportedDeclarations = BindingElement | ClassDeclaration | InterfaceDeclaration | EnumDeclaration | FunctionDeclaration | VariableDeclaration | TypeAliasDeclaration | ModuleDeclaration | Expression | SourceFile;
 export declare function AmbientableNode<T extends Constructor<AmbientableNodeExtensionType>>(Base: T): Constructor<AmbientableNode> & T;
 
 export interface AmbientableNode {
@@ -8038,8 +8049,6 @@ export declare class IfStatement extends IfStatementBase<ts.IfStatement> {
   getThenStatement(): Statement;
   /** Gets this if statement's else statement. */
   getElseStatement(): Statement | undefined;
-  /** @inheritdoc */
-  remove(): void;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.IfStatement>;
   /** @inheritdoc **/
@@ -8085,7 +8094,11 @@ export declare class ReturnStatement extends ReturnStatementBase<ts.ReturnStatem
 declare const StatementBase: Constructor<ChildOrderableNode> & typeof Node;
 
 export declare class Statement<T extends ts.Statement = ts.Statement> extends StatementBase<T> {
-  /** Removes the statement. */
+  /**
+   * Removes the statement.
+   * @throws InvalidOperationError when the statement is an if statement's then statement, or an else statement
+   * whose removal would cause an outer else to belong to its if statement.
+   */
   remove(): void;
 }
 
@@ -8670,14 +8683,12 @@ export declare class ExpressionWithTypeArguments extends ExpressionWithTypeArgum
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ExpressionWithTypeArguments>>;
 }
 
-declare const FunctionOrConstructorTypeNodeBaseBase: Constructor<SignaturedDeclaration> & typeof TypeNode;
+declare const FunctionOrConstructorTypeNodeBaseBase: Constructor<TypeParameteredNode> & Constructor<SignaturedDeclaration> & typeof TypeNode;
 
 export declare class FunctionOrConstructorTypeNodeBase<T extends ts.FunctionOrConstructorTypeNode = ts.FunctionOrConstructorTypeNode> extends FunctionOrConstructorTypeNodeBaseBase<T> {
 }
 
-declare const FunctionTypeNodeBase: Constructor<TypeParameteredNode> & typeof FunctionOrConstructorTypeNodeBase;
-
-export declare class FunctionTypeNode extends FunctionTypeNodeBase<ts.FunctionTypeNode> {
+export declare class FunctionTypeNode extends FunctionOrConstructorTypeNodeBase<ts.FunctionTypeNode> {
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.FunctionTypeNode>;
   /** @inheritdoc **/
@@ -9128,13 +9139,21 @@ export declare class Symbol {
   getName(): string;
   /** Gets the escaped name. */
   getEscapedName(): string;
-  /** Gets the aliased symbol or throws if it doesn't exist. */
+  /**
+   * Follows all aliases (ex. imports, re-exports, or `export default` aliases) to get the original symbol,
+   * or throws if this symbol is not an alias.
+   * @remarks Use `getImmediatelyAliasedSymbolOrThrow()` to follow only a single alias.
+   */
   getAliasedSymbolOrThrow(message?: string | (() => string)): Symbol;
   /** Follows a single alias to get the immediately aliased symbol or returns undefined if it doesn't exist. */
   getImmediatelyAliasedSymbol(): Symbol | undefined;
   /** Follows a single alias to get the immediately aliased symbol or throws if it doesn't exist. */
   getImmediatelyAliasedSymbolOrThrow(message?: string | (() => string)): Symbol;
-  /** Gets the aliased symbol or returns undefined if it doesn't exist. */
+  /**
+   * Follows all aliases (ex. imports, re-exports, or `export default` aliases) to get the original symbol,
+   * or returns undefined if this symbol is not an alias.
+   * @remarks Use `getImmediatelyAliasedSymbol()` to follow only a single alias.
+   */
   getAliasedSymbol(): Symbol | undefined;
   /**
    * Gets the export symbol of the symbol if its a local symbol with a corresponding export symbol. Otherwise returns the current symbol.
@@ -9850,8 +9869,10 @@ export declare class TypeChecker {
    */
   getSymbolAtLocation(node: Node): Symbol | undefined;
   /**
-   * Gets the aliased symbol of a symbol.
-   * @param symbol - Symbol to get the alias symbol of.
+   * Follows all aliases (ex. imports, re-exports, or `export default` aliases) to get the original symbol,
+   * or returns undefined if the symbol is not an alias.
+   * @param symbol - Symbol to get the aliased symbol of.
+   * @remarks Use `getImmediatelyAliasedSymbol()` to follow only a single alias.
    */
   getAliasedSymbol(symbol: Symbol): Symbol | undefined;
   /**

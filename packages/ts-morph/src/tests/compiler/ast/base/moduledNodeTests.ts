@@ -12,6 +12,7 @@ import {
   SourceFile,
 } from "../../../../compiler";
 import { Project } from "../../../../Project";
+import { Writers } from "../../../../structurePrinters/Writers";
 import { ExportAssignmentStructure, ExportDeclarationStructure, ImportDeclarationStructure, OptionalKind } from "../../../../structures";
 import { getInfoFromText } from "../../testHelpers";
 
@@ -324,6 +325,48 @@ describe("ModuledNode", () => {
     it("should always add at the end of the file", () => {
       doTest(`export class MyClass {}\n`, { moduleSpecifier: "./file" }, `export class MyClass {}\n\nexport * from "./file";\n`);
     });
+
+    it("should preserve indentation when adding class members after a local type export", () => {
+      const { sourceFile } = getInfoFromText("type T = string;\n");
+      sourceFile.addExportDeclaration({ isTypeOnly: true, namedExports: ["T"] });
+      const classDeclaration = sourceFile.addClass({ isDefaultExport: true });
+      classDeclaration.addProperty({ name: "value", type: "T" });
+      const ctor = classDeclaration.addConstructor();
+      ctor.addParameter({ name: "opts", type: Writers.object({ value: "T" }) });
+      const method = classDeclaration.addMethod({ name: "getValue" });
+      method.setBodyText("return this.value;");
+
+      expect(classDeclaration.getText()).to.equal(
+        "export default class {\n"
+          + "    value: T;\n\n"
+          + "    constructor(opts: {\n"
+          + "        value: T\n"
+          + "    }) {\n"
+          + "    }\n\n"
+          + "    getValue() {\n"
+          + "        return this.value;\n"
+          + "    }\n"
+          + "}",
+      );
+    });
+
+    it("should preserve indentation when adding a class with members inside a module after a local export", () => {
+      const { sourceFile } = getInfoFromText("declare module \"foo\" {\n    type T = string;\n}\n");
+      const mod = sourceFile.getModuleOrThrow("\"foo\"");
+      mod.addExportDeclaration({ isTypeOnly: true, namedExports: ["T"] });
+      const classDeclaration = mod.addClass({ name: "Bar" });
+      classDeclaration.addProperty({ name: "value", type: "T" });
+
+      expect(sourceFile.getText()).to.equal(
+        "declare module \"foo\" {\n"
+          + "    type T = string;\n\n"
+          + "    export type { T };\n\n"
+          + "    class Bar {\n"
+          + "        value: T;\n"
+          + "    }\n"
+          + "}\n",
+      );
+    });
   });
 
   describe(nameof<ModuledNode>("addExportDeclarations"), () => {
@@ -551,13 +594,40 @@ describe("ModuledNode", () => {
         if (
           !Node.isClassDeclaration(node) && !Node.isInterfaceDeclaration(node) && !Node.isEnumDeclaration(node) && !Node.isFunctionDeclaration(node)
           && !Node.isVariableDeclaration(node) && !Node.isTypeAliasDeclaration(node) && !Node.isModuleDeclaration(node)
-          && !Node.isExpression(node) && !Node.isSourceFile(node)
+          && !Node.isExpression(node) && !Node.isSourceFile(node) && !Node.isBindingElement(node)
         ) {
           const assertNever: never = node;
           throw new Error(`Node was not an exported declaration: ${(node as Node).getKindName()}`);
         }
       }
     }
+
+    it("should get binding elements from exported destructuring declarations", () => {
+      const { sourceFile } = getInfoFromText(
+        `export const { foo, bar: baz, ...rest } = { foo: 1, bar: 2, other: 3 };\n`
+          + `export const [first, ...[second, third]] = [1, 2, 3];\n`
+          + `export const { nested: { value } } = { nested: { value: 4 } };`,
+      );
+
+      assertMapsEqual([
+        ["foo", ["foo"]],
+        ["baz", ["bar: baz"]],
+        ["rest", ["...rest"]],
+        ["first", ["first"]],
+        ["second", ["second"]],
+        ["third", ["third"]],
+        ["value", ["value"]],
+      ], sourceFile.getExportedDeclarations());
+
+      const bindingElement = sourceFile.getDescendants().find(Node.isBindingElement)!;
+      const exportedDeclaration: ExportedDeclarations = bindingElement;
+      expect(exportedDeclaration.getKindName()).to.equal("BindingElement");
+
+      for (const declarations of sourceFile.getExportedDeclarations().values()) {
+        for (const declaration of declarations)
+          expect(Node.isBindingElement(declaration)).to.equal(true);
+      }
+    });
 
     it("should get from a file", () => {
       const project = new Project({ useInMemoryFileSystem: true });
