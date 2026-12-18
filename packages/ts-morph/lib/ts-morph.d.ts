@@ -7547,13 +7547,19 @@ export declare class SourceFile extends SourceFileBase<ts.SourceFile> {
   /** Gets the full text with leading trivia. */
   getFullText(): string;
   /**
-   * Gets the line and column number at the provided position (1-indexed).
+   * Gets the line and column number (1-indexed) at the provided position.
    * @param pos - Position in the source file.
    */
   getLineAndColumnAtPos(pos: number): {
         line: number;
         column: number;
     };
+  /**
+   * Gets the position at the provided line and column number (1-indexed).
+   * @param line - Line number in the source file (1-indexed).
+   * @param column - Column number in the source file (1-indexed).
+   */
+  getPosAtLineAndColumn(line: number, column: number): number;
   /**
    * Gets the character count from the start of the line to the provided position.
    * @param pos - Position.
