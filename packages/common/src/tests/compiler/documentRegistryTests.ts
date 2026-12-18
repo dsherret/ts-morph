@@ -178,4 +178,198 @@ describe("DocumentRegistry", () => {
     expect(registry.getSourceFileVersion(recreated)).to.equal("0");
     expect(recreated).to.not.equal(updated);
   });
+
+  describe("impliedNodeFormat", () => {
+    for (const module of [ts.ModuleKind.Node16, ts.ModuleKind.Node18, ts.ModuleKind.Node20, ts.ModuleKind.NodeNext]) {
+      it(`should infer impliedNodeFormat from package.json and file extensions under ${ts.ModuleKind[module]}`, () => {
+        const { fileSystem, registry } = setup();
+        fileSystem.writeFileSync(fileSystem.getStandardizedAbsolutePath("/esm/package.json"), JSON.stringify({ type: "module" }));
+        fileSystem.writeFileSync(fileSystem.getStandardizedAbsolutePath("/cjs/package.json"), JSON.stringify({ type: "commonjs" }));
+        const options: ts.CompilerOptions = { module };
+
+        const cases: [string, ts.ScriptKind, ts.ResolutionMode][] = [
+          ["/esm/file.ts", ts.ScriptKind.TS, ts.ModuleKind.ESNext],
+          ["/cjs/file.ts", ts.ScriptKind.TS, ts.ModuleKind.CommonJS],
+          ["/file.ts", ts.ScriptKind.TS, ts.ModuleKind.CommonJS],
+          ["/file.mts", ts.ScriptKind.TS, ts.ModuleKind.ESNext],
+          ["/file.d.mts", ts.ScriptKind.TS, ts.ModuleKind.ESNext],
+          ["/esm/file.cts", ts.ScriptKind.TS, ts.ModuleKind.CommonJS],
+          ["/esm/file.d.cts", ts.ScriptKind.TS, ts.ModuleKind.CommonJS],
+          ["/esm/data.json", ts.ScriptKind.JSON, undefined],
+        ];
+        for (const [path, scriptKind, expectedFormat] of cases) {
+          const text = scriptKind === ts.ScriptKind.JSON ? `{"a": 1}` : "export const value = 1;";
+          const sf = registry.createOrUpdateSourceFile(
+            fileSystem.getStandardizedAbsolutePath(path),
+            options,
+            ts.ScriptSnapshot.fromString(text),
+            scriptKind,
+          );
+          expect(sf.impliedNodeFormat, path).to.equal(expectedFormat);
+        }
+      });
+    }
+
+    it("should infer impliedNodeFormat from an unsaved in-memory package.json in the registry", () => {
+      const { fileSystem, registry } = setup();
+      const options: ts.CompilerOptions = { module: ts.ModuleKind.NodeNext };
+      const packageJsonPath = fileSystem.getStandardizedAbsolutePath("/esm/package.json");
+      const filePath = fileSystem.getStandardizedAbsolutePath("/esm/file.ts");
+
+      registry.createOrUpdateSourceFile(packageJsonPath, options, ts.ScriptSnapshot.fromString(`{"type": "module"}`), ts.ScriptKind.JSON);
+      expect(fileSystem.fileExistsSync(packageJsonPath)).to.equal(false);
+
+      const esmFile = registry.createOrUpdateSourceFile(filePath, options, ts.ScriptSnapshot.fromString("export const a = 1;"), ts.ScriptKind.TS);
+      expect(esmFile.impliedNodeFormat).to.equal(ts.ModuleKind.ESNext);
+
+      registry.createOrUpdateSourceFile(packageJsonPath, options, ts.ScriptSnapshot.fromString(`{"type": "commonjs"}`), ts.ScriptKind.JSON);
+      const cjsFile = registry.createOrUpdateSourceFile(filePath, options, ts.ScriptSnapshot.fromString("export const a = 2;"), ts.ScriptKind.TS);
+      expect(cjsFile.impliedNodeFormat).to.equal(ts.ModuleKind.CommonJS);
+    });
+
+    it("should use impliedNodeFormat for moduleDetection Auto under NodeNext", () => {
+      const { fileSystem, registry } = setup();
+      fileSystem.writeFileSync(fileSystem.getStandardizedAbsolutePath("/esm/package.json"), JSON.stringify({ type: "module" }));
+      fileSystem.writeFileSync(fileSystem.getStandardizedAbsolutePath("/cjs/package.json"), JSON.stringify({ type: "commonjs" }));
+      const options: ts.CompilerOptions = { module: ts.ModuleKind.NodeNext, moduleDetection: ts.ModuleDetectionKind.Auto };
+
+      const esmFile = registry.createOrUpdateSourceFile(
+        fileSystem.getStandardizedAbsolutePath("/esm/script.ts"),
+        options,
+        ts.ScriptSnapshot.fromString("const value = 1;"),
+        ts.ScriptKind.TS,
+      );
+      expect(esmFile.impliedNodeFormat).to.equal(ts.ModuleKind.ESNext);
+      expect(ts.isExternalModule(esmFile)).to.equal(true);
+
+      const cjsFile = registry.createOrUpdateSourceFile(
+        fileSystem.getStandardizedAbsolutePath("/cjs/script.ts"),
+        options,
+        ts.ScriptSnapshot.fromString("const value = 1;"),
+        ts.ScriptKind.TS,
+      );
+      expect(cjsFile.impliedNodeFormat).to.equal(ts.ModuleKind.CommonJS);
+      expect(ts.isExternalModule(cjsFile)).to.equal(false);
+    });
+
+    it("should use MinimalResolutionCacheHost and honor explicit impliedNodeFormat overrides", () => {
+      const { fileSystem, registry } = setup();
+      const options: ts.CompilerOptions = { module: ts.ModuleKind.NodeNext };
+      let packageJsonCacheRequested = false;
+      const resolutionCache = ts.createModuleResolutionCache("/", fileName => fileName, options);
+      const host: ts.MinimalResolutionCacheHost = {
+        getCompilationSettings: () => options,
+        getCompilerHost: () => ({
+          getModuleResolutionCache: () => ({
+            ...resolutionCache,
+            getPackageJsonInfoCache: () => {
+              packageJsonCacheRequested = true;
+              return resolutionCache.getPackageJsonInfoCache();
+            },
+          }),
+        } as ts.CompilerHost),
+        fileExists: path => path === "/host-esm/package.json",
+        readFile: path => path === "/host-esm/package.json" ? `{"type": "module"}` : undefined,
+      };
+      const snapshot = ts.ScriptSnapshot.fromString("export const value = 1;");
+
+      const acquired = registry.acquireDocument("/host-esm/file.ts", host, snapshot, "0", ts.ScriptKind.TS);
+      expect(acquired.impliedNodeFormat).to.equal(ts.ModuleKind.ESNext);
+      expect(packageJsonCacheRequested).to.equal(true);
+
+      const updated = registry.updateDocument("/host-esm/file.ts", host, ts.ScriptSnapshot.fromString("export const value = 2;"), "1", ts.ScriptKind.TS);
+      expect(updated.impliedNodeFormat).to.equal(ts.ModuleKind.ESNext);
+
+      const explicitUndefined = registry.updateDocument("/host-esm/file.ts", host, snapshot, "2", ts.ScriptKind.TS, {
+        languageVersion: ts.ScriptTarget.ES2020,
+        impliedNodeFormat: undefined,
+      });
+      expect(explicitUndefined.impliedNodeFormat).to.equal(undefined);
+
+      fileSystem.writeFileSync(fileSystem.getStandardizedAbsolutePath("/cjs/package.json"), JSON.stringify({ type: "commonjs" }));
+      const explicitEsm = registry.acquireDocument("/cjs/file.ts", options, snapshot, "0", ts.ScriptKind.TS, {
+        languageVersion: ts.ScriptTarget.ES2020,
+        impliedNodeFormat: ts.ModuleKind.ESNext,
+      });
+      expect(explicitEsm.impliedNodeFormat).to.equal(ts.ModuleKind.ESNext);
+    });
+
+    it("should recreate acquired document with unchanged version when impliedNodeFormat changes", () => {
+      const { fileSystem, registry } = setup();
+      const options: ts.CompilerOptions = { module: ts.ModuleKind.NodeNext };
+      const snapshot = ts.ScriptSnapshot.fromString("export const value = 1;");
+
+      const initial = registry.acquireDocument("/esm/file.ts", options, snapshot, "0", ts.ScriptKind.TS);
+      expect(initial.impliedNodeFormat).to.equal(ts.ModuleKind.CommonJS);
+
+      fileSystem.writeFileSync(fileSystem.getStandardizedAbsolutePath("/esm/package.json"), JSON.stringify({ type: "module" }));
+      const refreshed = registry.acquireDocument("/esm/file.ts", options, snapshot, "0", ts.ScriptKind.TS);
+      expect(refreshed).to.not.equal(initial);
+      expect(refreshed.impliedNodeFormat).to.equal(ts.ModuleKind.ESNext);
+
+      const explicitCjs = registry.updateDocument("/esm/file.ts", options, snapshot, "0", ts.ScriptKind.TS, {
+        languageVersion: ts.ScriptTarget.ES2020,
+        impliedNodeFormat: ts.ModuleKind.CommonJS,
+      });
+      expect(explicitCjs).to.not.equal(refreshed);
+      expect(explicitCjs.impliedNodeFormat).to.equal(ts.ModuleKind.CommonJS);
+
+      const reused = registry.acquireDocument("/esm/file.ts", options, snapshot, "0", ts.ScriptKind.TS, {
+        languageVersion: ts.ScriptTarget.ES2020,
+        impliedNodeFormat: ts.ModuleKind.CommonJS,
+      });
+      expect(reused).to.equal(explicitCjs);
+    });
+
+    it("should default ambiguous modules in a nested package.json without type to CommonJS", () => {
+      const { fileSystem, registry } = setup();
+      fileSystem.writeFileSync(fileSystem.getStandardizedAbsolutePath("/package.json"), JSON.stringify({ type: "module" }));
+      fileSystem.writeFileSync(fileSystem.getStandardizedAbsolutePath("/nested/package.json"), JSON.stringify({ name: "nested" }));
+
+      const nested = registry.createOrUpdateSourceFile(
+        fileSystem.getStandardizedAbsolutePath("/nested/file.ts"),
+        { module: ts.ModuleKind.NodeNext },
+        ts.ScriptSnapshot.fromString("export const value = 1;"),
+        ts.ScriptKind.TS,
+      );
+      expect(nested.impliedNodeFormat).to.equal(ts.ModuleKind.CommonJS);
+    });
+
+    it("should use explicit impliedNodeFormat in createOrUpdateSourceFile without consulting the file system", () => {
+      const { fileSystem, registry } = setup();
+      let fileExistsCalls = 0;
+      const originalFileExistsSync = fileSystem.fileExistsSync.bind(fileSystem);
+      fileSystem.fileExistsSync = filePath => {
+        fileExistsCalls++;
+        return originalFileExistsSync(filePath);
+      };
+
+      const sf = registry.createOrUpdateSourceFile(
+        fileSystem.getStandardizedAbsolutePath("/esm/file.ts"),
+        { module: ts.ModuleKind.NodeNext },
+        ts.ScriptSnapshot.fromString("export const value = 1;"),
+        ts.ScriptKind.TS,
+        {
+          languageVersion: ts.ScriptTarget.Latest,
+          impliedNodeFormat: ts.ModuleKind.ESNext,
+        },
+      );
+      expect(sf.impliedNodeFormat).to.equal(ts.ModuleKind.ESNext);
+      expect(fileExistsCalls).to.equal(0);
+    });
+
+    it("should handle null sourceFileOptions safely", () => {
+      const { fileSystem, registry } = setup();
+      fileSystem.writeFileSync(fileSystem.getStandardizedAbsolutePath("/esm/package.json"), JSON.stringify({ type: "module" }));
+      const sf = registry.acquireDocument(
+        "/esm/file.ts",
+        { module: ts.ModuleKind.NodeNext },
+        ts.ScriptSnapshot.fromString("export const value = 1;"),
+        "0",
+        ts.ScriptKind.TS,
+        null as any,
+      );
+      expect(sf.impliedNodeFormat).to.equal(ts.ModuleKind.ESNext);
+    });
+  });
 });

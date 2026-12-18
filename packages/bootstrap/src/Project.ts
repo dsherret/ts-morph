@@ -594,7 +594,7 @@ export class Project {
     try {
       languageService?.dispose();
     } finally {
-      this.#sourceFileCache.clear();
+      this.#sourceFileCache.dispose();
     }
   }
 

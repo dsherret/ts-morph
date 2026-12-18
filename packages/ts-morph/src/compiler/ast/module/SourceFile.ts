@@ -108,6 +108,11 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
     this.#modifiedEventContainer.fire(this);
   }
 
+  /** @internal */
+  _replaceCompilerNodeForMetadataUpdateFromFactory(compilerNode: ts.SourceFile) {
+    super._replaceCompilerNodeFromFactory(compilerNode);
+  }
+
   /**
    * Releases internal references when the owning project is disposed.
    * @internal
@@ -356,6 +361,7 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
       return this;
 
     this._context.fileSystemWrapper.queueFileDelete(oldFilePath);
+    this._context.compilerFactory.refreshImpliedNodeFormatsIfPackageJson(oldFilePath);
     this._updateReferencesForMoveInternal(sourceFileReferences, oldDirPath);
 
     // ignore any modifications in other source files
@@ -468,6 +474,7 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
     const filePath = this.getFilePath();
     this.forget();
     this._context.fileSystemWrapper.queueFileDelete(filePath);
+    this._context.compilerFactory.refreshImpliedNodeFormatsIfPackageJson(filePath);
   }
 
   /**
@@ -478,6 +485,7 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
     const filePath = this.getFilePath();
     this.forget();
     await this._context.fileSystemWrapper.deleteFileImmediately(filePath);
+    this._context.compilerFactory.refreshImpliedNodeFormatsIfPackageJson(filePath);
   }
 
   /**
@@ -488,6 +496,7 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
     const filePath = this.getFilePath();
     this.forget();
     this._context.fileSystemWrapper.deleteFileImmediatelySync(filePath);
+    this._context.compilerFactory.refreshImpliedNodeFormatsIfPackageJson(filePath);
   }
 
   /**

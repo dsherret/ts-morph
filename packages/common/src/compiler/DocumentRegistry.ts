@@ -9,6 +9,7 @@ import { createCompilerSourceFile } from "./createCompilerSourceFile";
 export class DocumentRegistry implements ts.DocumentRegistry {
   readonly #sourceFileCacheByFilePath = new Map<StandardizedFilePath, ts.SourceFile>();
   readonly #transactionalFileSystem: TransactionalFileSystem;
+  readonly #moduleResolutionHost: ts.ModuleResolutionHost;
   static readonly #initialVersion = "0";
 
   /**
@@ -17,6 +18,23 @@ export class DocumentRegistry implements ts.DocumentRegistry {
    */
   constructor(transactionalFileSystem: TransactionalFileSystem) {
     this.#transactionalFileSystem = transactionalFileSystem;
+    this.#moduleResolutionHost = {
+      // omit directoryExists so purely in-memory package.json entries are still found
+      fileExists: path => {
+        const standardizedPath = transactionalFileSystem.getStandardizedAbsolutePath(path);
+        return this.#sourceFileCacheByFilePath.has(standardizedPath) || transactionalFileSystem.fileExistsSync(standardizedPath);
+      },
+      readFile: path => {
+        const standardizedPath = transactionalFileSystem.getStandardizedAbsolutePath(path);
+        const sourceFile = this.#sourceFileCacheByFilePath.get(standardizedPath);
+        if (sourceFile != null)
+          return sourceFile.text;
+        return transactionalFileSystem.readFileIfExistsSync(standardizedPath, undefined);
+      },
+      getCurrentDirectory: () => transactionalFileSystem.getCurrentDirectory(),
+      realpath: path => transactionalFileSystem.realpathSync(transactionalFileSystem.getStandardizedAbsolutePath(path)),
+      useCaseSensitiveFileNames: () => transactionalFileSystem.getFileSystem().isCaseSensitive?.() ?? true,
+    };
   }
 
   /**
@@ -25,19 +43,29 @@ export class DocumentRegistry implements ts.DocumentRegistry {
    * @param compilationSettings - Compiler options to use.
    * @param scriptSnapshot - Script snapshot (text) of the file.
    * @param scriptKind - Script kind of the file.
+   * @param sourceFileOptions - Optional source file options or script target.
    */
   createOrUpdateSourceFile(
     fileName: StandardizedFilePath,
     compilationSettings: ts.CompilerOptions,
     scriptSnapshot: ts.IScriptSnapshot,
     scriptKind: ts.ScriptKind | undefined,
+    sourceFileOptions?: ts.CreateSourceFileOptions | ts.ScriptTarget,
   ) {
-    let sourceFile = this.#sourceFileCacheByFilePath.get(fileName);
-    if (sourceFile == null)
-      sourceFile = this.#updateSourceFile(fileName, compilationSettings, scriptSnapshot, DocumentRegistry.#initialVersion, scriptKind);
-    else
-      sourceFile = this.#updateSourceFile(fileName, compilationSettings, scriptSnapshot, this.#getNextSourceFileVersion(sourceFile), scriptKind);
-    return sourceFile;
+    const sourceFile = this.#sourceFileCacheByFilePath.get(fileName);
+    const version = sourceFile == null
+      ? DocumentRegistry.#initialVersion
+      : this.#getNextSourceFileVersion(sourceFile);
+    return this.#updateSourceFile(fileName, compilationSettings, scriptSnapshot, version, scriptKind, sourceFileOptions);
+  }
+
+  /**
+   * Gets the implied Node module format for a file path under the provided compilation settings.
+   * @param fileName - Standardized file path to inspect.
+   * @param compilationSettings - Compiler options to use.
+   */
+  getImpliedNodeFormat(fileName: StandardizedFilePath, compilationSettings: ts.CompilerOptions): ts.ResolutionMode {
+    return ts.getImpliedNodeFormatForFile(fileName, undefined, this.#moduleResolutionHost, compilationSettings);
   }
 
   /**
@@ -65,9 +93,20 @@ export class DocumentRegistry implements ts.DocumentRegistry {
     sourceFileOptions?: ts.CreateSourceFileOptions | ts.ScriptTarget,
   ): ts.SourceFile {
     const standardizedFilePath = this.#transactionalFileSystem.getStandardizedAbsolutePath(fileName);
+    const compilationSettings = getCompilationSettings(compilationSettingsOrHost);
+    const impliedNodeFormat = this.#resolveImpliedNodeFormat(standardizedFilePath, compilationSettingsOrHost, compilationSettings, sourceFileOptions);
     let sourceFile = this.#sourceFileCacheByFilePath.get(standardizedFilePath);
-    if (sourceFile == null || this.getSourceFileVersion(sourceFile) !== version)
-      sourceFile = this.#updateSourceFile(standardizedFilePath, compilationSettingsOrHost, scriptSnapshot, version, scriptKind, sourceFileOptions);
+    if (sourceFile == null || this.getSourceFileVersion(sourceFile) !== version || sourceFile.impliedNodeFormat !== impliedNodeFormat) {
+      sourceFile = this.#updateSourceFile(
+        standardizedFilePath,
+        compilationSettingsOrHost,
+        scriptSnapshot,
+        version,
+        scriptKind,
+        sourceFileOptions,
+        { value: impliedNodeFormat },
+      );
+    }
     return sourceFile;
   }
 
@@ -149,26 +188,59 @@ export class DocumentRegistry implements ts.DocumentRegistry {
     version: string,
     scriptKind: ts.ScriptKind | undefined,
     sourceFileOptions?: ts.CreateSourceFileOptions | ts.ScriptTarget,
+    resolvedImpliedNodeFormat?: { value: ts.ResolutionMode },
   ): ts.SourceFile {
     const compilationSettings = getCompilationSettings(compilationSettingsOrHost);
-    const createSourceFileOptions: ts.CreateSourceFileOptions = typeof sourceFileOptions === "object"
+    const impliedNodeFormat = resolvedImpliedNodeFormat != null
+      ? resolvedImpliedNodeFormat.value
+      : this.#resolveImpliedNodeFormat(fileName, compilationSettingsOrHost, compilationSettings, sourceFileOptions);
+    const createSourceFileOptions: ts.CreateSourceFileOptions = isCreateSourceFileOptions(sourceFileOptions)
       ? {
         ...sourceFileOptions,
         languageVersion: sourceFileOptions.languageVersion ?? compilationSettings.target ?? ts.ScriptTarget.Latest,
+        impliedNodeFormat,
         setExternalModuleIndicator: sourceFileOptions.setExternalModuleIndicator ?? getSetExternalModuleIndicator(compilationSettings),
       }
       : {
         languageVersion: sourceFileOptions ?? compilationSettings.target ?? ts.ScriptTarget.Latest,
+        impliedNodeFormat,
         setExternalModuleIndicator: getSetExternalModuleIndicator(compilationSettings),
       };
     const newSourceFile = createCompilerSourceFile(fileName, scriptSnapshot, createSourceFileOptions, version, true, scriptKind);
     this.#sourceFileCacheByFilePath.set(fileName, newSourceFile);
     return newSourceFile;
   }
+
+  #resolveImpliedNodeFormat(
+    fileName: StandardizedFilePath,
+    compilationSettingsOrHost: ts.CompilerOptions | ts.MinimalResolutionCacheHost,
+    compilationSettings: ts.CompilerOptions,
+    sourceFileOptions?: ts.CreateSourceFileOptions | ts.ScriptTarget,
+  ): ts.ResolutionMode {
+    if (isCreateSourceFileOptions(sourceFileOptions) && "impliedNodeFormat" in sourceFileOptions)
+      return sourceFileOptions.impliedNodeFormat;
+    if (isMinimalResolutionCacheHost(compilationSettingsOrHost)) {
+      const packageJsonInfoCache = compilationSettingsOrHost.getCompilerHost?.()?.getModuleResolutionCache?.()?.getPackageJsonInfoCache();
+      return ts.getImpliedNodeFormatForFile(fileName, packageJsonInfoCache, compilationSettingsOrHost, compilationSettings);
+    }
+    return this.getImpliedNodeFormat(fileName, compilationSettings);
+  }
 }
 
 function getCompilationSettings(compilationSettingsOrHost: ts.CompilerOptions | ts.MinimalResolutionCacheHost): ts.CompilerOptions {
-  if (typeof (compilationSettingsOrHost as ts.MinimalResolutionCacheHost).getCompilationSettings === "function")
-    return (compilationSettingsOrHost as ts.MinimalResolutionCacheHost).getCompilationSettings();
-  return compilationSettingsOrHost as ts.CompilerOptions;
+  if (isMinimalResolutionCacheHost(compilationSettingsOrHost))
+    return compilationSettingsOrHost.getCompilationSettings();
+  return compilationSettingsOrHost;
+}
+
+function isMinimalResolutionCacheHost(
+  compilationSettingsOrHost: ts.CompilerOptions | ts.MinimalResolutionCacheHost,
+): compilationSettingsOrHost is ts.MinimalResolutionCacheHost {
+  return typeof (compilationSettingsOrHost as ts.MinimalResolutionCacheHost).getCompilationSettings === "function";
+}
+
+function isCreateSourceFileOptions(
+  sourceFileOptions: ts.CreateSourceFileOptions | ts.ScriptTarget | undefined,
+): sourceFileOptions is ts.CreateSourceFileOptions {
+  return sourceFileOptions != null && typeof sourceFileOptions === "object";
 }

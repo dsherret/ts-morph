@@ -672,6 +672,124 @@ describe("Project", () => {
       const tExport = symbol.exports!.get(ts.escapeLeadingUnderscores("t"))!;
       expect(tExport.getName()).to.equal("t");
     });
+
+    it("should resolve ESM-only conditional package exports under NodeNext", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync("/package.json", JSON.stringify({ type: "module" }));
+      fileSystem.writeFileSync(
+        "/node_modules/packageA/package.json",
+        JSON.stringify({ name: "packageA", exports: { ".": { import: "./lib/index.js" } } }),
+      );
+      fileSystem.writeFileSync("/node_modules/packageA/lib/index.d.ts", `export type Foo = "Foo";`);
+
+      const project = createProjectSync({
+        fileSystem,
+        compilerOptions: { module: ts.ModuleKind.NodeNext, types: [] },
+      });
+      const sourceFile = project.createSourceFile("/test.ts", `import type { Foo } from "packageA";\nexport const value: Foo = "Foo";`);
+      const program = project.createProgram();
+
+      expect(program.getSemanticDiagnostics(sourceFile)).to.deep.equal([]);
+      const typeChecker = program.getTypeChecker();
+      const importDecl = sourceFile.statements[0] as ts.ImportDeclaration;
+      const specifierSymbol = typeChecker.getSymbolAtLocation(importDecl.moduleSpecifier);
+      expect(specifierSymbol).to.not.be.undefined;
+      expect(specifierSymbol!.valueDeclaration?.getSourceFile().fileName).to.equal("/node_modules/packageA/lib/index.d.ts");
+      const fooExport = specifierSymbol!.exports?.get(ts.escapeLeadingUnderscores("Foo"));
+      expect(fooExport?.getName()).to.equal("Foo");
+    });
+
+    it("should update impliedNodeFormat when package.json is added, modified, or removed after creating source files", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync(
+        "/node_modules/example/package.json",
+        JSON.stringify({ exports: { ".": { import: "./import.d.mts", require: "./require.d.cts" } } }),
+      );
+      fileSystem.writeFileSync("/node_modules/example/import.d.mts", `export type Value = "ESM";`);
+      fileSystem.writeFileSync("/node_modules/example/require.d.cts", `export type Value = "CJS";`);
+
+      const project = createProjectSync({
+        fileSystem,
+        compilerOptions: { module: ts.ModuleKind.NodeNext, types: [] },
+      });
+
+      function getResolvedImportFile(filePath: string, program = project.createProgram()) {
+        const sf = program.getSourceFile(filePath)!;
+        const importDecl = sf.statements[0] as ts.ImportDeclaration;
+        const symbol = program.getTypeChecker().getSymbolAtLocation(importDecl.moduleSpecifier);
+        return symbol?.valueDeclaration?.getSourceFile().fileName;
+      }
+
+      project.createSourceFile("/esm/test.ts", `import type { Value } from "example";\nexport type T = Value;`);
+      expect(getResolvedImportFile("/esm/test.ts")).to.equal("/node_modules/example/require.d.cts");
+
+      project.createSourceFile("/esm/package.json", JSON.stringify({ type: "module" }));
+      expect(getResolvedImportFile("/esm/test.ts")).to.equal("/node_modules/example/import.d.mts");
+      expect(getResolvedImportFile("/esm/test.ts", project.getLanguageService().getProgram()!)).to.equal("/node_modules/example/import.d.mts");
+
+      project.updateSourceFile("/esm/package.json", JSON.stringify({ type: "commonjs" }));
+      expect(getResolvedImportFile("/esm/test.ts")).to.equal("/node_modules/example/require.d.cts");
+
+      project.updateSourceFile("/esm/package.json", JSON.stringify({ type: "module" }));
+      expect(getResolvedImportFile("/esm/test.ts")).to.equal("/node_modules/example/import.d.mts");
+
+      project.removeSourceFile("/esm/package.json");
+      expect(getResolvedImportFile("/esm/test.ts")).to.equal("/node_modules/example/require.d.cts");
+      expect(getResolvedImportFile("/esm/test.ts", project.getLanguageService().getProgram()!)).to.equal("/node_modules/example/require.d.cts");
+
+      // ensure removed in-memory package.json does not linger in the document registry for new files
+      project.createSourceFile("/esm/afterRemove.ts", `import type { Value } from "example";\nexport type T = Value;`);
+      expect(getResolvedImportFile("/esm/afterRemove.ts")).to.equal("/node_modules/example/require.d.cts");
+    });
+
+    it("should update impliedNodeFormat when package.json is written directly to the file system after creating source files", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync(
+        "/node_modules/example/package.json",
+        JSON.stringify({ exports: { ".": { import: "./import.d.mts", require: "./require.d.cts" } } }),
+      );
+      fileSystem.writeFileSync("/node_modules/example/import.d.mts", `export type Value = "ESM";`);
+      fileSystem.writeFileSync("/node_modules/example/require.d.cts", `export type Value = "CJS";`);
+
+      const project = createProjectSync({
+        fileSystem,
+        compilerOptions: { module: ts.ModuleKind.NodeNext, types: [] },
+      });
+      project.createSourceFile("/esm/test.ts", `import type { Value } from "example";\nexport type T = Value;`);
+
+      const cjsProgram = project.createProgram();
+      const cjsImport = cjsProgram.getSourceFile("/esm/test.ts")!.statements[0] as ts.ImportDeclaration;
+      expect(cjsProgram.getTypeChecker().getSymbolAtLocation(cjsImport.moduleSpecifier)?.valueDeclaration?.getSourceFile().fileName)
+        .to.equal("/node_modules/example/require.d.cts");
+
+      fileSystem.writeFileSync("/esm/package.json", JSON.stringify({ type: "module" }));
+
+      const esmProgram = project.createProgram();
+      const esmImport = esmProgram.getSourceFile("/esm/test.ts")!.statements[0] as ts.ImportDeclaration;
+      expect(esmProgram.getTypeChecker().getSymbolAtLocation(esmImport.moduleSpecifier)?.valueDeclaration?.getSourceFile().fileName)
+        .to.equal("/node_modules/example/import.d.mts");
+    });
+
+    it("should update impliedNodeFormat when compilerOptions change after creating source files", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync("/package.json", JSON.stringify({ type: "module" }));
+      fileSystem.writeFileSync(
+        "/node_modules/packageA/package.json",
+        JSON.stringify({ name: "packageA", exports: { ".": { import: "./lib/index.js" } } }),
+      );
+      fileSystem.writeFileSync("/node_modules/packageA/lib/index.d.ts", `export type Foo = "Foo";`);
+
+      const project = createProjectSync({ fileSystem, compilerOptions: { types: [] } });
+      project.createSourceFile("/test.ts", `import type { Foo } from "packageA";\nexport const value: Foo = "Foo";`);
+      expect(project.getSourceFile("/test.ts")!.impliedNodeFormat).to.equal(undefined);
+
+      project.compilerOptions.set({ module: ts.ModuleKind.NodeNext, types: [] });
+      const updated = project.getSourceFile("/test.ts")!;
+      expect(updated.impliedNodeFormat).to.equal(ts.ModuleKind.ESNext);
+
+      const program = project.createProgram();
+      expect(program.getSemanticDiagnostics(updated)).to.deep.equal([]);
+    });
   });
 
   describe(nameof<Project>("getLanguageService"), () => {

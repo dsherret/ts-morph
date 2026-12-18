@@ -100,10 +100,10 @@ export function createHosts(options: CreateHostsOptions) {
   const compilerHost: ts.CompilerHost = {
     getSourceFile: (fileName: string, languageVersion: ScriptTarget | ts.CreateSourceFileOptions, onError?: (message: string) => void) => {
       const filePath = transactionalFileSystem.getStandardizedAbsolutePath(fileName);
-      // todo: use languageVersion here? But how?
       return sourceFileContainer.addOrGetSourceFileFromFilePathSync(filePath, {
         markInProject: false,
         scriptKind: undefined,
+        sourceFileOptions: languageVersion,
       });
     },
     // getSourceFileByPath: (...) => {}, // not providing these will force it to use the file name as the file path

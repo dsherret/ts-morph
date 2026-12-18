@@ -311,9 +311,9 @@ describe("SourceFile", () => {
         { targetPath: "/lib/file.ts", specifier: "../lib/file", expected: "../../lib/file" },
       ];
 
-      function moveImporter(compilerOptions: CompilerOptions, targetPath: string, specifier: string) {
+      function moveImporter(compilerOptions: CompilerOptions, targetPath: string, specifier: string, packageType = "module") {
         const project = new Project({ useInMemoryFileSystem: true, compilerOptions });
-        project.getFileSystem().writeFileSync("/package.json", `{ "type": "module" }`);
+        project.getFileSystem().writeFileSync("/package.json", JSON.stringify({ type: packageType }));
         project.createSourceFile(targetPath, "export const value = 1;");
         const sourceFile = project.createSourceFile("/src/file.ts", `import { value } from "${specifier}";\nexport const other = value;`);
         sourceFile.move("/src/deep/file.ts");
@@ -323,7 +323,11 @@ describe("SourceFile", () => {
       for (const { name, moduleResolution, module } of moduleKinds) {
         for (const { targetPath, specifier, expected } of extensionCases) {
           it(`should update ${specifier} to ${expected} for ${name}`, () => {
-            const sourceFile = moveImporter({ moduleResolution, module }, targetPath, specifier);
+            // extensionless relative imports are only valid in CommonJS under Node16/NodeNext
+            const packageType = specifier === "../lib/file" && (module === ModuleKind.Node16 || module === ModuleKind.NodeNext)
+              ? "commonjs"
+              : "module";
+            const sourceFile = moveImporter({ moduleResolution, module }, targetPath, specifier, packageType);
             const importDeclaration = sourceFile.getImportDeclarations()[0];
             expect(importDeclaration.getModuleSpecifierValue()).to.equal(expected);
             expect(importDeclaration.getModuleSpecifierSourceFile()?.getFilePath()).to.equal(targetPath);
