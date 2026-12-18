@@ -2314,6 +2314,101 @@ interface I {
       doTest(`interface I { m1(): void }`, 1000, "throw");
       doTest(`\ninterface I {\n m1(): void }`, -1, "throw");
     });
+
+    it("should handle \\r\\n and \\r newlines", () => {
+      const crlf = "a\r\nb";
+      doTest(crlf, 0, { line: 1, column: 1 });
+      doTest(crlf, 1, { line: 1, column: 2 });
+      doTest(crlf, 2, { line: 1, column: 3 });
+      doTest(crlf, 3, { line: 2, column: 1 });
+      doTest(crlf, 4, { line: 2, column: 2 });
+
+      const cr = "a\rb";
+      doTest(cr, 0, { line: 1, column: 1 });
+      doTest(cr, 1, { line: 1, column: 2 });
+      doTest(cr, 2, { line: 2, column: 1 });
+      doTest(cr, 3, { line: 2, column: 2 });
+    });
+  });
+
+  describe(nameof<SourceFile>("getPosAtLineAndColumn"), () => {
+    function doTest(code: string, line: number, column: number, expected: number | "throw") {
+      const { sourceFile } = getInfoFromText(code);
+      if (expected === "throw")
+        expect(() => sourceFile.getPosAtLineAndColumn(line, column)).to.throw(errors.ArgumentOutOfRangeError);
+      else
+        expect(sourceFile.getPosAtLineAndColumn(line, column)).to.equal(expected);
+    }
+
+    it("should return position in single line and empty source files", () => {
+      doTest("", 1, 1, 0);
+      const code = "interface I { m1(): void }";
+      doTest(code, 1, 1, 0);
+      doTest(code, 1, 4, 3);
+      doTest(code, 1, code.length + 1, code.length);
+    });
+
+    it("should return position with \\n, \\r\\n, \\r, and mixed newlines", () => {
+      const lf = "testing\nthis\nout\n";
+      doTest(lf, 1, 1, 0);
+      doTest(lf, 1, 8, 7);
+      doTest(lf, 2, 1, 8);
+      doTest(lf, 3, 1, 13);
+      doTest(lf, 4, 1, lf.length);
+
+      const crlf = "testing\r\nthis\r\nout\r\n";
+      doTest(crlf, 1, 1, 0);
+      doTest(crlf, 1, 8, 7);
+      doTest(crlf, 1, 9, 8);
+      doTest(crlf, 2, 1, 9);
+      doTest(crlf, 3, 1, 15);
+      doTest(crlf, 4, 1, crlf.length);
+
+      const cr = "testing\rthis\rout";
+      doTest(cr, 1, 1, 0);
+      doTest(cr, 2, 1, 8);
+      doTest(cr, 3, 4, cr.length);
+
+      const mixed = "testing\r\nthis\nout\rmore\r\nandmore\n";
+      doTest(mixed, 6, 1, mixed.length);
+    });
+
+    it("should be the exact inverse of getLineAndColumnAtPos", () => {
+      for (const code of ["", "abc", "\n", "a\nb\nc", "a\r\nb\r\nc\r\n", "a\rb\nc\r\nd"]) {
+        const { sourceFile } = getInfoFromText(code);
+        for (let pos = 0; pos <= code.length; pos++) {
+          const { line, column } = sourceFile.getLineAndColumnAtPos(pos);
+          expect(sourceFile.getPosAtLineAndColumn(line, column)).to.equal(pos);
+        }
+      }
+    });
+
+    it("should locate a descendant node at the given line and column", () => {
+      const { sourceFile } = getInfoFromText("const a = 1;\nconst b = 2;");
+      const pos = sourceFile.getPosAtLineAndColumn(2, 7);
+      expect(sourceFile.getDescendantAtPos(pos)?.getText()).to.equal("b");
+    });
+
+    it("should throw for invalid line numbers", () => {
+      doTest("", 0, 1, "throw");
+      doTest("", -1, 1, "throw");
+      doTest("", 2, 1, "throw");
+      doTest("a\nb", 0, 1, "throw");
+      doTest("a\nb", 3, 1, "throw");
+    });
+
+    it("should throw for invalid column numbers", () => {
+      doTest("", 1, 0, "throw");
+      doTest("", 1, -1, "throw");
+      doTest("", 1, 2, "throw");
+      doTest("abc", 1, 0, "throw");
+      doTest("abc", 1, 5, "throw");
+      doTest("abc\ndef", 1, 5, "throw");
+      doTest("abc\ndef", 2, 0, "throw");
+      doTest("abc\ndef", 2, 5, "throw");
+      doTest("abc\r\ndef", 1, 6, "throw");
+      doTest("abc\n", 2, 2, "throw");
+    });
   });
 
   // fixUnusedIdentifiers is gone: it drove the unusedIdentifier_delete and
