@@ -1376,7 +1376,7 @@ class MyClass {
         "class Test{\n  prop:string;\n}",
         f => f.getClassOrThrow("Test").getProperties()[0],
         "  \t\n ",
-        "class Test{\n    \t\n     prop:string;\n}",
+        "class Test{\n    \t\n prop:string;\n}",
       );
     });
 
@@ -1389,9 +1389,56 @@ class MyClass {
       );
     });
 
+    it("should not add extra indentation after newlines when prepending whitespace with a writer", () => {
+      doTest(
+        "class Test{\n  prop:string;\n}",
+        f => f.getClassOrThrow("Test").getProperties()[0],
+        writer => writer.newLine().write("  "),
+        "class Test{\n  \n  prop:string;\n}",
+      );
+      doTest(
+        "class Test{\n  prop:string;\n}",
+        f => f.getClassOrThrow("Test").getProperties()[0],
+        writer => writer.newLine().indent(() => writer.space()),
+        "class Test{\n  \n     prop:string;\n}",
+      );
+    });
+
+    it("should not indent newlines when prepending whitespace to a jsx attribute", () => {
+      function doJsxTest(whitespace: string | WriterFunction, expectedPrefix: string) {
+        const { sourceFile } = getInfoFromText(
+          `const MyComponent = () => {\n    return (\n        <div\n            className="my-class"\n        >\n            Text\n        </div>\n    );\n};\n`,
+          { isJsx: true },
+        );
+        const jsxEl = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JsxOpeningElement);
+        const newAttr = jsxEl.addAttribute({ name: "align", initializer: `"center"` });
+        newAttr.prependWhitespace(whitespace);
+        expect(sourceFile.getFullText()).to.equal(
+          `const MyComponent = () => {\n    return (\n        <div\n            className="my-class" ${expectedPrefix}align="center"\n        >\n            Text\n        </div>\n    );\n};\n`,
+        );
+        expect(newAttr.wasForgotten()).to.be.false;
+      }
+
+      doJsxTest("\n    ", "\n    ");
+      doJsxTest("\n ", "\n ");
+      doJsxTest("\n", "\n");
+      doJsxTest("\n\n    ", "\n\n    ");
+      doJsxTest("\n            ", "\n            ");
+      doJsxTest(writer => writer.newLine().write("    "), "\n    ");
+    });
+
+    it("should normalize newlines using manipulation settings", () => {
+      const { project, sourceFile } = getInfoFromText("class Test {\r\n    prop: string;\r\n}");
+      project.manipulationSettings.set({ newLineKind: NewLineKind.CarriageReturnLineFeed });
+      const prop = sourceFile.getClassOrThrow("Test").getProperties()[0];
+      prop.prependWhitespace("\n    ");
+      expect(sourceFile.getFullText()).to.equal("class Test {\r\n    \r\n    prop: string;\r\n}");
+    });
+
     it("should throw if providing non-whitespace text", () => {
       const { sourceFile } = getInfoFromText("");
       expect(() => sourceFile.prependWhitespace("testing")).to.throw(errors.InvalidOperationError);
+      expect(() => sourceFile.prependWhitespace(writer => writer.write("testing"))).to.throw(errors.InvalidOperationError);
     });
   });
 
@@ -1409,7 +1456,7 @@ class MyClass {
         "class Test{\n  prop:string;\n}",
         f => f.getClassOrThrow("Test").getProperties()[0],
         "  \t\n ",
-        "class Test{\n  prop:string;  \t\n     \n}",
+        "class Test{\n  prop:string;  \t\n \n}",
       );
     });
 
@@ -1422,9 +1469,39 @@ class MyClass {
       );
     });
 
+    it("should not add extra indentation after newlines when appending whitespace", () => {
+      doTest(
+        "class Test{\n    prop:string;\n}",
+        f => f.getClassOrThrow("Test").getProperties()[0],
+        "\n    ",
+        "class Test{\n    prop:string;\n    \n}",
+      );
+      doTest(
+        "class Test{\n    prop:string;\n}",
+        f => f.getClassOrThrow("Test").getProperties()[0],
+        writer => writer.newLine(),
+        "class Test{\n    prop:string;\n\n}",
+      );
+      doTest(
+        "class Test{\n    prop:string;\n}",
+        f => f.getClassOrThrow("Test").getProperties()[0],
+        writer => writer.newLine().write("  "),
+        "class Test{\n    prop:string;\n  \n}",
+      );
+    });
+
+    it("should normalize newlines using manipulation settings", () => {
+      const { project, sourceFile } = getInfoFromText("class Test {\r\n    prop: string;\r\n}");
+      project.manipulationSettings.set({ newLineKind: NewLineKind.CarriageReturnLineFeed });
+      const prop = sourceFile.getClassOrThrow("Test").getProperties()[0];
+      prop.appendWhitespace("\n    ");
+      expect(sourceFile.getFullText()).to.equal("class Test {\r\n    prop: string;\r\n    \r\n}");
+    });
+
     it("should throw if providing non-whitespace text", () => {
       const { sourceFile } = getInfoFromText("");
       expect(() => sourceFile.appendWhitespace("testing")).to.throw(errors.InvalidOperationError);
+      expect(() => sourceFile.appendWhitespace(writer => writer.write("testing"))).to.throw(errors.InvalidOperationError);
     });
   });
 
@@ -2296,6 +2373,49 @@ class MyClass {
       expect(sourceFile.getText()).to.equal(`function test() { }`);
       expect(node.wasForgotten()).to.be.false;
       expect(node === newNode).to.be.true;
+    });
+
+    it("should handle nested transformations sharing the same start position", () => {
+      let outerCall: Node;
+      doTest(
+        `a(); fetch("http://example.com").json().data.x;`,
+        sourceFile => {
+          sourceFile.getDescendants();
+          outerCall = sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression)[1];
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isCallExpression(node))
+            return traversal.factory.createParenthesizedExpression(traversal.factory.createAwaitExpression(node));
+          return node;
+        },
+        `(await a()); (await (await fetch("http://example.com")).json()).data.x;`,
+        () => {
+          expect(outerCall!.wasForgotten()).to.be.true;
+        },
+      );
+    });
+
+    it("should handle nested same-start transformations on a child node", () => {
+      let targetNode: Node;
+      doTest(
+        `export default fetch("http://example.com").json().data.x;`,
+        sourceFile => {
+          targetNode = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.PropertyAccessExpression);
+          return targetNode;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isCallExpression(node))
+            return traversal.factory.createParenthesizedExpression(traversal.factory.createAwaitExpression(node));
+          return node;
+        },
+        `export default (await (await fetch("http://example.com")).json()).data.x;`,
+        () => {
+          expect(targetNode!.wasForgotten()).to.be.false;
+        },
+      );
     });
 
     it("should transform jsx text starting with whitespace without duplicating whitespace", () => {

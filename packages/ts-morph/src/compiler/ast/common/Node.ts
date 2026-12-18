@@ -1537,6 +1537,8 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     }
 
     function innerVisit(node: ts.Node, context: ts.TransformationContext) {
+      const originalNode = node;
+      const initialTransformationCount = transformations.length;
       const traversal: TransformTraversalControl = {
         factory: context.factory,
         visitChildren() {
@@ -1546,23 +1548,20 @@ export class Node<NodeType extends ts.Node = ts.Node> {
         currentNode: node,
       };
       const resultNode = visitNode(traversal);
-      handleTransformation(node, resultNode);
+      handleTransformation(originalNode, node, resultNode, initialTransformationCount);
       return resultNode;
     }
 
-    function handleTransformation(oldNode: ts.Node, newNode: ts.Node) {
+    function handleTransformation(originalNode: ts.Node, oldNode: ts.Node, newNode: ts.Node, initialTransformationCount: number) {
       if (oldNode === newNode && (newNode as any).emitNode == null)
         return;
 
-      const start = getNodeStart(oldNode);
-      const end = oldNode.end;
-      let lastTransformation: Transformation | undefined;
+      const start = getNodeStart(originalNode);
+      const end = originalNode.end;
 
-      // remove any prior transformations nested within this transformation
-      while ((lastTransformation = transformations[transformations.length - 1]) && lastTransformation.start > start)
-        transformations.pop();
+      transformations.length = initialTransformationCount;
 
-      const wrappedNode = compilerFactory.getExistingNodeFromCompilerNode(oldNode);
+      const wrappedNode = compilerFactory.getExistingNodeFromCompilerNode(originalNode);
       transformations.push({
         start,
         end,
@@ -1572,7 +1571,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       // It's very difficult and expensive to tell about changes that could have happened to the descendants
       // via updating properties. For this reason, descendant nodes will always be forgotten.
       if (wrappedNode != null) {
-        if (oldNode.kind !== newNode.kind)
+        if (originalNode.kind !== newNode.kind)
           wrappedNode.forget();
         else
           wrappedNode.forgetDescendants();
@@ -4369,7 +4368,8 @@ function getReplaceWithTextWriter(node: Node) {
 
 function insertWhiteSpaceTextAtPos(node: Node, insertPos: number, textOrWriterFunction: string | WriterFunction, methodName: string) {
   const parent = Node.isSourceFile(node) ? node.getChildSyntaxListOrThrow() : node.getParentSyntaxList() || node.getParentOrThrow();
-  const newText = getTextFromStringOrWriter(node._getWriterWithQueuedIndentation(), textOrWriterFunction);
+  // do not queue indentation so caller-specified whitespace after newlines is preserved verbatim
+  const newText = getTextFromStringOrWriter(node._getWriter(), textOrWriterFunction);
 
   if (!/^[\s\r\n]*$/.test(newText))
     throw new errors.InvalidOperationError(`Cannot insert non-whitespace into ${methodName}.`);
