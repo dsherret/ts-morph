@@ -12,6 +12,7 @@ import {
   Node,
   SourceFile,
   StatementedNode,
+  VariableDeclarationKind,
 } from "../../../../compiler";
 import { StatementedNodeStructure, StatementStructures, StructureKind } from "../../../../structures";
 import { WriterFunction } from "../../../../types";
@@ -550,6 +551,265 @@ describe("StatementedNode", () => {
 
     it("should remove at the specified index", () => {
       doSourceFileTest("function a() {}\nfunction b() {}\nfunction c() {}\n", 1, "function a() {}\n\nfunction c() {}\n");
+    });
+  });
+
+  describe(nameof<SourceFile>("getStructure"), () => {
+    it("should exclude function overloads that have an implementation and allow round-tripping", () => {
+      const code = `function foo(x: number, y: string): void;
+function foo(x: number): void;
+function foo(x: number, y?: string): void {
+    void x;
+}
+`;
+      const { sourceFile, project } = getInfoFromText(code);
+      const structure = sourceFile.getStructure();
+
+      expect(structure).to.deep.equal({
+        kind: StructureKind.SourceFile,
+        statements: [fillStructures.functionDeclaration({
+          name: "foo",
+          parameters: [{ name: "x", type: "number" }, { name: "y", type: "string", hasQuestionToken: true }],
+          returnType: "void",
+          statements: ["void x;"],
+          overloads: [
+            {
+              parameters: [{ name: "x", type: "number" }, { name: "y", type: "string" }],
+              returnType: "void",
+            },
+            {
+              parameters: [{ name: "x", type: "number" }],
+              returnType: "void",
+            },
+          ],
+        })],
+      });
+
+      const newSourceFile = project.createSourceFile("newFile.ts", structure);
+      expect(newSourceFile.getFullText()).to.equal(code);
+
+      sourceFile.set(structure);
+      expect(sourceFile.getFullText()).to.equal(code);
+    });
+
+    it("should preserve surrounding statements and order around overloaded functions", () => {
+      const code = `const a = 1;
+
+function foo(x: number): void;
+function foo(x: string): void;
+function foo(x: number | string): void {
+    void x;
+}
+
+const b = 2;
+`;
+      const { sourceFile } = getInfoFromText(code);
+      const structure = sourceFile.getStructure();
+
+      expect(structure).to.deep.equal({
+        kind: StructureKind.SourceFile,
+        statements: [
+          fillStructures.variableStatement({
+            declarationKind: VariableDeclarationKind.Const,
+            declarations: [fillStructures.variableDeclaration({
+              name: "a",
+              initializer: "1",
+            })],
+          }),
+          fillStructures.functionDeclaration({
+            name: "foo",
+            parameters: [{ name: "x", type: "number | string" }],
+            returnType: "void",
+            statements: ["void x;"],
+            overloads: [
+              {
+                parameters: [{ name: "x", type: "number" }],
+                returnType: "void",
+              },
+              {
+                parameters: [{ name: "x", type: "string" }],
+                returnType: "void",
+              },
+            ],
+          }),
+          fillStructures.variableStatement({
+            declarationKind: VariableDeclarationKind.Const,
+            declarations: [fillStructures.variableDeclaration({
+              name: "b",
+              initializer: "2",
+            })],
+          }),
+        ],
+      });
+
+      sourceFile.set(structure);
+      expect(sourceFile.getFullText()).to.equal(code);
+    });
+
+    it("should exclude function overloads with implementations inside nested namespaces", () => {
+      const code = `namespace ns {
+    function foo(x: number): void;
+    function foo(x: string): void;
+    function foo(x: number | string): void {
+        void x;
+    }
+}
+`;
+      const { sourceFile, project } = getInfoFromText(code);
+      const structure = sourceFile.getStructure();
+
+      expect(structure).to.deep.equal({
+        kind: StructureKind.SourceFile,
+        statements: [fillStructures.moduleDeclaration({
+          name: "ns",
+          statements: [fillStructures.functionDeclaration({
+            name: "foo",
+            parameters: [{ name: "x", type: "number | string" }],
+            returnType: "void",
+            statements: ["void x;"],
+            overloads: [
+              {
+                parameters: [{ name: "x", type: "number" }],
+                returnType: "void",
+              },
+              {
+                parameters: [{ name: "x", type: "string" }],
+                returnType: "void",
+              },
+            ],
+          })],
+        })],
+      });
+
+      const newSourceFile = project.createSourceFile("newFile.ts", structure);
+      expect(newSourceFile.getFullText()).to.equal(code);
+    });
+
+    it("should exclude function overloads with implementations inside another function body", () => {
+      const code = `function outer() {
+    function inner(x: number): void;
+    function inner(x: number): void {
+        void x;
+    }
+}
+`;
+      const { sourceFile, firstChild } = getInfoFromText<FunctionDeclaration>(code);
+      const structure = firstChild.getStructure() as StatementedNodeStructure;
+
+      expect(structure.statements).to.deep.equal([fillStructures.functionDeclaration({
+        name: "inner",
+        parameters: [{ name: "x", type: "number" }],
+        returnType: "void",
+        statements: ["void x;"],
+        overloads: [
+          {
+            parameters: [{ name: "x", type: "number" }],
+            returnType: "void",
+          },
+        ],
+      })]);
+
+      sourceFile.set(sourceFile.getStructure());
+      expect(sourceFile.getFullText()).to.equal(code);
+    });
+
+    it("should preserve ambient function overloads when there is no implementation", () => {
+      const { sourceFile } = getInfoFromText("declare function foo(x: number): void;\ndeclare function foo(x: string): void;\n");
+
+      expect(sourceFile.getStructure()).to.deep.equal({
+        kind: StructureKind.SourceFile,
+        statements: [
+          fillStructures.functionDeclaration({
+            hasDeclareKeyword: true,
+            name: "foo",
+            parameters: [{ name: "x", type: "number" }],
+            returnType: "void",
+            statements: undefined,
+          }),
+          fillStructures.functionDeclaration({
+            hasDeclareKeyword: true,
+            name: "foo",
+            parameters: [{ name: "x", type: "string" }],
+            returnType: "void",
+            statements: undefined,
+          }),
+        ],
+      });
+    });
+
+    it("should preserve bodyless function overloads in a declaration file", () => {
+      const { sourceFile } = getInfoFromText(
+        "function foo(x: number): void;\nfunction foo(x: string): void;\n",
+        { isDefinitionFile: true },
+      );
+
+      expect(sourceFile.getStructure()).to.deep.equal({
+        kind: StructureKind.SourceFile,
+        statements: [
+          fillStructures.functionDeclaration({
+            name: "foo",
+            parameters: [{ name: "x", type: "number" }],
+            returnType: "void",
+            statements: undefined,
+          }),
+          fillStructures.functionDeclaration({
+            name: "foo",
+            parameters: [{ name: "x", type: "string" }],
+            returnType: "void",
+            statements: undefined,
+          }),
+        ],
+      });
+    });
+
+    it("should preserve function overloads without implementations in a declare namespace", () => {
+      const { sourceFile } = getInfoFromText(
+        "declare namespace ns {\n    function foo(x: number): void;\n    function foo(x: string): void;\n}\n",
+      );
+
+      expect(sourceFile.getStructure()).to.deep.equal({
+        kind: StructureKind.SourceFile,
+        statements: [fillStructures.moduleDeclaration({
+          hasDeclareKeyword: true,
+          name: "ns",
+          statements: [
+            fillStructures.functionDeclaration({
+              name: "foo",
+              parameters: [{ name: "x", type: "number" }],
+              returnType: "void",
+              statements: undefined,
+            }),
+            fillStructures.functionDeclaration({
+              name: "foo",
+              parameters: [{ name: "x", type: "string" }],
+              returnType: "void",
+              statements: undefined,
+            }),
+          ],
+        })],
+      });
+    });
+
+    it("should preserve bodyless function overloads without an implementation in a source file", () => {
+      const { sourceFile } = getInfoFromText("function foo(x: number): void;\nfunction foo(x: string): void;\n");
+
+      expect(sourceFile.getStructure()).to.deep.equal({
+        kind: StructureKind.SourceFile,
+        statements: [
+          fillStructures.functionDeclaration({
+            name: "foo",
+            parameters: [{ name: "x", type: "number" }],
+            returnType: "void",
+            statements: undefined,
+          }),
+          fillStructures.functionDeclaration({
+            name: "foo",
+            parameters: [{ name: "x", type: "string" }],
+            returnType: "void",
+            statements: undefined,
+          }),
+        ],
+      });
     });
   });
 
