@@ -571,6 +571,21 @@ describe("Project", () => {
       expect(project.getSourceFileOrThrow("/monorepo/package-a/dependency.ts").isFromExternalLibrary()).to.be.true;
     });
 
+    it("should not mark symlinked external library files as in project after language service discovery without a reset", () => {
+      const { project } = symlinkMonorepoSetup({ skipFileDependencyResolution: true });
+      const indexFile = project.getSourceFileOrThrow("/monorepo/package-b/index.ts");
+      const depImportName = indexFile.getImportDeclarations()[0].getNamedImports()[0].getNameNode();
+
+      project.getLanguageService().getDefinitions(depImportName);
+
+      const resolved = project.resolveSourceFileDependencies();
+      expect(resolved.map(f => f.getFilePath())).to.deep.equal(["/monorepo/package-b/local.ts"]);
+      assertHasSourceFiles(project, ["/monorepo/package-b/index.ts", "/monorepo/package-b/local.ts"]);
+      assertHasDirectories(project, ["/monorepo/package-b"]);
+      expect(project.getSourceFileOrThrow("/monorepo/package-a/dependency.ts").isFromExternalLibrary()).to.be.true;
+      expect(project.getSourceFileOrThrow("/monorepo/package-a/sub/helper.ts").isFromExternalLibrary()).to.be.true;
+    });
+
     it("should not mark symlinked external library files as in project after language service discovery and reset", () => {
       const { project } = symlinkMonorepoSetup({ skipFileDependencyResolution: true });
       const indexFile = project.getSourceFileOrThrow("/monorepo/package-b/index.ts");
@@ -1158,6 +1173,22 @@ describe("Project", () => {
       const sourceFile = project.addSourceFileAtPath("file.ts");
       expect(sourceFile).to.not.be.undefined;
       expect(sourceFile.getLanguageVersion()).to.equal(ScriptTarget.Latest);
+    });
+
+    it("should include a cached not-in-project source file in the program and language service when added", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      project.getFileSystem().writeFileSync("/orphan.ts", "export const x: number = 'bad';");
+      const main = project.createSourceFile("/main.ts", "import { x } from './orphan'; export const y = x;");
+      project.getProgram().compilerObject;
+      main.replaceWithText("export const y = 1;");
+      expect(project.getProgram().compilerObject.getSourceFile("/orphan.ts")).to.be.undefined;
+      expect(project.getLanguageService().compilerObject.getProgram()!.getSourceFile("/orphan.ts")).to.be.undefined;
+
+      const orphan = project.addSourceFileAtPath("/orphan.ts");
+
+      expect(project.getProgram().compilerObject.getSourceFile("/orphan.ts")).to.not.be.undefined;
+      expect(project.getLanguageService().compilerObject.getProgram()!.getSourceFile("/orphan.ts")).to.not.be.undefined;
+      expect(project.getProgram().getSemanticDiagnostics(orphan).map(d => d.getCode())).to.deep.equal([2322]);
     });
   });
 

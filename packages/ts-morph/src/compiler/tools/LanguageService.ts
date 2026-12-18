@@ -50,7 +50,9 @@ export class LanguageService {
   /** @internal */
   readonly #onSourceFileRemoved: () => void;
   /** @internal */
-  readonly #getRootNames: () => ReadonlyArray<string>;
+  readonly #onSourceFileMarkedInProject: () => void;
+  /** @internal */
+  readonly #getRootNames: () => string[];
 
   /**
    * Gets the compiler language service.
@@ -76,15 +78,14 @@ export class LanguageService {
       skipLoadingLibFiles: params.skipLoadingLibFiles,
     });
 
-    const getScriptFileNames = languageServiceHost.getScriptFileNames;
+    this.#getRootNames = () => Array.from(this.#context.compilerFactory.getInProjectSourceFilePaths());
     languageServiceHost.getScriptFileNames = () => {
       this.#synchronizedProjectVersion = this.#projectVersion;
-      return getScriptFileNames();
+      return this.#getRootNames();
     };
 
     this.#compilerHost = compilerHost;
     this.#compilerObject = ts.createLanguageService(languageServiceHost, this.#context.compilerFactory.documentRegistry);
-    this.#getRootNames = () => Array.from(this.#context.compilerFactory.getSourceFilePaths());
     this.#program = new Program({
       context: this.#context,
       rootNames: this.#getRootNames,
@@ -100,8 +101,10 @@ export class LanguageService {
         this._reset();
     };
     this.#onSourceFileRemoved = () => this._reset();
+    this.#onSourceFileMarkedInProject = () => this._reset();
     this.#context.compilerFactory.onSourceFileAdded(this.#onSourceFileAdded);
     this.#context.compilerFactory.onSourceFileRemoved(this.#onSourceFileRemoved);
+    this.#context.inProjectCoordinator.onSourceFileMarkedInProject(this.#onSourceFileMarkedInProject);
   }
 
   /**
@@ -485,6 +488,7 @@ export class LanguageService {
     this.#isDisposed = true;
     this.#context.compilerFactory.onSourceFileAdded(this.#onSourceFileAdded, false);
     this.#context.compilerFactory.onSourceFileRemoved(this.#onSourceFileRemoved, false);
+    this.#context.inProjectCoordinator.onSourceFileMarkedInProject(this.#onSourceFileMarkedInProject, false);
     const compilerObject = this.#compilerObject;
     this.#compilerObject = undefined;
     this.#compilerHost = undefined;
