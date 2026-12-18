@@ -6,7 +6,7 @@ const declarationProject = createDeclarationProject({
 const emitMainFile = declarationProject.getSourceFileOrThrow("./dist/index.d.ts");
 const writeProject = new tsMorph.Project({
   compilerOptions: {
-    target: tsMorph.ts.ScriptTarget.ES2018,
+    target: tsMorph.ts.ScriptTarget.ESNext,
     moduleResolution: tsMorph.ts.ModuleResolutionKind.Bundler,
   },
   manipulationSettings: {
@@ -17,7 +17,6 @@ const writeProject = new tsMorph.Project({
 const declarationFile = writeProject.addSourceFileAtPath("lib/ts-morph-bootstrap.d.ts");
 
 const writer = declarationProject.createWriter();
-writer.writeLine(`/// <reference lib="esnext.disposable" />`);
 writer.writeLine(`import { RuntimeDirEntry, ts } from "@ts-morph/common";`);
 
 for (const [name, declarations] of emitMainFile.getExportedDeclarations()) {
