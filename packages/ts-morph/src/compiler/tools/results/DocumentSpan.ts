@@ -1,6 +1,7 @@
 import { Memoize, ts } from "@ts-morph/common";
 import { ProjectContext } from "../../../ProjectContext";
-import { Node, SourceFile } from "../../ast";
+import { SourceFile } from "../../ast";
+import { findDocumentSpanNode, PreModificationSpanCache } from "./PreModificationSpanCache";
 import { TextSpan } from "./TextSpan";
 
 /**
@@ -13,6 +14,7 @@ export class DocumentSpan<TCompilerObject extends ts.DocumentSpan = ts.DocumentS
   protected readonly _compilerObject: TCompilerObject;
   /** @internal */
   protected readonly _sourceFile: SourceFile;
+  #preModificationSpanCache: PreModificationSpanCache | undefined;
 
   /**
    * @private
@@ -21,11 +23,12 @@ export class DocumentSpan<TCompilerObject extends ts.DocumentSpan = ts.DocumentS
     this._context = context;
     this._compilerObject = compilerObject;
 
-    // store this node so that it's start doesn't go out of date because of manipulation (though the text span may)
-    // Note: this will cause the source file to transitively hold a reference to this node and so it won't be released
-    // from the WeakMap until a manipulation happens on the source file.
+    // track this span on the source file's pre-modification cache so getNode() resolves the right node
+    // if the source file is manipulated before getNode() is called, without retaining this span
     this._sourceFile = this._context.compilerFactory.getSourceFileFromCompilerFileName(this.compilerObject.fileName)!;
-    this._sourceFile._doActionPreNextModification(() => this.getNode());
+    const preModificationSpanCache = this._sourceFile._getPreModificationSpanCache();
+    preModificationSpanCache.trackNodeSpan(compilerObject.textSpan.start, compilerObject.textSpan.length);
+    this.#preModificationSpanCache = preModificationSpanCache;
   }
 
   /**
@@ -55,37 +58,13 @@ export class DocumentSpan<TCompilerObject extends ts.DocumentSpan = ts.DocumentS
    */
   @Memoize
   getNode() {
-    const textSpan = this.getTextSpan();
-    const sourceFile = this.getSourceFile();
-    const start = textSpan.getStart();
-    const width = textSpan.getLength();
+    const cache = this.#preModificationSpanCache;
+    this.#preModificationSpanCache = undefined;
+    const { start, length } = this.compilerObject.textSpan;
+    if (cache != null && cache.isResolved())
+      return cache.getResolvedNode(start, length)!;
 
-    return findBestMatchingNode();
-
-    function findBestMatchingNode() {
-      // more relaxed getDescendantAtStartWithWidth because the position may be within a string literal
-      let bestNode: Node | undefined;
-
-      sourceFile._context.compilerFactory.forgetNodesCreatedInBlock(remember => {
-        let foundNode: Node | undefined;
-        let nextNode: Node | undefined = sourceFile;
-
-        while (nextNode != null) {
-          if (foundNode == null)
-            bestNode = nextNode;
-          if (nextNode.getStart() === start && nextNode.getWidth() === width)
-            bestNode = foundNode = nextNode;
-          else if (foundNode != null)
-            break; // no need to keep looking
-          nextNode = nextNode.getChildAtPos(start);
-        }
-
-        if (bestNode != null)
-          remember(bestNode);
-      });
-
-      return bestNode!;
-    }
+    return findDocumentSpanNode(this.getSourceFile(), start, length);
   }
 
   /**

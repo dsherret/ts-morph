@@ -21,6 +21,7 @@ import {
   RenameLocation,
   TextChange,
 } from "./results";
+import { findDocumentSpanNode } from "./results/PreModificationSpanCache";
 
 /** @internal */
 export interface LanguageServiceCreationParams {
@@ -156,30 +157,43 @@ export class LanguageService {
    * @param node - Node.
    */
   findReferencesAsNodes(node: Node) {
-    const referencedSymbols = this.findReferences(node);
+    const location = getReferenceLocationAtPosition(node._sourceFile, node.getStart());
+    if (location == null)
+      return [];
+    const entries = this.compilerObject.getReferencedSymbolsForNode(location, node.getStart());
     const originFilePath = node._sourceFile.getFilePath();
     const originStart = node.getStart();
-    return Array.from(getReferencingNodes());
+    const results: Node[] = [];
+    let lastFileName: string | undefined;
+    let lastSourceFile: SourceFile | undefined;
 
-    function* getReferencingNodes() {
-      for (const referencedSymbol of referencedSymbols) {
-        const isAlias = referencedSymbol.getDefinition().getKind() === ts.ScriptElementKind.alias;
-        const references = referencedSymbol.getReferences();
-        // this group is the one the search started from, so its leading definition
-        // is the node being searched for rather than a reference to it. tsgo also
-        // flags the *declaring* file's entry as a definition, where the `typescript`
-        // package only flagged the origin's — dropping those would lose a real
-        // reference, so the check is scoped to the origin's own group.
-        const isOriginGroup = references.some(r => r.getSourceFile().getFilePath() === originFilePath && r.getNode().getStart() === originStart);
-        for (let i = 0; i < references.length; i++) {
-          // the first reference always seems to be the main definition... the other definitions
-          // could be constructed in initializers or elsewhere
-          const reference = references[i];
-          if (isAlias || !reference.isDefinition() || i > 0 || !isOriginGroup)
-            yield reference.getNode();
+    for (const entry of entries) {
+      const referencedSymbol = this.#toReferencedSymbol(entry);
+      const isAlias = referencedSymbol.definition.kind === ts.ScriptElementKind.alias;
+      const references = referencedSymbol.references;
+      // this group is the one the search started from, so its leading definition
+      // is the node being searched for rather than a reference to it. tsgo also
+      // flags the *declaring* file's entry as a definition, where the `typescript`
+      // package only flagged the origin's — dropping those would lose a real
+      // reference, so the check is scoped to the origin's own group.
+      const isOriginGroup = references.some(r =>
+        this.#context.fileSystemWrapper.getStandardizedAbsolutePath(r.fileName) === originFilePath && r.textSpan.start === originStart
+      );
+      for (let i = 0; i < references.length; i++) {
+        // the first reference always seems to be the main definition... the other definitions
+        // could be constructed in initializers or elsewhere
+        const reference = references[i];
+        if (isAlias || !reference.isDefinition || i > 0 || !isOriginGroup) {
+          if (reference.fileName !== lastFileName) {
+            lastFileName = reference.fileName;
+            lastSourceFile = this.#context.compilerFactory.getSourceFileFromCompilerFileName(reference.fileName)!;
+          }
+          results.push(findDocumentSpanNode(lastSourceFile!, reference.textSpan.start, reference.textSpan.length));
         }
       }
     }
+
+    return results;
   }
 
   /**
