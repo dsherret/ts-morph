@@ -35,7 +35,7 @@ export interface EmitOptionsBase {
 /** @internal */
 export interface ProgramCreationData {
   context: ProjectContext;
-  rootNames: ReadonlyArray<string>;
+  rootNames: ReadonlyArray<string> | (() => ReadonlyArray<string>);
   host: ts.CompilerHost;
   configFileParsingDiagnostics: ts.Diagnostic[];
 }
@@ -86,18 +86,17 @@ export class Program {
    * Resets the program.
    * @internal
    */
-  _reset(rootNames: ReadonlyArray<string>, host: ts.CompilerHost) {
+  _reset(rootNames: ReadonlyArray<string> | (() => ReadonlyArray<string>), host: ts.CompilerHost) {
     if (this.#isDisposed)
       return;
 
-    const compilerOptions = this.#context.compilerOptions.get();
     this.#getOrCreateCompilerObject = () => {
       // need to use ts.createProgram instead of languageService.getProgram() because the
       // program created by the language service is not fully featured (ex. does not write to the file system)
       if (this.#createdCompilerObject == null) {
         this.#createdCompilerObject = ts.createProgram(
-          rootNames,
-          compilerOptions,
+          typeof rootNames === "function" ? rootNames() : rootNames,
+          this.#context.compilerOptions.get(),
           host,
           this.#oldProgram,
           this.#configFileParsingDiagnostics,
@@ -253,7 +252,9 @@ export class Program {
    * Gets the emit module resolution kind.
    */
   getEmitModuleResolutionKind(): ModuleResolutionKind {
-    return getEmitModuleResolutionKind(this.compilerObject.getCompilerOptions());
+    if (this.#isDisposed)
+      throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Program.");
+    return getEmitModuleResolutionKind(this.#context.compilerOptions.get());
   }
 
   /**

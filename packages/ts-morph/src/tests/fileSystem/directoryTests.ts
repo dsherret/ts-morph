@@ -1,6 +1,6 @@
-import { CompilerOptions, errors, FileSystemHost, FileUtils, ModuleResolutionKind, nameof, ScriptKind, ScriptTarget } from "@ts-morph/common";
+import { CompilerOptions, errors, FileSystemHost, FileUtils, ModuleKind, ModuleResolutionKind, nameof, ScriptKind, ScriptTarget } from "@ts-morph/common";
 import { expect } from "chai";
-import { SourceFile } from "../../compiler";
+import { Program, SourceFile } from "../../compiler";
 import { Directory, DirectoryCopyOptions, DirectoryEmitResult, DirectoryMoveOptions } from "../../fileSystem";
 import { Project } from "../../Project";
 import { OptionalKind, SourceFileStructure, StructureKind } from "../../structures";
@@ -1151,6 +1151,176 @@ describe("Directory", () => {
       expect(newDir.getDirectoryOrThrow("subDir")._isInProject()).to.be.false;
       expect(newDir.getSourceFileOrThrow("file.ts")._isInProject()).to.be.false;
       expect(dir._isInProject()).to.be.false;
+    });
+
+    it("should avoid redundant program rebuilds when moving a directory and renaming its files (issue #953)", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        compilerOptions: {
+          module: ModuleKind.ESNext,
+          moduleResolution: ModuleResolutionKind.Bundler,
+        },
+      });
+      const shared = project.createSourceFile("/src/shared/util.ts", `import "external-pkg";\nexport const util = 1;\n`);
+      const featureFiles: SourceFile[] = [];
+      for (let i = 0; i < 6; i++) {
+        const siblingImport = i > 0 ? `import { comp${i - 1} } from "./comp${i - 1}";\n` : "";
+        featureFiles.push(project.createSourceFile(
+          `/src/feature/comp${i}.ts`,
+          `import React from "react";\nimport "./comp${i}.css";\nimport { util } from "../shared/util";\n${siblingImport}export const comp${i} = ${i};\n`,
+        ));
+      }
+      const barrel = project.createSourceFile(
+        "/src/index.ts",
+        featureFiles.map((_, i) => `export { comp${i} } from "./feature/comp${i}";`).join("\n") + "\n",
+      );
+
+      let programCreateCount = 0;
+      const program = project.getProgram();
+      const origDescriptor = Object.getOwnPropertyDescriptor(Program.prototype, "compilerObject")!;
+      Object.defineProperty(program, "compilerObject", {
+        get() {
+          const wasCreated = this._isCompilerProgramCreated();
+          const result = origDescriptor.get!.call(this);
+          if (!wasCreated)
+            programCreateCount++;
+          return result;
+        },
+        configurable: true,
+      });
+
+      const dir = project.getDirectoryOrThrow("/src/feature");
+      dir.move("../nested/renamed");
+      for (const sourceFile of dir.getSourceFiles())
+        sourceFile.move("new_" + sourceFile.getBaseName());
+
+      expect(programCreateCount).to.equal(1);
+      expect(barrel.getFullText()).to.equal(
+        featureFiles.map((_, i) => `export { comp${i} } from "./nested/renamed/new_comp${i}";`).join("\n") + "\n",
+      );
+      expect(featureFiles[0].getFullText()).to.contain(`import { util } from "../../shared/util";`);
+      expect(featureFiles[1].getFullText()).to.contain(`import { comp0 } from "./new_comp0";`);
+      expect(shared.getReferencingSourceFiles().map(f => f.getFilePath()).sort())
+        .to.deep.equal(featureFiles.map(f => f.getFilePath()).sort());
+      expect(programCreateCount).to.equal(1);
+    });
+
+    it("should resolve previously unresolved imports in both directions when merging directories", () => {
+      const project = getProject();
+      const fileA = project.createSourceFile("/src/dir1/a.ts", `import { b } from "./b";\nexport const a = 1;`);
+      const fileB = project.createSourceFile("/src/dir2/b.ts", `import { a } from "./a";\nexport const b = 2;`);
+
+      expect(fileA.getReferencedSourceFiles()).to.deep.equal([]);
+      expect(fileB.getReferencedSourceFiles()).to.deep.equal([]);
+
+      project.getDirectoryOrThrow("/src/dir1").move("/src/dir2");
+
+      expect(fileA.getReferencedSourceFiles()).to.deep.equal([fileB]);
+      expect(fileB.getReferencedSourceFiles()).to.deep.equal([fileA]);
+      expect(fileA.getReferencingSourceFiles()).to.deep.equal([fileB]);
+      expect(fileB.getReferencingSourceFiles()).to.deep.equal([fileA]);
+    });
+
+    it("should update references for files importing overwritten files when moving a directory with overwrite", () => {
+      const project = getProject();
+      const oldTarget = project.createSourceFile("/dir/target.ts", "export const x = 1;");
+      const newTarget = project.createSourceFile("/dir2/target.ts", "export const x = 2;");
+      const consumer = project.createSourceFile("/consumer.ts", `import { x } from "./dir/target";`);
+
+      expect(oldTarget.getReferencingSourceFiles()).to.deep.equal([consumer]);
+
+      project.getDirectoryOrThrow("/dir2").move("/dir", { overwrite: true });
+
+      expect(oldTarget.wasForgotten()).to.be.true;
+      expect(newTarget.getReferencingSourceFiles()).to.deep.equal([consumer]);
+      expect(consumer.getReferencedSourceFiles()).to.deep.equal([newTarget]);
+
+      newTarget.move("/moved/target.ts");
+      expect(consumer.getFullText()).to.equal(`import { x } from "./moved/target";`);
+    });
+
+    it("should update references for intra-directory paths alias imports when moving a directory", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        compilerOptions: {
+          paths: { "@app/*": ["/src/*"] },
+        },
+      });
+      const fileB = project.createSourceFile("/src/dir/b.ts", "export const b = 1;");
+      const fileA = project.createSourceFile("/src/dir/a.ts", `import { b } from "@app/dir/b";`);
+
+      expect(fileA.getReferencedSourceFiles()).to.deep.equal([fileB]);
+      expect(fileB.getReferencingSourceFiles()).to.deep.equal([fileA]);
+
+      project.getDirectoryOrThrow("/src/dir").move("/src/moved");
+
+      expect(fileA.getReferencedSourceFiles()).to.deep.equal([]);
+      expect(fileB.getReferencingSourceFiles()).to.deep.equal([]);
+
+      const replacement = project.createSourceFile("/src/dir/b.ts", "export const b = 2;");
+      expect(fileA.getReferencedSourceFiles()).to.deep.equal([replacement]);
+      expect(replacement.getReferencingSourceFiles()).to.deep.equal([fileA]);
+    });
+
+    it("should update references for intra-directory baseUrl imports when moving a directory", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        compilerOptions: {
+          baseUrl: "/src",
+        },
+      });
+      const fileB = project.createSourceFile("/src/dir/b.ts", "export const b = 1;");
+      const fileA = project.createSourceFile("/src/dir/a.ts", `import { b } from "dir/b";`);
+
+      expect(fileA.getReferencedSourceFiles()).to.deep.equal([fileB]);
+      expect(fileB.getReferencingSourceFiles()).to.deep.equal([fileA]);
+
+      project.getDirectoryOrThrow("/src/dir").move("/src/moved");
+
+      expect(fileA.getReferencedSourceFiles()).to.deep.equal([]);
+      expect(fileB.getReferencingSourceFiles()).to.deep.equal([]);
+    });
+
+    it("should update references for intra-directory absolute path imports when moving a directory", () => {
+      const project = getProject();
+      const fileB = project.createSourceFile("/src/dir/b.ts", "export const b = 1;");
+      const fileA = project.createSourceFile("/src/dir/a.ts", `import { b } from "/src/dir/b";`);
+
+      expect(fileA.getReferencedSourceFiles()).to.deep.equal([fileB]);
+      expect(fileB.getReferencingSourceFiles()).to.deep.equal([fileA]);
+
+      project.getDirectoryOrThrow("/src/dir").move("/src/moved");
+
+      expect(fileA.getReferencedSourceFiles()).to.deep.equal([]);
+      expect(fileB.getReferencingSourceFiles()).to.deep.equal([]);
+    });
+
+    it("should refresh shadowed intra-directory relative imports when merging into an existing non-empty directory", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        compilerOptions: {
+          allowJs: true,
+          noEmit: true,
+        },
+      });
+      const bJs = project.createSourceFile("/dir1/b.js", "export const b = 1;");
+      const fileA = project.createSourceFile("/dir1/a.ts", `import { b } from "./b";`);
+      const cTs = project.createSourceFile("/dir1/c.ts", "export const c = 2;");
+      const bTs = project.createSourceFile("/dir2/b.ts", "export const b = 2;");
+      const cJs = project.createSourceFile("/dir2/c.js", "export const c = 1;");
+      const existing = project.createSourceFile("/dir2/existing.ts", `import { c } from "./c";`);
+
+      expect(fileA.getReferencedSourceFiles()).to.deep.equal([bJs]);
+      expect(existing.getReferencedSourceFiles()).to.deep.equal([cJs]);
+
+      project.getDirectoryOrThrow("/dir1").move("/dir2");
+
+      expect(fileA.getReferencedSourceFiles()).to.deep.equal([bTs]);
+      expect(bTs.getReferencingSourceFiles()).to.deep.equal([fileA]);
+      expect(bJs.getReferencingSourceFiles()).to.deep.equal([]);
+      expect(existing.getReferencedSourceFiles()).to.deep.equal([cTs]);
+      expect(cTs.getReferencingSourceFiles()).to.deep.equal([existing]);
+      expect(cJs.getReferencingSourceFiles()).to.deep.equal([]);
     });
   });
 
