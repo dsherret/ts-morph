@@ -47,7 +47,7 @@ export type NewLineKind = TsgoNewLineKind;
 export type * from "./tsgo/dist/ast/ast";
 export * from "./tsgo/dist/ast/is";
 export { createScanner, getLeadingCommentRanges, getShebang, getTrailingCommentRanges, isIdentifierText, skipTrivia, tokenToString, } from "./tsgo/dist/ast/scanner";
-export { escapeLeadingUnderscores, formatSyntaxKind, isExternalModule, unescapeLeadingUnderscores, } from "./tsgo/dist/ast/utils";
+export { escapeLeadingUnderscores, formatSyntaxKind, getNameOfDeclaration, isExternalModule, unescapeLeadingUnderscores, } from "./tsgo/dist/ast/utils";
 import type { EmitContext, SynthesizedComment } from "./tsgo/dist/api/sync/api";
 import type { Node } from "./tsgo/dist/ast/ast";
 import type { CommentKind } from "./tsgo/dist/ast/scanner";

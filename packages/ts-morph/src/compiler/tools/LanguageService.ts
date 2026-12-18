@@ -462,6 +462,15 @@ export class LanguageService {
   /** @internal */
   #toDefinitionInfo(span: ts.FileSpan, askingNode: Node | undefined): ts.DefinitionInfo {
     const sourceFile = this.#getSpanSourceFile(span);
+    if (sourceFile != null && this.#isSourceFileModuleDefinition(span, sourceFile, askingNode)) {
+      return {
+        ...toDocumentSpan(span),
+        kind: ts.ScriptElementKind.moduleElement,
+        name: sourceFile.getFilePath(),
+        containerKind: ts.ScriptElementKind.unknown,
+        containerName: "",
+      };
+    }
     const node = sourceFile?.getDescendantAtStartWithWidth(span.pos, span.end - span.pos);
     const isConstructor = Node.isConstructorDeclaration(node);
     const nameSpan = getDeclarationNameSpan(node) ?? span;
@@ -476,6 +485,24 @@ export class LanguageService {
       containerKind: ts.ScriptElementKind.unknown,
       containerName: getDefinitionContainerName(node, askingNode) || this.#getModuleContainerName(symbol, askingNode),
     };
+  }
+
+  /**
+   * Whether a definition span covering an entire source file refers to that file's
+   * module symbol rather than a single declaration whose text happens to span the file.
+   * @internal
+   */
+  #isSourceFileModuleDefinition(span: ts.FileSpan, sourceFile: SourceFile, askingNode: Node | undefined): boolean {
+    if (span.pos !== sourceFile.getStart() || span.end !== sourceFile.getEnd() || askingNode == null)
+      return false;
+    let symbol = askingNode.getSymbol();
+    while (symbol != null && (symbol.getFlags() & SymbolFlags.Alias) !== 0) {
+      const aliased = symbol.getAliasedSymbol();
+      if (aliased == null || aliased === symbol)
+        break;
+      symbol = aliased;
+    }
+    return symbol != null && symbol.getDeclarations().includes(sourceFile);
   }
 
   /**
