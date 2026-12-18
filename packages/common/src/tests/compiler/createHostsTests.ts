@@ -94,4 +94,172 @@ describe("createHosts", () => {
     expect(updatedSettings.configFile).to.not.equal(firstSettings.configFile);
     expect(updatedSettings.configFile).to.equal(updatedParsedFromHost?.options.configFile);
   });
+
+  it("should preserve an existing configFile on languageServiceHost compilation settings", () => {
+    const projectReferences: ts.ProjectReference[] = [{ path: "/lib", originalPath: "../lib" }];
+    const existingConfigFile = ts.parseJsonText("/app/tsconfig.json", `{}`) as ts.TsConfigSourceFile;
+    const { languageServiceHost } = setup({
+      files: {
+        "/app/tsconfig.json": JSON.stringify({ compilerOptions: { strict: true }, references: [{ path: "../lib" }] }),
+      },
+      compilerOptions: { strict: true, configFilePath: "/app/tsconfig.json", configFile: existingConfigFile },
+      projectReferences,
+    });
+
+    expect(languageServiceHost.getCompilationSettings().configFile).to.equal(existingConfigFile);
+  });
+
+  it("should invalidate cached TsConfigSourceFile synchronously on compilerOptions change without subscribing to onModified", () => {
+    const projectReferences: ts.ProjectReference[] = [{ path: "/lib", originalPath: "../lib" }];
+    const { languageServiceHost, compilerOptions } = setup({
+      files: {
+        "/app/tsconfig.json": JSON.stringify({ compilerOptions: { strict: false }, references: [{ path: "../lib" }] }),
+      },
+      compilerOptions: { strict: false, configFilePath: "/app/tsconfig.json" },
+      projectReferences,
+    });
+
+    const firstConfigFile = languageServiceHost.getCompilationSettings().configFile;
+    let configFileDuringCallback: unknown;
+    // listener registered after createHosts still sees the refreshed configFile immediately
+    compilerOptions.onModified(() => {
+      configFileDuringCallback = languageServiceHost.getCompilationSettings().configFile;
+    });
+    compilerOptions.set({ strict: true });
+    expect(configFileDuringCallback).to.not.be.undefined;
+    expect(configFileDuringCallback).to.not.equal(firstConfigFile);
+  });
+
+  it("should invalidate cached TsConfigSourceFile when an extended base config changes or appears", () => {
+    const { compilerHost, fileSystem } = setup({
+      files: {
+        "/base.json": JSON.stringify({ compilerOptions: { composite: false, outDir: "dist" } }),
+        "/mid.json": JSON.stringify({ extends: "./base.json" }),
+        "/lib/tsconfig.json": JSON.stringify({ extends: "../mid.json" }),
+        "/lib/index.ts": "export const value = 1;",
+        "/missing-ext/tsconfig.json": JSON.stringify({ extends: "./later.json" }),
+        "/missing-ext/index.ts": "export const other = 2;",
+      },
+    });
+
+    const initial = compilerHost.getParsedCommandLine?.("/lib/tsconfig.json")!;
+    expect(initial.options.composite).to.be.false;
+    expect(initial.options.outDir).to.equal("/dist");
+    expect(compilerHost.getParsedCommandLine?.("/lib/tsconfig.json")?.options.configFile).to.equal(initial.options.configFile);
+
+    // updating a transitive extended base config invalidates the leaf config's TsConfigSourceFile
+    fileSystem.writeFileSync("/base.json", JSON.stringify({ compilerOptions: { composite: true, outDir: "build" } }));
+    const updated = compilerHost.getParsedCommandLine?.("/lib/tsconfig.json")!;
+    expect(updated.options.composite).to.be.true;
+    expect(updated.options.outDir).to.equal("/build");
+    expect(updated.options.configFile).to.not.equal(initial.options.configFile);
+
+    // creating an initially missing extended config invalidates the cached TsConfigSourceFile
+    const beforeAppear = compilerHost.getParsedCommandLine?.("/missing-ext/tsconfig.json")!;
+    expect(beforeAppear.options.composite).to.be.undefined;
+    fileSystem.writeFileSync("/missing-ext/later.json", JSON.stringify({ compilerOptions: { composite: true } }));
+    const afterAppear = compilerHost.getParsedCommandLine?.("/missing-ext/tsconfig.json")!;
+    expect(afterAppear.options.composite).to.be.true;
+    expect(afterAppear.options.configFile).to.not.equal(beforeAppear.options.configFile);
+  });
+
+  it("should handle differently-cased project references on a case-insensitive file system in languageServiceHost", () => {
+    const fileSystem = createCaseInsensitiveFileSystem({
+      "/lib/tsconfig.json": JSON.stringify({ compilerOptions: { composite: true, outDir: "dist", declaration: true } }),
+      "/lib/index.ts": "export const x: number = 1;",
+      "/lib/dist/index.d.ts": "export declare const x: number;\n",
+      "/mid/tsconfig.json": JSON.stringify({ compilerOptions: { composite: true, outDir: "dist", declaration: true }, references: [{ path: "../lib" }] }),
+      "/mid/index.ts": `import { x } from "../lib";\nexport const y = x + 1;\n`,
+      "/mid/dist/index.d.ts": "export declare const y: number;\n",
+      "/app/tsconfig.json": JSON.stringify({
+        compilerOptions: { strict: true, outDir: "dist" },
+        references: [{ path: "../Lib" }, { path: "../mid" }],
+      }),
+      "/app/index.ts": `import { x } from "../lib";\nimport { y } from "../mid";\nexport const z: number = x + y;\n`,
+    });
+
+    const transactionalFileSystem = new TransactionalFileSystem({
+      fileSystem,
+      libFolderPath: undefined,
+      skipLoadingLibFiles: true,
+    });
+    const compilerOptions = new CompilerOptionsContainer();
+    compilerOptions.set({ strict: true, outDir: "/app/dist", noLib: true, configFilePath: "/app/tsconfig.json" });
+
+    const appFile = ts.createSourceFile("/app/index.ts", fileSystem.readFileSync("/app/index.ts"), ts.ScriptTarget.Latest);
+    const sourceFiles = new Map<StandardizedFilePath, ts.SourceFile>([
+      [transactionalFileSystem.getStandardizedAbsolutePath("/app/index.ts"), appFile],
+    ]);
+    const sourceFileContainer: TsSourceFileContainer = {
+      containsSourceFileAtPath: path => sourceFiles.has(path),
+      getSourceFilePaths: () => sourceFiles.keys(),
+      getSourceFileVersion: () => "0",
+      getSourceFileFromCacheFromFilePath: path => sourceFiles.get(path),
+      addOrGetSourceFileFromFilePath: async path => {
+        const text = transactionalFileSystem.readFileIfExistsSync(path, "utf-8");
+        return text == null ? undefined : ts.createSourceFile(path, text, ts.ScriptTarget.Latest);
+      },
+      addOrGetSourceFileFromFilePathSync: path => {
+        const text = transactionalFileSystem.readFileIfExistsSync(path, "utf-8");
+        return text == null ? undefined : ts.createSourceFile(path, text, ts.ScriptTarget.Latest);
+      },
+      containsDirectoryAtPath: () => false,
+      getChildDirectoriesOfDirectory: () => [],
+    };
+    const projectReferences: ts.ProjectReference[] = [
+      { path: "/Lib", originalPath: "../Lib" },
+      { path: "/mid", originalPath: "../mid" },
+    ];
+    const { languageServiceHost } = createHosts({
+      transactionalFileSystem,
+      sourceFileContainer,
+      compilerOptions,
+      getNewLine: () => "\n",
+      resolutionHost: {},
+      getProjectReferences: () => projectReferences,
+      skipLoadingLibFiles: true,
+    });
+
+    const upperParsed = languageServiceHost.getParsedCommandLine?.("/Lib/tsconfig.json")!;
+    const lowerParsed = languageServiceHost.getParsedCommandLine?.("/lib/tsconfig.json")!;
+    expect(upperParsed.fileNames).to.deep.equal(["/Lib/index.ts"]);
+    expect(lowerParsed.fileNames).to.deep.equal(["/lib/index.ts"]);
+    expect(upperParsed.options.configFile).to.not.equal(lowerParsed.options.configFile);
+
+    const ls = ts.createLanguageService(languageServiceHost);
+    try {
+      const program = ls.getProgram()!;
+      expect(program.getResolvedProjectReferences()?.map(r => r?.sourceFile.fileName)).to.deep.equal(["/Lib/tsconfig.json", "/mid/tsconfig.json"]);
+      expect(ls.getSemanticDiagnostics("/app/index.ts").filter(d => d.code !== 2318)).to.deep.equal([]);
+    } finally {
+      ls.dispose();
+    }
+  });
 });
+
+function createCaseInsensitiveFileSystem(files: Record<string, string>) {
+  const fileSystem = new InMemoryFileSystemHost();
+  const realPaths = new Map<string, string>();
+  for (const [filePath, text] of Object.entries(files)) {
+    fileSystem.writeFileSync(filePath, text);
+    let current = filePath;
+    while (true) {
+      realPaths.set(current.toLowerCase(), current);
+      const next = current.slice(0, current.lastIndexOf("/")) || "/";
+      if (next === current)
+        break;
+      current = next;
+    }
+  }
+  const resolve = (p: string) => realPaths.get(p.toLowerCase()) ?? p;
+  const origFileExistsSync = fileSystem.fileExistsSync.bind(fileSystem);
+  const origReadFileSync = fileSystem.readFileSync.bind(fileSystem);
+  const origDirectoryExistsSync = fileSystem.directoryExistsSync.bind(fileSystem);
+  const origReadDirSync = fileSystem.readDirSync.bind(fileSystem);
+  fileSystem.isCaseSensitive = () => false;
+  fileSystem.fileExistsSync = p => origFileExistsSync(resolve(p));
+  fileSystem.readFileSync = (p, enc) => origReadFileSync(resolve(p), enc);
+  fileSystem.directoryExistsSync = p => origDirectoryExistsSync(resolve(p));
+  fileSystem.readDirSync = p => origReadDirSync(resolve(p));
+  return fileSystem;
+}

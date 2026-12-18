@@ -2217,6 +2217,64 @@ describe("Project", () => {
       expect(project.getProgram().compilerObject.getResolvedProjectReferences()?.map(r => r?.sourceFile.fileName))
         .to.deep.equal(["/tsconfig.app.json", "/tsconfig.node.json"]);
     });
+
+    it("should pick up changes to an extended base config of a referenced project", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync(
+        "/tsconfig.base.json",
+        JSON.stringify({ compilerOptions: { composite: false, declaration: true, outDir: "${configDir}/dist" } }),
+      );
+      fileSystem.writeFileSync("/nodeLib/tsconfig.json", JSON.stringify({ extends: "../tsconfig.base.json" }));
+      fileSystem.writeFileSync("/nodeLib/index.ts", "export function greet(): string { let bad: string = 1; return bad; }");
+      fileSystem.writeFileSync("/nodeLib/dist/index.d.ts", "export declare function greet(): string;\n");
+      fileSystem.writeFileSync(
+        "/nodeApp/tsconfig.json",
+        JSON.stringify({ compilerOptions: { strict: true, outDir: "dist" }, references: [{ path: "../nodeLib" }] }),
+      );
+      fileSystem.writeFileSync("/nodeApp/index.ts", `import { greet } from "../nodeLib";\nexport const msg: string = greet();\n`);
+
+      const project = new Project({ fileSystem, tsConfigFilePath: "/nodeApp/tsconfig.json" });
+      expect(project.getPreEmitDiagnostics().map(d => d.getCode())).to.deep.equal([6306]);
+
+      fileSystem.writeFileSync(
+        "/tsconfig.base.json",
+        JSON.stringify({ compilerOptions: { composite: true, declaration: true, outDir: "${configDir}/build" } }),
+      );
+      fileSystem.writeFileSync("/nodeLib/build/index.d.ts", "export declare function greet(): string;\n");
+      project.getSourceFileOrThrow("/nodeApp/index.ts").addStatements("export const updated = true;");
+
+      expect(project.getPreEmitDiagnostics()).to.deep.equal([]);
+      expect(project.getProgram().compilerObject.getSourceFile("/nodeLib/build/index.d.ts")).to.not.be.undefined;
+      expect(project.getLanguageService().compilerObject.getSemanticDiagnostics("/nodeApp/index.ts")).to.deep.equal([]);
+    });
+
+    it("should handle differently-cased project references on a case-insensitive file system", () => {
+      const fileSystem = createCaseInsensitiveFileSystem({
+        "/lib/tsconfig.json": JSON.stringify({ compilerOptions: { composite: true, outDir: "dist", declaration: true } }),
+        "/lib/index.ts": "export const x: number = 1;",
+        "/lib/dist/index.d.ts": "export declare const x: number;\n",
+        "/mid/tsconfig.json": JSON.stringify({
+          compilerOptions: { composite: true, outDir: "dist", declaration: true },
+          references: [{ path: "../lib" }],
+        }),
+        "/mid/index.ts": `import { x } from "../lib";\nexport const y = x + 1;\n`,
+        "/mid/dist/index.d.ts": "export declare const y: number;\n",
+        "/app/tsconfig.json": JSON.stringify({
+          compilerOptions: { strict: true, outDir: "dist", forceConsistentCasingInFileNames: false },
+          references: [{ path: "../Lib" }, { path: "../mid" }],
+        }),
+        "/app/index.ts": `import { x } from "../lib";\nimport { y } from "../mid";\nexport const z: number = x + y;\n`,
+      });
+
+      const project = new Project({ fileSystem, tsConfigFilePath: "/app/tsconfig.json" });
+      expect(project.getPreEmitDiagnostics()).to.deep.equal([]);
+      const appFile = project.getSourceFileOrThrow("/app/index.ts");
+      const ls = project.getLanguageService().compilerObject;
+      expect(ls.getSemanticDiagnostics(appFile.getFilePath())).to.deep.equal([]);
+      expect(ls.getProgram()?.getResolvedProjectReferences()?.map(r => [r?.sourceFile.fileName, r?.references?.map(c => c?.sourceFile.fileName)]))
+        .to.deep.equal([["/Lib/tsconfig.json", undefined], ["/mid/tsconfig.json", ["/lib/tsconfig.json"]]]);
+      expect(appFile.getVariableDeclarationOrThrow("z").getType().getText()).to.equal("number");
+    });
   });
 
   describe(nameof<Project>("dispose"), () => {
@@ -2355,4 +2413,31 @@ function assertHasDirectories(project: Project, dirPaths: string[]) {
 
 function assertHasSourceFiles(project: Project, filePaths: string[]) {
   expect(project.getSourceFiles().map(d => d.getFilePath()).sort()).to.deep.equal(filePaths.sort());
+}
+
+function createCaseInsensitiveFileSystem(files: Record<string, string>) {
+  const fileSystem = new InMemoryFileSystemHost();
+  const realPaths = new Map<string, string>();
+  for (const [filePath, text] of Object.entries(files)) {
+    fileSystem.writeFileSync(filePath, text);
+    let current = filePath;
+    while (true) {
+      realPaths.set(current.toLowerCase(), current);
+      const next = current.slice(0, current.lastIndexOf("/")) || "/";
+      if (next === current)
+        break;
+      current = next;
+    }
+  }
+  const resolve = (p: string) => realPaths.get(p.toLowerCase()) ?? p;
+  const origFileExistsSync = fileSystem.fileExistsSync.bind(fileSystem);
+  const origReadFileSync = fileSystem.readFileSync.bind(fileSystem);
+  const origDirectoryExistsSync = fileSystem.directoryExistsSync.bind(fileSystem);
+  const origReadDirSync = fileSystem.readDirSync.bind(fileSystem);
+  fileSystem.isCaseSensitive = () => false;
+  fileSystem.fileExistsSync = p => origFileExistsSync(resolve(p));
+  fileSystem.readFileSync = (p, enc) => origReadFileSync(resolve(p), enc);
+  fileSystem.directoryExistsSync = p => origDirectoryExistsSync(resolve(p));
+  fileSystem.readDirSync = p => origReadDirSync(resolve(p));
+  return fileSystem;
 }

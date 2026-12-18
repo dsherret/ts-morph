@@ -435,6 +435,109 @@ describe("Project", () => {
           expect(programWithCustomOptions.getProjectReferences()?.map(r => r.path)).to.deep.equal(["/nodeLib"]);
           expect(Object.prototype.hasOwnProperty.call(callerOptions, "configFile")).to.be.false;
         });
+
+        it("should re-verify compiler options across sequential createProgram calls with different caller-supplied options", async () => {
+          const fileSystem = createMultiProjectFileSystem({ buildLib: true });
+          const project = await create({ fileSystem, tsConfigFilePath: "/nodeApp/tsconfig.json" });
+          const baseOptions = project.compilerOptions.get();
+
+          const invalidIsolated = project.createProgram({
+            rootNames: ["/nodeApp/index.ts"],
+            options: { ...baseOptions, isolatedDeclarations: true, declaration: false },
+          });
+          expect(invalidIsolated.getOptionsDiagnostics().map(d => d.code)).to.include(5069);
+
+          const validAgain = project.createProgram({
+            rootNames: ["/nodeApp/index.ts"],
+            options: { ...baseOptions, isolatedDeclarations: false, declaration: false },
+          });
+          expect(validAgain.getOptionsDiagnostics()).to.deep.equal([]);
+
+          const invalidExactOptional = project.createProgram({
+            rootNames: ["/nodeApp/index.ts"],
+            options: { ...baseOptions, strict: false, strictNullChecks: false, exactOptionalPropertyTypes: true },
+          });
+          expect(invalidExactOptional.getOptionsDiagnostics().map(d => d.code)).to.include(5052);
+
+          // returning to default project options also re-verifies
+          expect(project.createProgram().getOptionsDiagnostics()).to.deep.equal([]);
+
+          // circular references still work with caller-supplied options
+          const circularFs = new InMemoryFileSystemHost();
+          circularFs.writeFileSync(
+            "/a/tsconfig.json",
+            JSON.stringify({ compilerOptions: { composite: true, outDir: "dist", declaration: true }, references: [{ path: "../b" }] }),
+          );
+          circularFs.writeFileSync("/a/index.ts", `import { b } from "../b";\nexport const a: number = b + 1;\n`);
+          circularFs.writeFileSync(
+            "/b/tsconfig.json",
+            JSON.stringify({ compilerOptions: { composite: true, outDir: "dist", declaration: true }, references: [{ path: "../a" }] }),
+          );
+          circularFs.writeFileSync("/b/index.ts", `import { a } from "../a";\nexport const b: number = a + 1;\n`);
+          circularFs.writeFileSync("/b/dist/index.d.ts", `export declare const b: number;\n`);
+
+          const circularProject = await create({ fileSystem: circularFs, tsConfigFilePath: "/a/tsconfig.json" });
+          const circularProgram = circularProject.createProgram({
+            rootNames: ["/a/index.ts"],
+            options: { ...circularProject.compilerOptions.get(), strict: true },
+          });
+          expect(ts.getPreEmitDiagnostics(circularProgram)).to.deep.equal([]);
+          expect(circularProgram.getSourceFile("/a/index.ts")).to.not.be.undefined;
+        });
+
+        it("should pick up changes to an extended base config of a referenced project", async () => {
+          const fileSystem = new InMemoryFileSystemHost();
+          fileSystem.writeFileSync(
+            "/tsconfig.base.json",
+            JSON.stringify({ compilerOptions: { composite: false, declaration: true, outDir: "${configDir}/dist" } }),
+          );
+          fileSystem.writeFileSync("/lib/tsconfig.json", JSON.stringify({ extends: "../tsconfig.base.json" }));
+          fileSystem.writeFileSync("/lib/index.ts", "export function greet(): string { return 'hi'; }");
+          fileSystem.writeFileSync("/lib/dist/index.d.ts", "export declare function greet(): string;\n");
+          fileSystem.writeFileSync(
+            "/app/tsconfig.json",
+            JSON.stringify({ compilerOptions: { strict: true, outDir: "dist" }, references: [{ path: "../lib" }] }),
+          );
+          fileSystem.writeFileSync("/app/index.ts", `import { greet } from "../lib";\nexport const msg: string = greet();\n`);
+
+          const project = await create({ fileSystem, tsConfigFilePath: "/app/tsconfig.json" });
+          expect(ts.getPreEmitDiagnostics(project.createProgram()).map(d => d.code)).to.deep.equal([6306]);
+
+          fileSystem.writeFileSync(
+            "/tsconfig.base.json",
+            JSON.stringify({ compilerOptions: { composite: true, declaration: true, outDir: "${configDir}/build" } }),
+          );
+          fileSystem.writeFileSync("/lib/build/index.d.ts", "export declare function greet(): string;\n");
+          const updatedProgram = project.createProgram();
+          expect(ts.getPreEmitDiagnostics(updatedProgram)).to.deep.equal([]);
+          expect(updatedProgram.getSourceFile("/lib/build/index.d.ts")).to.not.be.undefined;
+        });
+
+        it("should handle differently-cased project references on a case-insensitive file system", async () => {
+          const fileSystem = createCaseInsensitiveFileSystem({
+            "/lib/tsconfig.json": JSON.stringify({ compilerOptions: { composite: true, outDir: "dist", declaration: true } }),
+            "/lib/index.ts": "export const x: number = 1;",
+            "/lib/dist/index.d.ts": "export declare const x: number;\n",
+            "/mid/tsconfig.json": JSON.stringify({
+              compilerOptions: { composite: true, outDir: "dist", declaration: true },
+              references: [{ path: "../lib" }],
+            }),
+            "/mid/index.ts": `import { x } from "../lib";\nexport const y = x + 1;\n`,
+            "/mid/dist/index.d.ts": "export declare const y: number;\n",
+            "/app/tsconfig.json": JSON.stringify({
+              compilerOptions: { strict: true, outDir: "dist", forceConsistentCasingInFileNames: false },
+              references: [{ path: "../Lib" }, { path: "../mid" }],
+            }),
+            "/app/index.ts": `import { x } from "../lib";\nimport { y } from "../mid";\nexport const z: number = x + y;\n`,
+          });
+
+          const project = await create({ fileSystem, tsConfigFilePath: "/app/tsconfig.json" });
+          expect(ts.getPreEmitDiagnostics(project.createProgram())).to.deep.equal([]);
+          const ls = project.getLanguageService();
+          expect(ls.getSemanticDiagnostics("/app/index.ts")).to.deep.equal([]);
+          expect(ls.getProgram()?.getResolvedProjectReferences()?.map(r => [r?.sourceFile.fileName, r?.references?.map(c => c?.sourceFile.fileName)]))
+            .to.deep.equal([["/Lib/tsconfig.json", undefined], ["/mid/tsconfig.json", ["/lib/tsconfig.json"]]]);
+        });
       });
     }
   });
@@ -1138,3 +1241,30 @@ describe("Project", () => {
     expect(project.createProgram().getSourceFiles().map(s => s.fileName).sort()).to.deep.equal(sourceFilePaths.sort());
   }
 });
+
+function createCaseInsensitiveFileSystem(files: Record<string, string>) {
+  const fileSystem = new InMemoryFileSystemHost();
+  const realPaths = new Map<string, string>();
+  for (const [filePath, text] of Object.entries(files)) {
+    fileSystem.writeFileSync(filePath, text);
+    let current = filePath;
+    while (true) {
+      realPaths.set(current.toLowerCase(), current);
+      const next = current.slice(0, current.lastIndexOf("/")) || "/";
+      if (next === current)
+        break;
+      current = next;
+    }
+  }
+  const resolve = (p: string) => realPaths.get(p.toLowerCase()) ?? p;
+  const origFileExistsSync = fileSystem.fileExistsSync.bind(fileSystem);
+  const origReadFileSync = fileSystem.readFileSync.bind(fileSystem);
+  const origDirectoryExistsSync = fileSystem.directoryExistsSync.bind(fileSystem);
+  const origReadDirSync = fileSystem.readDirSync.bind(fileSystem);
+  fileSystem.isCaseSensitive = () => false;
+  fileSystem.fileExistsSync = p => origFileExistsSync(resolve(p));
+  fileSystem.readFileSync = (p, enc) => origReadFileSync(resolve(p), enc);
+  fileSystem.directoryExistsSync = p => origDirectoryExistsSync(resolve(p));
+  fileSystem.readDirSync = p => origReadDirSync(resolve(p));
+  return fileSystem;
+}

@@ -2,6 +2,7 @@ import { errors } from "../errors";
 import { FileUtils, StandardizedFilePath, TransactionalFileSystem } from "../fileSystem";
 import { getLibFiles, getLibFolderPath, libFolderInMemoryPath } from "../getLibFiles";
 import { CompilerOptionsContainer } from "../options";
+import { getSettingsVersion } from "../options/settingsVersion";
 import { runtime } from "../runtimes";
 import { readDirectory } from "../tsconfig/readDirectory";
 import { ScriptTarget, ts } from "../typescript";
@@ -57,16 +58,8 @@ export function createHosts(options: CreateHostsOptions) {
     isKnownTypesPackageName,
   } = options;
   let version = 0;
-  let optionsVersion = 0;
   const libFolderPath = transactionalFileSystem.getStandardizedAbsolutePath(getLibFolderPath(options));
-  // keep separate caches per host because TypeScript mutates sourceFile.path using each host's canonicalizer
-  const languageServiceConfigCache = new Map<StandardizedFilePath, CachedConfigSourceFile>();
-  const compilerHostConfigCache = new Map<StandardizedFilePath, CachedConfigSourceFile>();
-  compilerOptions.onModified(() => {
-    optionsVersion++;
-    languageServiceConfigCache.clear();
-    compilerHostConfigCache.clear();
-  });
+  const isFileSystemCaseSensitive = transactionalFileSystem.getFileSystem().isCaseSensitive?.() ?? true;
 
   const fileExistsSync = (path: StandardizedFilePath) =>
     sourceFileContainer.containsSourceFileAtPath(path)
@@ -94,11 +87,11 @@ export function createHosts(options: CreateHostsOptions) {
     excludes?: ReadonlyArray<string>,
     includes?: ReadonlyArray<string>,
     depth?: number,
-  ) => readDirectory(transactionalFileSystem, true, rootDir, extensions, excludes, includes, depth).files;
+  ) => readDirectory(transactionalFileSystem, isFileSystemCaseSensitive, rootDir, extensions, excludes, includes, depth).files;
   const realpathSync = (path: string) => transactionalFileSystem.realpathSync(transactionalFileSystem.getStandardizedAbsolutePath(path));
 
   const parseConfigHost: ts.ParseConfigHost = {
-    useCaseSensitiveFileNames: true,
+    useCaseSensitiveFileNames: isFileSystemCaseSensitive,
     readDirectory: readDirectorySync,
     fileExists: filePath => fileExistsSync(transactionalFileSystem.getStandardizedAbsolutePath(filePath)),
     readFile: path => readFileSync(path, compilerOptions.getEncoding()),
@@ -107,15 +100,27 @@ export function createHosts(options: CreateHostsOptions) {
     realpath: realpathSync,
   };
 
-  const getLanguageServiceParsedCommandLine = createParsedCommandLineGetter(languageServiceConfigCache);
-  const getCompilerHostParsedCommandLine = createParsedCommandLineGetter(compilerHostConfigCache);
+  // keep separate caches per host because TypeScript mutates sourceFile.path using each host's canonicalizer:
+  // languageServiceHost uses case-sensitive identity paths while compilerHost folds casing via transactionalFileSystem
+  const getLanguageServiceParsedCommandLine = createParsedCommandLineGetter(
+    fileName => FileUtils.getStandardizedAbsolutePath(transactionalFileSystem.getFileSystem(), fileName),
+  );
+  const getCompilerHostParsedCommandLine = createParsedCommandLineGetter(
+    fileName => transactionalFileSystem.getStandardizedAbsolutePath(fileName),
+  );
 
   const languageServiceHost: ts.LanguageServiceHost = {
     getCompilationSettings: () => {
       const settings = compilerOptions.get();
       const projectReferences = getProjectReferences?.();
-      if (projectReferences != null && projectReferences.length > 0 && typeof settings.configFilePath === "string")
+      if (
+        projectReferences != null
+        && projectReferences.length > 0
+        && typeof settings.configFilePath === "string"
+        && settings.configFile == null
+      ) {
         attachConfigFile(settings, getLanguageServiceParsedCommandLine);
+      }
       return settings;
     },
     getNewLine,
@@ -191,37 +196,87 @@ export function createHosts(options: CreateHostsOptions) {
 
   return { languageServiceHost, compilerHost };
 
-  function createParsedCommandLineGetter(cache: Map<StandardizedFilePath, CachedConfigSourceFile>) {
+  function createParsedCommandLineGetter(getCacheKey: (fileName: string) => StandardizedFilePath) {
+    const cache = new Map<StandardizedFilePath, CachedConfigSourceFile>();
+    let lastOptionsVersion = getSettingsVersion(compilerOptions);
+
     return (fileName: string): ts.ParsedCommandLine | undefined => {
+      const currentOptionsVersion = getSettingsVersion(compilerOptions);
+      if (currentOptionsVersion !== lastOptionsVersion) {
+        cache.clear();
+        lastOptionsVersion = currentOptionsVersion;
+      }
+
+      const cacheKey = getCacheKey(fileName);
       const standardizedFilePath = transactionalFileSystem.getStandardizedAbsolutePath(fileName);
-      const fileText = readFileSync(standardizedFilePath, compilerOptions.getEncoding());
+      const encoding = compilerOptions.getEncoding();
+      const fileText = readFileSync(standardizedFilePath, encoding);
       if (fileText == null) {
-        cache.delete(standardizedFilePath);
+        cache.delete(cacheKey);
         return undefined;
       }
 
-      let cached = cache.get(standardizedFilePath);
-      if (cached == null || cached.text !== fileText || cached.optionsVersion !== optionsVersion) {
-        const sourceFile = ts.parseJsonText(standardizedFilePath, fileText) as ts.TsConfigSourceFile;
-        cached = { text: fileText, optionsVersion, sourceFile };
-        cache.set(standardizedFilePath, cached);
+      let cached = cache.get(cacheKey);
+      if (cached == null || cached.text !== fileText || !areConfigDependenciesUpToDate(cached, encoding)) {
+        const sourceFile = ts.parseJsonText(cacheKey, fileText) as ts.TsConfigSourceFile;
+        cached = {
+          text: fileText,
+          sourceFile,
+          checkedExistence: new Map(),
+          readFiles: new Map(),
+        };
+        cache.set(cacheKey, cached);
       }
 
-      return ts.parseJsonSourceFileConfigFileContent(
+      const checkedExistence = new Map<StandardizedFilePath, boolean>();
+      const readFiles = new Map<StandardizedFilePath, string | undefined>();
+      const trackedParseConfigHost: ts.ParseConfigHost = {
+        ...parseConfigHost,
+        fileExists: path => {
+          const depPath = transactionalFileSystem.getStandardizedAbsolutePath(path);
+          const exists = fileExistsSync(depPath);
+          checkedExistence.set(depPath, exists);
+          return exists;
+        },
+        readFile: path => {
+          const depPath = transactionalFileSystem.getStandardizedAbsolutePath(path);
+          const text = readFileSync(depPath, encoding);
+          readFiles.set(depPath, text);
+          return text;
+        },
+      };
+
+      const parsed = ts.parseJsonSourceFileConfigFileContent(
         cached.sourceFile,
-        parseConfigHost,
-        FileUtils.getDirPath(standardizedFilePath),
+        trackedParseConfigHost,
+        FileUtils.getDirPath(cacheKey),
         undefined,
-        standardizedFilePath,
+        cacheKey,
       );
+      cached.checkedExistence = checkedExistence;
+      cached.readFiles = readFiles;
+      return parsed;
     };
+  }
+
+  function areConfigDependenciesUpToDate(cached: CachedConfigSourceFile, encoding: string) {
+    for (const [depPath, prevExists] of cached.checkedExistence) {
+      if (fileExistsSync(depPath) !== prevExists)
+        return false;
+    }
+    for (const [depPath, prevText] of cached.readFiles) {
+      if (readFileSync(depPath, encoding) !== prevText)
+        return false;
+    }
+    return true;
   }
 }
 
 interface CachedConfigSourceFile {
   text: string;
-  optionsVersion: number;
   sourceFile: ts.TsConfigSourceFile;
+  checkedExistence: Map<StandardizedFilePath, boolean>;
+  readFiles: Map<StandardizedFilePath, string | undefined>;
 }
 
 function attachConfigFile(

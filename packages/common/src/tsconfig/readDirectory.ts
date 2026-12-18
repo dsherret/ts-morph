@@ -61,9 +61,9 @@ function getFileSystemEntries(path: StandardizedFilePath, fileSystemWrapper: Tra
 
     for (const entry of entries) {
       if (entry.isFile)
-        files.push(entry.path);
+        files.push(FileUtils.getBaseName(entry.path));
       else if (entry.isDirectory)
-        directories.push(entry.path);
+        directories.push(FileUtils.getBaseName(entry.path));
     }
   } catch (err) {
     if (!FileUtils.isNotExistsError(err))

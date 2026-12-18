@@ -443,12 +443,11 @@ export class Project {
       throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Project.");
     const oldProgram = this.#oldProgram;
     const projectReferences = options && "projectReferences" in options ? options.projectReferences : this.#projectReferences;
-    const host = options?.host ?? this.#compilerHost;
-    const compilerOptions = getCompilerOptionsForProgram(
+    const { compilerOptions, host } = prepareProgramOptionsAndHost(
       options?.options ?? this.compilerOptions.get(),
       options?.options != null,
       projectReferences,
-      host,
+      options?.host ?? this.#compilerHost,
     );
     const program = ts.createProgram({
       rootNames: Array.from(this.#sourceFileCache.getSourceFilePaths()),
@@ -631,29 +630,74 @@ function addSourceFilesForTsConfigResolverSync(project: Project, tsConfigResolve
   return tsConfigResolver.getPaths(compilerOptions).filePaths.map(p => project.addSourceFileAtPathSync(p));
 }
 
-function getCompilerOptionsForProgram(
+function prepareProgramOptionsAndHost(
   compilerOptions: ts.CompilerOptions,
-  shouldClone: boolean,
+  isCallerSuppliedOptions: boolean,
   projectReferences: ReadonlyArray<ts.ProjectReference> | undefined,
   host: ts.CompilerHost,
-) {
+): { compilerOptions: ts.CompilerOptions; host: ts.CompilerHost } {
   if (
     projectReferences == null
     || projectReferences.length === 0
     || typeof compilerOptions.configFilePath !== "string"
     || compilerOptions.configFile != null
   ) {
-    return compilerOptions;
+    return { compilerOptions, host };
   }
-  const parsedCommandLine = host.getParsedCommandLine?.(compilerOptions.configFilePath);
-  if (parsedCommandLine?.options.configFile == null)
-    return compilerOptions;
+  const configFilePath = compilerOptions.configFilePath;
+  const parsedCommandLine = host.getParsedCommandLine?.(configFilePath);
+  const baseConfigFile = parsedCommandLine?.options.configFile as ts.TsConfigSourceFile | undefined;
+  if (parsedCommandLine == null || baseConfigFile == null)
+    return { compilerOptions, host };
 
-  const result = shouldClone ? { ...compilerOptions } : compilerOptions;
-  Object.defineProperty(result, "configFile", {
+  if (!isCallerSuppliedOptions) {
+    Object.defineProperty(compilerOptions, "configFile", {
+      enumerable: false,
+      writable: false,
+      value: baseConfigFile,
+    });
+    return { compilerOptions, host };
+  }
+
+  // create a fresh configFile for caller-supplied options so TypeScript does not treat
+  // oldProgram's compiler options as identical and skip verifyCompilerOptions()
+  const freshConfigFile = ts.parseJsonText(baseConfigFile.fileName, baseConfigFile.text) as ts.TsConfigSourceFile;
+  if ("configFileSpecs" in baseConfigFile)
+    (freshConfigFile as any).configFileSpecs = (baseConfigFile as any).configFileSpecs;
+  if (baseConfigFile.extendedSourceFiles != null)
+    freshConfigFile.extendedSourceFiles = baseConfigFile.extendedSourceFiles;
+
+  const freshParsedCommandLine: ts.ParsedCommandLine = {
+    ...parsedCommandLine,
+    options: { ...parsedCommandLine.options },
+  };
+  Object.defineProperty(freshParsedCommandLine.options, "configFile", {
     enumerable: false,
     writable: false,
-    value: parsedCommandLine.options.configFile,
+    value: freshConfigFile,
   });
-  return result;
+
+  const clonedOptions: ts.CompilerOptions = { ...compilerOptions };
+  Object.defineProperty(clonedOptions, "configFile", {
+    enumerable: false,
+    writable: false,
+    value: freshConfigFile,
+  });
+
+  const canonicalConfigPath = host.getCanonicalFileName(configFilePath);
+  const wrappedHost = new Proxy(host, {
+    get(target, prop) {
+      if (prop === "getParsedCommandLine") {
+        return (fileName: string) => {
+          if (target.getCanonicalFileName(fileName) === canonicalConfigPath)
+            return freshParsedCommandLine;
+          return target.getParsedCommandLine?.(fileName);
+        };
+      }
+      const value = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+
+  return { compilerOptions: clonedOptions, host: wrappedHost };
 }
