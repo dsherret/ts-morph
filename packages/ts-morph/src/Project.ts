@@ -185,8 +185,9 @@ export class Project {
 
     compilerFactory.onSourceFileAdded(onSourceFileAdded);
 
+    let compilerProgram: ts.Program;
     try {
-      this.getProgram().compilerObject; // create the program
+      compilerProgram = this.getProgram().compilerObject; // create the program
     } finally {
       compilerFactory.onSourceFileAdded(onSourceFileAdded, false); // unsubscribe
     }
@@ -196,6 +197,20 @@ export class Project {
       sourceFiles.add(sourceFile);
     for (const sourceFile of result.unchangedSourceFiles)
       sourceFiles.delete(sourceFile);
+
+    if (result.changedSourceFiles.length > 0) {
+      if (result.changedSourceFiles.some(sf => compilerProgram.getSourceFile(sf.getFilePath()) == null))
+        this._context.resetProgram();
+      else {
+        const synchronizedProgram = this._context.languageService._getSynchronizedProgram();
+        if (
+          synchronizedProgram != null
+          && result.changedSourceFiles.some(sf => synchronizedProgram.getSourceFile(sf.getFilePath()) == null)
+        ) {
+          this._context.languageService._incrementProjectVersion();
+        }
+      }
+    }
 
     return Array.from(sourceFiles.values());
   }

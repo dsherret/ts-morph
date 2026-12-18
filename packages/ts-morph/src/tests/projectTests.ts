@@ -692,6 +692,59 @@ describe("Project", () => {
       expect(project.resolveSourceFileDependencies().map(file => file.getFilePath())).to.deep.equal([]);
       assertHasSourceFiles(project, ["/monorepo/main.ts"]);
     });
+
+    it("should reset the program and language service when promoting a cached file not in the current program", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      project.getFileSystem().writeFileSync("/orphan.ts", "export const x: number = 'bad';");
+      const main = project.createSourceFile("/main.ts", "import { x } from './orphan'; export const y = x;");
+      project.getProgram().compilerObject;
+      main.replaceWithText("export const y = 1;");
+
+      const resolved = project.resolveSourceFileDependencies();
+      expect(resolved.map(f => f.getFilePath())).to.deep.equal(["/orphan.ts"]);
+      assertHasSourceFiles(project, ["/main.ts", "/orphan.ts"]);
+
+      const orphan = project.getSourceFileOrThrow("/orphan.ts");
+      expect(project.getProgram().compilerObject.getSourceFile("/orphan.ts")).to.not.be.undefined;
+      expect(project.getLanguageService().compilerObject.getProgram()!.getSourceFile("/orphan.ts")).to.not.be.undefined;
+      expect(project.getProgram().getSemanticDiagnostics(orphan).map(d => d.getCode())).to.deep.equal([2322]);
+      expect(orphan.getEmitOutput().getEmitSkipped()).to.be.false;
+      expect(orphan.getEmitOutput().getOutputFiles().map(f => f.getFilePath())).to.deep.equal(["/orphan.js"]);
+    });
+
+    it("should refresh a stale synchronized language service without rebuilding the program when resolving dependencies", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      project.createSourceFile("/main.ts", "import { dep } from './dep'; export const x = dep;");
+
+      expect(project.getLanguageService().compilerObject.getProgram()!.getSourceFile("/dep.ts")).to.be.undefined;
+
+      project.getFileSystem().writeFileSync("/dep.ts", "export const dep = 42;");
+
+      const resolved = project.resolveSourceFileDependencies();
+      expect(resolved.map(f => f.getFilePath())).to.deep.equal(["/dep.ts"]);
+      assertHasSourceFiles(project, ["/main.ts", "/dep.ts"]);
+      expect(project.getProgram()._isCompilerProgramCreated()).to.be.true;
+
+      const programAfterResolve = project.getProgram().compilerObject;
+      const dep = project.getSourceFileOrThrow("/dep.ts");
+      expect(programAfterResolve.getSourceFile("/dep.ts")).to.not.be.undefined;
+      expect(project.getLanguageService().compilerObject.getProgram()!.getSourceFile("/dep.ts")).to.not.be.undefined;
+      expect(dep.getEmitOutput().getEmitSkipped()).to.be.false;
+      expect(dep.getEmitOutput().getOutputFiles().map(f => f.getFilePath())).to.deep.equal(["/dep.js"]);
+      expect(project.getProgram().compilerObject).to.equal(programAfterResolve);
+    });
+
+    it("should not rebuild the program or synchronize the language service when resolved dependencies are already in the program", () => {
+      const { project } = fileDependencyResolutionSetup({ skipFileDependencyResolution: true });
+      const program = project.getProgram();
+      expect(program._isCompilerProgramCreated()).to.be.false;
+      expect(project.getLanguageService()._getSynchronizedProgram()).to.be.undefined;
+
+      project.resolveSourceFileDependencies();
+
+      expect(program._isCompilerProgramCreated()).to.be.true;
+      expect(project.getLanguageService()._getSynchronizedProgram()).to.be.undefined;
+    });
   });
 
   function symlinkMonorepoSetup(options: ProjectOptions & { indexText?: string } = {}) {
