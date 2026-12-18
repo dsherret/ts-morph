@@ -128,6 +128,20 @@ describe("StatementedNode", () => {
     it("should insert", () => {
       doTest("class Identifier2 {\n}\n", 0, { name: "Identifier1" }, "class Identifier1 {\n}\n\nclass Identifier2 {\n}\n");
     });
+
+    it("should insert at a negative index", () => {
+      const { sourceFile } = getInfoFromText("class A {\n}\n\nclass C {\n}\n");
+      const result = sourceFile.insertClass(-1, { name: "B" });
+      expect(result.getName()).to.equal("B");
+      expect(sourceFile.getFullText()).to.equal("class A {\n}\n\nclass B {\n}\n\nclass C {\n}\n");
+    });
+
+    it("should insert at a negative index after a standalone JSDoc comment", () => {
+      const { sourceFile } = getInfoFromText("class A {\n}\n\n/** doc */\n// trailing\n");
+      const result = sourceFile.insertClass(-1, { name: "B" });
+      expect(result.getName()).to.equal("B");
+      expect(sourceFile.getFullText()).to.equal("class A {\n}\n\n/** doc */\nclass B {\n}\n\n// trailing\n");
+    });
   });
 
   describe(nameof<StatementedNode>("addClasses"), () => {
