@@ -109,6 +109,8 @@ export class Program {
     };
 
     if (this.#createdCompilerObject != null) {
+      // cache external library status before cached files become root names in the next program
+      this.#context.inProjectCoordinator.memoizeExternalLibraryFiles(this.#createdCompilerObject);
       this.#oldProgram = this.#createdCompilerObject;
       this.#createdCompilerObject = undefined;
     }

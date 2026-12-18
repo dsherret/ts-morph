@@ -42,6 +42,8 @@ export class LanguageService {
   /** @internal */
   #projectVersion = 0;
   /** @internal */
+  #synchronizedProjectVersion: number | undefined;
+  /** @internal */
   #isDisposed = false;
   /** @internal */
   readonly #onSourceFileAdded: (sourceFile: SourceFile) => void;
@@ -72,6 +74,12 @@ export class LanguageService {
       skipLoadingLibFiles: params.skipLoadingLibFiles,
     });
 
+    const getScriptFileNames = languageServiceHost.getScriptFileNames;
+    languageServiceHost.getScriptFileNames = () => {
+      this.#synchronizedProjectVersion = this.#projectVersion;
+      return getScriptFileNames();
+    };
+
     this.#compilerHost = compilerHost;
     this.#compilerObject = ts.createLanguageService(languageServiceHost, this.#context.compilerFactory.documentRegistry);
     this.#program = new Program({
@@ -100,6 +108,7 @@ export class LanguageService {
   _reset() {
     if (this.#isDisposed || this.#compilerHost == null)
       return;
+    this.#memoizeExternalLibraryFilesFromSynchronizedProgram();
     this.#projectVersion += 1;
     this.#program._reset(Array.from(this.#context.compilerFactory.getSourceFilePaths()), this.#compilerHost);
   }
@@ -108,7 +117,15 @@ export class LanguageService {
   _incrementProjectVersion() {
     if (this.#isDisposed)
       return;
+    this.#memoizeExternalLibraryFilesFromSynchronizedProgram();
     this.#projectVersion += 1;
+  }
+
+  /** @internal */
+  _getSynchronizedProgram(): ts.Program | undefined {
+    if (this.#isDisposed || this.#compilerObject == null || this.#synchronizedProjectVersion !== this.#projectVersion)
+      return undefined;
+    return this.#compilerObject.getProgram();
   }
 
   /**
@@ -468,6 +485,7 @@ export class LanguageService {
     const compilerObject = this.#compilerObject;
     this.#compilerObject = undefined;
     this.#compilerHost = undefined;
+    this.#synchronizedProjectVersion = undefined;
     try {
       compilerObject?.dispose();
     } finally {
@@ -480,6 +498,13 @@ export class LanguageService {
    */
   [disposeSymbol](): void {
     this.dispose();
+  }
+
+  /** @internal */
+  #memoizeExternalLibraryFilesFromSynchronizedProgram() {
+    const program = this._getSynchronizedProgram();
+    if (program != null)
+      this.#context.inProjectCoordinator.memoizeExternalLibraryFiles(program);
   }
 
   /** @internal */
