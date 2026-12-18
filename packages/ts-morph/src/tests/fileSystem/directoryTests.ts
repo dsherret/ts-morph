@@ -1,4 +1,4 @@
-import { CompilerOptions, errors, FileSystemHost, FileUtils, ModuleKind, ModuleResolutionKind, nameof, ScriptKind, ScriptTarget } from "@ts-morph/common";
+import { CompilerOptions, errors, FileSystemHost, FileUtils, ModuleKind, ModuleResolutionKind, nameof, ScriptKind, ScriptTarget, ts } from "@ts-morph/common";
 import { expect } from "chai";
 import { Program, SourceFile } from "../../compiler";
 import { Directory, DirectoryCopyOptions, DirectoryEmitResult, DirectoryMoveOptions } from "../../fileSystem";
@@ -1911,6 +1911,297 @@ describe("Directory", () => {
       expect(writeLog.length).to.equal(2);
       expect(result.getSkippedFilePaths()).to.deep.equal([]);
     });
+
+    it("should emit declaration maps and update relative source map paths when relocating to outDir", async () => {
+      const compilerOptions: CompilerOptions = {
+        target: ScriptTarget.ES5,
+        module: ModuleKind.CommonJS,
+        declaration: true,
+        declarationMap: true,
+        sourceMap: true,
+      };
+      const fileSystem = getFileSystemHostWithFiles([]);
+      const project = new Project({ compilerOptions, fileSystem });
+      const module1 = project.createDirectory("generated/module1");
+      module1.createSourceFile("someFile1.ts", "export const x = 1;");
+      module1.createDirectory("subDir").createSourceFile("someFile2.ts", "export const y = 2;");
+      module1.createDirectory("subDir/deep").createSourceFile("someFile3.ts", "export const w = 4;");
+      const module2 = project.createDirectory("generated/module2");
+      module2.createSourceFile("otherFile.ts", "export const z = 3;");
+
+      const result = await module1.emit({ outDir: "dist" });
+      const writeLog = fileSystem.getWriteLog();
+      const writtenFiles = new Map(writeLog.map(l => [l.filePath, l.fileText]));
+
+      expect(result.getOutputFilePaths().sort()).to.deep.equal([
+        "/generated/module1/dist/someFile1.d.ts",
+        "/generated/module1/dist/someFile1.d.ts.map",
+        "/generated/module1/dist/someFile1.js",
+        "/generated/module1/dist/someFile1.js.map",
+        "/generated/module1/dist/subDir/deep/someFile3.d.ts",
+        "/generated/module1/dist/subDir/deep/someFile3.d.ts.map",
+        "/generated/module1/dist/subDir/deep/someFile3.js",
+        "/generated/module1/dist/subDir/deep/someFile3.js.map",
+        "/generated/module1/dist/subDir/someFile2.d.ts",
+        "/generated/module1/dist/subDir/someFile2.d.ts.map",
+        "/generated/module1/dist/subDir/someFile2.js",
+        "/generated/module1/dist/subDir/someFile2.js.map",
+      ].sort());
+
+      expect(JSON.parse(writtenFiles.get("/generated/module1/dist/someFile1.js.map")!).sources).to.deep.equal(["../someFile1.ts"]);
+      expect(JSON.parse(writtenFiles.get("/generated/module1/dist/someFile1.d.ts.map")!).sources).to.deep.equal(["../someFile1.ts"]);
+      expect(JSON.parse(writtenFiles.get("/generated/module1/dist/subDir/someFile2.js.map")!).sources).to.deep.equal(["../../subDir/someFile2.ts"]);
+      expect(JSON.parse(writtenFiles.get("/generated/module1/dist/subDir/someFile2.d.ts.map")!).sources).to.deep.equal(["../../subDir/someFile2.ts"]);
+      expect(JSON.parse(writtenFiles.get("/generated/module1/dist/subDir/deep/someFile3.js.map")!).sources).to.deep.equal([
+        "../../../subDir/deep/someFile3.ts",
+      ]);
+      expect(JSON.parse(writtenFiles.get("/generated/module1/dist/subDir/deep/someFile3.d.ts.map")!).sources).to.deep.equal([
+        "../../../subDir/deep/someFile3.ts",
+      ]);
+
+      // compare byte-for-byte with a standalone project emitting directly to outDir
+      const standaloneProject = new Project({
+        useInMemoryFileSystem: true,
+        compilerOptions: { ...compilerOptions, outDir: "/generated/module1/dist" },
+      });
+      standaloneProject.createSourceFile("/generated/module1/someFile1.ts", "export const x = 1;");
+      standaloneProject.createSourceFile("/generated/module1/subDir/someFile2.ts", "export const y = 2;");
+      standaloneProject.createSourceFile("/generated/module1/subDir/deep/someFile3.ts", "export const w = 4;");
+      const standaloneFiles = new Map(standaloneProject.emitToMemory().getFiles().map(f => [f.filePath, f.text]));
+
+      expect(Array.from(writtenFiles.keys()).sort()).to.deep.equal(Array.from(standaloneFiles.keys()).sort());
+      for (const [filePath, expectedText] of standaloneFiles)
+        expect(writtenFiles.get(filePath)).to.equal(expectedText, `mismatch for ${filePath}`);
+    });
+
+    it("should relocate declaration maps and update sources with separate outDir and declarationDir", async () => {
+      const { directory, fileSystem } = setup({
+        target: ScriptTarget.ES5,
+        outDir: "dist",
+        declarationDir: "dec",
+        declaration: true,
+        declarationMap: true,
+        sourceMap: true,
+      });
+      const result = await directory.emit({ outDir: "", declarationDir: "newDeclarationDir" });
+      const writtenFiles = new Map(fileSystem.getWriteLog().map(l => [l.filePath, l.fileText]));
+
+      expect(result.getOutputFilePaths().sort()).to.deep.equal([
+        "/dir/file1.js",
+        "/dir/file1.js.map",
+        "/dir/newDeclarationDir/file1.d.ts",
+        "/dir/newDeclarationDir/file1.d.ts.map",
+        "/dir/subDir/file2.js",
+        "/dir/subDir/file2.js.map",
+        "/dir/newDeclarationDir/subDir/file2.d.ts",
+        "/dir/newDeclarationDir/subDir/file2.d.ts.map",
+      ].sort());
+
+      expect(JSON.parse(writtenFiles.get("/dir/file1.js.map")!).sources).to.deep.equal(["file1.ts"]);
+      expect(JSON.parse(writtenFiles.get("/dir/subDir/file2.js.map")!).sources).to.deep.equal(["file2.ts"]);
+      expect(JSON.parse(writtenFiles.get("/dir/newDeclarationDir/file1.d.ts.map")!).sources).to.deep.equal(["../file1.ts"]);
+      expect(JSON.parse(writtenFiles.get("/dir/newDeclarationDir/subDir/file2.d.ts.map")!).sources).to.deep.equal(["../../subDir/file2.ts"]);
+    });
+
+    it("should keep declaration maps in compilerOptions declarationDir when only outDir is overridden", async () => {
+      const { directory, fileSystem } = setup({
+        target: ScriptTarget.ES5,
+        outDir: "dist",
+        declarationDir: "dec",
+        declaration: true,
+        declarationMap: true,
+        sourceMap: true,
+      });
+      const result = await directory.emit({ outDir: "localDist" });
+      const writtenFiles = new Map(fileSystem.getWriteLog().map(l => [l.filePath, l.fileText]));
+
+      expect(result.getOutputFilePaths().sort()).to.deep.equal([
+        "/dir/localDist/file1.js",
+        "/dir/localDist/file1.js.map",
+        "/dec/file1.d.ts",
+        "/dec/file1.d.ts.map",
+        "/dir/localDist/subDir/file2.js",
+        "/dir/localDist/subDir/file2.js.map",
+        "/dec/subDir/file2.d.ts",
+        "/dec/subDir/file2.d.ts.map",
+      ].sort());
+
+      expect(JSON.parse(writtenFiles.get("/dir/localDist/file1.js.map")!).sources).to.deep.equal(["../file1.ts"]);
+      expect(JSON.parse(writtenFiles.get("/dir/localDist/subDir/file2.js.map")!).sources).to.deep.equal(["../../subDir/file2.ts"]);
+      expect(JSON.parse(writtenFiles.get("/dec/file1.d.ts.map")!).sources).to.deep.equal(["../dir/file1.ts"]);
+      expect(JSON.parse(writtenFiles.get("/dec/subDir/file2.d.ts.map")!).sources).to.deep.equal(["../../dir/subDir/file2.ts"]);
+    });
+
+    it("should relocate only declaration files and declaration maps when only declarationDir is specified", async () => {
+      const { directory, fileSystem } = setup({
+        target: ScriptTarget.ES5,
+        declaration: true,
+        declarationMap: true,
+        sourceMap: true,
+      });
+      const result = await directory.emit({ declarationDir: "types" });
+      const writtenFiles = new Map(fileSystem.getWriteLog().map(l => [l.filePath, l.fileText]));
+
+      expect(result.getOutputFilePaths().sort()).to.deep.equal([
+        "/dir/file1.js",
+        "/dir/file1.js.map",
+        "/dir/types/file1.d.ts",
+        "/dir/types/file1.d.ts.map",
+        "/dir/subDir/file2.js",
+        "/dir/subDir/file2.js.map",
+        "/dir/types/subDir/file2.d.ts",
+        "/dir/types/subDir/file2.d.ts.map",
+      ].sort());
+
+      expect(JSON.parse(writtenFiles.get("/dir/file1.js.map")!).sources).to.deep.equal(["file1.ts"]);
+      expect(JSON.parse(writtenFiles.get("/dir/subDir/file2.js.map")!).sources).to.deep.equal(["file2.ts"]);
+      expect(JSON.parse(writtenFiles.get("/dir/types/file1.d.ts.map")!).sources).to.deep.equal(["../file1.ts"]);
+      expect(JSON.parse(writtenFiles.get("/dir/types/subDir/file2.d.ts.map")!).sources).to.deep.equal(["../../subDir/file2.ts"]);
+    });
+
+    it("should relocate declaration maps when emitOnlyDtsFiles is true", async () => {
+      const { directory, fileSystem } = setup({
+        target: ScriptTarget.ES5,
+        declaration: true,
+        declarationMap: true,
+        sourceMap: true,
+      });
+      const result = await directory.emit({ outDir: "types", emitOnlyDtsFiles: true });
+      const writtenFiles = new Map(fileSystem.getWriteLog().map(l => [l.filePath, l.fileText]));
+
+      expect(result.getOutputFilePaths().sort()).to.deep.equal([
+        "/dir/types/file1.d.ts",
+        "/dir/types/file1.d.ts.map",
+        "/dir/types/subDir/file2.d.ts",
+        "/dir/types/subDir/file2.d.ts.map",
+      ].sort());
+      expect(JSON.parse(writtenFiles.get("/dir/types/file1.d.ts.map")!).sources).to.deep.equal(["../file1.ts"]);
+      expect(JSON.parse(writtenFiles.get("/dir/types/subDir/file2.d.ts.map")!).sources).to.deep.equal(["../../subDir/file2.ts"]);
+    });
+
+    it("should update inline source maps when relocating to outDir", async () => {
+      const compilerOptions: CompilerOptions = {
+        target: ScriptTarget.ES2020,
+        inlineSourceMap: true,
+        inlineSources: true,
+        declaration: true,
+        declarationMap: true,
+        emitBOM: true,
+      };
+      const fileSystem = getFileSystemHostWithFiles([]);
+      const project = new Project({ compilerOptions, fileSystem });
+      const directory = project.createDirectory("dir");
+      directory.createSourceFile("日本語.ts", "export const msg = 'こんにちは';");
+      directory.createDirectory("subDir").createSourceFile("file2.ts", "export const n = 2;");
+
+      const result = await directory.emit({ outDir: "dist", declarationDir: "types" });
+      const writtenFiles = new Map(fileSystem.getWriteLog().map(l => [l.filePath, l.fileText]));
+
+      expect(result.getOutputFilePaths().sort()).to.deep.equal([
+        "/dir/dist/日本語.js",
+        "/dir/dist/subDir/file2.js",
+        "/dir/types/日本語.d.ts",
+        "/dir/types/日本語.d.ts.map",
+        "/dir/types/subDir/file2.d.ts",
+        "/dir/types/subDir/file2.d.ts.map",
+      ].sort());
+
+      const standaloneProject = new Project({
+        useInMemoryFileSystem: true,
+        compilerOptions: { ...compilerOptions, outDir: "/dir/dist", declarationDir: "/dir/types" },
+      });
+      standaloneProject.createSourceFile("/dir/日本語.ts", "export const msg = 'こんにちは';");
+      standaloneProject.createSourceFile("/dir/subDir/file2.ts", "export const n = 2;");
+      const standaloneFiles = new Map(
+        standaloneProject.emitToMemory().getFiles().map(f => [
+          f.filePath,
+          f.writeByteOrderMark ? FileUtils.getTextWithByteOrderMark(f.text) : f.text,
+        ]),
+      );
+
+      for (const [filePath, expectedText] of standaloneFiles)
+        expect(writtenFiles.get(filePath)).to.equal(expectedText, `mismatch for ${filePath}`);
+    });
+
+    it("should preserve source map sources when sourceRoot is configured", async () => {
+      const { directory, fileSystem } = setup({
+        target: ScriptTarget.ES5,
+        declaration: true,
+        declarationMap: true,
+        sourceMap: true,
+        sourceRoot: "https://example.com/src",
+      });
+
+      await directory.emit({ outDir: "dist" });
+      const writtenFiles = new Map(fileSystem.getWriteLog().map(l => [l.filePath, l.fileText]));
+
+      const jsMap = JSON.parse(writtenFiles.get("/dir/dist/file1.js.map")!);
+      expect(jsMap.sourceRoot).to.equal("https://example.com/src/");
+      expect(jsMap.sources).to.deep.equal(["file1.ts"]);
+
+      const dtsMap = JSON.parse(writtenFiles.get("/dir/dist/file1.d.ts.map")!);
+      expect(dtsMap.sourceRoot).to.equal("https://example.com/src/");
+      expect(dtsMap.sources).to.deep.equal(["file1.ts"]);
+    });
+
+    it("should preserve source map sources when mapRoot is configured", async () => {
+      const { directory, fileSystem } = setup({
+        target: ScriptTarget.ES5,
+        declaration: true,
+        declarationMap: true,
+        sourceMap: true,
+        mapRoot: "maps",
+      });
+
+      await directory.emit({ outDir: "dist" });
+      const writtenFiles = new Map(fileSystem.getWriteLog().map(l => [l.filePath, l.fileText]));
+
+      expect(JSON.parse(writtenFiles.get("/dir/dist/file1.js.map")!).sources).to.deep.equal(["../file1.ts"]);
+      expect(JSON.parse(writtenFiles.get("/dir/dist/file1.d.ts.map")!).sources).to.deep.equal(["../file1.ts"]);
+    });
+
+    it("should relocate mjs, cjs, jsx, and declaration map variants with updated sources", async () => {
+      const fileSystem = getFileSystemHostWithFiles([]);
+      const project = new Project({
+        compilerOptions: {
+          target: ScriptTarget.ES2020,
+          jsx: ts.JsxEmit.Preserve,
+          declaration: true,
+          declarationMap: true,
+          sourceMap: true,
+        },
+        fileSystem,
+      });
+      const directory = project.createDirectory("dir");
+      directory.createSourceFile("esm.mts", "export const a = 1;");
+      directory.createSourceFile("cjs.cts", "export const b = 2;");
+      directory.createSourceFile("comp.tsx", "export const c = <div />;");
+
+      const result = await directory.emit({ outDir: "dist", declarationDir: "types" });
+      const writtenFiles = new Map(fileSystem.getWriteLog().map(l => [l.filePath, l.fileText]));
+
+      expect(result.getOutputFilePaths().sort()).to.deep.equal([
+        "/dir/dist/esm.mjs",
+        "/dir/dist/esm.mjs.map",
+        "/dir/types/esm.d.mts",
+        "/dir/types/esm.d.mts.map",
+        "/dir/dist/cjs.cjs",
+        "/dir/dist/cjs.cjs.map",
+        "/dir/types/cjs.d.cts",
+        "/dir/types/cjs.d.cts.map",
+        "/dir/dist/comp.jsx",
+        "/dir/dist/comp.jsx.map",
+        "/dir/types/comp.d.ts",
+        "/dir/types/comp.d.ts.map",
+      ].sort());
+
+      expect(JSON.parse(writtenFiles.get("/dir/dist/esm.mjs.map")!).sources).to.deep.equal(["../esm.mts"]);
+      expect(JSON.parse(writtenFiles.get("/dir/types/esm.d.mts.map")!).sources).to.deep.equal(["../esm.mts"]);
+      expect(JSON.parse(writtenFiles.get("/dir/dist/cjs.cjs.map")!).sources).to.deep.equal(["../cjs.cts"]);
+      expect(JSON.parse(writtenFiles.get("/dir/types/cjs.d.cts.map")!).sources).to.deep.equal(["../cjs.cts"]);
+      expect(JSON.parse(writtenFiles.get("/dir/dist/comp.jsx.map")!).sources).to.deep.equal(["../comp.tsx"]);
+      expect(JSON.parse(writtenFiles.get("/dir/types/comp.d.ts.map")!).sources).to.deep.equal(["../comp.tsx"]);
+    });
   });
 
   describe(nameof<Directory>("emitSync"), () => {
@@ -1959,6 +2250,33 @@ describe("Directory", () => {
       expect(writeLog[0].filePath).to.equal("/dir/sub2/file1.js");
       expect(writeLog.length).to.equal(1);
       expect(result.getSkippedFilePaths()).to.deep.equal([]);
+    });
+
+    it("should relocate declaration maps and update relative source map paths synchronously", () => {
+      const { directory, fileSystem } = setup({
+        target: ScriptTarget.ES5,
+        declaration: true,
+        declarationMap: true,
+        sourceMap: true,
+      });
+      const result = directory.emitSync({ outDir: "dist", declarationDir: "types" });
+      const writtenFiles = new Map(fileSystem.getWriteLog().map(l => [l.filePath, l.fileText]));
+
+      expect(result.getOutputFilePaths().sort()).to.deep.equal([
+        "/dir/dist/file1.js",
+        "/dir/dist/file1.js.map",
+        "/dir/types/file1.d.ts",
+        "/dir/types/file1.d.ts.map",
+        "/dir/dist/subDir/file2.js",
+        "/dir/dist/subDir/file2.js.map",
+        "/dir/types/subDir/file2.d.ts",
+        "/dir/types/subDir/file2.d.ts.map",
+      ].sort());
+
+      expect(JSON.parse(writtenFiles.get("/dir/dist/file1.js.map")!).sources).to.deep.equal(["../file1.ts"]);
+      expect(JSON.parse(writtenFiles.get("/dir/types/file1.d.ts.map")!).sources).to.deep.equal(["../file1.ts"]);
+      expect(JSON.parse(writtenFiles.get("/dir/dist/subDir/file2.js.map")!).sources).to.deep.equal(["../../subDir/file2.ts"]);
+      expect(JSON.parse(writtenFiles.get("/dir/types/subDir/file2.d.ts.map")!).sources).to.deep.equal(["../../subDir/file2.ts"]);
     });
   });
 
