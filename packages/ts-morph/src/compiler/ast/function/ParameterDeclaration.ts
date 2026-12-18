@@ -4,6 +4,7 @@ import { JSDocStructure, OptionalKind, ParameterDeclarationSpecificStructure, Pa
 import { WriterFunction } from "../../../types";
 import {
   BindingNamedNode,
+  ChildOrderableNode,
   DecoratableNode,
   DotDotDotTokenableNode,
   InitializerExpressionableNode,
@@ -21,9 +22,9 @@ import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common/Node";
 
 const createBase = <T extends typeof Node>(ctor: T) =>
-  JSDocableNode(OverrideableNode(QuestionTokenableNode(DecoratableNode(ScopeableNode(ReadonlyableNode(ModifierableNode(
+  ChildOrderableNode(JSDocableNode(OverrideableNode(QuestionTokenableNode(DecoratableNode(ScopeableNode(ReadonlyableNode(ModifierableNode(
     DotDotDotTokenableNode(TypedNode(InitializerExpressionableNode(BindingNamedNode(ctor)))),
-  )))))));
+  ))))))));
 export const ParameterDeclarationBase = createBase(Node);
 export class ParameterDeclaration extends ParameterDeclarationBase<ts.ParameterDeclaration> {
   /**

@@ -1110,6 +1110,8 @@ type BodyableNodeExtensionType = Node<ts.Node & {
 export declare function ChildOrderableNode<T extends Constructor<ChildOrderableNodeExtensionType>>(Base: T): Constructor<ChildOrderableNode> & T;
 
 export interface ChildOrderableNode {
+  /** Gets the child order of the node within the parent. */
+  getOrder(): number;
   /** Sets the child order of the node within the parent. */
   setOrder(order: number): this;
 }
@@ -2374,7 +2376,7 @@ export declare class ArrayBindingPattern extends Node<ts.ArrayBindingPattern> {
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ArrayBindingPattern>>;
 }
 
-declare const BindingElementBase: Constructor<DotDotDotTokenableNode> & Constructor<InitializerExpressionableNode> & Constructor<BindingNamedNode> & typeof Node;
+declare const BindingElementBase: Constructor<ChildOrderableNode> & Constructor<DotDotDotTokenableNode> & Constructor<InitializerExpressionableNode> & Constructor<BindingNamedNode> & typeof Node;
 
 export declare class BindingElement extends BindingElementBase<ts.BindingElement> {
   /**
@@ -5246,7 +5248,7 @@ export declare class EnumDeclaration extends EnumDeclarationBase<ts.EnumDeclarat
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.EnumDeclaration>>;
 }
 
-declare const EnumMemberBase: Constructor<JSDocableNode> & Constructor<InitializerExpressionableNode> & Constructor<PropertyNamedNode> & typeof Node;
+declare const EnumMemberBase: Constructor<ChildOrderableNode> & Constructor<JSDocableNode> & Constructor<InitializerExpressionableNode> & Constructor<PropertyNamedNode> & typeof Node;
 
 export declare class EnumMember extends EnumMemberBase<ts.EnumMember> {
   /** Gets the constant value of the enum. */
@@ -5781,7 +5783,7 @@ export declare class ObjectLiteralExpression extends ObjectLiteralExpressionBase
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ObjectLiteralExpression>>;
 }
 
-declare const PropertyAssignmentBase: Constructor<JSDocableNode> & Constructor<InitializerExpressionGetableNode> & Constructor<QuestionTokenableNode> & Constructor<PropertyNamedNode> & typeof ObjectLiteralElement;
+declare const PropertyAssignmentBase: Constructor<ChildOrderableNode> & Constructor<JSDocableNode> & Constructor<InitializerExpressionGetableNode> & Constructor<QuestionTokenableNode> & Constructor<PropertyNamedNode> & typeof ObjectLiteralElement;
 
 export declare class PropertyAssignment extends PropertyAssignmentBase<ts.PropertyAssignment> {
   /**
@@ -5808,7 +5810,7 @@ export declare class PropertyAssignment extends PropertyAssignmentBase<ts.Proper
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.PropertyAssignment>>;
 }
 
-declare const ShorthandPropertyAssignmentBase: Constructor<JSDocableNode> & Constructor<InitializerExpressionGetableNode> & Constructor<QuestionTokenableNode> & Constructor<NamedNode> & typeof ObjectLiteralElement;
+declare const ShorthandPropertyAssignmentBase: Constructor<ChildOrderableNode> & Constructor<JSDocableNode> & Constructor<InitializerExpressionGetableNode> & Constructor<QuestionTokenableNode> & Constructor<NamedNode> & typeof ObjectLiteralElement;
 
 export declare class ShorthandPropertyAssignment extends ShorthandPropertyAssignmentBase<ts.ShorthandPropertyAssignment> {
   /** Gets if the shorthand property assignment has an object assignment initializer. */
@@ -5854,7 +5856,7 @@ export declare class ShorthandPropertyAssignment extends ShorthandPropertyAssign
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ShorthandPropertyAssignment>>;
 }
 
-declare const SpreadAssignmentBase: Constructor<ExpressionedNode> & Constructor<JSDocableNode> & typeof ObjectLiteralElement;
+declare const SpreadAssignmentBase: Constructor<ChildOrderableNode> & Constructor<ExpressionedNode> & Constructor<JSDocableNode> & typeof ObjectLiteralElement;
 
 export declare class SpreadAssignment extends SpreadAssignmentBase<ts.SpreadAssignment> {
   /**
@@ -6113,7 +6115,7 @@ export interface OverloadableNode {
 }
 
 type OverloadableNodeExtensionType = Node & BodyableNode;
-declare const ParameterDeclarationBase: Constructor<JSDocableNode> & Constructor<OverrideableNode> & Constructor<QuestionTokenableNode> & Constructor<DecoratableNode> & Constructor<ScopeableNode> & Constructor<ReadonlyableNode> & Constructor<ModifierableNode> & Constructor<DotDotDotTokenableNode> & Constructor<TypedNode> & Constructor<InitializerExpressionableNode> & Constructor<BindingNamedNode> & typeof Node;
+declare const ParameterDeclarationBase: Constructor<ChildOrderableNode> & Constructor<JSDocableNode> & Constructor<OverrideableNode> & Constructor<QuestionTokenableNode> & Constructor<DecoratableNode> & Constructor<ScopeableNode> & Constructor<ReadonlyableNode> & Constructor<ModifierableNode> & Constructor<DotDotDotTokenableNode> & Constructor<TypedNode> & Constructor<InitializerExpressionableNode> & Constructor<BindingNamedNode> & typeof Node;
 
 export declare class ParameterDeclaration extends ParameterDeclarationBase<ts.ParameterDeclaration> {
   /** Gets if it's a rest parameter. */
@@ -7188,7 +7190,7 @@ export declare class ExportDeclaration extends ExportDeclarationBase<ts.ExportDe
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ExportDeclaration>>;
 }
 
-declare const ExportSpecifierBase: Constructor<JSDocableNode> & typeof Node;
+declare const ExportSpecifierBase: Constructor<ChildOrderableNode> & Constructor<JSDocableNode> & typeof Node;
 
 export declare class ExportSpecifier extends ExportSpecifierBase<ts.ExportSpecifier> {
   /** Sets the name of what's being exported. */
@@ -7258,7 +7260,7 @@ export declare class ExternalModuleReference extends ExternalModuleReferenceBase
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ExternalModuleReference>>;
 }
 
-declare const ImportAttributeBase: Constructor<ImportAttributeNamedNode> & typeof Node;
+declare const ImportAttributeBase: Constructor<ChildOrderableNode> & Constructor<ImportAttributeNamedNode> & typeof Node;
 
 export declare class ImportAttribute extends ImportAttributeBase<ts.ImportAttribute> {
   /** Gets the value of the assert entry. */
@@ -7470,7 +7472,7 @@ export declare class ImportEqualsDeclaration extends ImportEqualsDeclarationBase
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ImportEqualsDeclaration>>;
 }
 
-declare const ImportSpecifierBase: typeof Node;
+declare const ImportSpecifierBase: Constructor<ChildOrderableNode> & typeof Node;
 
 export declare class ImportSpecifier extends ImportSpecifierBase<ts.ImportSpecifier> {
   /**
@@ -8841,7 +8843,7 @@ export declare class ConstructorTypeNode extends ConstructorTypeNodeBase<ts.Cons
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ConstructorTypeNode>>;
 }
 
-declare const ExpressionWithTypeArgumentsBase: Constructor<LeftHandSideExpressionedNode> & typeof NodeWithTypeArguments;
+declare const ExpressionWithTypeArgumentsBase: Constructor<ChildOrderableNode> & Constructor<LeftHandSideExpressionedNode> & typeof NodeWithTypeArguments;
 
 export declare class ExpressionWithTypeArguments extends ExpressionWithTypeArgumentsBase<ts.ExpressionWithTypeArguments> {
   /** @inheritdoc **/
@@ -9105,7 +9107,7 @@ export declare enum TypeParameterVariance {
   InOut = 3
 }
 
-declare const TypeParameterDeclarationBase: Constructor<ModifierableNode> & Constructor<NamedNode> & typeof Node;
+declare const TypeParameterDeclarationBase: Constructor<ChildOrderableNode> & Constructor<ModifierableNode> & Constructor<NamedNode> & typeof Node;
 
 export declare class TypeParameterDeclaration extends TypeParameterDeclarationBase<ts.TypeParameterDeclaration> {
   /** Gets if this is a const type parameter. */
@@ -9206,7 +9208,7 @@ export declare class UnionTypeNode extends TypeNode<ts.UnionTypeNode> {
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.UnionTypeNode>>;
 }
 
-declare const VariableDeclarationBase: Constructor<JSDocableNode> & Constructor<ExportGetableNode> & Constructor<ExclamationTokenableNode> & Constructor<TypedNode> & Constructor<InitializerExpressionableNode> & Constructor<BindingNamedNode> & typeof Node;
+declare const VariableDeclarationBase: Constructor<ChildOrderableNode> & Constructor<JSDocableNode> & Constructor<ExportGetableNode> & Constructor<ExclamationTokenableNode> & Constructor<TypedNode> & Constructor<InitializerExpressionableNode> & Constructor<BindingNamedNode> & typeof Node;
 
 export declare class VariableDeclaration extends VariableDeclarationBase<ts.VariableDeclaration> {
   /** Removes this variable declaration. */
