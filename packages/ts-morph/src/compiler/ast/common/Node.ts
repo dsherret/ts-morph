@@ -4364,7 +4364,8 @@ function getReplaceWithTextWriter(node: Node) {
 
 function insertWhiteSpaceTextAtPos(node: Node, insertPos: number, textOrWriterFunction: string | WriterFunction, methodName: string) {
   const parent = Node.isSourceFile(node) ? node.getChildSyntaxListOrThrow() : node.getParentSyntaxList() || node.getParentOrThrow();
-  const newText = getTextFromStringOrWriter(node._getWriterWithQueuedIndentation(), textOrWriterFunction);
+  // do not queue indentation so caller-specified whitespace after newlines is preserved verbatim
+  const newText = getTextFromStringOrWriter(node._getWriter(), textOrWriterFunction);
 
   if (!/^[\s\r\n]*$/.test(newText))
     throw new errors.InvalidOperationError(`Cannot insert non-whitespace into ${methodName}.`);
