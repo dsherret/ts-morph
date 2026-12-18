@@ -1,5 +1,5 @@
 import { errors, nameof, StringUtils, SyntaxKind, ts } from "@ts-morph/common";
-import { insertIntoParentTextRange, removeChildren } from "../../../manipulation";
+import { insertIntoParentTextRange, removeChildren, replaceModuleDeclarationName } from "../../../manipulation";
 import { ModuleDeclarationSpecificStructure, ModuleDeclarationStructure, StructureKind } from "../../../structures";
 import { Constructor } from "../../../types";
 import { RenameOptions } from "../../tools";
@@ -59,22 +59,37 @@ export class ModuleDeclaration extends ModuleDeclarationBase<ts.ModuleDeclaratio
    * @param newName - New full namespace name.
    */
   setName(newName: string) {
-    const openIssueText = `Please open an issue if you really need this and I'll up the priority.`;
-    if (newName.indexOf(".") >= 0)
-      throw new errors.NotImplementedError(`Not implemented to set a namespace name to a name containing a period. ${openIssueText}`);
+    errors.throwIfWhitespaceOrNotString(newName, "newName");
+    newName = newName.trim();
 
-    const moduleName = this.getNameNodes();
-    if (moduleName instanceof Array) {
-      if (moduleName.length > 1)
-        throw new errors.NotImplementedError(`Not implemented to set a namespace name that uses dot notation. ${openIssueText}`);
+    const isQuoted = StringUtils.isQuoted(newName);
+    const initialNameNodes = this.getNameNodes();
+    if (initialNameNodes instanceof Array) {
       if (newName !== "global")
         addNamespaceKeywordIfNecessary(this);
-      if (StringUtils.isQuoted(newName))
+      if (isQuoted)
         changeToAmbientModuleIfNecessary(this);
-      moduleName[0].replaceWithText(newName);
-    } else {
-      moduleName.replaceWithText(newName);
     }
+
+    const moduleName = this.getNameNodes();
+    const start = moduleName instanceof Array ? moduleName[0].getStart() : moduleName.getStart();
+    const end = moduleName instanceof Array ? moduleName[moduleName.length - 1].getEnd() : moduleName.getEnd();
+
+    if (this._sourceFile.getFullText().slice(start, end) === newName)
+      return this;
+
+    const usesDotNotation = (moduleName instanceof Array && moduleName.length > 1) || (!isQuoted && newName.includes("."));
+    if (usesDotNotation && this.compilerNode.body != null) {
+      replaceModuleDeclarationName({
+        moduleDeclaration: this,
+        start,
+        end,
+        newName,
+      });
+    } else if (moduleName instanceof Array)
+      moduleName[0].replaceWithText(newName);
+    else
+      moduleName.replaceWithText(newName);
     return this;
   }
 
@@ -152,7 +167,7 @@ export class ModuleDeclaration extends ModuleDeclarationBase<ts.ModuleDeclaratio
     if (kind === ModuleDeclarationKind.Global) {
       const declarationKindKeyword = this.getDeclarationKindKeyword();
 
-      this.getNameNode().replaceWithText("global");
+      this.setName("global");
 
       if (declarationKindKeyword != null) {
         removeChildren({
@@ -212,10 +227,13 @@ export class ModuleDeclaration extends ModuleDeclarationBase<ts.ModuleDeclaratio
    * @param structure - Structure to set the node with.
    */
   set(structure: Partial<ModuleDeclarationStructure>) {
-    if (structure.name != null && structure.name !== "global")
-      addNamespaceKeywordIfNecessary(this);
+    if (!this.hasBody() && structure.statements != null)
+      this.addBody();
 
-    callBaseSet(ModuleDeclarationBase.prototype, this, structure);
+    if (structure.name != null && structure.declarationKind !== ModuleDeclarationKind.Global)
+      this.setName(structure.name);
+
+    callBaseSet(ModuleDeclarationBase.prototype, this, { ...structure, name: undefined });
 
     if (structure.declarationKind != null)
       this.setDeclarationKind(structure.declarationKind);
