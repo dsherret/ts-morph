@@ -10056,6 +10056,11 @@ export declare class TypeChecker {
    */
   getBaseTypeOfLiteralType(type: Type): Type<ts.Type>;
   /**
+   * Gets the widened type of a type.
+   * @param type - Type to get the widened type of.
+   */
+  getWidenedType(type: Type): Type;
+  /**
    * Gets the symbols in the scope of the provided node.
    *
    * Note: This will always return the local symbols. If you want the export symbol from a local symbol, then
@@ -10222,6 +10227,8 @@ export declare class Type<TType extends ts.Type = ts.Type> {
   getSymbol(): Symbol | undefined;
   /** Gets the symbol of the type or throws. */
   getSymbolOrThrow(message?: string | (() => string)): Symbol;
+  /** Gets the widened type. */
+  getWidenedType(): Type;
   /** Gets if the type is assignable to another type. */
   isAssignableTo(target: Type): boolean;
   /** Gets if this is an anonymous type. */

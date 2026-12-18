@@ -89,4 +89,30 @@ describe("TypeChecker", () => {
       );
     });
   });
+
+  describe(nameof<TypeChecker>("getWidenedType"), () => {
+    it("should get the widened type of a union of object literal expressions", () => {
+      const { sourceFile, project } = getInfoFromText("declare const cond: boolean; const x = cond ? { a: 1 } : { b: 2 };", {
+        compilerOptions: { strictNullChecks: true },
+      });
+      const initType = sourceFile.getVariableDeclarationOrThrow("x").getInitializerOrThrow().getType();
+      expect(initType.getText()).to.equal("{ a: number; } | { b: number; }");
+      expect(project.getTypeChecker().getWidenedType(initType).getText()).to.equal("{ a: number; b?: undefined; } | { b: number; a?: undefined; }");
+    });
+
+    it("should widen null properties when strictNullChecks is false", () => {
+      const { sourceFile, project } = getInfoFromText("const x = { a: null };", {
+        compilerOptions: { strictNullChecks: false },
+      });
+      const initType = sourceFile.getVariableDeclarationOrThrow("x").getInitializerOrThrow().getType();
+      expect(initType.getText()).to.equal("{ a: null; }");
+      expect(project.getTypeChecker().getWidenedType(initType).getText()).to.equal("{ a: any; }");
+    });
+
+    it("should return an already-widened type unchanged", () => {
+      const { sourceFile, project } = getInfoFromText("let x: string;");
+      const type = sourceFile.getVariableDeclarationOrThrow("x").getType();
+      expect(project.getTypeChecker().getWidenedType(type)).to.equal(type);
+    });
+  });
 });

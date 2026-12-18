@@ -373,6 +373,13 @@ export class Type<TType extends ts.Type = ts.Type> {
   }
 
   /**
+   * Gets the widened type.
+   */
+  getWidenedType(): Type {
+    return this._context.typeChecker.getWidenedType(this);
+  }
+
+  /**
    * Gets if the type is assignable to another type.
    */
   isAssignableTo(target: Type) {
