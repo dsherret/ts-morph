@@ -252,6 +252,35 @@ describe("LanguageService", () => {
       expect(() => project.getLanguageService().getSuggestionDiagnostics("someFile.ts")).to.throw(errors.FileNotFoundError);
     });
   });
+
+  describe(nameof<LanguageService>("getFormattedDocumentText"), () => {
+    it("should not duplicate a trailing newline when converting LF to CRLF with ensureNewLineAtEndOfFile", () => {
+      const { project, sourceFile } = getInfoFromText("const a = 1;\nconst b = 2;\n");
+      const result = project.getLanguageService().getFormattedDocumentText(sourceFile.getFilePath(), {
+        newLineCharacter: "\r\n",
+        ensureNewLineAtEndOfFile: true,
+      });
+      expect(result).to.equal("const a = 1;\r\nconst b = 2;\r\n");
+    });
+
+    it("should add a trailing CRLF when missing and ensureNewLineAtEndOfFile is true", () => {
+      const { project, sourceFile } = getInfoFromText("const a = 1;\nconst b = 2;");
+      const result = project.getLanguageService().getFormattedDocumentText(sourceFile.getFilePath(), {
+        newLineCharacter: "\r\n",
+        ensureNewLineAtEndOfFile: true,
+      });
+      expect(result).to.equal("const a = 1;\r\nconst b = 2;\r\n");
+    });
+
+    it("should normalize CRLF to LF without duplicating the trailing newline", () => {
+      const { project, sourceFile } = getInfoFromText("const a = 1;\r\nconst b = 2;\r\n");
+      const result = project.getLanguageService().getFormattedDocumentText(sourceFile.getFilePath(), {
+        newLineCharacter: "\n",
+        ensureNewLineAtEndOfFile: true,
+      });
+      expect(result).to.equal("const a = 1;\nconst b = 2;\n");
+    });
+  });
 });
 
 function checkOutput(
