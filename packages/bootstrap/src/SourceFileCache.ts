@@ -33,6 +33,7 @@ export class SourceFileCache {
   readonly #sourceFilesByFilePath = new Map<StandardizedFilePath, ts.SourceFile>();
   readonly #fileSystemWrapper: TransactionalFileSystem;
   readonly #compilerOptions: CompilerOptionsContainer;
+  readonly #onCompilerOptionsModified: () => void;
   #projectVersion = 0;
 
   readonly documentRegistry: DocumentRegistry;
@@ -61,7 +62,7 @@ export class SourceFileCache {
 
     // changing the options reopens the project, which reparses every file, so the
     // cached nodes have to be replaced with the ones the new project holds
-    compilerOptions.onModified(() => {
+    this.#onCompilerOptionsModified = () => {
       this.documentRegistry.setCompilerOptions(getRegistryCompilerOptions(compilerOptions, options));
       for (const [filePath] of this.#sourceFilesByFilePath) {
         const sourceFile = this.documentRegistry.getSourceFile(filePath);
@@ -69,7 +70,8 @@ export class SourceFileCache {
           this.#sourceFilesByFilePath.set(filePath, sourceFile);
       }
       this.#projectVersion++;
-    });
+    };
+    compilerOptions.onModified(this.#onCompilerOptionsModified);
   }
 
   containsSourceFileAtPath(filePath: StandardizedFilePath) {
@@ -141,6 +143,12 @@ export class SourceFileCache {
       return;
     this.documentRegistry.removeSourceFile(filePath);
     this.#projectVersion++;
+  }
+
+  clear() {
+    this.#compilerOptions.onModified(this.#onCompilerOptionsModified, false);
+    this.#sourceFilesByFilePath.clear();
+    this.documentRegistry.dispose();
   }
 
   containsDirectoryAtPath(dirPath: StandardizedFilePath) {

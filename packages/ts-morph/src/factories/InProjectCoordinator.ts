@@ -152,4 +152,9 @@ export class InProjectCoordinator {
   isDirectoryInProject(directory: Directory) {
     return (directory as any)._inProject === true;
   }
+
+  /** Clears cached tracking state. */
+  clear() {
+    this.#notInProjectFiles.clear();
+  }
 }

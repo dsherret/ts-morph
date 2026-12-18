@@ -66,6 +66,11 @@ export class ForgetfulNodeCache extends KeyValueCache<ts.Node, Node> {
     }
   }
 
+  clear() {
+    super.clear();
+    this.#forgetStack.length = 0;
+  }
+
   #getForgetFrameIndex(node: Node) {
     for (let i = 0; i < this.#forgetStack.length; i++) {
       if (this.#forgetStack[i].has(node))

@@ -40,6 +40,7 @@ export class ProjectContext {
   readonly #customTypeChecker: TypeChecker | undefined;
   readonly #project: Project | undefined;
   #moduleResolutionHost: ts.ModuleResolutionHost | undefined;
+  #isDisposed = false;
 
   get project(): Project {
     if (this.#project == null)
@@ -203,6 +204,23 @@ export class ProjectContext {
         getChildDirectoriesOfDirectory: dirPath => Array.from(this.compilerFactory.getChildDirectoriesOfDirectory(dirPath), d => d.getPath()),
       },
     });
+  }
+
+  /**
+   * Disposes the project context and releases its resources.
+   */
+  dispose() {
+    if (this.#isDisposed)
+      return;
+
+    this.#isDisposed = true;
+    try {
+      this.#languageService?.dispose();
+    } finally {
+      this.compilerFactory.dispose();
+      this.inProjectCoordinator.clear();
+      this.lazyReferenceCoordinator.clearDirtySourceFiles();
+    }
   }
 
   #getToolRequiredError(name: string) {

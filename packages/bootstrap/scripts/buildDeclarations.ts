@@ -17,6 +17,7 @@ const writeProject = new tsMorph.Project({
 const declarationFile = writeProject.addSourceFileAtPath("lib/ts-morph-bootstrap.d.ts");
 
 const writer = declarationProject.createWriter();
+writer.writeLine(`/// <reference lib="esnext.disposable" />`);
 writer.writeLine(`import { RuntimeDirEntry, ts } from "@ts-morph/common";`);
 
 for (const [name, declarations] of emitMainFile.getExportedDeclarations()) {
@@ -45,6 +46,12 @@ writer.writeLine(`export { ts };`);
 // todo: format using dprint
 declarationFile.replaceWithText(writer.toString());
 makeConstructorsPrivate(declarationFile);
+for (const classDec of declarationFile.getClasses()) {
+  for (const method of classDec.getMethods()) {
+    if (method.getName() === "[disposeSymbol]")
+      method.getNameNode().replaceWithText("[Symbol.dispose]");
+  }
+}
 declarationFile.saveSync();
 
 const diagnostics = writeProject.getPreEmitDiagnostics().filter(d => !d.getSourceFile()?.isInNodeModules());

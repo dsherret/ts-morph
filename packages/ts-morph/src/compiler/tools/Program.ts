@@ -56,7 +56,9 @@ export class Program {
   /** @internal */
   readonly #typeChecker: TypeChecker;
   /** @internal */
-  readonly #configFileParsingDiagnostics: ts.Diagnostic[];
+  #configFileParsingDiagnostics: ts.Diagnostic[];
+  /** @internal */
+  #isDisposed = false;
 
   /** @private */
   constructor(opts: ProgramCreationData) {
@@ -70,6 +72,8 @@ export class Program {
    * Gets the underlying compiler program.
    */
   get compilerObject(): ts.Program {
+    if (this.#isDisposed)
+      throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Program.");
     return this.#context.compilerFactory.documentRegistry.program;
   }
 
@@ -83,7 +87,24 @@ export class Program {
    * @internal
    */
   _reset() {
+    if (this.#isDisposed)
+      return;
     this.#typeChecker._reset(() => this.#context.compilerFactory.documentRegistry.checker);
+  }
+
+  /**
+   * Disposes the program, releasing references to the underlying compiler program.
+   * @internal
+   */
+  _dispose() {
+    if (this.#isDisposed)
+      return;
+
+    this.#isDisposed = true;
+    this.#configFileParsingDiagnostics = [];
+    this.#typeChecker._reset(() => {
+      throw new errors.InvalidOperationError("Cannot perform this operation on a disposed TypeChecker.");
+    });
   }
 
   /**

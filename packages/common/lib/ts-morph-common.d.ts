@@ -712,10 +712,11 @@ export declare abstract class SettingsContainer<T extends object> {
      */
     set(settings: Partial<T>): void;
     /**
-     * Subscribe to modifications in the settings container.
+     * Subscribe or unsubscribe to modifications in the settings container.
      * @param action - Action to execute when the settings change.
+     * @param subscribe - Whether to subscribe or unsubscribe (defaults to true).
      */
-    onModified(action: () => void): void;
+    onModified(action: () => void, subscribe?: boolean): void;
 }
 
 export declare const runtime: Runtime;
@@ -1233,6 +1234,10 @@ export declare class EventContainer<EventArgType = undefined> {
      * @param subscription - Subscription.
      */
     unsubscribe(subscription: EventContainerSubscription<EventArgType>): void;
+    /**
+     * Clears all subscriptions.
+     */
+    clear(): void;
     /**
      * Fire an event.
      */

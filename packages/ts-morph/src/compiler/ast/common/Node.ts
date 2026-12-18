@@ -172,6 +172,14 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   }
 
   /**
+   * Releases internal references when the owning project is disposed.
+   * @internal
+   */
+  _dispose() {
+    this._clearInternals();
+  }
+
+  /**
    * Gets if the compiler node was forgotten.
    *
    * This will be true when the compiler node was forgotten or removed.

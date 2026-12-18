@@ -367,6 +367,62 @@ describe("LanguageService", () => {
       expect(result).to.equal("const a = 1;\nconst b = 2;\n");
     });
   });
+
+  describe(nameof<LanguageService>("dispose"), () => {
+    it("should dispose once and be idempotent", () => {
+      const { project } = getInfoFromText("export const x = 1;");
+      const languageService = project.getLanguageService();
+      const program = languageService.getProgram();
+      const originalDispose = program._dispose.bind(program);
+      let disposeCount = 0;
+      program._dispose = () => {
+        disposeCount++;
+        return originalDispose();
+      };
+
+      languageService.dispose();
+      expect(disposeCount).to.equal(1);
+
+      languageService.dispose();
+      expect(disposeCount).to.equal(1);
+    });
+
+    it("should throw when accessing compiler tools after disposal", () => {
+      const { project } = getInfoFromText("export const x = 1;");
+      const languageService = project.getLanguageService();
+      project.getPreEmitDiagnostics();
+      languageService.dispose();
+
+      expect(() => languageService.compilerObject).to.throw(errors.InvalidOperationError);
+      expect(() => languageService.getProgram().compilerObject).to.throw(errors.InvalidOperationError);
+      expect(() => project.getTypeChecker().compilerObject).to.throw(errors.InvalidOperationError);
+    });
+
+    it("should not throw or recreate the compiler program when source files change after standalone disposal", () => {
+      const { project, sourceFile } = getInfoFromText("export const x = 1;");
+      const languageService = project.getLanguageService();
+      const program = languageService.getProgram();
+      project.getPreEmitDiagnostics();
+
+      languageService.dispose();
+
+      expect(() => {
+        const added = project.createSourceFile("added.ts", "export const y = 2;");
+        sourceFile.replaceText([0, sourceFile.getEnd()], "export const x = 2;");
+        project.removeSourceFile(added);
+      }).to.not.throw();
+
+      expect(() => program.compilerObject).to.throw(errors.InvalidOperationError);
+    });
+
+    it("should dispose via Symbol.dispose", () => {
+      const { project } = getInfoFromText("export const x = 1;");
+      const languageService = project.getLanguageService();
+
+      languageService[Symbol.dispose]();
+      expect(() => languageService.compilerObject).to.throw(errors.InvalidOperationError);
+    });
+  });
 });
 
 function checkOutput(

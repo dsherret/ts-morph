@@ -3,6 +3,7 @@ import { getTextFromTextChanges } from "../../manipulation";
 import { ProjectContext } from "../../ProjectContext";
 import { fillDefaultEditorSettings, fillDefaultFormatCodeSettings } from "../../utils";
 import { ClassDeclaration, ClassExpression } from "../ast/class";
+import { disposeSymbol } from "../../utils/disposeSymbol";
 import { Node } from "../ast/common";
 import { BinaryExpression } from "../ast/expression";
 import { QuoteKind } from "../ast/literal";
@@ -37,11 +38,19 @@ export class LanguageService {
   #context: ProjectContext;
   /** @internal */
   #projectVersion = 0;
+  /** @internal */
+  #isDisposed = false;
+  /** @internal */
+  readonly #onSourceFileAdded: (sourceFile: SourceFile) => void;
+  /** @internal */
+  readonly #onSourceFileRemoved: () => void;
 
   /**
    * Gets the compiler language service.
    */
   get compilerObject(): ts.LanguageService {
+    if (this.#isDisposed)
+      throw new errors.InvalidOperationError("Cannot perform this operation on a disposed LanguageService.");
     return this.#context.compilerFactory.documentRegistry.languageService;
   }
 
@@ -53,14 +62,16 @@ export class LanguageService {
       configFileParsingDiagnostics: params.configFileParsingDiagnostics,
     });
 
-    this.#context.compilerFactory.onSourceFileAdded(sourceFile => {
+    this.#onSourceFileAdded = sourceFile => {
       // Only reset if the user is explicitly adding the source file.
       // Otherwise it might have just been the TypeScript compiler
       // doing some analysis and pulling in a new lib file or other file.
       if (sourceFile._isInProject())
         this._reset();
-    });
-    this.#context.compilerFactory.onSourceFileRemoved(() => this._reset());
+    };
+    this.#onSourceFileRemoved = () => this._reset();
+    this.#context.compilerFactory.onSourceFileAdded(this.#onSourceFileAdded);
+    this.#context.compilerFactory.onSourceFileRemoved(this.#onSourceFileRemoved);
   }
 
   /**
@@ -68,6 +79,8 @@ export class LanguageService {
    * @internal
    */
   _reset() {
+    if (this.#isDisposed)
+      return;
     this.#projectVersion += 1;
     this.#program._reset();
   }
@@ -613,6 +626,27 @@ export class LanguageService {
       }
     }
     return locations;
+  }
+
+  /**
+   * Disposes the language service, releasing the underlying compiler language service and program resources.
+   * Safe to call multiple times.
+   */
+  dispose(): void {
+    if (this.#isDisposed)
+      return;
+
+    this.#isDisposed = true;
+    this.#context.compilerFactory.onSourceFileAdded(this.#onSourceFileAdded, false);
+    this.#context.compilerFactory.onSourceFileRemoved(this.#onSourceFileRemoved, false);
+    this.#program._dispose();
+  }
+
+  /**
+   * Disposes the language service, releasing the underlying compiler language service and program resources.
+   */
+  [disposeSymbol](): void {
+    this.dispose();
   }
 
   /** @internal */

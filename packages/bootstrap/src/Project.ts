@@ -29,6 +29,9 @@ export interface SourceFileOptions {
   scriptKind?: ts.ScriptKind;
 }
 
+// fall back to Symbol.for("Symbol.dispose") on older runtimes to match TypeScript's downleveled using helper
+const disposeSymbol: typeof Symbol.dispose = (Symbol as any).dispose ?? Symbol.for("Symbol.dispose");
+
 /** Options for creating a project. */
 export interface ProjectOptions {
   /** Compiler options */
@@ -164,6 +167,7 @@ export class Project {
   #moduleResolutionHost: ts.ModuleResolutionHost | undefined;
   readonly #fileSystemWrapper: TransactionalFileSystem;
   readonly #configFileParsingDiagnostics: ts.Diagnostic[];
+  #isDisposed = false;
 
   /** @private */
   constructor(objs: {
@@ -443,8 +447,12 @@ export class Project {
    * it with.
    */
   createProgram(): ts.Program {
+    if (this.#isDisposed)
+      throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Project.");
     return this.#program ??= new Proxy({} as ts.Program, {
       get: (_target, property) => {
+        if (this.#isDisposed)
+          throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Project.");
         // The registry opens the project against a tsconfig it writes itself, so
         // the compiler's own config diagnostics are about that synthetic file and
         // say nothing about the caller's. The ones from the caller's tsconfig were
@@ -470,8 +478,12 @@ export class Project {
    * call so the same reference remains valid across file edits.
    */
   getTypeChecker(): ts.TypeChecker {
+    if (this.#isDisposed)
+      throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Project.");
     return this.#typeChecker ??= new Proxy({} as ts.TypeChecker, {
       get: (_target, property) => {
+        if (this.#isDisposed)
+          throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Project.");
         const checker = this.#sourceFileCache.documentRegistry.checker as unknown as Record<PropertyKey, unknown>;
         const value = checker[property];
         return typeof value === "function" ? value.bind(checker) : value;
@@ -486,8 +498,12 @@ export class Project {
    * call so the same reference remains valid across file edits.
    */
   getLanguageService(): ts.LanguageService {
+    if (this.#isDisposed)
+      throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Project.");
     return this.#languageService ??= new Proxy({} as ts.LanguageService, {
       get: (_target, property) => {
+        if (this.#isDisposed)
+          throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Project.");
         const languageService = this.#sourceFileCache.documentRegistry.languageService as unknown as Record<PropertyKey, unknown>;
         const value = languageService[property];
         return typeof value === "function" ? value.bind(languageService) : value;
@@ -618,6 +634,29 @@ export class Project {
         getChildDirectoriesOfDirectory: dirPath => this.#sourceFileCache.getChildDirectoriesOfDirectory(dirPath),
       },
     });
+  }
+
+  /**
+   * Disposes the project, releasing the language service, cached program, and cached source files.
+   * Safe to call multiple times.
+   */
+  dispose(): void {
+    if (this.#isDisposed)
+      return;
+
+    this.#isDisposed = true;
+    this.#program = undefined;
+    this.#typeChecker = undefined;
+    this.#languageService = undefined;
+    this.#moduleResolutionHost = undefined;
+    this.#sourceFileCache.clear();
+  }
+
+  /**
+   * Disposes the project, releasing the language service, cached program, and cached source files.
+   */
+  [disposeSymbol](): void {
+    this.dispose();
   }
 }
 

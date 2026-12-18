@@ -157,6 +157,13 @@ export class DirectoryCache {
     }
   }
 
+  clear() {
+    this.#directoriesByPath.clear();
+    this.#sourceFilesByDirPath.clear();
+    this.#directoriesByDirPath.clear();
+    this.#orphanDirs.clear();
+  }
+
   #addToDirectoriesByDirPath(directory: Directory) {
     if (FileUtils.isRootDirPath(directory.getPath()))
       return;

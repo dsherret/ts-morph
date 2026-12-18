@@ -79,6 +79,7 @@ export class CompilerFactory {
   readonly #sourceFileRemovedEventContainer = new EventContainer<SourceFile>();
   // set only while createSourceFiles is running — see there for why
   #deferredSourceFilesAdded: SourceFile[] | undefined;
+  readonly #onCompilerOptionsModified: () => void;
 
   readonly documentRegistry: DocumentRegistry;
 
@@ -106,7 +107,7 @@ export class CompilerFactory {
     this.#directoryCache = new DirectoryCache(context);
 
     // prevent memory leaks when the document registry key changes by just resetting it
-    context.compilerOptions.onModified(() => {
+    this.#onCompilerOptionsModified = () => {
       this.documentRegistry.setCompilerOptions(getRegistryCompilerOptions(context));
       // repopulate the cache
       const currentSourceFiles = Array.from(this.#sourceFileCacheByFilePath.values()); // store this to prevent modifying while iterating
@@ -114,7 +115,8 @@ export class CompilerFactory {
         // re-parse the source files in the new document registry, then populate the cache with the new nodes
         replaceSourceFileForCacheUpdate(sourceFile);
       }
-    });
+    };
+    context.compilerOptions.onModified(this.#onCompilerOptionsModified);
     this.#context = context;
   }
 
@@ -163,10 +165,14 @@ export class CompilerFactory {
 
   /**
    * Occurs when a source file is removed from the cache.
-   * @param subscription - Subscripton.
+   * @param subscription - Subscription.
+   * @param subscribe - Whether to subscribe or unsubscribe (default to true).
    */
-  onSourceFileRemoved(subscription: (sourceFile: SourceFile) => void) {
-    this.#sourceFileRemovedEventContainer.subscribe(subscription);
+  onSourceFileRemoved(subscription: (sourceFile: SourceFile) => void, subscribe = true) {
+    if (subscribe)
+      this.#sourceFileRemovedEventContainer.subscribe(subscription);
+    else
+      this.#sourceFileRemovedEventContainer.unsubscribe(subscription);
   }
 
   /**
@@ -985,6 +991,25 @@ export class CompilerFactory {
     function isPromise<TValue>(value: unknown): value is Promise<TValue> {
       return value != null && typeof (value as any).then === "function";
     }
+  }
+
+  /**
+   * Disposes all cached nodes, source files, directories, and event listeners.
+   */
+  dispose() {
+    this.#context.compilerOptions.onModified(this.#onCompilerOptionsModified, false);
+    this.#sourceFileAddedEventContainer.clear();
+    this.#sourceFileRemovedEventContainer.clear();
+    for (const node of this.#nodeCache.getValues())
+      node._dispose();
+    for (const sourceFile of this.#sourceFileCacheByFilePath.values()) {
+      if (!sourceFile.wasForgotten())
+        sourceFile._dispose();
+    }
+    this.#nodeCache.clear();
+    this.#sourceFileCacheByFilePath.clear();
+    this.#directoryCache.clear();
+    this.documentRegistry.dispose();
   }
 }
 
