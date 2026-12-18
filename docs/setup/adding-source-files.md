@@ -6,6 +6,10 @@ title: Adding Source Files
 
 You will need to populate the `project` object with source files.
 
+Relative file paths and glob patterns in the examples below are based on the current working directory of the project's [file system](file-system).
+This defaults to the process's current working directory, or `/` when using the in-memory file system. You can inspect it with
+`project.getFileSystem().getCurrentDirectory()`. Specifying `tsConfigFilePath` does not change this base for subsequent calls that add source files.
+
 ### By a _tsconfig.json_
 
 Source files will be added when instantiating with a `tsConfigFilePath`:
