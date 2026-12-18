@@ -193,6 +193,10 @@ describe("ArrayLiteralExpression", () => {
       it("should remove at the end", () => {
         doTest("var t = [1, 2, 3]", 2, "var t = [1, 2]");
       });
+
+      it("should remove at the end when preceded by an omitted expression", () => {
+        doTest("var t = [, 1]", 1, "var t = [,]");
+      });
     });
 
     describe("element", () => {
