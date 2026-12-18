@@ -20,8 +20,12 @@ export class WrappedNode {
     return this.node.getStartLineNumber();
   }
 
+  getMethod(name: string) {
+    return this.node.getMethod(name);
+  }
+
   hasMethod(name: string) {
-    return this.node.getMethod(name) != null;
+    return this.getMethod(name) != null;
   }
 
   @Memoize
