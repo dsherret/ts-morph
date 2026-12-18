@@ -4,7 +4,9 @@ import {
   ClassDeclarationStructure,
   forEachStructureChild,
   InterfaceDeclarationStructure,
+  PropertyAssignmentStructure,
   PropertySignatureStructure,
+  Structure,
   StructureKind,
   Structures,
 } from "../../../structures";
@@ -56,5 +58,18 @@ describe("forEachStructureChild", () => {
 
     expect(structure).to.not.be.undefined;
     expect(structure!.kind).to.equal(StructureKind.Class);
+  });
+
+  it("should visit docs on newly JSDocable structures", () => {
+    const structure: PropertyAssignmentStructure = {
+      kind: StructureKind.PropertyAssignment,
+      name: "a",
+      initializer: "1",
+      docs: [{ kind: StructureKind.JSDoc, description: "Doc" }],
+    };
+    expect(Structure.isJSDocable(structure)).to.be.true;
+    const jsDoc = forEachStructureChild(structure, child => child.kind === StructureKind.JSDoc ? child : undefined);
+    expect(jsDoc).to.not.be.undefined;
+    expect(jsDoc!.description).to.equal("Doc");
   });
 });

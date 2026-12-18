@@ -65,19 +65,25 @@ export namespace fillStructures {
   }
 
   export function variableDeclaration(structure: OptionalKind<VariableDeclarationStructure>): VariableDeclarationStructure {
+    setIfNull(structure, "docs", []);
     setIfNull(structure, "hasExclamationToken", false);
     setIfNull(structure, "initializer", undefined);
     setIfNull(structure, "type", undefined);
+
+    fill(structure.docs!, jsDoc);
 
     setIfNull(structure, "kind", StructureKind.VariableDeclaration);
     return structure as VariableDeclarationStructure;
   }
 
   export function importDeclaration(structure: OptionalKind<ImportDeclarationStructure>): ImportDeclarationStructure {
+    setIfNull(structure, "docs", []);
     setIfNull(structure, "isTypeOnly", false);
     setIfNull(structure, "defaultImport", undefined);
     setIfNull(structure, "namespaceImport", undefined);
     setIfNull(structure, "attributes", undefined);
+
+    fill(structure.docs!, jsDoc);
 
     setIfNull(structure, "kind", StructureKind.ImportDeclaration);
     return structure as ImportDeclarationStructure;
@@ -430,6 +436,7 @@ export namespace fillStructures {
       structure = { name: structure };
 
     setIfNull(structure, "decorators", []);
+    setIfNull(structure, "docs", []);
     setIfNull(structure, "hasQuestionToken", false);
     setIfNull(structure, "initializer", undefined);
     setIfNull(structure, "isReadonly", false);
@@ -437,6 +444,8 @@ export namespace fillStructures {
     setIfNull(structure, "isRestParameter", false);
     setIfNull(structure, "scope", undefined);
     setIfNull(structure, "type", undefined);
+
+    fill(structure.docs!, jsDoc);
 
     setIfNull(structure, "kind", StructureKind.Parameter);
     return structure as ParameterDeclarationStructure;

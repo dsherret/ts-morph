@@ -1,11 +1,12 @@
 import { ts } from "@ts-morph/common";
 import { ExpressionedNodeStructure, SpreadAssignmentSpecificStructure, SpreadAssignmentStructure, StructureKind } from "../../../../structures";
+import { JSDocableNode } from "../../base";
 import { callBaseGetStructure } from "../../callBaseGetStructure";
 import { callBaseSet } from "../../callBaseSet";
 import { ExpressionedNode } from "../expressioned";
 import { ObjectLiteralElement } from "./ObjectLiteralElement";
 
-export const SpreadAssignmentBase = ExpressionedNode(ObjectLiteralElement);
+export const SpreadAssignmentBase = ExpressionedNode(JSDocableNode(ObjectLiteralElement));
 export class SpreadAssignment extends SpreadAssignmentBase<ts.SpreadAssignment> {
   /**
    * Sets the node from a structure.

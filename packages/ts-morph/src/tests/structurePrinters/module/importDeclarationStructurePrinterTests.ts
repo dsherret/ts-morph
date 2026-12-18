@@ -54,4 +54,13 @@ describe("ImportDeclarationStructurePrinter", () => {
       );
     });
   });
+
+  describe("docs", () => {
+    it("should write docs", () => {
+      doTest(
+        { docs: [{ description: "Test" }], namedImports: ["test"], moduleSpecifier: "test" },
+        `/** Test */\nimport { test } from "test";`,
+      );
+    });
+  });
 });

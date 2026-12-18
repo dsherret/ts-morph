@@ -305,6 +305,32 @@ describe("ObjectLiteralExpression", () => {
         "const t = {\n    prop: 5,\n    prop1: 4\n};",
       );
     });
+
+    it("should insert property assignments with docs", () => {
+      const { sourceFile, objectLiteralExpression } = getObjectLiteralExpression("const t = {};");
+      const added = objectLiteralExpression.addPropertyAssignment({
+        docs: [{ description: "Prop doc" }],
+        name: "prop1",
+        initializer: "4",
+      });
+      expect(sourceFile.getFullText()).to.equal("const t = {\n    /** Prop doc */\n    prop1: 4\n};");
+      expect(added.getJsDocs().map(d => d.getDescription())).to.deep.equal(["Prop doc"]);
+    });
+
+    it("should insert shorthand and spread assignments with docs", () => {
+      const { sourceFile, objectLiteralExpression } = getObjectLiteralExpression("const t = {};");
+      const shorthand = objectLiteralExpression.addShorthandPropertyAssignment({
+        docs: ["Shorthand doc"],
+        name: "a",
+      });
+      const spread = objectLiteralExpression.addSpreadAssignment({
+        docs: ["Spread doc"],
+        expression: "rest",
+      });
+      expect(sourceFile.getFullText()).to.equal("const t = {\n    /** Shorthand doc */\n    a,\n    /** Spread doc */\n    ...rest\n};");
+      expect(shorthand.getJsDocs().map(d => d.getDescription())).to.deep.equal(["Shorthand doc"]);
+      expect(spread.getJsDocs().map(d => d.getDescription())).to.deep.equal(["Spread doc"]);
+    });
   });
 
   describe(nameof<ObjectLiteralExpression>("insertPropertyAssignment"), () => {
