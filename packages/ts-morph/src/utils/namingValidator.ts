@@ -21,20 +21,32 @@ const bannedNames = new Set([
  * according to ECMAScript 5.1 and Unicode 6.1
  */
 export function isValidVariableName(variableName: string): boolean {
-  if (bannedNames.has(variableName))
+  if (variableName.length === 0 || bannedNames.has(variableName))
     return false;
-  if (isAlphaNumeric(variableName))
+  if (isAsciiIdentifier(variableName))
     return true; // fast path
   return reg.test(variableName); // slow path
 }
 
-function isAlphaNumeric(variableName: string): boolean {
-  for (let i = 0; i < variableName.length; i++) {
+function isAsciiIdentifier(variableName: string): boolean {
+  const first = variableName.charCodeAt(0);
+  if (
+    !(first >= 65 && first <= 90) // Not A-Z
+    && !(first >= 97 && first <= 122) // Not a-z
+    && first !== 95 // Not _
+    && first !== 36 // Not $
+  ) {
+    return false;
+  }
+
+  for (let i = 1; i < variableName.length; i++) {
     const ch = variableName.charCodeAt(i);
     if (
       !(ch >= 48 && ch <= 57) // Not 0-9
       && !(ch >= 65 && ch <= 90) // Not A-Z
       && !(ch >= 97 && ch <= 122) // Not a-z
+      && ch !== 95 // Not _
+      && ch !== 36 // Not $
     ) {
       return false;
     }
