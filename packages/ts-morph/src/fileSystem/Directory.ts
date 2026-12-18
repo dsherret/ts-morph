@@ -682,11 +682,54 @@ export class Directory {
       sourceFile,
       oldFilePath: sourceFile.getFilePath(),
       oldDirPath: sourceFile.getDirectoryPath(),
-      oldExt: sourceFile.getExtension(),
+      oldExt: ModuleUtils.getModuleFileExtension(sourceFile.getFilePath()),
       oldImpliedNodeFormat: sourceFile.compilerNode.impliedNodeFormat,
       newFilePath: fileSystem.getStandardizedAbsolutePath(this.getRelativePathTo(sourceFile), newPath),
       references: this.#getReferencesForMove(sourceFile),
     }));
+
+    // detect merging into a non-empty destination directory so shadowed relative imports refresh
+    const existingMergeDestFiles = new Set<SourceFile>();
+    let isMergingIntoNonEmptyDir = false;
+    const underlyingFs = fileSystem.getFileSystem();
+    for (const { newDirPath } of movingDirectories) {
+      const existingDestDir = compilerFactory.getDirectoryFromCacheOnlyIfInCache(newDirPath);
+      if (existingDestDir != null && existingDestDir !== this && !this.isAncestorOf(existingDestDir)) {
+        for (const sf of existingDestDir._getDescendantSourceFilesIterator()) {
+          if (!this.isAncestorOf(sf)) {
+            existingMergeDestFiles.add(sf);
+            isMergingIntoNonEmptyDir = true;
+          }
+        }
+        if (!isMergingIntoNonEmptyDir) {
+          for (const childDir of existingDestDir._getDirectoriesIterator()) {
+            if (childDir !== this && !this.isAncestorOf(childDir)) {
+              isMergingIntoNonEmptyDir = true;
+              break;
+            }
+          }
+        }
+      }
+      if (
+        !isMergingIntoNonEmptyDir
+        && !FileUtils.pathStartsWith(newDirPath, originalPath)
+        && fileSystem.directoryExistsSync(newDirPath)
+        && underlyingFs.directoryExistsSync(newDirPath)
+      ) {
+        try {
+          if (
+            underlyingFs.readDirSync(newDirPath).some(entry => {
+              const entryPath = fileSystem.getStandardizedAbsolutePath(entry.name);
+              return !FileUtils.pathStartsWith(entryPath, originalPath) && (fileSystem.fileExistsSync(entryPath) || fileSystem.directoryExistsSync(entryPath));
+            })
+          ) {
+            isMergingIntoNonEmptyDir = true;
+          }
+        } catch {
+          isMergingIntoNonEmptyDir = true;
+        }
+      }
+    }
 
     // update directories
     for (const { directory, oldPath, newDirPath } of movingDirectories) {
@@ -705,7 +748,17 @@ export class Directory {
 
     // update the references
     SourceFile._updateReferencesForBatchMoveInternal(movingSourceFiles);
-    this._context.lazyReferenceCoordinator.finalizeMovedSourceFiles(movingSourceFiles);
+    if (isMergingIntoNonEmptyDir) {
+      const lazyReferenceCoordinator = this._context.lazyReferenceCoordinator;
+      for (const { sourceFile } of movingSourceFiles)
+        lazyReferenceCoordinator.addDirtySourceFile(sourceFile);
+      for (const existingFile of existingMergeDestFiles) {
+        if (!existingFile.wasForgotten())
+          lazyReferenceCoordinator.addDirtySourceFile(existingFile);
+      }
+    } else {
+      this._context.lazyReferenceCoordinator.finalizeMovedSourceFiles(movingSourceFiles);
+    }
 
     // mark as in the project last to ensure the previous ancestor dirs aren't marked in the project as well
     if (markInProject)
@@ -974,7 +1027,11 @@ export class Directory {
     const { literalReferences, referencingLiterals } = sourceFile._getReferencesForMoveInternal();
     return {
       literalReferences: literalReferences.filter(r => !this.isAncestorOf(r[1])),
-      referencingLiterals: referencingLiterals.filter(l => !this.isAncestorOf(l._sourceFile)),
+      // retain non-relative intra-directory references so they are marked dirty when targets move
+      referencingLiterals: referencingLiterals.filter(l =>
+        !this.isAncestorOf(l._sourceFile)
+        || (!l.wasForgotten() && !ModuleUtils.isModuleSpecifierRelative(l.getLiteralText()))
+      ),
     };
   }
 

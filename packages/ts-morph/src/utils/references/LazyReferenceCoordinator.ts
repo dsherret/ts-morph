@@ -9,6 +9,7 @@ import {
 } from "@ts-morph/common";
 import { SourceFile, StringLiteral } from "../../compiler";
 import { ProjectContext } from "../../ProjectContext";
+import { ModuleUtils } from "../compiler";
 
 export interface MovedSourceFileInfo {
   sourceFile: SourceFile;
@@ -47,14 +48,19 @@ export class LazyReferenceCoordinator {
   readonly #perFileCheckedIndex = new Map<SourceFile, number>();
   readonly #addedFilePaths: StandardizedFilePath[] = [];
   readonly #onSourceFileModified: (sourceFile: SourceFile) => void;
-  #suppressMoveModificationDepth = 0;
+  #suppressedMoveModificationSourceFile: SourceFile | undefined;
 
   constructor(context: ProjectContext) {
     this.#context = context;
     const factory = context.compilerFactory;
 
     this.#onSourceFileModified = (sourceFile: SourceFile) => {
-      if (this.#suppressMoveModificationDepth === 0 && !sourceFile.wasForgotten()) {
+      if (this.#suppressedMoveModificationSourceFile === sourceFile) {
+        // suppress only the single expected edit for this file so listener-triggered edits are still tracked
+        this.#suppressedMoveModificationSourceFile = undefined;
+        return;
+      }
+      if (!sourceFile.wasForgotten()) {
         this.#dirtySourceFiles.add(sourceFile);
         const isCaseSensitive = this.#context.fileSystemWrapper.getFileSystem().isCaseSensitive?.() ?? true;
         const filePath = sourceFile.getFilePath();
@@ -161,12 +167,13 @@ export class LazyReferenceCoordinator {
       this.#addedFilePaths.length = 0;
   }
 
-  runSuppressingMoveModifications<T>(action: () => T): T {
-    this.#suppressMoveModificationDepth++;
+  runSuppressingMoveModification<T>(sourceFile: SourceFile, action: () => T): T {
+    const previous = this.#suppressedMoveModificationSourceFile;
+    this.#suppressedMoveModificationSourceFile = sourceFile;
     try {
       return action();
     } finally {
-      this.#suppressMoveModificationDepth--;
+      this.#suppressedMoveModificationSourceFile = previous;
     }
   }
 
@@ -262,6 +269,8 @@ export class LazyReferenceCoordinator {
         const targetBaseLower = targetBasePath.toLowerCase();
         targetDirSet.add(targetBaseLower);
         fileStemSet.add(getFileStemKey(targetBasePath));
+        if (compilerOptions.moduleSuffixes != null && compilerOptions.moduleSuffixes.length > 0)
+          addModuleSuffixFileStemKeys(fileStemSet, targetBasePath, compilerOptions.moduleSuffixes);
       };
 
       for (const literal of unresolvedLiterals) {
@@ -276,6 +285,11 @@ export class LazyReferenceCoordinator {
             entry.alwaysCheck = true;
           else
             addTargetPathKeys(resolveTargetBasePath(fileSystemWrapper, importerDirPath, literalText));
+          continue;
+        }
+
+        if (FileUtils.pathIsAbsolute(literalText)) {
+          addTargetPathKeys(resolveTargetBasePath(fileSystemWrapper, importerDirPath, literalText));
           continue;
         }
 
@@ -479,7 +493,7 @@ export class LazyReferenceCoordinator {
     const newDirPath = sourceFile.getDirectoryPath();
     const isCaseSensitive = this.#context.fileSystemWrapper.getFileSystem().isCaseSensitive?.() ?? true;
 
-    if (oldExt.toLowerCase() !== sourceFile.getExtension().toLowerCase())
+    if (oldExt !== ModuleUtils.getModuleFileExtension(newFilePath))
       return true;
     if (oldImpliedNodeFormat !== sourceFile.compilerNode.impliedNodeFormat)
       return true;
@@ -490,11 +504,11 @@ export class LazyReferenceCoordinator {
     if (referenceContainer.hasAnyForgottenLiteral())
       return true;
 
-    if (oldDirPath === newDirPath)
-      return false;
-
     if (this.#context.hasCustomResolutionHost())
       return true;
+
+    if (oldDirPath === newDirPath)
+      return false;
 
     if (referenceContainer.hasDotOnlyResolvedLiteral())
       return true;
@@ -549,8 +563,8 @@ export class LazyReferenceCoordinator {
       return cached;
 
     const { compilerFactory, fileSystemWrapper } = this.#context;
-    const nodeModulesPath = FileUtils.pathJoin(dirPath, "node_modules") as StandardizedFilePath;
-    const packageJsonPath = FileUtils.pathJoin(dirPath, "package.json") as StandardizedFilePath;
+    const nodeModulesPath = fileSystemWrapper.getStandardizedAbsolutePath(FileUtils.pathJoin(dirPath, "node_modules"));
+    const packageJsonPath = fileSystemWrapper.getStandardizedAbsolutePath(FileUtils.pathJoin(dirPath, "package.json"));
     const result = compilerFactory.containsDirectoryAtPath(nodeModulesPath)
       || fileSystemWrapper.directoryExistsSync(nodeModulesPath)
       || compilerFactory.containsSourceFileAtPath(packageJsonPath)
@@ -569,6 +583,7 @@ export class LazyReferenceCoordinator {
   ) {
     const { fileSystemWrapper } = this.#context;
     const isCaseSensitive = fileSystemWrapper.getFileSystem().isCaseSensitive?.() ?? true;
+    const moduleSuffixes = compilerOptions.moduleSuffixes;
 
     if (isRelativeModuleSpecifier(literalText)) {
       if (compilerOptions.rootDirs != null && compilerOptions.rootDirs.length > 0)
@@ -576,7 +591,16 @@ export class LazyReferenceCoordinator {
 
       const targetBasePath = resolveTargetBasePath(fileSystemWrapper, importerDirPath, literalText);
       for (const addedPath of addedPaths) {
-        if (matchesTargetBasePath(targetBasePath, addedPath))
+        if (matchesTargetBasePath(targetBasePath, addedPath, moduleSuffixes))
+          return true;
+      }
+      return false;
+    }
+
+    if (FileUtils.pathIsAbsolute(literalText)) {
+      const targetBasePath = resolveTargetBasePath(fileSystemWrapper, importerDirPath, literalText);
+      for (const addedPath of addedPaths) {
+        if (matchesTargetBasePath(targetBasePath, addedPath, moduleSuffixes))
           return true;
       }
       return false;
@@ -617,12 +641,12 @@ export class LazyReferenceCoordinator {
       if (addedPathLower.includes("/node_modules/"))
         return true;
 
-      if (baseUrlTarget != null && matchesTargetBasePath(baseUrlTarget, addedPath))
+      if (baseUrlTarget != null && matchesTargetBasePath(baseUrlTarget, addedPath, moduleSuffixes))
         return true;
 
       if (pathsTargets != null) {
         for (const targetBasePath of pathsTargets) {
-          if (matchesTargetBasePath(targetBasePath, addedPath))
+          if (matchesTargetBasePath(targetBasePath, addedPath, moduleSuffixes))
             return true;
         }
       }
@@ -652,7 +676,7 @@ export class LazyReferenceCoordinator {
       }
       visited.push(current);
 
-      const packageJsonPath = FileUtils.pathJoin(current, "package.json") as StandardizedFilePath;
+      const packageJsonPath = this.#context.fileSystemWrapper.getStandardizedAbsolutePath(FileUtils.pathJoin(current, "package.json"));
       const sourceFile = this.#context.compilerFactory.getSourceFileFromCacheFromFilePath(packageJsonPath);
       const text = sourceFile != null
         ? sourceFile.getFullText()
@@ -717,7 +741,32 @@ function getFileStemKey(filePath: StandardizedFilePath) {
   return dirLower.endsWith("/") ? dirLower + stemLower : dirLower + "/" + stemLower;
 }
 
-function matchesTargetBasePath(targetBasePath: StandardizedFilePath, addedPath: StandardizedFilePath) {
+function addModuleSuffixFileStemKeys(
+  fileStemSet: Set<string>,
+  targetBasePath: StandardizedFilePath,
+  moduleSuffixes: ReadonlyArray<string>,
+) {
+  const dirLower = FileUtils.getDirPath(targetBasePath).toLowerCase();
+  const dirPrefix = dirLower.endsWith("/") ? dirLower : dirLower + "/";
+  const baseNameLower = FileUtils.getBaseName(targetBasePath).toLowerCase();
+  const dotIndex = baseNameLower.lastIndexOf(".");
+  const stem = dotIndex > 0 ? baseNameLower.substring(0, dotIndex) : undefined;
+
+  for (const suffix of moduleSuffixes) {
+    if (suffix.length === 0 || suffix.startsWith("."))
+      continue;
+    const suffixLower = suffix.toLowerCase();
+    fileStemSet.add(dirPrefix + getFirstSegmentLower(baseNameLower + suffixLower));
+    if (stem != null)
+      fileStemSet.add(dirPrefix + getFirstSegmentLower(stem + suffixLower));
+  }
+}
+
+function matchesTargetBasePath(
+  targetBasePath: StandardizedFilePath,
+  addedPath: StandardizedFilePath,
+  moduleSuffixes?: ReadonlyArray<string>,
+) {
   const addedPathLower = addedPath.toLowerCase();
   const targetBaseLower = targetBasePath.toLowerCase();
   if (addedPathLower === targetBaseLower || FileUtils.pathStartsWith(addedPathLower, targetBaseLower))
@@ -733,6 +782,18 @@ function matchesTargetBasePath(targetBasePath: StandardizedFilePath, addedPath: 
   if (addedBaseLower === targetNameLower || addedBaseLower.startsWith(targetNameLower + "."))
     return true;
 
+  const suffixesLower = moduleSuffixes != null && moduleSuffixes.length > 0
+    ? moduleSuffixes.map(s => s.toLowerCase())
+    : [""];
+
+  for (const suffix of suffixesLower) {
+    if (suffix.length > 0) {
+      const suffixedName = targetNameLower + suffix;
+      if (addedBaseLower === suffixedName || addedBaseLower.startsWith(suffixedName + "."))
+        return true;
+    }
+  }
+
   const dotIndex = targetNameLower.lastIndexOf(".");
   if (dotIndex <= 0)
     return false;
@@ -740,28 +801,53 @@ function matchesTargetBasePath(targetBasePath: StandardizedFilePath, addedPath: 
   const stem = targetNameLower.substring(0, dotIndex);
   const ext = targetNameLower.substring(dotIndex + 1);
   // allowArbitraryExtensions declaration files (ex. "styles.css" -> "styles.d.css.ts")
-  if (addedBaseLower === `${stem}.d.${ext}.ts` || addedBaseLower === `${stem}.d.${ext}.mts` || addedBaseLower === `${stem}.d.${ext}.cts`)
-    return true;
+  for (const suffix of suffixesLower) {
+    const suffixedStem = stem + suffix;
+    if (
+      addedBaseLower === `${suffixedStem}.d.${ext}.ts`
+      || addedBaseLower === `${suffixedStem}.d.${ext}.mts`
+      || addedBaseLower === `${suffixedStem}.d.${ext}.cts`
+    ) {
+      return true;
+    }
+  }
 
-  // typescript maps javascript specifier extensions to typescript and declaration extensions
+  // typescript maps javascript and typescript specifier extensions to corresponding source/declaration extensions
+  const candidateExtensions = getMappedModuleExtensions(ext);
+  if (candidateExtensions == null)
+    return false;
+
+  for (const suffix of suffixesLower) {
+    const suffixedStem = stem + suffix;
+    for (const candidateExt of candidateExtensions) {
+      if (addedBaseLower === `${suffixedStem}${candidateExt}`)
+        return true;
+    }
+  }
+
+  return false;
+}
+
+function getMappedModuleExtensions(ext: string): ReadonlyArray<string> | undefined {
   switch (ext) {
     case "js":
-      return addedBaseLower === `${stem}.ts`
-        || addedBaseLower === `${stem}.tsx`
-        || addedBaseLower === `${stem}.d.ts`
-        || addedBaseLower === `${stem}.jsx`;
+      return [".ts", ".tsx", ".d.ts", ".js", ".jsx"];
     case "jsx":
-      return addedBaseLower === `${stem}.tsx`
-        || addedBaseLower === `${stem}.ts`
-        || addedBaseLower === `${stem}.d.ts`;
+      return [".tsx", ".ts", ".d.ts", ".jsx"];
     case "mjs":
-      return addedBaseLower === `${stem}.mts`
-        || addedBaseLower === `${stem}.d.mts`;
+      return [".mts", ".d.mts", ".mjs"];
     case "cjs":
-      return addedBaseLower === `${stem}.cts`
-        || addedBaseLower === `${stem}.d.cts`;
+      return [".cts", ".d.cts", ".cjs"];
+    case "ts":
+      return [".ts", ".d.ts"];
+    case "tsx":
+      return [".tsx", ".d.ts"];
+    case "mts":
+      return [".mts", ".d.mts"];
+    case "cts":
+      return [".cts", ".d.cts"];
     default:
-      return false;
+      return undefined;
   }
 }
 

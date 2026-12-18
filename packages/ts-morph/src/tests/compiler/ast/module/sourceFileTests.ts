@@ -1,6 +1,7 @@
 import {
   CompilerOptions,
   errors,
+  InMemoryFileSystemHost,
   LanguageVariant,
   ModuleKind,
   ModuleResolutionKind,
@@ -773,6 +774,275 @@ describe("SourceFile", () => {
       temp.move("/src/foo.ts");
       expect(importer.getReferencedSourceFiles()).to.deep.equal([temp]);
       expect(temp.getReferencingSourceFiles()).to.deep.equal([importer]);
+    });
+
+    it("should resolve an unresolved absolute path specifier when the target file is added or moved into place", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const consumer = project.createSourceFile(
+        "/src/consumer.ts",
+        `import { a } from "/src/targetA";\nimport { b } from "/src/targetB";\n`,
+      );
+      const pendingB = project.createSourceFile("/tmp/b.ts", "export const b = 2;");
+
+      expect(consumer.getReferencedSourceFiles()).to.deep.equal([]);
+
+      const targetA = project.createSourceFile("/src/targetA.ts", "export const a = 1;");
+      expect(consumer.getReferencedSourceFiles()).to.deep.equal([targetA]);
+      expect(targetA.getReferencingSourceFiles()).to.deep.equal([consumer]);
+
+      pendingB.move("/src/targetB.ts");
+      expect(consumer.getReferencedSourceFiles().map(f => f.getFilePath()).sort())
+        .to.deep.equal(["/src/targetA.ts", "/src/targetB.ts"]);
+      expect(pendingB.getReferencingSourceFiles()).to.deep.equal([consumer]);
+    });
+
+    it("should resolve unresolved TypeScript-extension specifiers when declaration files are added or moved", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        compilerOptions: {
+          module: ModuleKind.NodeNext,
+          moduleResolution: ModuleResolutionKind.NodeNext,
+          allowImportingTsExtensions: true,
+          noEmit: true,
+        },
+      });
+      project.getFileSystem().writeFileSync("/package.json", `{ "type": "module" }`);
+      const consumer = project.createSourceFile(
+        "/src/consumer.ts",
+        `import { a } from "./foo.ts";\n`
+          + `import { b } from "./bar.tsx";\n`
+          + `import { c } from "./baz.mts";\n`
+          + `import { d } from "./qux.cts";\n`,
+      );
+      const pendingQux = project.createSourceFile("/tmp/qux.d.cts", "export declare const d: number;");
+
+      expect(consumer.getReferencedSourceFiles()).to.deep.equal([]);
+
+      const fooDts = project.createSourceFile("/src/foo.d.ts", "export declare const a: number;");
+      const barDts = project.createSourceFile("/src/bar.d.ts", "export declare const b: number;");
+      const bazDmts = project.createSourceFile("/src/baz.d.mts", "export declare const c: number;");
+      pendingQux.move("/src/qux.d.cts");
+
+      expect(consumer.getReferencedSourceFiles().map(f => f.getFilePath()).sort()).to.deep.equal([
+        fooDts.getFilePath(),
+        barDts.getFilePath(),
+        bazDmts.getFilePath(),
+        pendingQux.getFilePath(),
+      ].sort());
+    });
+
+    it("should resolve unresolved specifiers using moduleSuffixes with explicit and implicit extensions", () => {
+      // dot-prefixed moduleSuffixes
+      {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: {
+            module: ModuleKind.ESNext,
+            moduleResolution: ModuleResolutionKind.Bundler,
+            moduleSuffixes: [".ios", ""],
+          },
+        });
+        const consumer = project.createSourceFile("/src/consumer.ts", `import { x } from "./foo.js";`);
+        const pending = project.createSourceFile("/tmp/foo.ios.ts", "export const x = 1;");
+        expect(consumer.getReferencedSourceFiles()).to.deep.equal([]);
+
+        pending.move("/src/foo.ios.ts");
+        expect(consumer.getReferencedSourceFiles()).to.deep.equal([pending]);
+        expect(pending.getReferencingSourceFiles()).to.deep.equal([consumer]);
+      }
+
+      // non-dot moduleSuffixes
+      {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: {
+            module: ModuleKind.ESNext,
+            moduleResolution: ModuleResolutionKind.Bundler,
+            moduleSuffixes: ["-ios", ""],
+          },
+        });
+        const consumer = project.createSourceFile(
+          "/src/consumer.ts",
+          `import { x } from "./foo.js";\nimport { y } from "./bar";\n`,
+        );
+        const pendingFoo = project.createSourceFile("/tmp/foo-ios.ts", "export const x = 1;");
+        expect(consumer.getReferencedSourceFiles()).to.deep.equal([]);
+
+        pendingFoo.move("/src/foo-ios.ts");
+        const barIos = project.createSourceFile("/src/bar-ios.ts", "export const y = 2;");
+        expect(consumer.getReferencedSourceFiles().map(f => f.getFilePath()).sort())
+          .to.deep.equal(["/src/bar-ios.ts", "/src/foo-ios.ts"]);
+        expect(barIos.getReferencingSourceFiles()).to.deep.equal([consumer]);
+      }
+    });
+
+    it("should refresh references on a same-directory rename when a custom resolution host is used", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        resolutionHost: (moduleResolutionHost, getCompilerOptions) => ({
+          resolveModuleNames: (moduleNames, containingFile) =>
+            moduleNames.map(moduleName => {
+              if (moduleName === "virtual:by-name" && containingFile.endsWith("/renamed.ts"))
+                return { resolvedFileName: "/dir/target.ts", isExternalLibraryImport: false };
+              return ts.resolveModuleName(moduleName, containingFile, getCompilerOptions(), moduleResolutionHost).resolvedModule;
+            }),
+        }),
+      });
+      const target = project.createSourceFile("/dir/target.ts", "export const x = 1;");
+      const importer = project.createSourceFile("/dir/original.ts", `import { x } from "virtual:by-name";`);
+
+      expect(importer.getReferencedSourceFiles()).to.deep.equal([]);
+
+      importer.move("/dir/renamed.ts");
+      expect(importer.getReferencedSourceFiles()).to.deep.equal([target]);
+      expect(target.getReferencingSourceFiles()).to.deep.equal([importer]);
+    });
+
+    it("should refresh referencing files when a moved file changes extension", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        compilerOptions: {
+          module: ModuleKind.NodeNext,
+          moduleResolution: ModuleResolutionKind.NodeNext,
+        },
+      });
+      const target = project.createSourceFile("/b.ts", "export const b = 1;");
+      const importer = project.createSourceFile("/a.ts", `import { b } from "./b";`);
+
+      expect(importer.getReferencedSourceFiles()).to.deep.equal([target]);
+      expect(target.getReferencingSourceFiles()).to.deep.equal([importer]);
+
+      target.move("/b.mts");
+      expect(importer.getReferencedSourceFiles()).to.deep.equal([]);
+      expect(target.getReferencingSourceFiles()).to.deep.equal([]);
+    });
+
+    it("should detect declaration and arbitrary extension transitions when moving a file", () => {
+      // .d.css.ts -> .ts (FileUtils.getExtension returns ".ts" for both)
+      {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: {
+            module: ModuleKind.NodeNext,
+            moduleResolution: ModuleResolutionKind.NodeNext,
+            allowArbitraryExtensions: true,
+          },
+        });
+        project.getFileSystem().writeFileSync("/package.json", `{ "type": "module" }`);
+        const target = project.createSourceFile("/b.d.css.ts", "export declare const b: number;");
+        const importer = project.createSourceFile("/a.ts", `import { b } from "./b.css";`);
+
+        expect(importer.getReferencedSourceFiles()).to.deep.equal([target]);
+        expect(target.getReferencingSourceFiles()).to.deep.equal([importer]);
+
+        target.move("/b.ts");
+        expect(importer.getImportDeclarations()[0].getModuleSpecifierValue()).to.equal("./b");
+        expect(importer.getReferencedSourceFiles()).to.deep.equal([]);
+        expect(target.getReferencingSourceFiles()).to.deep.equal([]);
+      }
+
+      // .ts -> .d.mts
+      {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: {
+            module: ModuleKind.NodeNext,
+            moduleResolution: ModuleResolutionKind.NodeNext,
+          },
+        });
+        const target = project.createSourceFile("/b.ts", "export const b = 1;");
+        const importer = project.createSourceFile("/a.ts", `import { b } from "./b";`);
+
+        expect(importer.getReferencedSourceFiles()).to.deep.equal([target]);
+
+        target.move("/b.d.mts");
+        expect(importer.getReferencedSourceFiles()).to.deep.equal([]);
+        expect(target.getReferencingSourceFiles()).to.deep.equal([]);
+      }
+    });
+
+    it("should refresh referencing files when a moved file changes impliedNodeFormat", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        compilerOptions: {
+          module: ModuleKind.NodeNext,
+          moduleResolution: ModuleResolutionKind.NodeNext,
+        },
+      });
+      project.getFileSystem().writeFileSync("/package.json", `{ "type": "commonjs" }`);
+      project.getFileSystem().writeFileSync("/esm/package.json", `{ "type": "module" }`);
+      const target = project.createSourceFile("/b.ts", "export const b = 1;");
+      const importer = project.createSourceFile("/a.ts", `import { b } from "./b";`);
+
+      expect(importer.getReferencedSourceFiles()).to.deep.equal([target]);
+      expect(target.getReferencingSourceFiles()).to.deep.equal([importer]);
+
+      let importerRefreshed = false;
+      const origRefresh = importer._referenceContainer.refresh.bind(importer._referenceContainer);
+      importer._referenceContainer.refresh = () => {
+        importerRefreshed = true;
+        origRefresh();
+      };
+
+      target.move("/esm/b.ts");
+      expect(importer.getImportDeclarations()[0].getModuleSpecifierValue()).to.equal("./esm/b");
+      importer.getReferencedSourceFiles();
+      expect(importerRefreshed).to.be.true;
+    });
+
+    it("should track modifications to other files made inside an onModified listener during move", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const fileA = project.createSourceFile("/a.ts", "export const a = 1;");
+      const fileB = project.createSourceFile("/b.ts", "export const b = 2;");
+      const fileC = project.createSourceFile("/c.ts", "export const c = 3;");
+
+      expect(fileB.getReferencedSourceFiles()).to.deep.equal([]);
+
+      let ran = false;
+      fileA.onModified(() => {
+        if (!ran) {
+          ran = true;
+          fileB.addImportDeclaration({ moduleSpecifier: "./c", namedImports: ["c"] });
+        }
+      });
+
+      fileA.move("/moved/a.ts");
+      expect(fileB.getReferencedSourceFiles()).to.deep.equal([fileC]);
+      expect(fileC.getReferencingSourceFiles()).to.deep.equal([fileB]);
+    });
+
+    it("should track secondary edits to the moved file made inside its own onModified listener during move", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const fileA = project.createSourceFile("/a.ts", "export const a = 1;");
+      const fileC = project.createSourceFile("/c.ts", "export const c = 3;");
+
+      expect(fileA.getReferencedSourceFiles()).to.deep.equal([]);
+
+      let ran = false;
+      fileA.onModified(() => {
+        if (!ran) {
+          ran = true;
+          fileA.addImportDeclaration({ moduleSpecifier: "../c", namedImports: ["c"] });
+        }
+      });
+
+      fileA.move("/moved/a.ts");
+      expect(fileA.getReferencedSourceFiles()).to.deep.equal([fileC]);
+      expect(fileC.getReferencingSourceFiles()).to.deep.equal([fileA]);
+    });
+
+    it("should re-resolve bare imports across node_modules on a case-insensitive file system", () => {
+      const host = new InMemoryFileSystemHost();
+      host.isCaseSensitive = () => false;
+      const project = new Project({ fileSystem: host });
+      host.writeFileSync("/PkgA/node_modules/dep/index.d.ts", "export const depA = 1;");
+      host.writeFileSync("/PkgB/node_modules/dep/index.d.ts", "export const depB = 2;");
+      const file = project.createSourceFile("/PkgA/file.ts", `import { depA } from "dep";`);
+
+      expect(file.getReferencedSourceFiles().map(f => f.getFilePath())).to.deep.equal(["/PkgA/node_modules/dep/index.d.ts"]);
+
+      file.move("/PkgB/file.ts");
+      expect(file.getReferencedSourceFiles().map(f => f.getFilePath())).to.deep.equal(["/PkgB/node_modules/dep/index.d.ts"]);
     });
   });
 

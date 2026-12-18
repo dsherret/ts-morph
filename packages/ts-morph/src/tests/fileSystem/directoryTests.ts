@@ -1238,6 +1238,90 @@ describe("Directory", () => {
       newTarget.move("/moved/target.ts");
       expect(consumer.getFullText()).to.equal(`import { x } from "./moved/target";`);
     });
+
+    it("should update references for intra-directory paths alias imports when moving a directory", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        compilerOptions: {
+          paths: { "@app/*": ["/src/*"] },
+        },
+      });
+      const fileB = project.createSourceFile("/src/dir/b.ts", "export const b = 1;");
+      const fileA = project.createSourceFile("/src/dir/a.ts", `import { b } from "@app/dir/b";`);
+
+      expect(fileA.getReferencedSourceFiles()).to.deep.equal([fileB]);
+      expect(fileB.getReferencingSourceFiles()).to.deep.equal([fileA]);
+
+      project.getDirectoryOrThrow("/src/dir").move("/src/moved");
+
+      expect(fileA.getReferencedSourceFiles()).to.deep.equal([]);
+      expect(fileB.getReferencingSourceFiles()).to.deep.equal([]);
+
+      const replacement = project.createSourceFile("/src/dir/b.ts", "export const b = 2;");
+      expect(fileA.getReferencedSourceFiles()).to.deep.equal([replacement]);
+      expect(replacement.getReferencingSourceFiles()).to.deep.equal([fileA]);
+    });
+
+    it("should update references for intra-directory baseUrl imports when moving a directory", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        compilerOptions: {
+          baseUrl: "/src",
+        },
+      });
+      const fileB = project.createSourceFile("/src/dir/b.ts", "export const b = 1;");
+      const fileA = project.createSourceFile("/src/dir/a.ts", `import { b } from "dir/b";`);
+
+      expect(fileA.getReferencedSourceFiles()).to.deep.equal([fileB]);
+      expect(fileB.getReferencingSourceFiles()).to.deep.equal([fileA]);
+
+      project.getDirectoryOrThrow("/src/dir").move("/src/moved");
+
+      expect(fileA.getReferencedSourceFiles()).to.deep.equal([]);
+      expect(fileB.getReferencingSourceFiles()).to.deep.equal([]);
+    });
+
+    it("should update references for intra-directory absolute path imports when moving a directory", () => {
+      const project = getProject();
+      const fileB = project.createSourceFile("/src/dir/b.ts", "export const b = 1;");
+      const fileA = project.createSourceFile("/src/dir/a.ts", `import { b } from "/src/dir/b";`);
+
+      expect(fileA.getReferencedSourceFiles()).to.deep.equal([fileB]);
+      expect(fileB.getReferencingSourceFiles()).to.deep.equal([fileA]);
+
+      project.getDirectoryOrThrow("/src/dir").move("/src/moved");
+
+      expect(fileA.getReferencedSourceFiles()).to.deep.equal([]);
+      expect(fileB.getReferencingSourceFiles()).to.deep.equal([]);
+    });
+
+    it("should refresh shadowed intra-directory relative imports when merging into an existing non-empty directory", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        compilerOptions: {
+          allowJs: true,
+          noEmit: true,
+        },
+      });
+      const bJs = project.createSourceFile("/dir1/b.js", "export const b = 1;");
+      const fileA = project.createSourceFile("/dir1/a.ts", `import { b } from "./b";`);
+      const cTs = project.createSourceFile("/dir1/c.ts", "export const c = 2;");
+      const bTs = project.createSourceFile("/dir2/b.ts", "export const b = 2;");
+      const cJs = project.createSourceFile("/dir2/c.js", "export const c = 1;");
+      const existing = project.createSourceFile("/dir2/existing.ts", `import { c } from "./c";`);
+
+      expect(fileA.getReferencedSourceFiles()).to.deep.equal([bJs]);
+      expect(existing.getReferencedSourceFiles()).to.deep.equal([cJs]);
+
+      project.getDirectoryOrThrow("/dir1").move("/dir2");
+
+      expect(fileA.getReferencedSourceFiles()).to.deep.equal([bTs]);
+      expect(bTs.getReferencingSourceFiles()).to.deep.equal([fileA]);
+      expect(bJs.getReferencingSourceFiles()).to.deep.equal([]);
+      expect(existing.getReferencedSourceFiles()).to.deep.equal([cTs]);
+      expect(cTs.getReferencingSourceFiles()).to.deep.equal([existing]);
+      expect(cJs.getReferencingSourceFiles()).to.deep.equal([]);
+    });
   });
 
   describe(nameof<Directory>("moveToDirectory"), () => {

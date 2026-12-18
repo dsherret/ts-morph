@@ -1,4 +1,4 @@
-import { CompilerOptions, StringUtils, SyntaxKind, ts } from "@ts-morph/common";
+import { CompilerOptions, FileUtils, StandardizedFilePath, SyntaxKind, ts } from "@ts-morph/common";
 import { SourceFile, Symbol } from "../../compiler";
 
 export class ModuleUtils {
@@ -19,6 +19,16 @@ export class ModuleUtils {
       /\.d\.([^/.]+)\.ts$|\.d\.[cm]?ts$|\.[^/.]+$/i,
       (_match, arbitraryExtension: string | undefined) => arbitraryExtension == null ? "" : "." + arbitraryExtension,
     );
+  }
+
+  /**
+   * Gets the full module file extension in lowercase, including declaration and arbitrary extension forms
+   * (ex. `.ts`, `.d.ts`, `.d.mts`, `.d.cts`, `.d.css.ts`).
+   */
+  static getModuleFileExtension(filePath: StandardizedFilePath) {
+    const baseName = FileUtils.getBaseName(filePath);
+    const match = /\.d\.[^/.]+\.[cm]?ts$|\.d\.[cm]?ts$|\.[^/.]+$/i.exec(baseName);
+    return match != null && match.index > 0 ? match[0].toLowerCase() : "";
   }
 
   /** Gets the extension a module specifier should use to import the file or undefined when it's not a known module extension. */
