@@ -685,11 +685,16 @@ export class CompilerFactory {
       if (isPromise(result)) {
         wasPromise = true;
         return result.then(value => {
-          if (Node.isNode(value))
-            this.#nodeCache.rememberNode(value);
-
-          this.#nodeCache.forgetLastPoint();
+          try {
+            if (Node.isNode(value))
+              this.#nodeCache.rememberNode(value);
+          } finally {
+            this.#nodeCache.forgetLastPoint();
+          }
           return value;
+        }, err => {
+          this.#nodeCache.forgetLastPoint();
+          throw err;
         });
       }
     } finally {

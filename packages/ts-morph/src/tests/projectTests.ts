@@ -1629,6 +1629,106 @@ describe("Project", () => {
         const result = await resultPromise;
         expect(result).to.equal(5);
       });
+
+      it("should forget nodes and pop the forget point when the promise rejects", async () => {
+        const project = new Project({ useInMemoryFileSystem: true });
+        const sourceFile = project.createSourceFile("file.ts", "class A {} class B {}");
+        let classA!: ClassDeclaration;
+        let classB!: ClassDeclaration;
+        let caughtError: unknown;
+
+        try {
+          await project.forgetNodesCreatedInBlock(async remember => {
+            await Promise.resolve();
+            classA = sourceFile.getClassOrThrow("A");
+            classB = sourceFile.getClassOrThrow("B");
+            remember(classB);
+            throw new Error("boom");
+          });
+        } catch (err) {
+          caughtError = err;
+        }
+
+        expect(caughtError).to.be.instanceOf(Error);
+        expect((caughtError as Error).message).to.equal("boom");
+        expect(classA.wasForgotten()).to.be.true;
+        expect(classB.wasForgotten()).to.be.false;
+      });
+
+      it("should pop the inner forget point when a nested async block rejects", async () => {
+        const project = new Project({ useInMemoryFileSystem: true });
+        const sourceFileA = project.createSourceFile("a.ts", "class A {}");
+        const sourceFileB = project.createSourceFile("b.ts", "class B {}");
+        const sourceFileC = project.createSourceFile("c.ts", "class C {}");
+        let classA!: ClassDeclaration;
+        let classB!: ClassDeclaration;
+        let classC!: ClassDeclaration;
+
+        await project.forgetNodesCreatedInBlock(async () => {
+          classA = sourceFileA.getClassOrThrow("A");
+          try {
+            await project.forgetNodesCreatedInBlock(async () => {
+              await Promise.resolve();
+              classB = sourceFileB.getClassOrThrow("B");
+              throw new Error("inner boom");
+            });
+          } catch {
+            // expected
+          }
+          expect(classA.wasForgotten()).to.be.false;
+          expect(classB.wasForgotten()).to.be.true;
+          classC = sourceFileC.getClassOrThrow("C");
+        });
+
+        expect(classA.wasForgotten()).to.be.true;
+        expect(classC.wasForgotten()).to.be.true;
+      });
+
+      it("should forget nodes when a custom thenable without finally rejects", async () => {
+        const project = new Project({ useInMemoryFileSystem: true });
+        const sourceFile = project.createSourceFile("file.ts", "class A {}");
+        let classA!: ClassDeclaration;
+        let caughtError: unknown;
+
+        try {
+          await project.forgetNodesCreatedInBlock(() => {
+            classA = sourceFile.getClassOrThrow("A");
+            return {
+              then(_onFulfilled?: any, onRejected?: any) {
+                return Promise.resolve().then(() => onRejected(new Error("thenable boom")));
+              },
+            } as Promise<void>;
+          });
+        } catch (err) {
+          caughtError = err;
+        }
+
+        expect(caughtError).to.be.instanceOf(Error);
+        expect((caughtError as Error).message).to.equal("thenable boom");
+        expect(classA.wasForgotten()).to.be.true;
+      });
+
+      it("should forget other nodes if the promise resolves to a forgotten node", async () => {
+        const project = new Project({ useInMemoryFileSystem: true });
+        const sourceFile = project.createSourceFile("file.ts", "class A {} class B {}");
+        let classA!: ClassDeclaration;
+        let caughtError: unknown;
+
+        try {
+          await project.forgetNodesCreatedInBlock(async () => {
+            await Promise.resolve();
+            classA = sourceFile.getClassOrThrow("A");
+            const classB = sourceFile.getClassOrThrow("B");
+            classB.forget();
+            return classB;
+          });
+        } catch (err) {
+          caughtError = err;
+        }
+
+        expect(caughtError).to.be.instanceOf(errors.InvalidOperationError);
+        expect(classA.wasForgotten()).to.be.true;
+      });
     });
   });
 
