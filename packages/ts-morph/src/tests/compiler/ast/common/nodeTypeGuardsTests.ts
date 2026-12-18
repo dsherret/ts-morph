@@ -1,7 +1,7 @@
 import { nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
 import { assert, IsExact } from "conditional-type-checks";
-import { ClassDeclaration, ExpressionStatement, FunctionDeclaration, Node } from "../../../../compiler";
+import { ClassDeclaration, ExpressionStatement, FunctionDeclaration, Node, TypeAliasDeclaration, VariableStatement } from "../../../../compiler";
 import { StructureKind, Structures } from "../../../../structures";
 import { getInfoFromText } from "../../testHelpers";
 
@@ -137,6 +137,78 @@ describe("Node", () => {
 
     it("should get when it's not", () => {
       expect(Node.isNode(project)).to.be.false;
+    });
+  });
+
+  describe(nameof(Node, "isTypeNode"), () => {
+    it("should recognize keyword types from a type declaration", () => {
+      const { firstChild } = getInfoFromText<TypeAliasDeclaration>(
+        "type T = any | bigint | boolean | never | number | object | string | symbol | undefined | unknown | void;",
+      );
+      const type = firstChild.getTypeNodeOrThrow().asKindOrThrow(SyntaxKind.UnionType);
+      const expectedKinds = [
+        SyntaxKind.AnyKeyword,
+        SyntaxKind.BigIntKeyword,
+        SyntaxKind.BooleanKeyword,
+        SyntaxKind.NeverKeyword,
+        SyntaxKind.NumberKeyword,
+        SyntaxKind.ObjectKeyword,
+        SyntaxKind.StringKeyword,
+        SyntaxKind.SymbolKeyword,
+        SyntaxKind.UndefinedKeyword,
+        SyntaxKind.UnknownKeyword,
+        SyntaxKind.VoidKeyword,
+      ];
+      const typeNodes = type.getTypeNodes();
+
+      expect(typeNodes.map(t => t.getKind())).to.deep.equal(expectedKinds);
+      for (const typeNode of typeNodes)
+        expect(Node.isTypeNode(typeNode), typeNode.getText()).to.be.true;
+    });
+
+    it("should recognize a standalone keyword type node", () => {
+      const { firstChild } = getInfoFromText<TypeAliasDeclaration>("type A = number;");
+      const typeNode = firstChild.getTypeNodeOrThrow();
+
+      expect(typeNode.getKind()).to.equal(SyntaxKind.NumberKeyword);
+      expect(Node.isTypeNode(typeNode)).to.be.true;
+    });
+
+    it("should recognize the intrinsic keyword type", () => {
+      const { firstChild } = getInfoFromText<TypeAliasDeclaration>("type T = intrinsic;");
+      const typeNode = firstChild.getTypeNodeOrThrow();
+
+      expect(typeNode.getKind()).to.equal(SyntaxKind.IntrinsicKeyword);
+      expect(Node.isTypeNode(typeNode)).to.be.true;
+    });
+
+    it("should recognize a template literal type span", () => {
+      const { firstChild } = getInfoFromText<TypeAliasDeclaration>("type T = `a${string}`;");
+      const span = firstChild.getTypeNodeOrThrow().asKindOrThrow(SyntaxKind.TemplateLiteralType).getTemplateSpans()[0];
+
+      expect(span.getKind()).to.equal(SyntaxKind.TemplateLiteralTypeSpan);
+      expect(Node.isTypeNode(span)).to.be.true;
+    });
+
+    it("should not recognize the void expression or its void operator token as a type node", () => {
+      const { firstChild } = getInfoFromText<ExpressionStatement>("void 0;");
+      const voidExpr = firstChild.getExpression();
+      const token = voidExpr.getFirstChildByKindOrThrow(SyntaxKind.VoidKeyword);
+
+      expect(Node.isTypeNode(voidExpr)).to.be.false;
+      expect(Node.isTypeNode(token)).to.be.false;
+    });
+
+    it("should return false for undefined and non-type nodes", () => {
+      expect(Node.isTypeNode(undefined)).to.be.false;
+
+      const { firstChild } = getInfoFromText<VariableStatement>("const number = 1;");
+      expect(Node.isTypeNode(firstChild.getDeclarations()[0].getNameNode())).to.be.false;
+
+      const { firstChild: nullTypeAlias } = getInfoFromText<TypeAliasDeclaration>("type T = null;");
+      const literalType = nullTypeAlias.getTypeNodeOrThrow().asKindOrThrow(SyntaxKind.LiteralType);
+      expect(Node.isTypeNode(literalType)).to.be.true;
+      expect(Node.isTypeNode(literalType.getLiteral())).to.be.false;
     });
   });
 });

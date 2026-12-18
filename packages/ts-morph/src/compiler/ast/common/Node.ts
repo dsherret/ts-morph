@@ -4183,7 +4183,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       case SyntaxKind.UnionType:
         return true;
       default:
-        return false;
+        return node != null && ts.isTypeNode(node.compilerNode) && node.compilerNode.parent?.kind !== SyntaxKind.VoidExpression;
     }
   }
 
