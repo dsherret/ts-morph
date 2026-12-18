@@ -103,7 +103,7 @@ export function replaceSourceFileForFilePathMove(opts: ReplaceSourceFileForFileP
   doManipulation(
     sourceFile,
     new UnchangedTextManipulator(),
-    new NodeHandlerFactory().getForStraightReplacement(sourceFile._context.compilerFactory),
+    new NodeHandlerFactory().getForForgetChanged(sourceFile._context.compilerFactory),
     newFilePath,
   );
 }

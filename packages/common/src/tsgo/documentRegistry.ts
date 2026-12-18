@@ -19,7 +19,10 @@ import type {
 } from "../../../../submodules/typescript-go/packages/typescript/dist/api/sync/api.js";
 import type { Node } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/ast.js";
 import type { SourceFile } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/index.js";
-import type { ScriptKind } from "../../../../submodules/typescript-go/packages/typescript/enums/scriptKind.js";
+import { JsxEmit } from "../../../../submodules/typescript-go/packages/typescript/enums/jsxEmit.js";
+import { ModuleDetectionKind } from "../../../../submodules/typescript-go/packages/typescript/enums/moduleDetectionKind.js";
+import { ModuleKind } from "../../../../submodules/typescript-go/packages/typescript/enums/moduleKind.js";
+import { ScriptKind } from "../../../../submodules/typescript-go/packages/typescript/enums/scriptKind.js";
 import { createVirtualFileSystem, type FileSystem } from "./fileSystemAdapter";
 import type { ModuleNameResolver } from "./resolutionHost";
 import { type CompilerFormatCodeSettings, type CompilerOptions, getDefaultEmitContext } from "./ts";
@@ -548,10 +551,38 @@ export class DocumentRegistry {
   }
 
   #parse(fileName: string, text: string, scriptKind?: ScriptKind): SourceFile {
+    if (this.#needsProgramParseOptions(fileName, scriptKind)) {
+      this.#releaseLease(fileName);
+      const fromProgram = this.getSourceFile(fileName);
+      if (fromProgram != null && (scriptKind == null || fromProgram.scriptKind === scriptKind))
+        return fromProgram;
+    }
     const retained = this.#api.createSourceFile(fileName, text, scriptKind == null ? {} : { scriptKind });
     this.#leases.get(fileName)?.dispose();
     this.#leases.set(fileName, retained);
     return retained.sourceFile;
+  }
+
+  #needsProgramParseOptions(fileName: string, scriptKind: ScriptKind | undefined): boolean {
+    if (declarationFileNameRegex.test(fileName) || scriptKind === ScriptKind.JSON || jsonFileNameRegex.test(fileName))
+      return false;
+    const moduleDetection = this.#compilerOptions.moduleDetection;
+    if (moduleDetection === ModuleDetectionKind.Legacy)
+      return false;
+    if (moduleDetection === ModuleDetectionKind.Force)
+      return true;
+    const moduleKind = this.#compilerOptions.module;
+    if (moduleKind != null && moduleKind >= ModuleKind.Node16 && moduleKind <= ModuleKind.NodeNext)
+      return true;
+    if (explicitModuleFormatFileNameRegex.test(fileName))
+      return true;
+    if (
+      (this.#compilerOptions.jsx === JsxEmit.ReactJSX || this.#compilerOptions.jsx === JsxEmit.ReactJSXDev)
+      && (scriptKind === ScriptKind.JSX || scriptKind === ScriptKind.TSX || jsxFileNameRegex.test(fileName))
+    ) {
+      return true;
+    }
+    return false;
   }
 
   #releaseLease(fileName: string): void {
@@ -754,3 +785,6 @@ function commonDirectoryOf(common: string[] | undefined): string | undefined {
 
 /** Matches the file names the compiler treats as declaration files. */
 const declarationFileNameRegex = /\.d\.[cm]?ts$/i;
+const jsonFileNameRegex = /\.json$/i;
+const explicitModuleFormatFileNameRegex = /\.[cm][jt]s$/i;
+const jsxFileNameRegex = /\.[jt]sx$/i;

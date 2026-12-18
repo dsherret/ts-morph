@@ -47,7 +47,7 @@ export type NewLineKind = TsgoNewLineKind;
 export type * from "./tsgo/dist/ast/ast";
 export * from "./tsgo/dist/ast/is";
 export { createScanner, getLeadingCommentRanges, getShebang, getTrailingCommentRanges, isIdentifierText, skipTrivia, tokenToString, } from "./tsgo/dist/ast/scanner";
-export { escapeLeadingUnderscores, formatSyntaxKind, unescapeLeadingUnderscores, } from "./tsgo/dist/ast/utils";
+export { escapeLeadingUnderscores, formatSyntaxKind, isExternalModule, unescapeLeadingUnderscores, } from "./tsgo/dist/ast/utils";
 import type { EmitContext, SynthesizedComment } from "./tsgo/dist/api/sync/api";
 import type { Node } from "./tsgo/dist/ast/ast";
 import type { CommentKind } from "./tsgo/dist/ast/scanner";
@@ -184,7 +184,7 @@ export declare function printNode(node: Node, options?: PrintNodeOptions): strin
  * The compiler's version string, read directly from the Go compiler session.
  */
 export declare function getVersion(): string;
-export { flattenDiagnosticMessage, formatDiagnostics, formatDiagnosticsWithColorAndContext, type FormatDiagnosticsHost, } from "./tsgo/dist/api/sync/api";
+export { flattenDiagnosticMessage, formatDiagnostics, type FormatDiagnosticsHost, formatDiagnosticsWithColorAndContext, } from "./tsgo/dist/api/sync/api";
 export type { Diagnostic } from "./tsgo/dist/api/sync/types";
 import type { Diagnostic as TsgoDiagnostic } from "./tsgo/dist/api/sync/types";
 /** A diagnostic that belongs to a file. */
