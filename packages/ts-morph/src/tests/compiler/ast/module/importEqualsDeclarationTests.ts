@@ -155,6 +155,10 @@ describe("ImportEqualsDeclaration", () => {
     it("should remove the import equals declaration", () => {
       doTest("import test = Namespace.Test;", 0, "");
     });
+
+    it("should preserve a following blank line when removing the last import equals declaration before a statement", () => {
+      doTest("import a = require('./a');\nimport b = require('./b');\n\nconst x = 1;\n", 1, "import a = require('./a');\n\nconst x = 1;\n");
+    });
   });
 
   describe(nameof<ImportEqualsDeclaration>("getExternalModuleReferenceSourceFile"), () => {
