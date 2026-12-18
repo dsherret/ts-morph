@@ -1,6 +1,6 @@
 import { nameof } from "@ts-morph/common";
 import { expect } from "chai";
-import { ClassDeclaration, FunctionExpression, InterfaceDeclaration, NameableNode, VariableStatement } from "../../../../../compiler";
+import { ClassDeclaration, FunctionDeclaration, FunctionExpression, InterfaceDeclaration, NameableNode, VariableStatement } from "../../../../../compiler";
 import { NameableNodeStructure } from "../../../../../structures";
 import { getInfoFromText } from "../../../testHelpers";
 
@@ -157,6 +157,15 @@ describe("NameableNode", () => {
       expect(referencingNodes.length).to.equal(2);
       expect(referencingNodes[0].getParentOrThrow().getParentOrThrow().getText()).to.equal("import MyClass from './MyClass';");
       expect(referencingNodes[1].getParentOrThrow().getText()).to.equal("reference2 = MyClass");
+    });
+
+    it("should find all the references and exclude the definition for an unnamed default exported function", () => {
+      const { firstChild, project } = getInfoFromText<FunctionDeclaration>("export default function() {}", { filePath: "/myFunc.ts" });
+      project.createSourceFile("/second.ts", "import myFunc from './myFunc';\nmyFunc();");
+      const referencingNodes = firstChild.findReferencesAsNodes();
+      expect(referencingNodes.length).to.equal(2);
+      expect(referencingNodes[0].getParentOrThrow().getParentOrThrow().getText()).to.equal("import myFunc from './myFunc';");
+      expect(referencingNodes[1].getParentOrThrow().getText()).to.equal("myFunc()");
     });
   });
 

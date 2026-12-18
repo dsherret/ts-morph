@@ -1,4 +1,4 @@
-import { ts } from "@ts-morph/common";
+import { SyntaxKind, ts } from "@ts-morph/common";
 import { Constructor } from "../../../../types";
 import { ReferencedSymbol } from "../../../tools";
 import { Node } from "../../common";
@@ -36,5 +36,14 @@ function getNodeForReferences(node: ReferenceFindableNodeExtensionType) {
     return nameNode;
   if (Node.isExportable(node))
     return node.getDefaultKeyword() || node;
+  if (Node.isExportAssignment(node)) {
+    const defaultKeyword = node.getFirstChildByKind(SyntaxKind.DefaultKeyword);
+    if (defaultKeyword != null)
+      return defaultKeyword;
+    const expression = node.getExpression();
+    if (Node.isNameable(expression))
+      return expression.getNameNode() || node;
+    return node;
+  }
   return node;
 }
