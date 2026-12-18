@@ -63,19 +63,27 @@ export const Structure = {
       case StructureKind.Enum:
       case StructureKind.EnumMember:
       case StructureKind.ExportAssignment:
+      case StructureKind.ExportDeclaration:
+      case StructureKind.ExportSpecifier:
       case StructureKind.FunctionOverload:
       case StructureKind.Function:
       case StructureKind.GetAccessor:
+      case StructureKind.ImportDeclaration:
       case StructureKind.IndexSignature:
       case StructureKind.Interface:
       case StructureKind.MethodOverload:
       case StructureKind.Method:
       case StructureKind.MethodSignature:
       case StructureKind.Module:
+      case StructureKind.Parameter:
+      case StructureKind.PropertyAssignment:
       case StructureKind.Property:
       case StructureKind.PropertySignature:
       case StructureKind.SetAccessor:
+      case StructureKind.ShorthandPropertyAssignment:
+      case StructureKind.SpreadAssignment:
       case StructureKind.TypeAlias:
+      case StructureKind.VariableDeclaration:
       case StructureKind.VariableStatement:
         return true;
       default:

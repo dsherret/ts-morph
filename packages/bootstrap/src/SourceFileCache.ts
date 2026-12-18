@@ -159,7 +159,13 @@ export class SourceFileCache implements TsSourceFileContainer {
   }
 
   getChildDirectoriesOfDirectory(dirPath: StandardizedFilePath) {
-    return this.#fileSystemWrapper.getDirectories(dirPath);
+    try {
+      return this.#fileSystemWrapper.getDirectories(dirPath);
+    } catch (err) {
+      if (FileUtils.isNotExistsError(err))
+        return [];
+      throw err;
+    }
   }
 
   #setSourceFileInternal(standardizedFilePath: StandardizedFilePath, sourceFile: ts.SourceFile, updateDocumentRegistry: boolean) {

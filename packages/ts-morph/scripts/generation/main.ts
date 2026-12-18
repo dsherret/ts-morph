@@ -17,6 +17,10 @@ if (checkHasArg("create-get-structure-functions")) {
   console.log("Creating get structure functions...");
   createGetStructureFunctions(inspector.getStructures());
 }
+if (checkHasArg("create-kind-to-node-mappings")) {
+  console.log("Creating kind to node mappings...");
+  createKindToNodeMappings(inspector, tsInspector);
+}
 if (checkHasArg("create-type-guards")) {
   console.log("Creating node type guards...");
   createNodeTypeGuards(inspector, tsInspector);
@@ -24,10 +28,6 @@ if (checkHasArg("create-type-guards")) {
 if (checkHasArg("create-structure-printer-factory")) {
   console.log("Creating structure printer factory...");
   createStructurePrinterFactory(inspector);
-}
-if (checkHasArg("create-kind-to-node-mappings")) {
-  console.log("Creating kind to node mappings...");
-  createKindToNodeMappings(inspector, tsInspector);
 }
 if (checkHasExplicitArg("create-declaration-file")) {
   console.log("Creating declaration file...");
