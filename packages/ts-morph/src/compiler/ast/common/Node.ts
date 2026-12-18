@@ -1543,7 +1543,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     } else {
       const parent = this.getParentSyntaxList() || this.getParentOrThrow();
       const childIndex = this.getChildIndex();
-      const start = this.getStart(true);
+      const start = getNodeStart(compilerNode);
       const end = this.getEnd();
 
       innerVisit(compilerNode);
@@ -1564,7 +1564,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       // the range is read before the children are visited: tsgo's `updateX` builds
       // a fresh node rather than re-ranging the one it updates, so a node whose
       // children changed no longer knows where in the file it came from
-      const start = node.getStart(compilerSourceFile, true);
+      const start = getNodeStart(node);
       const end = node.end;
       const initialTransformationCount = transformations.length;
       let currentNode = node;
@@ -1650,6 +1650,11 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       while (current?.parent != null)
         current = current.parent;
       return current?.kind === SyntaxKind.SourceFile ? current as ts.SourceFile : undefined;
+    }
+
+    function getNodeStart(node: ts.Node) {
+      // leading whitespace is part of JsxText's content, so getStart() would skip it
+      return node.kind === ts.SyntaxKind.JsxText ? node.pos : node.getStart(compilerSourceFile, true);
     }
   }
 
