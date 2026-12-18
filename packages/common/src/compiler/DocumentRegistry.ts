@@ -1,6 +1,6 @@
 import { errors } from "../errors";
 import { StandardizedFilePath, TransactionalFileSystem } from "../fileSystem";
-import { ts } from "../typescript";
+import { getSetExternalModuleIndicator, ts } from "../typescript";
 import { createCompilerSourceFile } from "./createCompilerSourceFile";
 
 /**
@@ -20,7 +20,7 @@ export class DocumentRegistry implements ts.DocumentRegistry {
     this.#transactionalFileSystem = transactionalFileSystem;
     this.#moduleResolutionHost = {
       fileExists: path => transactionalFileSystem.fileExistsSync(transactionalFileSystem.getStandardizedAbsolutePath(path)),
-      readFile: path => transactionalFileSystem.readFileIfExistsSync(transactionalFileSystem.getStandardizedAbsolutePath(path)),
+      readFile: path => transactionalFileSystem.readFileIfExistsSync(transactionalFileSystem.getStandardizedAbsolutePath(path), undefined),
     };
   }
 
@@ -56,15 +56,16 @@ export class DocumentRegistry implements ts.DocumentRegistry {
   /** @inheritdoc */
   acquireDocument(
     fileName: string,
-    compilationSettings: ts.CompilerOptions,
+    compilationSettingsOrHost: ts.CompilerOptions | ts.MinimalResolutionCacheHost,
     scriptSnapshot: ts.IScriptSnapshot,
     version: string,
-    scriptKind: ts.ScriptKind | undefined,
+    scriptKind?: ts.ScriptKind,
+    sourceFileOptions?: ts.CreateSourceFileOptions | ts.ScriptTarget,
   ): ts.SourceFile {
     const standardizedFilePath = this.#transactionalFileSystem.getStandardizedAbsolutePath(fileName);
     let sourceFile = this.#sourceFileCacheByFilePath.get(standardizedFilePath);
     if (sourceFile == null || this.getSourceFileVersion(sourceFile) !== version)
-      sourceFile = this.#updateSourceFile(standardizedFilePath, compilationSettings, scriptSnapshot, version, scriptKind);
+      sourceFile = this.#updateSourceFile(standardizedFilePath, compilationSettingsOrHost, scriptSnapshot, version, scriptKind, sourceFileOptions);
     return sourceFile;
   }
 
@@ -72,40 +73,43 @@ export class DocumentRegistry implements ts.DocumentRegistry {
   acquireDocumentWithKey(
     fileName: string,
     path: ts.Path,
-    compilationSettings: ts.CompilerOptions,
+    compilationSettingsOrHost: ts.CompilerOptions | ts.MinimalResolutionCacheHost,
     key: ts.DocumentRegistryBucketKey,
     scriptSnapshot: ts.IScriptSnapshot,
     version: string,
-    scriptKind: ts.ScriptKind | undefined,
+    scriptKind?: ts.ScriptKind,
+    sourceFileOptions?: ts.CreateSourceFileOptions | ts.ScriptTarget,
   ): ts.SourceFile {
     // ignore the key because we only ever keep track of one key
-    return this.acquireDocument(fileName, compilationSettings, scriptSnapshot, version, scriptKind);
+    return this.acquireDocument(fileName, compilationSettingsOrHost, scriptSnapshot, version, scriptKind, sourceFileOptions);
   }
 
   /** @inheritdoc */
   updateDocument(
     fileName: string,
-    compilationSettings: ts.CompilerOptions,
+    compilationSettingsOrHost: ts.CompilerOptions | ts.MinimalResolutionCacheHost,
     scriptSnapshot: ts.IScriptSnapshot,
     version: string,
-    scriptKind: ts.ScriptKind | undefined,
+    scriptKind?: ts.ScriptKind,
+    sourceFileOptions?: ts.CreateSourceFileOptions | ts.ScriptTarget,
   ): ts.SourceFile {
     // the compiler will call this even when it doesn't need to update for some reason
-    return this.acquireDocument(fileName, compilationSettings, scriptSnapshot, version, scriptKind);
+    return this.acquireDocument(fileName, compilationSettingsOrHost, scriptSnapshot, version, scriptKind, sourceFileOptions);
   }
 
   /** @inheritdoc */
   updateDocumentWithKey(
     fileName: string,
     path: ts.Path,
-    compilationSettings: ts.CompilerOptions,
+    compilationSettingsOrHost: ts.CompilerOptions | ts.MinimalResolutionCacheHost,
     key: ts.DocumentRegistryBucketKey,
     scriptSnapshot: ts.IScriptSnapshot,
     version: string,
-    scriptKind: ts.ScriptKind | undefined,
+    scriptKind?: ts.ScriptKind,
+    sourceFileOptions?: ts.CreateSourceFileOptions | ts.ScriptTarget,
   ): ts.SourceFile {
     // ignore the key because we only ever keep track of one key
-    return this.updateDocument(fileName, compilationSettings, scriptSnapshot, version, scriptKind);
+    return this.updateDocument(fileName, compilationSettingsOrHost, scriptSnapshot, version, scriptKind, sourceFileOptions);
   }
 
   /** @inheritdoc */
@@ -138,21 +142,35 @@ export class DocumentRegistry implements ts.DocumentRegistry {
 
   #updateSourceFile(
     fileName: StandardizedFilePath,
-    compilationSettings: ts.CompilerOptions,
+    compilationSettingsOrHost: ts.CompilerOptions | ts.MinimalResolutionCacheHost,
     scriptSnapshot: ts.IScriptSnapshot,
     version: string,
     scriptKind: ts.ScriptKind | undefined,
+    sourceFileOptions?: ts.CreateSourceFileOptions | ts.ScriptTarget,
   ): ts.SourceFile {
-    const impliedNodeFormat = ts.getImpliedNodeFormatForFile(fileName, undefined, this.#moduleResolutionHost, compilationSettings);
-    const newSourceFile = createCompilerSourceFile(
-      fileName,
-      scriptSnapshot,
-      { languageVersion: compilationSettings.target ?? ts.ScriptTarget.Latest, impliedNodeFormat },
-      version,
-      true,
-      scriptKind,
-    );
+    const compilationSettings = getCompilationSettings(compilationSettingsOrHost);
+    const createSourceFileOptions: ts.CreateSourceFileOptions = typeof sourceFileOptions === "object"
+      ? {
+        ...sourceFileOptions,
+        languageVersion: sourceFileOptions.languageVersion ?? compilationSettings.target ?? ts.ScriptTarget.Latest,
+        impliedNodeFormat: "impliedNodeFormat" in sourceFileOptions
+          ? sourceFileOptions.impliedNodeFormat
+          : ts.getImpliedNodeFormatForFile(fileName, undefined, this.#moduleResolutionHost, compilationSettings),
+        setExternalModuleIndicator: sourceFileOptions.setExternalModuleIndicator ?? getSetExternalModuleIndicator(compilationSettings),
+      }
+      : {
+        languageVersion: sourceFileOptions ?? compilationSettings.target ?? ts.ScriptTarget.Latest,
+        impliedNodeFormat: ts.getImpliedNodeFormatForFile(fileName, undefined, this.#moduleResolutionHost, compilationSettings),
+        setExternalModuleIndicator: getSetExternalModuleIndicator(compilationSettings),
+      };
+    const newSourceFile = createCompilerSourceFile(fileName, scriptSnapshot, createSourceFileOptions, version, true, scriptKind);
     this.#sourceFileCacheByFilePath.set(fileName, newSourceFile);
     return newSourceFile;
   }
+}
+
+function getCompilationSettings(compilationSettingsOrHost: ts.CompilerOptions | ts.MinimalResolutionCacheHost): ts.CompilerOptions {
+  if (typeof (compilationSettingsOrHost as ts.MinimalResolutionCacheHost).getCompilationSettings === "function")
+    return (compilationSettingsOrHost as ts.MinimalResolutionCacheHost).getCompilationSettings();
+  return compilationSettingsOrHost as ts.CompilerOptions;
 }
