@@ -323,7 +323,7 @@ describe("SourceFile", () => {
       for (const { name, moduleResolution, module } of moduleKinds) {
         for (const { targetPath, specifier, expected } of extensionCases) {
           it(`should update ${specifier} to ${expected} for ${name}`, () => {
-            // Node's ESM resolution requires an extension on relative imports.
+            // extensionless relative imports are only valid in CommonJS under Node16/NodeNext
             const packageType = specifier === "../lib/file" && (module === ModuleKind.Node16 || module === ModuleKind.NodeNext)
               ? "commonjs"
               : "module";

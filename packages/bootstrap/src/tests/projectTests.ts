@@ -658,6 +658,32 @@ describe("Project", () => {
       const tExport = symbol.exports!.get(ts.escapeLeadingUnderscores("t"))!;
       expect(tExport.getName()).to.equal("t");
     });
+
+    it("should resolve ESM-only conditional package exports under NodeNext", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync("/package.json", JSON.stringify({ type: "module" }));
+      fileSystem.writeFileSync(
+        "/node_modules/packageA/package.json",
+        JSON.stringify({ name: "packageA", exports: { ".": { import: "./lib/index.js" } } }),
+      );
+      fileSystem.writeFileSync("/node_modules/packageA/lib/index.d.ts", `export type Foo = "Foo";`);
+
+      const project = createProjectSync({
+        fileSystem,
+        compilerOptions: { module: ts.ModuleKind.NodeNext, types: [] },
+      });
+      const sourceFile = project.createSourceFile("/test.ts", `import type { Foo } from "packageA";\nexport const value: Foo = "Foo";`);
+      const program = project.createProgram();
+
+      expect(program.getSemanticDiagnostics(sourceFile)).to.deep.equal([]);
+      const typeChecker = program.getTypeChecker();
+      const importDecl = sourceFile.statements[0] as ts.ImportDeclaration;
+      const specifierSymbol = typeChecker.getSymbolAtLocation(importDecl.moduleSpecifier);
+      expect(specifierSymbol).to.not.be.undefined;
+      expect(specifierSymbol!.valueDeclaration?.getSourceFile().fileName).to.equal("/node_modules/packageA/lib/index.d.ts");
+      const fooExport = specifierSymbol!.exports?.get(ts.escapeLeadingUnderscores("Foo"));
+      expect(fooExport?.getName()).to.equal("Foo");
+    });
   });
 
   describe(nameof<Project>("getLanguageService"), () => {

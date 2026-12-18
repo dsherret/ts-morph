@@ -672,12 +672,65 @@ describe("ModuledNode", () => {
         fs.writeFileSync("/node_modules/example/import.d.mts", "export type Value = \"ESM\";");
         fs.writeFileSync("/node_modules/example/require.d.cts", "export type Value = \"CJS\";");
 
-        for (const [filePath, expected] of [["/esm/main.ts", "ESM"], ["/main.mts", "ESM"], ["/esm/main.cts", "CJS"]]) {
+        for (const [filePath, expected] of [["/esm/main.ts", "ESM"], ["/main.ts", "CJS"], ["/main.mts", "ESM"], ["/esm/main.cts", "CJS"]]) {
           const sourceFile = project.createSourceFile(filePath, "export type { Value } from \"example\";");
           assertMapsEqual([["Value", [`export type Value = "${expected}";`]]], sourceFile.getExportedDeclarations());
         }
       });
     }
+
+    for (const module of [ModuleKind.Node16, ModuleKind.Node18, ModuleKind.Node20, ModuleKind.NodeNext]) {
+      it(`should resolve ESM-only conditional package exports under ${ModuleKind[module]}`, () => {
+        const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { module } });
+        const fs = project.getFileSystem();
+        fs.writeFileSync("/package.json", JSON.stringify({ type: "module" }));
+        fs.writeFileSync(
+          "/node_modules/packageA/package.json",
+          JSON.stringify({ name: "packageA", exports: { ".": { import: "./lib/index.js" } } }),
+        );
+        fs.writeFileSync("/node_modules/packageA/lib/index.d.ts", `export type Foo = "Foo";`);
+
+        const sourceFile = project.createSourceFile("/test.ts", `export type { Foo } from "packageA";`);
+        assertMapsEqual([["Foo", [`export type Foo = "Foo";`]]], sourceFile.getExportedDeclarations());
+      });
+    }
+
+    it("should resolve conditional package exports using an unsaved in-memory package.json", () => {
+      const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { module: ModuleKind.NodeNext } });
+      const fs = project.getFileSystem();
+      fs.writeFileSync(
+        "/node_modules/example/package.json",
+        JSON.stringify({ exports: { ".": { import: "./import.d.mts", require: "./require.d.cts" } } }),
+      );
+      fs.writeFileSync("/node_modules/example/import.d.mts", `export type Value = "ESM";`);
+      fs.writeFileSync("/node_modules/example/require.d.cts", `export type Value = "CJS";`);
+
+      project.createSourceFile("/esm/package.json", JSON.stringify({ type: "module" }));
+      const sourceFile = project.createSourceFile("/esm/main.ts", `export type { Value } from "example";`);
+      assertMapsEqual([["Value", [`export type Value = "ESM";`]]], sourceFile.getExportedDeclarations());
+    });
+
+    it("should update conditional package export resolution when moving a file across CJS and ESM boundaries", () => {
+      const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { module: ModuleKind.NodeNext } });
+      const fs = project.getFileSystem();
+      fs.writeFileSync("/esm/package.json", JSON.stringify({ type: "module" }));
+      fs.writeFileSync(
+        "/node_modules/example/package.json",
+        JSON.stringify({ exports: { ".": { import: "./import.d.mts", require: "./require.d.cts" } } }),
+      );
+      fs.writeFileSync("/node_modules/example/import.d.mts", `export type Value = "ESM";`);
+      fs.writeFileSync("/node_modules/example/require.d.cts", `export type Value = "CJS";`);
+
+      const extFile = project.createSourceFile("/ext.cts", `export type { Value } from "example";`);
+      assertMapsEqual([["Value", [`export type Value = "CJS";`]]], extFile.getExportedDeclarations());
+      extFile.move("/ext.mts");
+      assertMapsEqual([["Value", [`export type Value = "ESM";`]]], extFile.getExportedDeclarations());
+
+      const dirFile = project.createSourceFile("/dir.ts", `export type { Value } from "example";`);
+      assertMapsEqual([["Value", [`export type Value = "CJS";`]]], dirFile.getExportedDeclarations());
+      dirFile.move("/esm/dir.ts");
+      assertMapsEqual([["Value", [`export type Value = "ESM";`]]], dirFile.getExportedDeclarations());
+    });
 
     it("should get the original declaration of one that's imported then exported", () => {
       const project = new Project({ useInMemoryFileSystem: true });

@@ -19,8 +19,21 @@ export class DocumentRegistry implements ts.DocumentRegistry {
   constructor(transactionalFileSystem: TransactionalFileSystem) {
     this.#transactionalFileSystem = transactionalFileSystem;
     this.#moduleResolutionHost = {
-      fileExists: path => transactionalFileSystem.fileExistsSync(transactionalFileSystem.getStandardizedAbsolutePath(path)),
-      readFile: path => transactionalFileSystem.readFileIfExistsSync(transactionalFileSystem.getStandardizedAbsolutePath(path), undefined),
+      // omit directoryExists so purely in-memory package.json entries are still found
+      fileExists: path => {
+        const standardizedPath = transactionalFileSystem.getStandardizedAbsolutePath(path);
+        return this.#sourceFileCacheByFilePath.has(standardizedPath) || transactionalFileSystem.fileExistsSync(standardizedPath);
+      },
+      readFile: path => {
+        const standardizedPath = transactionalFileSystem.getStandardizedAbsolutePath(path);
+        const sourceFile = this.#sourceFileCacheByFilePath.get(standardizedPath);
+        if (sourceFile != null)
+          return sourceFile.text;
+        return transactionalFileSystem.readFileIfExistsSync(standardizedPath, undefined);
+      },
+      getCurrentDirectory: () => transactionalFileSystem.getCurrentDirectory(),
+      realpath: path => transactionalFileSystem.realpathSync(transactionalFileSystem.getStandardizedAbsolutePath(path)),
+      useCaseSensitiveFileNames: () => transactionalFileSystem.getFileSystem().isCaseSensitive(),
     };
   }
 
@@ -155,22 +168,40 @@ export class DocumentRegistry implements ts.DocumentRegistry {
         languageVersion: sourceFileOptions.languageVersion ?? compilationSettings.target ?? ts.ScriptTarget.Latest,
         impliedNodeFormat: "impliedNodeFormat" in sourceFileOptions
           ? sourceFileOptions.impliedNodeFormat
-          : ts.getImpliedNodeFormatForFile(fileName, undefined, this.#moduleResolutionHost, compilationSettings),
+          : this.#getImpliedNodeFormat(fileName, compilationSettingsOrHost, compilationSettings),
         setExternalModuleIndicator: sourceFileOptions.setExternalModuleIndicator ?? getSetExternalModuleIndicator(compilationSettings),
       }
       : {
         languageVersion: sourceFileOptions ?? compilationSettings.target ?? ts.ScriptTarget.Latest,
-        impliedNodeFormat: ts.getImpliedNodeFormatForFile(fileName, undefined, this.#moduleResolutionHost, compilationSettings),
+        impliedNodeFormat: this.#getImpliedNodeFormat(fileName, compilationSettingsOrHost, compilationSettings),
         setExternalModuleIndicator: getSetExternalModuleIndicator(compilationSettings),
       };
     const newSourceFile = createCompilerSourceFile(fileName, scriptSnapshot, createSourceFileOptions, version, true, scriptKind);
     this.#sourceFileCacheByFilePath.set(fileName, newSourceFile);
     return newSourceFile;
   }
+
+  #getImpliedNodeFormat(
+    fileName: StandardizedFilePath,
+    compilationSettingsOrHost: ts.CompilerOptions | ts.MinimalResolutionCacheHost,
+    compilationSettings: ts.CompilerOptions,
+  ): ts.ResolutionMode {
+    if (isMinimalResolutionCacheHost(compilationSettingsOrHost)) {
+      const packageJsonInfoCache = compilationSettingsOrHost.getCompilerHost?.()?.getModuleResolutionCache?.()?.getPackageJsonInfoCache();
+      return ts.getImpliedNodeFormatForFile(fileName, packageJsonInfoCache, compilationSettingsOrHost, compilationSettings);
+    }
+    return ts.getImpliedNodeFormatForFile(fileName, undefined, this.#moduleResolutionHost, compilationSettings);
+  }
 }
 
 function getCompilationSettings(compilationSettingsOrHost: ts.CompilerOptions | ts.MinimalResolutionCacheHost): ts.CompilerOptions {
-  if (typeof (compilationSettingsOrHost as ts.MinimalResolutionCacheHost).getCompilationSettings === "function")
-    return (compilationSettingsOrHost as ts.MinimalResolutionCacheHost).getCompilationSettings();
-  return compilationSettingsOrHost as ts.CompilerOptions;
+  if (isMinimalResolutionCacheHost(compilationSettingsOrHost))
+    return compilationSettingsOrHost.getCompilationSettings();
+  return compilationSettingsOrHost;
+}
+
+function isMinimalResolutionCacheHost(
+  compilationSettingsOrHost: ts.CompilerOptions | ts.MinimalResolutionCacheHost,
+): compilationSettingsOrHost is ts.MinimalResolutionCacheHost {
+  return typeof (compilationSettingsOrHost as ts.MinimalResolutionCacheHost).getCompilationSettings === "function";
 }
