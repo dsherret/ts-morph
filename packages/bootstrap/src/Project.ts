@@ -147,6 +147,7 @@ export class Project {
   readonly #languageServiceHost: ts.LanguageServiceHost;
   readonly #compilerHost: ts.CompilerHost;
   readonly #configFileParsingDiagnostics: ts.Diagnostic[];
+  readonly #projectReferences: ReadonlyArray<ts.ProjectReference> | undefined;
   #oldProgram: ts.Program | undefined;
   #languageService: ts.LanguageService | undefined;
   #isDisposed = false;
@@ -177,6 +178,7 @@ export class Project {
       : options.resolutionHost(this.getModuleResolutionHost(), () => getNormalizedCompilerOptions(this.compilerOptions.get(), this.#fileSystemWrapper));
     // setup context
     const newLineKind = "\n";
+    this.#projectReferences = tsConfigResolver?.getProjectReferences();
     const { languageServiceHost, compilerHost } = createHosts({
       transactionalFileSystem: this.#fileSystemWrapper,
       sourceFileContainer: this.#sourceFileCache,
@@ -184,6 +186,7 @@ export class Project {
       getNewLine: () => newLineKind,
       resolutionHost: resolutionHost || {},
       getProjectVersion: () => this.#sourceFileCache.getProjectVersion().toString(),
+      getProjectReferences: this.#projectReferences != null ? () => this.#projectReferences : undefined,
       isKnownTypesPackageName: options.isKnownTypesPackageName,
       libFolderPath: options.libFolderPath,
       skipLoadingLibFiles: options.skipLoadingLibFiles,
@@ -429,13 +432,21 @@ export class Project {
     if (this.#isDisposed)
       throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Project.");
     const oldProgram = this.#oldProgram;
+    const projectReferences = options && "projectReferences" in options ? options.projectReferences : this.#projectReferences;
+    const { compilerOptions, host } = prepareProgramOptionsAndHost(
+      options?.options ?? getNormalizedCompilerOptions(this.compilerOptions.get(), this.#fileSystemWrapper),
+      options?.options != null,
+      projectReferences,
+      options?.host ?? this.#compilerHost,
+    );
     const program = ts.createProgram({
       rootNames: Array.from(this.#sourceFileCache.getSourceFilePaths()),
-      options: getNormalizedCompilerOptions(this.compilerOptions.get(), this.#fileSystemWrapper),
-      host: this.#compilerHost,
       oldProgram,
       configFileParsingDiagnostics: this.#configFileParsingDiagnostics,
       ...options,
+      options: compilerOptions,
+      host,
+      projectReferences,
     });
     this.#oldProgram = program;
     return program;
@@ -607,4 +618,76 @@ async function addSourceFilesForTsConfigResolver(project: Project, tsConfigResol
 
 function addSourceFilesForTsConfigResolverSync(project: Project, tsConfigResolver: TsConfigResolver, compilerOptions: ts.CompilerOptions) {
   return tsConfigResolver.getPaths(compilerOptions).filePaths.map(p => project.addSourceFileAtPathSync(p));
+}
+
+function prepareProgramOptionsAndHost(
+  compilerOptions: ts.CompilerOptions,
+  isCallerSuppliedOptions: boolean,
+  projectReferences: ReadonlyArray<ts.ProjectReference> | undefined,
+  host: ts.CompilerHost,
+): { compilerOptions: ts.CompilerOptions; host: ts.CompilerHost } {
+  if (
+    projectReferences == null
+    || projectReferences.length === 0
+    || typeof compilerOptions.configFilePath !== "string"
+    || compilerOptions.configFile != null
+  ) {
+    return { compilerOptions, host };
+  }
+  const configFilePath = compilerOptions.configFilePath;
+  const parsedCommandLine = host.getParsedCommandLine?.(configFilePath);
+  const baseConfigFile = parsedCommandLine?.options.configFile as ts.TsConfigSourceFile | undefined;
+  if (parsedCommandLine == null || baseConfigFile == null)
+    return { compilerOptions, host };
+
+  if (!isCallerSuppliedOptions) {
+    Object.defineProperty(compilerOptions, "configFile", {
+      enumerable: false,
+      writable: false,
+      value: baseConfigFile,
+    });
+    return { compilerOptions, host };
+  }
+
+  // create a fresh configFile for caller-supplied options so TypeScript does not treat
+  // oldProgram's compiler options as identical and skip verifyCompilerOptions()
+  const freshConfigFile = ts.parseJsonText(baseConfigFile.fileName, baseConfigFile.text) as ts.TsConfigSourceFile;
+  if ("configFileSpecs" in baseConfigFile)
+    (freshConfigFile as any).configFileSpecs = (baseConfigFile as any).configFileSpecs;
+  if (baseConfigFile.extendedSourceFiles != null)
+    freshConfigFile.extendedSourceFiles = baseConfigFile.extendedSourceFiles;
+
+  const freshParsedCommandLine: ts.ParsedCommandLine = {
+    ...parsedCommandLine,
+    options: { ...parsedCommandLine.options },
+  };
+  Object.defineProperty(freshParsedCommandLine.options, "configFile", {
+    enumerable: false,
+    writable: false,
+    value: freshConfigFile,
+  });
+
+  const clonedOptions: ts.CompilerOptions = { ...compilerOptions };
+  Object.defineProperty(clonedOptions, "configFile", {
+    enumerable: false,
+    writable: false,
+    value: freshConfigFile,
+  });
+
+  const canonicalConfigPath = host.getCanonicalFileName(configFilePath);
+  const wrappedHost = new Proxy(host, {
+    get(target, prop) {
+      if (prop === "getParsedCommandLine") {
+        return (fileName: string) => {
+          if (target.getCanonicalFileName(fileName) === canonicalConfigPath)
+            return freshParsedCommandLine;
+          return target.getParsedCommandLine?.(fileName);
+        };
+      }
+      const value = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+
+  return { compilerOptions: clonedOptions, host: wrappedHost };
 }

@@ -1,4 +1,4 @@
-import { DiagnosticCategory, Memoize, StringUtils, ts } from "@ts-morph/common";
+import { DiagnosticCategory, Memoize, StandardizedFilePath, StringUtils, ts } from "@ts-morph/common";
 import { ProjectContext } from "../../../ProjectContext";
 import { SourceFile } from "../../ast";
 import { DiagnosticMessageChain } from "./DiagnosticMessageChain";
@@ -36,7 +36,12 @@ export class Diagnostic<TCompilerObject extends ts.Diagnostic = ts.Diagnostic> {
     if (this._context == null)
       return undefined;
     const file = this.compilerObject.file;
-    return file == null ? undefined : this._context.compilerFactory.getSourceFile(file, { markInProject: false });
+    if (file == null)
+      return undefined;
+    // avoid adding parsed tsconfig files to the project cache when wrapping config diagnostics
+    if ("configFileSpecs" in file)
+      return this._context.compilerFactory.getSourceFileFromCacheFromFilePath(file.fileName as StandardizedFilePath);
+    return this._context.compilerFactory.getSourceFile(file, { markInProject: false });
   }
 
   /**
@@ -57,11 +62,14 @@ export class Diagnostic<TCompilerObject extends ts.Diagnostic = ts.Diagnostic> {
    * Gets the line number.
    */
   getLineNumber() {
-    const sourceFile = this.getSourceFile();
     const start = this.getStart();
-    if (sourceFile == null || start == null)
+    if (start == null)
       return undefined;
-    return StringUtils.getLineNumberAtPos(sourceFile.getFullText(), start);
+    const sourceFile = this.getSourceFile();
+    if (sourceFile != null)
+      return StringUtils.getLineNumberAtPos(sourceFile.getFullText(), start);
+    const compilerFile = this.compilerObject.file;
+    return compilerFile == null ? undefined : StringUtils.getLineNumberAtPos(compilerFile.text, start);
   }
 
   /**

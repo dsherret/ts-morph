@@ -115,6 +115,7 @@ export class Project {
       createLanguageService: true,
       resolutionHost: options.resolutionHost,
       configFileParsingDiagnostics: tsConfigResolver?.getErrors() ?? [],
+      projectReferences: tsConfigResolver?.getProjectReferences(),
       skipLoadingLibFiles: options.skipLoadingLibFiles,
       libFolderPath: options.libFolderPath,
     });

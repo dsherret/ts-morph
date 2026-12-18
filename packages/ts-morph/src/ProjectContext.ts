@@ -25,6 +25,7 @@ export interface ProjectContextCreationParams {
   fileSystemWrapper: TransactionalFileSystem;
   compilerOptionsContainer: CompilerOptionsContainer;
   configFileParsingDiagnostics: ts.Diagnostic[];
+  projectReferences?: ReadonlyArray<ts.ProjectReference>;
   createLanguageService: boolean;
   resolutionHost?: ResolutionHostFactory;
   typeChecker?: ts.TypeChecker;
@@ -42,6 +43,7 @@ export class ProjectContext {
   readonly #customTypeChecker: TypeChecker | undefined;
   readonly #project: Project | undefined;
   readonly #hasCustomResolutionHost: boolean;
+  readonly #hasProjectReferences: boolean;
   #isDisposed = false;
 
   get project(): Project {
@@ -62,6 +64,7 @@ export class ProjectContext {
   constructor(params: ProjectContextCreationParams) {
     this.#project = params.project;
     this.#hasCustomResolutionHost = params.resolutionHost != null;
+    this.#hasProjectReferences = params.projectReferences != null && params.projectReferences.length > 0;
     this.fileSystemWrapper = params.fileSystemWrapper;
     this.#compilerOptions = params.compilerOptionsContainer;
     this.compilerFactory = new CompilerFactory(this);
@@ -73,6 +76,7 @@ export class ProjectContext {
       ? new LanguageService({
         context: this,
         configFileParsingDiagnostics: params.configFileParsingDiagnostics,
+        projectReferences: params.projectReferences,
         resolutionHost: params.resolutionHost
           && params.resolutionHost(this.getModuleResolutionHost(), () => getNormalizedCompilerOptions(this.compilerOptions.get(), this.fileSystemWrapper)),
         skipLoadingLibFiles: params.skipLoadingLibFiles,
@@ -134,6 +138,13 @@ export class ProjectContext {
    */
   hasCustomResolutionHost() {
     return this.#hasCustomResolutionHost;
+  }
+
+  /**
+   * Gets if project references were provided.
+   */
+  hasProjectReferences() {
+    return this.#hasProjectReferences;
   }
 
   /**

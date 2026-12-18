@@ -5,9 +5,9 @@ export function readDirectory(
   fileSystemWrapper: TransactionalFileSystem,
   useCaseSensitiveFileNames: boolean,
   rootDir: string,
-  extensions: ReadonlyArray<string>,
+  extensions: ReadonlyArray<string> | undefined,
   excludes: ReadonlyArray<string> | undefined,
-  includes: ReadonlyArray<string>,
+  includes: ReadonlyArray<string> | undefined,
   depth?: number,
 ) {
   const currentDir = fileSystemWrapper.getCurrentDirectory();
@@ -61,9 +61,9 @@ function getFileSystemEntries(path: StandardizedFilePath, fileSystemWrapper: Tra
 
     for (const entry of entries) {
       if (entry.isFile)
-        files.push(entry.path);
+        files.push(FileUtils.getBaseName(entry.path));
       else if (entry.isDirectory)
-        directories.push(entry.path);
+        directories.push(FileUtils.getBaseName(entry.path));
     }
   } catch (err) {
     if (!FileUtils.isNotExistsError(err))

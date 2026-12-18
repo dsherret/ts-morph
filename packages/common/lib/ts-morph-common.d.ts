@@ -22,6 +22,7 @@ export declare class TsConfigResolver {
     constructor(fileSystem: TransactionalFileSystem, tsConfigFilePath: StandardizedFilePath, encoding: string);
     getCompilerOptions(): ts.CompilerOptions;
     getErrors(): ts.Diagnostic[];
+    getProjectReferences(): ReadonlyArray<ts.ProjectReference> | undefined;
     getPaths(compilerOptions?: ts.CompilerOptions): {
         filePaths: StandardizedFilePath[];
         directoryPaths: StandardizedFilePath[];
@@ -182,6 +183,8 @@ export interface CreateHostsOptions {
     /** Provides the current project version to be used to tell if source files have
      * changed. Provide this for a performance improvement. */
     getProjectVersion?: () => string;
+    /** Provides project references for the language service. */
+    getProjectReferences?: () => ReadonlyArray<ts.ProjectReference> | undefined;
     isKnownTypesPackageName?: ts.LanguageServiceHost["isKnownTypesPackageName"];
     /**
      * Set this to true to not load the typescript lib files.
@@ -970,9 +973,9 @@ export interface RuntimePath {
     relative(from: string, to: string): string;
 }
 
-export declare function matchFiles(this: any, path: string, extensions: ReadonlyArray<string>, excludes: ReadonlyArray<string>, includes: ReadonlyArray<string>, useCaseSensitiveFileNames: boolean, currentDirectory: string, depth: number | undefined, getEntries: (path: string) => FileSystemEntries, realpath: (path: string) => string, directoryExists: (path: string) => boolean): string[];
+export declare function matchFiles(this: any, path: string, extensions: ReadonlyArray<string> | undefined, excludes: ReadonlyArray<string> | undefined, includes: ReadonlyArray<string> | undefined, useCaseSensitiveFileNames: boolean, currentDirectory: string, depth: number | undefined, getEntries: (path: string) => FileSystemEntries, realpath: (path: string) => string, directoryExists: (path: string) => boolean): string[];
 
-export declare function getFileMatcherPatterns(this: any, path: string, excludes: ReadonlyArray<string>, includes: ReadonlyArray<string>, useCaseSensitiveFileNames: boolean, currentDirectory: string): FileMatcherPatterns;
+export declare function getFileMatcherPatterns(this: any, path: string, excludes: ReadonlyArray<string> | undefined, includes: ReadonlyArray<string> | undefined, useCaseSensitiveFileNames: boolean, currentDirectory: string): FileMatcherPatterns;
 
 export declare function getEmitModuleResolutionKind(this: any, compilerOptions: ts.CompilerOptions): any;
 

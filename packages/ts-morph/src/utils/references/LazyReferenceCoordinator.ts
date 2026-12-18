@@ -247,7 +247,7 @@ export class LazyReferenceCoordinator {
     const targetDirSet = new Set<string>();
     const classicStemSet = new Set<string>();
 
-    if (this.#context.hasCustomResolutionHost())
+    if (this.#context.hasCustomResolutionHost() || this.#context.hasProjectReferences())
       entry.alwaysCheck = true;
     else {
       const { fileSystemWrapper } = this.#context;
@@ -448,7 +448,7 @@ export class LazyReferenceCoordinator {
       }
     }
 
-    if (this.#context.hasCustomResolutionHost()) {
+    if (this.#context.hasCustomResolutionHost() || this.#context.hasProjectReferences()) {
       referenceContainer.resolveUnresolved();
       return;
     }
@@ -505,7 +505,7 @@ export class LazyReferenceCoordinator {
     if (referenceContainer.hasAnyForgottenLiteral())
       return true;
 
-    if (this.#context.hasCustomResolutionHost())
+    if (this.#context.hasCustomResolutionHost() || this.#context.hasProjectReferences())
       return true;
 
     if (oldDirPath === newDirPath)

@@ -609,7 +609,7 @@ export class CompilerFactory {
    */
   getDiagnostic(diagnostic: ts.Diagnostic): Diagnostic {
     return this.#diagnosticCache.getOrCreate(diagnostic, () => {
-      if (diagnostic.start != null)
+      if (diagnostic.start != null && !this.#isUnaddedTsConfigSourceFile(diagnostic.file))
         return new DiagnosticWithLocation(this.#context, diagnostic as ts.DiagnosticWithLocation);
       return new Diagnostic(this.#context, diagnostic);
     });
@@ -831,6 +831,12 @@ export class CompilerFactory {
       else
         this.#context.languageService._incrementProjectVersion();
     }
+  }
+
+  #isUnaddedTsConfigSourceFile(file: ts.SourceFile | undefined) {
+    return file != null
+      && "configFileSpecs" in file
+      && !this.containsSourceFileAtPath(file.fileName as StandardizedFilePath);
   }
 }
 

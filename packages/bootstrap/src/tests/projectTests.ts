@@ -293,6 +293,252 @@ describe("Project", () => {
           expect(stringDec.getSourceFile().fileName).to.equal("/other/lib.es5.d.ts");
         });
       });
+
+      describe("project references", () => {
+        function createMultiProjectFileSystem(options: { buildLib?: boolean; explicitConfigFile?: boolean } = {}) {
+          const { buildLib = true, explicitConfigFile = false } = options;
+          const fileSystem = new InMemoryFileSystemHost();
+          const libConfigPath = explicitConfigFile ? "/nodeLib/tsconfig.lib.json" : "/nodeLib/tsconfig.json";
+          fileSystem.writeFileSync(
+            libConfigPath,
+            JSON.stringify({
+              compilerOptions: { strict: true, outDir: "dist", declaration: true, composite: true },
+            }),
+          );
+          fileSystem.writeFileSync("/nodeLib/index.ts", "export function getValue(): string { let bad: string = 1; return bad; }");
+          if (buildLib)
+            fileSystem.writeFileSync("/nodeLib/dist/index.d.ts", "export declare function getValue(): string;\n");
+          fileSystem.writeFileSync(
+            "/nodeApp/tsconfig.json",
+            JSON.stringify({
+              compilerOptions: { strict: true, outDir: "dist" },
+              references: [{ path: explicitConfigFile ? "../nodeLib/tsconfig.lib.json" : "../nodeLib" }],
+            }),
+          );
+          fileSystem.writeFileSync(
+            "/nodeApp/index.ts",
+            `import { getValue } from "../nodeLib";\nexport const value: string = getValue();\n`,
+          );
+          return fileSystem;
+        }
+
+        it("should resolve built composite project references via declaration files", async () => {
+          const fileSystem = createMultiProjectFileSystem({ buildLib: true });
+          const project = await create({ fileSystem, tsConfigFilePath: "/nodeApp/tsconfig.json" });
+
+          const program = project.createProgram();
+          expect(ts.getPreEmitDiagnostics(program)).to.deep.equal([]);
+          expect(program.getProjectReferences()?.map(r => r.path)).to.deep.equal(["/nodeLib"]);
+          expect(program.getResolvedProjectReferences()?.map(r => r?.sourceFile.fileName)).to.deep.equal(["/nodeLib/tsconfig.json"]);
+          expect(project.getSourceFile("/nodeLib/dist/index.d.ts")).to.not.be.undefined;
+          expect(project.getSourceFile("/nodeLib/index.ts")).to.be.undefined;
+
+          const lsProgram = project.getLanguageService().getProgram()!;
+          expect(lsProgram.getProjectReferences()?.map(r => r.path)).to.deep.equal(["/nodeLib"]);
+          expect(project.getLanguageService().getSemanticDiagnostics("/nodeApp/index.ts")).to.deep.equal([]);
+        });
+
+        it("should report TS6305 when a referenced composite project has not been built", async () => {
+          const fileSystem = createMultiProjectFileSystem({ buildLib: false });
+          const project = await create({ fileSystem, tsConfigFilePath: "/nodeApp/tsconfig.json" });
+
+          const diagnostics = ts.getPreEmitDiagnostics(project.createProgram());
+          expect(diagnostics.map(d => d.code)).to.deep.equal([6305]);
+        });
+
+        it("should resolve project references specified by explicit config file path", async () => {
+          const fileSystem = createMultiProjectFileSystem({ buildLib: true, explicitConfigFile: true });
+          const project = await create({ fileSystem, tsConfigFilePath: "/nodeApp/tsconfig.json" });
+
+          const program = project.createProgram();
+          expect(ts.getPreEmitDiagnostics(program)).to.deep.equal([]);
+          expect(program.getProjectReferences()?.map(r => r.path)).to.deep.equal(["/nodeLib/tsconfig.lib.json"]);
+          expect(program.getResolvedProjectReferences()?.map(r => r?.sourceFile.fileName)).to.deep.equal(["/nodeLib/tsconfig.lib.json"]);
+        });
+
+        it("should support transitive and circular project references", async () => {
+          // transitive: app -> mid -> lib
+          const transitiveFs = new InMemoryFileSystemHost();
+          transitiveFs.writeFileSync("/lib/tsconfig.json", JSON.stringify({ compilerOptions: { composite: true, outDir: "dist", declaration: true } }));
+          transitiveFs.writeFileSync("/lib/index.ts", "export interface Data { count: number; }");
+          transitiveFs.writeFileSync("/lib/dist/index.d.ts", "export interface Data { count: number; }\n");
+          transitiveFs.writeFileSync(
+            "/mid/tsconfig.json",
+            JSON.stringify({ compilerOptions: { composite: true, outDir: "dist", declaration: true }, references: [{ path: "../lib" }] }),
+          );
+          transitiveFs.writeFileSync("/mid/index.ts", `import { Data } from "../lib";\nexport function makeData(): Data { return { count: 1 }; }\n`);
+          transitiveFs.writeFileSync("/mid/dist/index.d.ts", `import { Data } from "../lib";\nexport declare function makeData(): Data;\n`);
+          transitiveFs.writeFileSync(
+            "/app/tsconfig.json",
+            JSON.stringify({ compilerOptions: { strict: true, outDir: "dist" }, references: [{ path: "../mid" }] }),
+          );
+          transitiveFs.writeFileSync("/app/index.ts", `import { makeData } from "../mid";\nexport const count: number = makeData().count;\n`);
+
+          const transitiveProject = await create({ fileSystem: transitiveFs, tsConfigFilePath: "/app/tsconfig.json" });
+          const transitiveProgram = transitiveProject.createProgram();
+          expect(ts.getPreEmitDiagnostics(transitiveProgram)).to.deep.equal([]);
+          expect(transitiveProgram.getResolvedProjectReferences()?.[0]?.references?.[0]?.sourceFile.fileName).to.equal("/lib/tsconfig.json");
+
+          // circular: a <-> b (a not yet built, b built)
+          const circularFs = new InMemoryFileSystemHost();
+          circularFs.writeFileSync(
+            "/a/tsconfig.json",
+            JSON.stringify({ compilerOptions: { composite: true, outDir: "dist", declaration: true }, references: [{ path: "../b" }] }),
+          );
+          circularFs.writeFileSync("/a/index.ts", `import { b } from "../b";\nexport const a: number = b + 1;\n`);
+          circularFs.writeFileSync(
+            "/b/tsconfig.json",
+            JSON.stringify({ compilerOptions: { composite: true, outDir: "dist", declaration: true }, references: [{ path: "../a" }] }),
+          );
+          circularFs.writeFileSync("/b/index.ts", `import { a } from "../a";\nexport const b: number = a + 1;\n`);
+          circularFs.writeFileSync("/b/dist/index.d.ts", `export declare const b: number;\n`);
+
+          const circularProject = await create({ fileSystem: circularFs, tsConfigFilePath: "/a/tsconfig.json" });
+          const circularProgram = circularProject.createProgram();
+          expect(ts.getPreEmitDiagnostics(circularProgram)).to.deep.equal([]);
+          expect(circularProgram.getSourceFile("/a/index.ts")).to.not.be.undefined;
+          expect(circularProgram.getSourceFile("/b/dist/index.d.ts")).to.not.be.undefined;
+        });
+
+        it("should preserve project references when skipAddingFilesFromTsConfig is true", async () => {
+          const fileSystem = createMultiProjectFileSystem({ buildLib: true });
+          const project = await create({
+            fileSystem,
+            tsConfigFilePath: "/nodeApp/tsconfig.json",
+            skipAddingFilesFromTsConfig: true,
+          });
+          expect(project.getSourceFiles()).to.deep.equal([]);
+          expect(project.createProgram().getProjectReferences()?.map(r => r.path)).to.deep.equal(["/nodeLib"]);
+
+          await project.addSourceFileAtPath("/nodeApp/index.ts");
+          expect(ts.getPreEmitDiagnostics(project.createProgram())).to.deep.equal([]);
+          expect(project.getLanguageService().getSemanticDiagnostics("/nodeApp/index.ts")).to.deep.equal([]);
+        });
+
+        it("should respect explicit projectReferences override in createProgram without mutating caller options", async () => {
+          const fileSystem = createMultiProjectFileSystem({ buildLib: true });
+          const project = await create({ fileSystem, tsConfigFilePath: "/nodeApp/tsconfig.json" });
+
+          const callerOptions: ts.CompilerOptions = { ...project.compilerOptions.get() };
+          const programWithOverride = project.createProgram({
+            rootNames: ["/nodeApp/index.ts"],
+            options: callerOptions,
+            projectReferences: undefined,
+          });
+          expect(programWithOverride.getProjectReferences()).to.be.undefined;
+          expect(Object.prototype.hasOwnProperty.call(callerOptions, "configFile")).to.be.false;
+
+          const programWithCustomOptions = project.createProgram({
+            rootNames: ["/nodeApp/index.ts"],
+            options: callerOptions,
+          });
+          expect(programWithCustomOptions.getProjectReferences()?.map(r => r.path)).to.deep.equal(["/nodeLib"]);
+          expect(Object.prototype.hasOwnProperty.call(callerOptions, "configFile")).to.be.false;
+        });
+
+        it("should re-verify compiler options across sequential createProgram calls with different caller-supplied options", async () => {
+          const fileSystem = createMultiProjectFileSystem({ buildLib: true });
+          const project = await create({ fileSystem, tsConfigFilePath: "/nodeApp/tsconfig.json" });
+          const baseOptions = project.compilerOptions.get();
+
+          const invalidIsolated = project.createProgram({
+            rootNames: ["/nodeApp/index.ts"],
+            options: { ...baseOptions, isolatedDeclarations: true, declaration: false },
+          });
+          expect(invalidIsolated.getOptionsDiagnostics().map(d => d.code)).to.include(5069);
+
+          const validAgain = project.createProgram({
+            rootNames: ["/nodeApp/index.ts"],
+            options: { ...baseOptions, isolatedDeclarations: false, declaration: false },
+          });
+          expect(validAgain.getOptionsDiagnostics()).to.deep.equal([]);
+
+          const invalidExactOptional = project.createProgram({
+            rootNames: ["/nodeApp/index.ts"],
+            options: { ...baseOptions, strict: false, strictNullChecks: false, exactOptionalPropertyTypes: true },
+          });
+          expect(invalidExactOptional.getOptionsDiagnostics().map(d => d.code)).to.include(5052);
+
+          // returning to default project options also re-verifies
+          expect(project.createProgram().getOptionsDiagnostics()).to.deep.equal([]);
+
+          // circular references still work with caller-supplied options
+          const circularFs = new InMemoryFileSystemHost();
+          circularFs.writeFileSync(
+            "/a/tsconfig.json",
+            JSON.stringify({ compilerOptions: { composite: true, outDir: "dist", declaration: true }, references: [{ path: "../b" }] }),
+          );
+          circularFs.writeFileSync("/a/index.ts", `import { b } from "../b";\nexport const a: number = b + 1;\n`);
+          circularFs.writeFileSync(
+            "/b/tsconfig.json",
+            JSON.stringify({ compilerOptions: { composite: true, outDir: "dist", declaration: true }, references: [{ path: "../a" }] }),
+          );
+          circularFs.writeFileSync("/b/index.ts", `import { a } from "../a";\nexport const b: number = a + 1;\n`);
+          circularFs.writeFileSync("/b/dist/index.d.ts", `export declare const b: number;\n`);
+
+          const circularProject = await create({ fileSystem: circularFs, tsConfigFilePath: "/a/tsconfig.json" });
+          const circularProgram = circularProject.createProgram({
+            rootNames: ["/a/index.ts"],
+            options: { ...circularProject.compilerOptions.get(), strict: true },
+          });
+          expect(ts.getPreEmitDiagnostics(circularProgram)).to.deep.equal([]);
+          expect(circularProgram.getSourceFile("/a/index.ts")).to.not.be.undefined;
+        });
+
+        it("should pick up changes to an extended base config of a referenced project", async () => {
+          const fileSystem = new InMemoryFileSystemHost();
+          fileSystem.writeFileSync(
+            "/tsconfig.base.json",
+            JSON.stringify({ compilerOptions: { composite: false, declaration: true, outDir: "${configDir}/dist" } }),
+          );
+          fileSystem.writeFileSync("/lib/tsconfig.json", JSON.stringify({ extends: "../tsconfig.base.json" }));
+          fileSystem.writeFileSync("/lib/index.ts", "export function greet(): string { return 'hi'; }");
+          fileSystem.writeFileSync("/lib/dist/index.d.ts", "export declare function greet(): string;\n");
+          fileSystem.writeFileSync(
+            "/app/tsconfig.json",
+            JSON.stringify({ compilerOptions: { strict: true, outDir: "dist" }, references: [{ path: "../lib" }] }),
+          );
+          fileSystem.writeFileSync("/app/index.ts", `import { greet } from "../lib";\nexport const msg: string = greet();\n`);
+
+          const project = await create({ fileSystem, tsConfigFilePath: "/app/tsconfig.json" });
+          expect(ts.getPreEmitDiagnostics(project.createProgram()).map(d => d.code)).to.deep.equal([6306]);
+
+          fileSystem.writeFileSync(
+            "/tsconfig.base.json",
+            JSON.stringify({ compilerOptions: { composite: true, declaration: true, outDir: "${configDir}/build" } }),
+          );
+          fileSystem.writeFileSync("/lib/build/index.d.ts", "export declare function greet(): string;\n");
+          const updatedProgram = project.createProgram();
+          expect(ts.getPreEmitDiagnostics(updatedProgram)).to.deep.equal([]);
+          expect(updatedProgram.getSourceFile("/lib/build/index.d.ts")).to.not.be.undefined;
+        });
+
+        it("should handle differently-cased project references on a case-insensitive file system", async () => {
+          const fileSystem = createCaseInsensitiveFileSystem({
+            "/lib/tsconfig.json": JSON.stringify({ compilerOptions: { composite: true, outDir: "dist", declaration: true } }),
+            "/lib/index.ts": "export const x: number = 1;",
+            "/lib/dist/index.d.ts": "export declare const x: number;\n",
+            "/mid/tsconfig.json": JSON.stringify({
+              compilerOptions: { composite: true, outDir: "dist", declaration: true },
+              references: [{ path: "../lib" }],
+            }),
+            "/mid/index.ts": `import { x } from "../lib";\nexport const y = x + 1;\n`,
+            "/mid/dist/index.d.ts": "export declare const y: number;\n",
+            "/app/tsconfig.json": JSON.stringify({
+              compilerOptions: { strict: true, outDir: "dist", forceConsistentCasingInFileNames: false },
+              references: [{ path: "../Lib" }, { path: "../mid" }],
+            }),
+            "/app/index.ts": `import { x } from "../lib";\nimport { y } from "../mid";\nexport const z: number = x + y;\n`,
+          });
+
+          const project = await create({ fileSystem, tsConfigFilePath: "/app/tsconfig.json" });
+          expect(ts.getPreEmitDiagnostics(project.createProgram())).to.deep.equal([]);
+          const ls = project.getLanguageService();
+          expect(ls.getSemanticDiagnostics("/app/index.ts")).to.deep.equal([]);
+          expect(ls.getProgram()?.getResolvedProjectReferences()?.map(r => [r?.sourceFile.fileName, r?.references?.map(c => c?.sourceFile.fileName)]))
+            .to.deep.equal([["/Lib/tsconfig.json", undefined], ["/mid/tsconfig.json", ["/lib/tsconfig.json"]]]);
+        });
+      });
     }
   });
 
@@ -1044,3 +1290,30 @@ describe("Project", () => {
     expect(project.createProgram().getSourceFiles().map(s => s.fileName).sort()).to.deep.equal(sourceFilePaths.sort());
   }
 });
+
+function createCaseInsensitiveFileSystem(files: Record<string, string>) {
+  const fileSystem = new InMemoryFileSystemHost();
+  const realPaths = new Map<string, string>();
+  for (const [filePath, text] of Object.entries(files)) {
+    fileSystem.writeFileSync(filePath, text);
+    let current = filePath;
+    while (true) {
+      realPaths.set(current.toLowerCase(), current);
+      const next = current.slice(0, current.lastIndexOf("/")) || "/";
+      if (next === current)
+        break;
+      current = next;
+    }
+  }
+  const resolve = (p: string) => realPaths.get(p.toLowerCase()) ?? p;
+  const origFileExistsSync = fileSystem.fileExistsSync.bind(fileSystem);
+  const origReadFileSync = fileSystem.readFileSync.bind(fileSystem);
+  const origDirectoryExistsSync = fileSystem.directoryExistsSync.bind(fileSystem);
+  const origReadDirSync = fileSystem.readDirSync.bind(fileSystem);
+  fileSystem.isCaseSensitive = () => false;
+  fileSystem.fileExistsSync = p => origFileExistsSync(resolve(p));
+  fileSystem.readFileSync = (p, enc) => origReadFileSync(resolve(p), enc);
+  fileSystem.directoryExistsSync = p => origDirectoryExistsSync(resolve(p));
+  fileSystem.readDirSync = p => origReadDirSync(resolve(p));
+  return fileSystem;
+}

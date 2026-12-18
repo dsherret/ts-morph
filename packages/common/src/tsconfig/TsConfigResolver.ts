@@ -27,6 +27,17 @@ export class TsConfigResolver {
   }
 
   @Memoize
+  getProjectReferences(): ReadonlyArray<ts.ProjectReference> | undefined {
+    const projectReferences = this._parseJsonConfigFileContent().projectReferences;
+    if (projectReferences == null)
+      return undefined;
+    return projectReferences.map(ref => ({
+      ...ref,
+      path: this.#fileSystem.getStandardizedAbsolutePath(ref.path),
+    }));
+  }
+
+  @Memoize
   getPaths(compilerOptions?: ts.CompilerOptions) {
     const files = new Set<StandardizedFilePath>();
     const fileSystem = this.#fileSystem;
