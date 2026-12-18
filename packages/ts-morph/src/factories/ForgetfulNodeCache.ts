@@ -44,6 +44,36 @@ export class ForgetfulNodeCache extends KeyValueCache<ts.Node, Node> {
     return wasInForgetStack;
   }
 
+  /**
+   * Ensures a parent node (and its ancestors) live at least as long in the forget stack as a child node.
+   */
+  syncParentForgetPoint(parent: Node, child: Node) {
+    if (this.#forgetStack.length === 0)
+      return;
+
+    const childFrameIndex = this.#getForgetFrameIndex(child);
+    let current: Node | undefined = parent;
+    while (current != null) {
+      const currentFrameIndex = this.#getForgetFrameIndex(current);
+      if (currentFrameIndex <= childFrameIndex)
+        break;
+
+      this.#forgetStack[currentFrameIndex].delete(current);
+      if (childFrameIndex >= 0)
+        this.#forgetStack[childFrameIndex].add(current);
+
+      current = current._getParentSyntaxListIfWrapped() || current.getParent();
+    }
+  }
+
+  #getForgetFrameIndex(node: Node) {
+    for (let i = 0; i < this.#forgetStack.length; i++) {
+      if (this.#forgetStack[i].has(node))
+        return i;
+    }
+    return -1;
+  }
+
   #rememberParentOfNode(node: Node) {
     const parent = node.getParentSyntaxList() || node.getParent();
     if (parent != null)
