@@ -2523,6 +2523,53 @@ function myFunction(param: MyClass) {
       expectResult(main, [fileA]);
       expect(fileA.getFilePath()).to.equal("/repo/src/vs/editor/a.ts");
     });
+
+    it("should resolve a deferred path-mapped target file added after inspection with tsConfigFilePath and relative baseUrl", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync("/repo/src/tsconfig.json", JSON.stringify({ compilerOptions: {}, include: ["./**/*.ts"] }));
+      fileSystem.writeFileSync("/repo/src/vs/editor/editor.main.ts", `import { a } from "vs/editor/a"; export { a };`);
+
+      const project = new Project({
+        fileSystem,
+        tsConfigFilePath: "/repo/src/tsconfig.json",
+        compilerOptions: {
+          baseUrl: ".",
+          paths: {
+            "vs/*": ["./vs/*"],
+          },
+        },
+        skipLoadingLibFiles: true,
+      });
+      const main = project.getSourceFileOrThrow("/repo/src/vs/editor/editor.main.ts");
+      expectResult(main, []);
+
+      const fileA = project.createSourceFile("/repo/src/vs/editor/a.ts", "export const a = 1;");
+      expectResult(main, [fileA]);
+      expect(fileA.getReferencingSourceFiles()).to.deep.equal([main]);
+    });
+
+    it("should resolve a deferred path-mapped target file added after inspection with relative configFilePath", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.getCurrentDirectory = () => "/repo";
+      fileSystem.writeFileSync("/repo/src/vs/editor/editor.main.ts", `import { a } from "vs/editor/a"; export { a };`);
+
+      const project = new Project({
+        fileSystem,
+        compilerOptions: {
+          configFilePath: "src/tsconfig.json",
+          paths: {
+            "vs/*": ["./vs/*"],
+          },
+        },
+        skipLoadingLibFiles: true,
+      });
+      const main = project.addSourceFileAtPath("/repo/src/vs/editor/editor.main.ts");
+      expectResult(main, []);
+
+      const fileA = project.createSourceFile("/repo/src/vs/editor/a.ts", "export const a = 1;");
+      expectResult(main, [fileA]);
+      expect(fileA.getReferencingSourceFiles()).to.deep.equal([main]);
+    });
   });
 
   describe(nameof<SourceFile>("getNodesReferencingOtherSourceFiles"), () => {
