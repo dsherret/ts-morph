@@ -946,7 +946,7 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
         structure.statements = this.getStatements()
           .filter(s => !(Node.isFunctionDeclaration(s) && s.isOverload() && s.getImplementation() != null))
           .map(s => {
-            if (Node._hasStructure(s))
+            if (Node.hasStructure(s))
               return s.getStructure() as any; // todo: resolve this
             return s.getText({ trimLeadingIndentation: true });
           });

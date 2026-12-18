@@ -1,8 +1,8 @@
 import { nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
 import { assert, IsExact } from "conditional-type-checks";
-import { ClassDeclaration, ExpressionStatement, Node, TypeAliasDeclaration, VariableStatement } from "../../../../compiler";
-import { Structures } from "../../../../structures";
+import { ClassDeclaration, ExpressionStatement, FunctionDeclaration, Node, TypeAliasDeclaration, VariableStatement } from "../../../../compiler";
+import { StructureKind, Structures } from "../../../../structures";
 import { getInfoFromText } from "../../testHelpers";
 
 describe("Node", () => {
@@ -53,16 +53,78 @@ describe("Node", () => {
   describe(nameof(Node, "hasStructure"), () => {
     it("should have a structure when it does", () => {
       const { firstChild } = getInfoFromText<Node>("class MyClass {}");
-      expect(Node.hasName(firstChild)).to.be.true;
+      expect(Node.hasStructure(firstChild)).to.be.true;
       if (Node.hasStructure(firstChild)) {
         assert<IsExact<typeof firstChild, Node & { getStructure(): Structures }>>(true);
         expect((firstChild.getStructure() as any).name).to.equal("MyClass");
       }
     });
 
+    it("should have a structure for a source file and function overload", () => {
+      const { sourceFile } = getInfoFromText("function f(): void;\nfunction f() {}");
+      expect(Node.hasStructure(sourceFile)).to.be.true;
+      expect(sourceFile.getStructure().kind).to.equal(StructureKind.SourceFile);
+
+      const overload = sourceFile.getFunctions()[0].getOverloads()[0];
+      expect(Node.hasStructure(overload)).to.be.true;
+      expect(overload.getStructure().kind).to.equal(StructureKind.FunctionOverload);
+    });
+
     it("should not have a structure when it doesn't", () => {
       const { firstChild } = getInfoFromText<ExpressionStatement>("func();");
       expect(Node.hasStructure(firstChild.getExpression().getChildren()[0])).to.be.false;
+    });
+
+    it("should not have a structure for an expression statement", () => {
+      const { firstChild } = getInfoFromText<ExpressionStatement>(`console.log("Hello World");`);
+      expect(Node.hasStructure(firstChild)).to.be.false;
+    });
+
+    it("should have a structure for known and unknown jsdoc tags", () => {
+      const { firstChild } = getInfoFromText<FunctionDeclaration>("/**\n * @param a - Desc.\n * @custom foo\n */\nfunction f(a) {}");
+      const tags = firstChild.getJsDocs()[0].getTags();
+      expect(tags.length).to.equal(2);
+      for (const tag of tags) {
+        expect(Node.hasStructure(tag)).to.be.true;
+        if (Node.hasStructure(tag))
+          expect(tag.getStructure().kind).to.equal(StructureKind.JSDocTag);
+      }
+    });
+
+    it("should handle jsx nodes accurately", () => {
+      const { sourceFile } = getInfoFromText(`<div ns:attr="1" {...spread} /><ns:tag></ns:tag>`, { isJsx: true });
+      for (const kind of [SyntaxKind.JsxNamespacedName, SyntaxKind.JsxOpeningElement, SyntaxKind.JsxClosingElement]) {
+        const nodes = sourceFile.getDescendantsOfKind(kind);
+        expect(nodes.length).to.be.greaterThan(0);
+        for (const node of nodes)
+          expect(Node.hasStructure(node), node.getKindName()).to.be.false;
+      }
+      for (const kind of [SyntaxKind.JsxAttribute, SyntaxKind.JsxSpreadAttribute, SyntaxKind.JsxSelfClosingElement, SyntaxKind.JsxElement] as const) {
+        const nodes: Node[] = sourceFile.getDescendantsOfKind(kind);
+        expect(nodes.length).to.be.greaterThan(0);
+        for (const node of nodes) {
+          expect(Node.hasStructure(node), node.getKindName()).to.be.true;
+          if (Node.hasStructure(node))
+            expect(node.getStructure().kind).to.not.be.undefined;
+        }
+      }
+      const kindNames = sourceFile.getDescendants()
+        .filter(n => Node.hasStructure(n) && n.getStructure().kind == null)
+        .map(n => n.getKindName());
+      expect(kindNames).to.deep.equal([]);
+    });
+
+    it("should only have a structure when it has a kind", () => {
+      const { sourceFile } = getInfoFromText(
+        "label: for (;;) {}\nfor await (const x of y) {}\nswitch (a) { case 1: break; default: break; }\n"
+          + "const f = function() {}, g = () => {}, C = class {};\nconst { a = 1 } = obj;\n"
+          + "type T = [a: string];\ntype U = { a: string };\ntype Fn = () => void;\ntype Ctor = new () => void;\n"
+          + "const v = x as string;\nconst w = x satisfies number;\nnamespace N {}\nimport x = require('x');",
+      );
+      const kindNames = sourceFile.getDescendants()
+        .filter(n => Node.hasStructure(n) && n.getStructure().kind == null)
+        .map(n => n.getKindName());
+      expect(kindNames).to.deep.equal([]);
     });
   });
 
