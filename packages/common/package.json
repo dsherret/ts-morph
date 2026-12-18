@@ -5,7 +5,11 @@
   "main": "dist/ts-morph-common.js",
   "author": "David Sherret",
   "license": "MIT",
-  "repository": "git+https://github.com/dsherret/ts-morph.git",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dsherret/ts-morph.git",
+    "directory": "packages/common"
+  },
   "types": "lib/ts-morph-common.d.ts",
   "scripts": {
     "build": "deno task vendorTsgoTypes && deno task build:declarations && deno task build:node && deno task build:browser",

@@ -28,7 +28,11 @@
     "ensure-or-throw-exists": "deno run -A scripts/verification/main ensure-or-throw-exists.ts",
     "type-check-docs": "deno run -A scripts/typeCheckDocumentation.ts"
   },
-  "repository": "git+https://github.com/dsherret/ts-morph.git",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dsherret/ts-morph.git",
+    "directory": "packages/ts-morph"
+  },
   "keywords": [
     "typescript",
     "ast",
