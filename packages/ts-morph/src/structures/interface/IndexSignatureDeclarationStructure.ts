@@ -1,9 +1,15 @@
-import { JSDocableNodeStructure, ReadonlyableNodeStructure, ReturnTypedNodeStructure } from "../base";
+import { JSDocableNodeStructure, ReadonlyableNodeStructure, ReturnTypedNodeStructure, StaticableNodeStructure } from "../base";
 import { KindedStructure, Structure } from "../Structure.generated";
 import { StructureKind } from "../StructureKind";
 
 export interface IndexSignatureDeclarationStructure
-  extends Structure, IndexSignatureDeclarationSpecificStructure, JSDocableNodeStructure, ReadonlyableNodeStructure, ReturnTypedNodeStructure
+  extends
+    Structure,
+    IndexSignatureDeclarationSpecificStructure,
+    JSDocableNodeStructure,
+    ReadonlyableNodeStructure,
+    ReturnTypedNodeStructure,
+    StaticableNodeStructure
 {
 }
 

@@ -71,6 +71,9 @@ export class ClassMemberStructurePrinter extends Printer<ClassMemberStructuresAr
         ensureBlankLine();
         this.#factory.forClassStaticBlockDeclaration().printText(writer, member);
         break;
+      case StructureKind.IndexSignature:
+        this.#factory.forIndexSignatureDeclaration().printText(writer, member);
+        break;
       default:
         errors.throwNotImplementedForNeverValueError(member);
     }

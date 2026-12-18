@@ -4046,6 +4046,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   static isStaticable<T extends compiler.Node>(node: T | undefined): node is compiler.StaticableNode & compiler.StaticableNodeExtensionType & T {
     switch (node?.getKind()) {
       case SyntaxKind.GetAccessor:
+      case SyntaxKind.IndexSignature:
       case SyntaxKind.MethodDeclaration:
       case SyntaxKind.PropertyDeclaration:
       case SyntaxKind.SetAccessor:

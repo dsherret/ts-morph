@@ -1,10 +1,10 @@
-import { errors, nameof } from "@ts-morph/common";
+import { errors, nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
-import { IndexSignatureDeclaration, InterfaceDeclaration } from "../../../../compiler";
+import { ClassDeclaration, ClassExpression, IndexSignatureDeclaration, InterfaceDeclaration } from "../../../../compiler";
 import { IndexSignatureDeclarationStructure, StructureKind } from "../../../../structures";
 import { WriterFunction } from "../../../../types";
 import { MakeRequired } from "../../../../typings";
-import { fillStructures, getInfoFromText, OptionalKindAndTrivia, OptionalTrivia } from "../../testHelpers";
+import { fillStructures, getInfoFromText, getInfoFromTextWithDescendant, OptionalKindAndTrivia, OptionalTrivia } from "../../testHelpers";
 
 describe("IndexSignatureDeclaration", () => {
   function getFirstIndexSignatureWithInfo(code: string) {
@@ -169,6 +169,52 @@ describe("IndexSignatureDeclaration", () => {
     });
   });
 
+  describe(nameof<IndexSignatureDeclaration>("setIsStatic"), () => {
+    function doTest(code: string, value: boolean, expectedCode: string) {
+      const { firstChild, sourceFile } = getInfoFromText<ClassDeclaration>(code);
+      const firstIndexSignature = firstChild.getIndexSignatures()[0];
+      firstIndexSignature.setIsStatic(value);
+      expect(sourceFile.getFullText()).to.equal(expectedCode);
+    }
+
+    it("should set as static", () => {
+      doTest("class Identifier { [keyName: string]: number; }", true, "class Identifier { static [keyName: string]: number; }");
+    });
+
+    it("should insert static before readonly", () => {
+      doTest("class Identifier { readonly [keyName: string]: number; }", true, "class Identifier { static readonly [keyName: string]: number; }");
+    });
+
+    it("should set as not static", () => {
+      doTest("class Identifier { static readonly [keyName: string]: number; }", false, "class Identifier { readonly [keyName: string]: number; }");
+    });
+
+    it("should insert readonly after static", () => {
+      const { firstChild, sourceFile } = getInfoFromText<ClassDeclaration>("class Identifier { static [keyName: string]: number; }");
+      firstChild.getIndexSignatures()[0].setIsReadonly(true);
+      expect(sourceFile.getFullText()).to.equal("class Identifier { static readonly [keyName: string]: number; }");
+    });
+  });
+
+  describe(nameof<IndexSignatureDeclaration>("setOrder"), () => {
+    it("should change order in a class declaration", () => {
+      const { firstChild, sourceFile } = getInfoFromText<ClassDeclaration>(
+        "class Identifier {\n    prop: string;\n\n    method() {}\n\n    [key: string]: any;\n}",
+      );
+      firstChild.getIndexSignatures()[0].setOrder(0);
+      expect(sourceFile.getFullText()).to.equal("class Identifier {\n    [key: string]: any;\n    prop: string;\n\n    method() {}\n}");
+    });
+
+    it("should change order in a class expression", () => {
+      const { descendant, sourceFile } = getInfoFromTextWithDescendant<ClassExpression>(
+        "const C = class {\n    method() {}\n\n    [key: string]: any;\n};",
+        SyntaxKind.ClassExpression,
+      );
+      descendant.getIndexSignatures()[0].setOrder(0);
+      expect(sourceFile.getFullText()).to.equal("const C = class {\n    [key: string]: any;\n\n    method() {}\n};");
+    });
+  });
+
   describe(nameof<IndexSignatureDeclaration>("remove"), () => {
     function doTest(code: string, indexToRemove: number, expectedCode: string) {
       const { firstChild, sourceFile } = getInfoFromText<InterfaceDeclaration>(code);
@@ -207,6 +253,41 @@ describe("IndexSignatureDeclaration", () => {
         "interface Identifier {\n    [key: string]: string;\n    [key3: number]: Date;\n}",
       );
     });
+
+    function doClassTest(code: string, indexToRemove: number, expectedCode: string) {
+      const { firstChild, sourceFile } = getInfoFromText<ClassDeclaration>(code);
+      firstChild.getIndexSignatures()[indexToRemove].remove();
+      expect(sourceFile.getFullText()).to.equal(expectedCode);
+    }
+
+    it("should remove when it's the only member in a class", () => {
+      doClassTest("class Identifier {\n    [key: string]: string;\n}", 0, "class Identifier {\n}");
+    });
+
+    it("should remove when it's between properties in a class", () => {
+      doClassTest(
+        "class Identifier {\n    prop1: string;\n    [key: string]: string;\n    prop2: number;\n}",
+        0,
+        "class Identifier {\n    prop1: string;\n    prop2: number;\n}",
+      );
+    });
+
+    it("should preserve blank line when removing between methods in a class", () => {
+      doClassTest(
+        "class Identifier {\n    method1() {}\n\n    [key: string]: string;\n\n    method2() {}\n}",
+        0,
+        "class Identifier {\n    method1() {}\n\n    method2() {}\n}",
+      );
+    });
+
+    it("should remove in a class expression", () => {
+      const { descendant, sourceFile } = getInfoFromTextWithDescendant<ClassExpression>(
+        "const C = class {\n    method1() {}\n\n    [key: string]: string;\n\n    method2() {}\n};",
+        SyntaxKind.ClassExpression,
+      );
+      descendant.getIndexSignatures()[0].remove();
+      expect(sourceFile.getFullText()).to.equal("const C = class {\n    method1() {}\n\n    method2() {}\n};");
+    });
   });
 
   describe(nameof<IndexSignatureDeclaration>("set"), () => {
@@ -227,12 +308,27 @@ describe("IndexSignatureDeclaration", () => {
         keyType: "number",
         returnType: "Date",
         isReadonly: true,
+        isStatic: false,
       };
       doTest(
         "interface Identifier {\n    [key: string]: SomeReference;\n}",
         allProps,
         "interface Identifier {\n    /** Desc */\n    readonly [newKeyName: number]: Date;\n}",
       );
+    });
+
+    it("should change when setting on a class index signature including static", () => {
+      const { firstChild, sourceFile } = getInfoFromText<ClassDeclaration>("class Identifier {\n    [key: string]: SomeReference;\n}");
+      const allProps: OptionalKindAndTrivia<MakeRequired<IndexSignatureDeclarationStructure>> = {
+        docs: [{ description: "Desc" }],
+        keyName: "newKeyName",
+        keyType: "number",
+        returnType: "Date",
+        isReadonly: true,
+        isStatic: true,
+      };
+      firstChild.getIndexSignatures()[0].set(allProps);
+      expect(sourceFile.getFullText()).to.equal("class Identifier {\n    /** Desc */\n    static readonly [newKeyName: number]: Date;\n}");
     });
 
     it("should change the return type when using a writer", () => {
@@ -256,6 +352,7 @@ describe("IndexSignatureDeclaration", () => {
       doTest("interface Identifier { [key: OtherType]: MyType; } type OtherType = number; type MyType = string;", {
         kind: StructureKind.IndexSignature,
         isReadonly: false,
+        isStatic: false,
         keyName: "key",
         keyType: "OtherType",
         docs: [],
@@ -267,6 +364,7 @@ describe("IndexSignatureDeclaration", () => {
       doTest("interface Identifier { [key: string]; }", {
         kind: StructureKind.IndexSignature,
         isReadonly: false,
+        isStatic: false,
         keyName: "key",
         keyType: "string",
         docs: [],
@@ -283,11 +381,31 @@ interface Identifier {
       doTest(code, {
         kind: StructureKind.IndexSignature,
         isReadonly: true,
+        isStatic: false,
         keyName: "key",
         keyType: "string",
         docs: [{ description: "Test" }],
         returnType: "number",
       });
+    });
+
+    it("should get when static in a class", () => {
+      const code = `
+class Identifier {
+    /** Test */
+    static readonly [key: string]: number;
+}`;
+      const { firstChild } = getInfoFromText<ClassDeclaration>(code);
+      const structure = firstChild.getIndexSignatures()[0].getStructure();
+      expect(structure).to.deep.equal(fillStructures.indexSignature({
+        kind: StructureKind.IndexSignature,
+        isReadonly: true,
+        isStatic: true,
+        keyName: "key",
+        keyType: "string",
+        docs: [{ description: "Test" }],
+        returnType: "number",
+      }));
     });
   });
 });

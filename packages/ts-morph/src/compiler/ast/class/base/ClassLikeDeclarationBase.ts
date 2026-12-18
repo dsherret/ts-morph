@@ -12,6 +12,7 @@ import {
   ClassStaticBlockDeclarationStructure,
   ConstructorDeclarationStructure,
   GetAccessorDeclarationStructure,
+  IndexSignatureDeclarationStructure,
   MethodDeclarationStructure,
   OptionalKind,
   PropertyDeclarationStructure,
@@ -35,6 +36,7 @@ import {
 } from "../../base";
 import { Node } from "../../common";
 import { ParameterDeclaration } from "../../function";
+import { IndexSignatureDeclaration } from "../../interface";
 import { ExpressionWithTypeArguments } from "../../type";
 import { ExtendedParser } from "../../utils";
 import { ClassDeclaration } from "../ClassDeclaration";
@@ -58,7 +60,8 @@ export type ClassMemberTypes =
   | GetAccessorDeclaration
   | SetAccessorDeclaration
   | ConstructorDeclaration
-  | ClassStaticBlockDeclaration;
+  | ClassStaticBlockDeclaration
+  | IndexSignatureDeclaration;
 
 export type ClassLikeDeclarationBaseExtensionType = Node<ts.ClassLikeDeclarationBase>;
 
@@ -180,6 +183,42 @@ export interface ClassLikeDeclarationBaseSpecific {
    * Gets the static blocks.
    */
   getStaticBlocks(): ClassStaticBlockDeclaration[];
+  /**
+   * Adds an index signature.
+   * @param structure - Structure representing the index signature.
+   */
+  addIndexSignature(structure: OptionalKind<IndexSignatureDeclarationStructure>): IndexSignatureDeclaration;
+  /**
+   * Adds index signatures.
+   * @param structures - Structures representing the index signatures.
+   */
+  addIndexSignatures(structures: ReadonlyArray<OptionalKind<IndexSignatureDeclarationStructure>>): IndexSignatureDeclaration[];
+  /**
+   * Inserts an index signature.
+   * @param index - Child index to insert at.
+   * @param structure - Structure representing the index signature.
+   */
+  insertIndexSignature(index: number, structure: OptionalKind<IndexSignatureDeclarationStructure>): IndexSignatureDeclaration;
+  /**
+   * Inserts index signatures.
+   * @param index - Child index to insert at.
+   * @param structures - Structures representing the index signatures.
+   */
+  insertIndexSignatures(index: number, structures: ReadonlyArray<OptionalKind<IndexSignatureDeclarationStructure>>): IndexSignatureDeclaration[];
+  /**
+   * Gets the first index signature by a find function.
+   * @param findFunction - Function to find the index signature by.
+   */
+  getIndexSignature(findFunction: (member: IndexSignatureDeclaration) => boolean): IndexSignatureDeclaration | undefined;
+  /**
+   * Gets the first index signature by a find function or throws if not found.
+   * @param findFunction - Function to find the index signature by.
+   */
+  getIndexSignatureOrThrow(findFunction: (member: IndexSignatureDeclaration) => boolean, message?: string | (() => string)): IndexSignatureDeclaration;
+  /**
+   * Gets the class index signatures.
+   */
+  getIndexSignatures(): IndexSignatureDeclaration[];
   /**
    * Add get accessor.
    * @param structure - Structure representing the get accessor.
@@ -788,6 +827,53 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
       return this.getMembers().filter(m => Node.isClassStaticBlockDeclaration(m)) as ClassStaticBlockDeclaration[];
     }
 
+    addIndexSignature(structure: OptionalKind<IndexSignatureDeclarationStructure>) {
+      return this.addIndexSignatures([structure])[0];
+    }
+
+    addIndexSignatures(structures: ReadonlyArray<OptionalKind<IndexSignatureDeclarationStructure>>) {
+      return this.insertIndexSignatures(getEndIndexFromArray(this.getMembersWithComments()), structures);
+    }
+
+    insertIndexSignature(index: number, structure: OptionalKind<IndexSignatureDeclarationStructure>) {
+      return this.insertIndexSignatures(index, [structure])[0];
+    }
+
+    insertIndexSignatures(index: number, structures: ReadonlyArray<OptionalKind<IndexSignatureDeclarationStructure>>): IndexSignatureDeclaration[] {
+      return insertChildren<IndexSignatureDeclaration>(this, {
+        index,
+        structures,
+        expectedKind: SyntaxKind.IndexSignature,
+        write: (writer, info) => {
+          if (info.previousMember != null && Node.hasBody(info.previousMember))
+            writer.blankLineIfLastNot();
+          else
+            writer.newLineIfLastNot();
+          this._context.structurePrinterFactory.forIndexSignatureDeclaration().printTexts(writer, structures);
+          if (info.nextMember != null && Node.hasBody(info.nextMember))
+            writer.blankLineIfLastNot();
+          else
+            writer.newLineIfLastNot();
+        },
+      });
+    }
+
+    getIndexSignature(findFunction: (member: IndexSignatureDeclaration) => boolean) {
+      return this.getIndexSignatures().find(findFunction);
+    }
+
+    getIndexSignatureOrThrow(findFunction: (member: IndexSignatureDeclaration) => boolean, message?: string | (() => string)) {
+      return errors.throwIfNullOrUndefined(
+        this.getIndexSignature(findFunction),
+        message ?? "Expected to find an index signature with the provided condition.",
+        this,
+      );
+    }
+
+    getIndexSignatures() {
+      return this.getMembers().filter(m => Node.isIndexSignatureDeclaration(m)) as IndexSignatureDeclaration[];
+    }
+
     addGetAccessor(structure: OptionalKind<GetAccessorDeclarationStructure>) {
       return this.addGetAccessors([structure])[0];
     }
@@ -1107,7 +1193,7 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
 
     getInstanceMembers() {
       return this.getMembersWithParameterProperties().filter(m => {
-        if (Node.isConstructorDeclaration(m))
+        if (Node.isConstructorDeclaration(m) || Node.isIndexSignatureDeclaration(m))
           return false;
         return Node.isParameterDeclaration(m) || !m.isStatic();
       }) as ClassInstanceMemberTypes[];
@@ -1131,7 +1217,7 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
 
     getStaticMembers() {
       return this.getMembers().filter(m => {
-        if (Node.isConstructorDeclaration(m))
+        if (Node.isConstructorDeclaration(m) || Node.isIndexSignatureDeclaration(m))
           return false;
         return !Node.isParameterDeclaration(m) && m.isStatic();
       }) as ClassStaticMemberTypes[];
@@ -1271,7 +1357,8 @@ function isSupportedClassMember(m: Node) {
     || Node.isGetAccessorDeclaration(m)
     || Node.isSetAccessorDeclaration(m)
     || Node.isConstructorDeclaration(m)
-    || Node.isClassStaticBlockDeclaration(m);
+    || Node.isClassStaticBlockDeclaration(m)
+    || Node.isIndexSignatureDeclaration(m);
 }
 
 interface InsertChildrenOptions {

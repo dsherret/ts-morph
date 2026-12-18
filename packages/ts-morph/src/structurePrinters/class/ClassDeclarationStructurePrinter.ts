@@ -26,7 +26,12 @@ export class ClassDeclarationStructurePrinter extends NodePrinter<OptionalKind<C
     this.#printHeader(writer, structure);
 
     writer.inlineBlock(() => {
-      this.factory.forPropertyDeclaration().printTexts(writer, structure.properties);
+      this.factory.forIndexSignatureDeclaration().printTexts(writer, structure.indexSignatures);
+      if (!ArrayUtils.isNullOrEmpty(structure.properties)) {
+        if (!writer.isAtStartOfFirstLineOfBlock())
+          writer.newLine();
+        this.factory.forPropertyDeclaration().printTexts(writer, structure.properties);
+      }
       this.#printStaticBlocks(writer, structure);
       this.#printCtors(writer, structure, isAmbient);
       this.#printGetAndSet(writer, structure, isAmbient);
