@@ -355,7 +355,9 @@ describe("ImportDeclaration", () => {
 
     it("should replace empty named imports with a namespace import", () => {
       doTest(`import {} from './file';`, "ns", `import * as ns from './file';`);
+      doTest(`import {}from './file';`, "ns", `import * as ns from './file';`);
       doTest(`import type {} from './file';`, "ns", `import type * as ns from './file';`);
+      doTest(`import type {}from './file';`, "ns", `import type * as ns from './file';`);
       doTest(`import def, {} from './file';`, "ns", `import def, * as ns from './file';`);
     });
   });
@@ -764,8 +766,16 @@ describe("ImportDeclaration", () => {
     it("should preserve import type when updating bindings", () => {
       doTest(`import type { Foo } from "test";`, { namedImports: ["Bar"] }, `import type { Bar } from "test";`);
       doTest(`import type { Foo } from "test";`, { namedImports: undefined, namespaceImport: "ns" }, `import type * as ns from "test";`);
+      doTest(`import type { Foo } from "test";`, { namedImports: undefined, defaultImport: "Bar" }, `import type Bar from "test";`);
       doTest(`import type * as ns from "test";`, { namespaceImport: undefined, namedImports: ["Bar"] }, `import type { Bar } from "test";`);
+      doTest(`import type * as ns from "test";`, { namespaceImport: undefined, defaultImport: "Bar" }, `import type Bar from "test";`);
       doTest(`import type Foo from "test";`, { defaultImport: undefined, namespaceImport: "ns" }, `import type * as ns from "test";`);
+    });
+
+    it("should convert to a side-effect import when clearing isTypeOnly and all bindings", () => {
+      doTest(`import type { Foo } from "test";`, { isTypeOnly: false, namedImports: undefined }, `import "test";`);
+      doTest(`import type * as ns from "test";`, { isTypeOnly: false, namespaceImport: undefined }, `import "test";`);
+      doTest(`import type Foo from "test";`, { isTypeOnly: false, defaultImport: undefined }, `import "test";`);
     });
 
     it("should add named imports when removing a namespace import", () => {

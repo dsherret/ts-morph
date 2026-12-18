@@ -215,10 +215,11 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
     const importClause = this.getImportClause();
     const namedBindings = importClause?.getNamedBindings();
     if (namedBindings != null && Node.isNamedImports(namedBindings)) {
+      const needsTrailingSpace = importClause!.getNextSiblingIfKind(SyntaxKind.FromKeyword)?.getStart() === namedBindings.getEnd();
       insertIntoParentTextRange({
         parent: importClause!,
         insertPos: namedBindings.getStart(),
-        newText: `* as ${text}`,
+        newText: `* as ${text}${needsTrailingSpace ? " " : ""}`,
         replacing: {
           textLength: namedBindings.getWidth(),
         },
@@ -520,6 +521,9 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
   set(structure: Partial<ImportDeclarationStructure>) {
     callBaseSet(ImportDeclarationBase.prototype, this, structure);
 
+    if (structure.isTypeOnly === false)
+      this.setIsTypeOnly(false);
+
     if (structure.defaultImport != null)
       this.setDefaultImport(structure.defaultImport);
     else if (structure.hasOwnProperty(nameof(structure, "defaultImport")))
@@ -541,8 +545,8 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
     if (structure.moduleSpecifier != null)
       this.setModuleSpecifier(structure.moduleSpecifier);
 
-    if (structure.isTypeOnly != null)
-      this.setIsTypeOnly(structure.isTypeOnly);
+    if (structure.isTypeOnly)
+      this.setIsTypeOnly(true);
 
     if (structure.hasOwnProperty(nameof(structure, "attributes")))
       this.setAttributes(structure.attributes);
