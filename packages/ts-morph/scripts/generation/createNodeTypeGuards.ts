@@ -39,8 +39,9 @@ export function createNodeTypeGuards(inspector: TsMorphInspector, tsInspector: T
   createIsNode();
   createIsCommentMethods();
 
+  const methodInfos = getMethodInfos();
   const methodsAndProperties: Array<tsMorph.MethodDeclarationStructure | tsMorph.PropertyDeclarationStructure> = [];
-  getMethodInfos().filter(n => isAllowedClass(n.name.replace(/^is/, ""))).forEach(method => {
+  methodInfos.filter(n => isAllowedClass(n.name.replace(/^is/, ""))).forEach(method => {
     const description = `Gets if the node is ${(method.name[0] === "A" || method.name[0] === "E") ? "an" : "a"} ${method.name}.`;
     const common = {
       name: `is${method.name.endsWith("TypeNode") ? method.name : method.name.replace(/Node$/, "")}`,
@@ -183,32 +184,31 @@ export function createNodeTypeGuards(inspector: TsMorphInspector, tsInspector: T
   }
 
   function updateHasStructure() {
-    const hasStructureMethod = nodeClass.getStaticMethod("_hasStructure");
-    if (hasStructureMethod != null)
-      hasStructureMethod.remove();
+    nodeClass.getStaticMethod("_hasStructure")?.remove();
 
-    const nodesWithGetStructure = inspector.getWrappedNodes().filter(n => n.hasMethod("getStructure"));
-    nodeClass.addMethod({
-      docs: ["@internal"],
-      isStatic: true,
-      name: "_hasStructure",
-      parameters: [{ name: "node", type: "compiler.Node | undefined" }],
-      returnType: `node is compiler.Node & { getStructure(): Structure; }`,
-      statements: writer => {
-        writeSyntaxKinds(
-          writer,
-          nodesWithGetStructure.map(n => {
-            const item = kindToWrapperMappings.find(m => m.wrapperName === n.getName());
-            if (item == null) {
-              // supress for JSDocTag as this will never be used for that
-              if (n.getName() !== "JSDocTag")
-                throw new Error(`Could not find syntax kinds for ${n.getName()}`);
-              return [];
-            }
-            return item.syntaxKindNames;
-          }).flat(),
-        );
-      },
+    const syntaxKinds = new Set<string>();
+    for (const node of inspector.getWrappedNodes()) {
+      const getStructureMethod = node.getMethod("getStructure");
+      if (getStructureMethod == null)
+        continue;
+
+      const returnType = getStructureMethod.getReturnType();
+      const returnTypes = returnType.isUnion() ? returnType.getUnionTypes() : [returnType];
+      // exclude helper structures without a StructureKind (ex. JsxNamespacedNameStructure)
+      if (returnTypes.length === 0 || !returnTypes.every(t => t.getProperty("kind") != null))
+        continue;
+
+      const methodInfo = methodInfos.find(m => !m.isMixin && m.name === node.getName());
+      if (methodInfo == null || methodInfo.syntaxKinds.length === 0)
+        throw new Error(`Could not find syntax kinds for ${node.getName()}`);
+      for (const syntaxKind of methodInfo.syntaxKinds)
+        syntaxKinds.add(syntaxKind);
+    }
+
+    const sortedSyntaxKinds = Array.from(syntaxKinds).sort((a, b) => a.localeCompare(b, "en-us-u-kf-upper"));
+    nodeClass.getStaticMethodOrThrow("hasStructure").setBodyText(writer => {
+      writer.writeLine("// automatically generated: run `deno task code-generate` to update");
+      writeSyntaxKinds(writer, sortedSyntaxKinds);
     });
   }
 
