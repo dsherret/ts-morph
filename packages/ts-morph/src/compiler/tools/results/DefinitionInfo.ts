@@ -1,6 +1,7 @@
 import { Memoize, SyntaxKind, ts } from "@ts-morph/common";
 import { ProjectContext } from "../../../ProjectContext";
 import { Node } from "../../ast";
+import { ExtendedParser, isComment } from "../../ast/utils";
 import { DocumentSpan } from "./DocumentSpan";
 
 /**
@@ -50,43 +51,34 @@ export class DefinitionInfo<TCompilerObject extends ts.DefinitionInfo = ts.Defin
    */
   @Memoize
   getDeclarationNode(): Node | undefined {
-    if (this.getKind() === "module" && this.getTextSpan().getLength() === this.getSourceFile().getFullWidth())
-      return this.getSourceFile();
-
+    const sourceFile = this.getSourceFile();
     const start = this.getTextSpan().getStart();
     const end = this.getTextSpan().getEnd();
-    const identifier = findIdentifier(this.getSourceFile());
-
-    if (identifier != null)
-      return identifier.getParentOrThrow();
-
-    // the text span is either a name that's not an identifier (ex. `#prop`) or, for anonymous
-    // declarations (ex. `export default function() {}`), the declaration itself
-    const spanNode = findDeclaration(this.getSourceFile());
-    const parent = spanNode?.getParent();
-    if (parent != null && ts.getNameOfDeclaration(parent.compilerNode as ts.Declaration) === spanNode!.compilerNode)
-      return parent;
-    return spanNode;
-
-    function findIdentifier(node: Node): Node | undefined {
-      if (node.getKind() === SyntaxKind.Identifier && node.getStart() === start)
-        return node;
-
-      for (const child of node._getChildrenIterator()) {
-        if (child.getPos() <= start && child.getEnd() > start)
-          return findIdentifier(child);
-      }
-
+    if (this.getKind() === "module" && start === sourceFile.getStart() && end === sourceFile.getEnd())
+      return sourceFile;
+    if (start === end)
       return undefined;
-    }
 
-    function findDeclaration(node: Node): Node | undefined {
-      for (const child of node._getChildrenIterator()) {
-        if (child.getPos() <= start && child.getEnd() > start) {
-          const declaration = findDeclaration(child);
-          if (declaration != null)
-            return declaration;
-          return child.getStart() === start && child.getEnd() === end && child.getKind() !== SyntaxKind.SyntaxList ? child : undefined;
+    const compilerSourceFile = sourceFile.compilerNode;
+    const spanNode = findNode(compilerSourceFile);
+    if (spanNode == null)
+      return undefined;
+
+    // the text span is either a declaration name (ex. an identifier or `#prop`) or,
+    // for anonymous declarations (ex. `export default function() {}`), the declaration itself
+    const parent = spanNode.parent;
+    if (parent != null && (spanNode.kind === SyntaxKind.Identifier || ts.getNameOfDeclaration(parent as ts.Declaration) === spanNode))
+      return sourceFile._getNodeFromCompilerNode(parent);
+    return sourceFile._getNodeFromCompilerNode(spanNode);
+
+    function findNode(node: ts.Node): ts.Node | undefined {
+      for (const child of ExtendedParser.getCompilerChildren(node, compilerSourceFile)) {
+        if (child.pos <= start && child.end >= end) {
+          const inner = findNode(child);
+          if (inner != null)
+            return inner;
+          if (child.kind !== SyntaxKind.SyntaxList && !isComment(child) && child.getStart(compilerSourceFile) === start && child.end === end)
+            return child;
         }
       }
 

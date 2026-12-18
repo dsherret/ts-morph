@@ -169,28 +169,85 @@ const t = MyNamespace.MyClass;
         .to.deep.equal([`export class Test {}`].sort());
     });
 
-    function doAnonymousDefaultExportTest(exportText: string, expectedText: string) {
+    it("should get the namespace import source file when the target file has leading comments", () => {
       const project = new Project({ useInMemoryFileSystem: true });
-      project.createSourceFile("export.ts", exportText);
-      const mainSourceFile = project.createSourceFile("main.ts", `import value from "./export";\nvalue;`);
-      const ident = mainSourceFile.getStatements()[1].getFirstDescendantByKindOrThrow(SyntaxKind.Identifier);
-      expect(ident.getDefinitionNodes().map(n => n.getText())).to.deep.equal([expectedText]);
-    }
+      const mainSourceFile = project.createSourceFile("main.ts", `import * as ts from "./Test"; export { ts };`);
+      const testSourceFile = project.createSourceFile("Test.ts", `// comment\nexport class Test {}`);
 
-    it("should get an anonymous default exported function", () => {
-      doAnonymousDefaultExportTest("export default function() {}", "export default function() {}");
+      const ident = mainSourceFile.getExportDeclarations()[0].getNamedExports()[0].getNameNode();
+      expect((ident as Identifier).getDefinitionNodes()).to.deep.equal([testSourceFile]);
     });
 
-    it("should get an anonymous default exported class", () => {
-      doAnonymousDefaultExportTest("export default class {}\n", "export default class {}");
+    function doAnonymousDefaultExportTest(
+      exportText: string,
+      usageText: string,
+      expected: Array<{ kind: SyntaxKind; text: string }>,
+    ) {
+      const project = new Project({ useInMemoryFileSystem: true });
+      project.createSourceFile("export.ts", exportText);
+      const mainSourceFile = project.createSourceFile("main.ts", `import value from "./export";\n${usageText}`);
+      const ident = mainSourceFile.getStatements()[1].getFirstDescendantByKindOrThrow(SyntaxKind.Identifier);
+      expect(ident.getDefinitionNodes().map(n => ({ kind: n.getKind(), text: n.getText() }))).to.deep.equal(expected);
+    }
+
+    it("should get an anonymous default exported function when referenced and when called", () => {
+      doAnonymousDefaultExportTest("export default function() {}", "value;", [
+        { kind: SyntaxKind.FunctionDeclaration, text: "export default function() {}" },
+      ]);
+      doAnonymousDefaultExportTest("export default function() {}", "value();", [
+        { kind: SyntaxKind.FunctionDeclaration, text: "export default function() {}" },
+      ]);
+    });
+
+    it("should get an anonymous default exported class when referenced and when instantiated", () => {
+      doAnonymousDefaultExportTest("export default class {}\n", "value;", [
+        { kind: SyntaxKind.ClassDeclaration, text: "export default class {}" },
+      ]);
+      doAnonymousDefaultExportTest("export default class {}\n", "new value();", [
+        { kind: SyntaxKind.ClassDeclaration, text: "export default class {}" },
+      ]);
+      doAnonymousDefaultExportTest("export default class { constructor() {} }\n", "new value();", [
+        { kind: SyntaxKind.ClassDeclaration, text: "export default class { constructor() {} }" },
+        { kind: SyntaxKind.Constructor, text: "constructor() {}" },
+      ]);
     });
 
     it("should get an anonymous default exported function that has a js doc", () => {
-      doAnonymousDefaultExportTest("/** Docs */\nexport default function() {}", "export default function() {}");
+      doAnonymousDefaultExportTest("/** Docs */\nexport default function() {}", "value;", [
+        { kind: SyntaxKind.FunctionDeclaration, text: "export default function() {}" },
+      ]);
     });
 
-    it("should get the export assignment of a default exported expression", () => {
-      doAnonymousDefaultExportTest("export default () => 5;", "export default () => 5;");
+    it("should get the export assignment or arrow function of a default exported arrow function", () => {
+      doAnonymousDefaultExportTest("export default () => 5;", "value;", [
+        { kind: SyntaxKind.ExportAssignment, text: "export default () => 5;" },
+      ]);
+      doAnonymousDefaultExportTest("export default () => 5;", "value();", [
+        { kind: SyntaxKind.ArrowFunction, text: "() => 5" },
+      ]);
+      doAnonymousDefaultExportTest("export default (x: number) => x;", "value(1);", [
+        { kind: SyntaxKind.ArrowFunction, text: "(x: number) => x" },
+      ]);
+      doAnonymousDefaultExportTest("export default x => x;", "value(1);", [
+        { kind: SyntaxKind.ArrowFunction, text: "x => x" },
+      ]);
+    });
+
+    it("should get declarations with string literal and computed property names", () => {
+      {
+        const { sourceFile } = getInfoFromText(`const obj = { "foo": 1 }; obj.foo;`);
+        const ident = sourceFile.getStatements()[1].getDescendantsOfKind(SyntaxKind.Identifier)[1];
+        expect(ident.getDefinitionNodes().map(n => ({ kind: n.getKind(), text: n.getText() }))).to.deep.equal([
+          { kind: SyntaxKind.PropertyAssignment, text: `"foo": 1` },
+        ]);
+      }
+      {
+        const { sourceFile } = getInfoFromText(`const key = "foo"; interface I { [key]: number; } declare const o: I; o.foo;`);
+        const ident = sourceFile.getStatements()[3].getDescendantsOfKind(SyntaxKind.Identifier)[1];
+        expect(ident.getDefinitionNodes().map(n => ({ kind: n.getKind(), text: n.getText() }))).to.deep.equal([
+          { kind: SyntaxKind.PropertySignature, text: `[key]: number;` },
+        ]);
+      }
     });
   });
 
