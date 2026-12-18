@@ -1,12 +1,13 @@
 import { SyntaxKind, ts } from "@ts-morph/common";
 import { ExportAssignmentSpecificStructure, ExportAssignmentStructure, StructureKind } from "../../../structures";
-import { JSDocableNode } from "../base";
+import { JSDocableNode, ReferenceFindableNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { ExpressionedNode } from "../expression";
 import { Statement } from "../statement";
 
-export const ExportAssignmentBase = ExpressionedNode(JSDocableNode(Statement));
+const createBase = <T extends typeof Statement>(ctor: T) => ReferenceFindableNode(ExpressionedNode(JSDocableNode(ctor)));
+export const ExportAssignmentBase = createBase(Statement);
 export class ExportAssignment extends ExportAssignmentBase<ts.ExportAssignment> {
   /**
    * Gets if this is an export equals assignment.
