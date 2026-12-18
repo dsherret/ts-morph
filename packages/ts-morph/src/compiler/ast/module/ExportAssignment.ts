@@ -52,7 +52,7 @@ export class ExportAssignment extends ExportAssignmentBase<ts.ExportAssignment> 
    * Gets the structure equivalent to this node.
    */
   getStructure(): ExportAssignmentStructure {
-    return callBaseGetStructure<ExportAssignmentSpecificStructure>(Statement.prototype, this, {
+    return callBaseGetStructure<ExportAssignmentSpecificStructure>(ExportAssignmentBase.prototype, this, {
       kind: StructureKind.ExportAssignment,
       expression: this.getExpression().getText(),
       isExportEquals: this.isExportEquals(),
