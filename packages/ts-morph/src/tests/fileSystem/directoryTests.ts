@@ -490,6 +490,12 @@ describe("Directory", () => {
         "/dir/a.ts",
         "/dir/sub/b.ts",
       ]);
+
+      const project4 = new Project({ fileSystem: fs });
+      const dir4 = project4.addDirectoryAtPath("dir");
+      expect(dir4.addSourceFilesAtPaths("!(a).ts").map(s => s.getFilePath())).to.deep.equal([
+        "/dir/a.d.ts",
+      ]);
     });
   });
 

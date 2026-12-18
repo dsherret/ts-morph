@@ -238,11 +238,24 @@ describe("FileUtils", () => {
       expect(FileUtils.toAbsoluteGlob("!./dir/a.d.ts", "/")).to.equal("!/dir/a.d.ts");
       expect(FileUtils.toAbsoluteGlob("!./a.d.ts", "/dir")).to.equal("!/dir/a.d.ts");
       expect(FileUtils.toAbsoluteGlob("!.", "/dir")).to.equal("!/dir");
+      expect(FileUtils.toAbsoluteGlob("!./", "/dir")).to.equal("!/dir/");
+      expect(FileUtils.toAbsoluteGlob("!./dir/", "/dir")).to.equal("!/dir/dir/");
     });
 
-    it("should preserve absolute negated globs and negated extglobs", () => {
+    it("should preserve root directory when resolving dot globs", () => {
+      expect(FileUtils.toAbsoluteGlob(".", "/")).to.equal("/");
+      expect(FileUtils.toAbsoluteGlob("!.", "/")).to.equal("!/");
+      expect(FileUtils.toAbsoluteGlob("!./", "/")).to.equal("!/");
+      expect(FileUtils.toAbsoluteGlob("!.", "C:/")).to.equal("!C:/");
+      expect(FileUtils.toAbsoluteGlob("!./", "C:/")).to.equal("!C:/");
+    });
+
+    it("should preserve absolute negated globs, Windows paths, and negated extglobs", () => {
       expect(FileUtils.toAbsoluteGlob("!/dir/a.d.ts", "/other")).to.equal("!/dir/a.d.ts");
+      expect(FileUtils.toAbsoluteGlob("!C:/dir/a.d.ts", "/other")).to.equal("!C:/dir/a.d.ts");
+      expect(FileUtils.toAbsoluteGlob("!./a.d.ts", "C:/dir")).to.equal("!C:/dir/a.d.ts");
       expect(FileUtils.toAbsoluteGlob("!(foo|bar).ts", "/dir")).to.equal("/dir/!(foo|bar).ts");
+      expect(FileUtils.toAbsoluteGlob("!./!(foo|bar).ts", "/dir")).to.equal("!/dir/!(foo|bar).ts");
     });
   });
 });
