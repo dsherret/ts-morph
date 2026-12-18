@@ -227,6 +227,12 @@ describe("ImportDeclaration", () => {
     it("should set the default import when namespace import exists", () => {
       doTest(`import * as name from './file';`, "identifier", `import identifier, * as name from './file';`);
     });
+
+    it("should insert after the phase modifier when import is type-only or deferred", () => {
+      doTest(`import type { named } from './file';`, "identifier", `import type identifier, { named } from './file';`);
+      doTest(`import type * as name from './file';`, "identifier", `import type identifier, * as name from './file';`);
+      doTest(`import defer * as name from './file';`, "identifier", `import defer identifier, * as name from './file';`);
+    });
   });
 
   describe(nameof<ImportDeclaration>("renameDefaultImport"), () => {
@@ -254,6 +260,12 @@ describe("ImportDeclaration", () => {
 
     it("should set the default import when namespace import exists", () => {
       doTest(`import * as name from './file';`, "identifier", `import identifier, * as name from './file';`);
+    });
+
+    it("should insert after the phase modifier when import is type-only or deferred", () => {
+      doTest(`import type { named } from './file';`, "identifier", `import type identifier, { named } from './file';`);
+      doTest(`import type * as name from './file';`, "identifier", `import type identifier, * as name from './file';`);
+      doTest(`import defer * as name from './file';`, "identifier", `import defer identifier, * as name from './file';`);
     });
   });
 
@@ -340,6 +352,14 @@ describe("ImportDeclaration", () => {
     it("should set the namespace import when a default import exists", () => {
       doTest(`import name from './file';`, "identifier", `import name, * as identifier from './file';`);
     });
+
+    it("should replace empty named imports with a namespace import", () => {
+      doTest(`import {} from './file';`, "ns", `import * as ns from './file';`);
+      doTest(`import {}from './file';`, "ns", `import * as ns from './file';`);
+      doTest(`import type {} from './file';`, "ns", `import type * as ns from './file';`);
+      doTest(`import type {}from './file';`, "ns", `import type * as ns from './file';`);
+      doTest(`import def, {} from './file';`, "ns", `import def, * as ns from './file';`);
+    });
   });
 
   describe(nameof<ImportDeclaration>("removeDefaultImport"), () => {
@@ -391,6 +411,11 @@ describe("ImportDeclaration", () => {
 
     it("should remove it when a default import exists", () => {
       doTest(`import name, * as identifier from './file';`, `import name from './file';`);
+    });
+
+    it("should preserve import type when removing namespace import", () => {
+      doTest(`import type * as identifier from './file';`, `import type {} from './file';`);
+      doTest(`import type name, * as identifier from './file';`, `import type name from './file';`);
     });
   });
 
@@ -609,6 +634,12 @@ describe("ImportDeclaration", () => {
     it("should remove the named imports when a default import exist", () => {
       doTest(`import defaultExport, {Name1, Name2} from "module-name";`, `import defaultExport from "module-name";`);
     });
+
+    it("should preserve import type when removing named imports", () => {
+      doTest(`import type { Name1, Name2 } from "module-name";`, `import type {} from "module-name";`);
+      doTest(`import type {} from "module-name";`, `import type {} from "module-name";`);
+      doTest(`import type defaultExport, { Name1 } from "module-name";`, `import type defaultExport from "module-name";`);
+    });
   });
 
   describe(nameof<ImportDeclaration>("getImportClauseOrThrow"), () => {
@@ -730,6 +761,21 @@ describe("ImportDeclaration", () => {
 
     it("should replace named imports when a default also exists", () => {
       doTest(`import asdf, { test } from "test";`, { namedImports: [{ name: "asdf" }] }, `import asdf, { asdf } from "test";`);
+    });
+
+    it("should preserve import type when updating bindings", () => {
+      doTest(`import type { Foo } from "test";`, { namedImports: ["Bar"] }, `import type { Bar } from "test";`);
+      doTest(`import type { Foo } from "test";`, { namedImports: undefined, namespaceImport: "ns" }, `import type * as ns from "test";`);
+      doTest(`import type { Foo } from "test";`, { namedImports: undefined, defaultImport: "Bar" }, `import type Bar from "test";`);
+      doTest(`import type * as ns from "test";`, { namespaceImport: undefined, namedImports: ["Bar"] }, `import type { Bar } from "test";`);
+      doTest(`import type * as ns from "test";`, { namespaceImport: undefined, defaultImport: "Bar" }, `import type Bar from "test";`);
+      doTest(`import type Foo from "test";`, { defaultImport: undefined, namespaceImport: "ns" }, `import type * as ns from "test";`);
+    });
+
+    it("should convert to a side-effect import when clearing isTypeOnly and all bindings", () => {
+      doTest(`import type { Foo } from "test";`, { isTypeOnly: false, namedImports: undefined }, `import "test";`);
+      doTest(`import type * as ns from "test";`, { isTypeOnly: false, namespaceImport: undefined }, `import "test";`);
+      doTest(`import type Foo from "test";`, { isTypeOnly: false, defaultImport: undefined }, `import "test";`);
     });
 
     it("should add named imports when removing a namespace import", () => {
