@@ -1,4 +1,4 @@
-import { InMemoryFileSystemHost, nameof, ObjectFlags, SymbolFlags, ts, TypeFlags, TypeFormatFlags } from "@ts-morph/common";
+import { IndexKind, InMemoryFileSystemHost, nameof, ObjectFlags, SymbolFlags, ts, TypeFlags, TypeFormatFlags } from "@ts-morph/common";
 import { expect } from "chai";
 import { FunctionDeclaration, Node, Symbol, Type, TypeAliasDeclaration, VariableStatement } from "../../../compiler";
 import { getInfoFromText } from "../testHelpers";
@@ -768,6 +768,82 @@ export class TestClass {
 
       it("should return when it does", () => {
         expect(typesByName["indexedType"].getNumberIndexType()!.getText()).to.equal("Date");
+      });
+    });
+
+    describe(nameof<Type>("getIndexInfos"), () => {
+      it("should return an empty array when there are none", () => {
+        expect(typesByName["emptyObjectType"].getIndexInfos()).to.deep.equal([]);
+        expect(typesByName["numberType"].getIndexInfos()).to.deep.equal([]);
+      });
+
+      it("should return the apparent number index info for string", () => {
+        const indexInfos = typesByName["stringType"].getIndexInfos();
+        expect(indexInfos.length).to.equal(1);
+        expect(indexInfos[0].getKeyType().getText()).to.equal("number");
+        expect(indexInfos[0].getType().getText()).to.equal("string");
+        expect(indexInfos[0].isReadonly()).to.be.true;
+      });
+
+      it("should return all index infos of a type", () => {
+        const indexInfos = typesByName["indexedType"].getIndexInfos();
+        expect(indexInfos.length).to.equal(2);
+        expect(indexInfos.map(i => [i.getKeyType().getText(), i.getType().getText()])).to.deep.equal([
+          ["string", "object"],
+          ["number", "Date"],
+        ]);
+      });
+
+      it("should return cached IndexInfo wrapper instances", () => {
+        const first = typesByName["indexedType"].getIndexInfos();
+        const second = typesByName["indexedType"].getIndexInfos();
+        expect(first[0]).to.equal(second[0]);
+        expect(first[1]).to.equal(second[1]);
+      });
+
+      it("should include symbol and template literal index infos", () => {
+        const { firstType } = getTypeFromText("let t: { [k: symbol]: boolean; [k: `data-${string}`]: number };");
+        const indexInfos = firstType.getIndexInfos();
+        expect(indexInfos.map(i => [i.getKeyType().getText(), i.getType().getText()])).to.deep.equal([
+          ["symbol", "boolean"],
+          ["`data-${string}`", "number"],
+        ]);
+      });
+    });
+
+    describe(nameof<Type>("getIndexInfo"), () => {
+      it("should return undefined when no matching index info exists", () => {
+        expect(typesByName["emptyObjectType"].getIndexInfo(IndexKind.String)).to.be.undefined;
+        expect(typesByName["emptyObjectType"].getIndexInfo(IndexKind.Number)).to.be.undefined;
+      });
+
+      it("should return string and number index infos", () => {
+        const stringInfo = typesByName["indexedType"].getIndexInfo(IndexKind.String)!;
+        const numberInfo = typesByName["indexedType"].getIndexInfo(IndexKind.Number)!;
+        expect(stringInfo.getKeyType().getText()).to.equal("string");
+        expect(stringInfo.getType().getText()).to.equal("object");
+        expect(numberInfo.getKeyType().getText()).to.equal("number");
+        expect(numberInfo.getType().getText()).to.equal("Date");
+        expect(typesByName["indexedType"].getIndexInfos()).to.deep.equal([stringInfo, numberInfo]);
+      });
+
+      it("should return undefined for string and number kinds when only symbol or template literal index signatures exist", () => {
+        const { firstType } = getTypeFromText("let t: { [k: symbol]: boolean; [k: `data-${string}`]: number };");
+        expect(firstType.getIndexInfo(IndexKind.String)).to.be.undefined;
+        expect(firstType.getIndexInfo(IndexKind.Number)).to.be.undefined;
+      });
+    });
+
+    describe(nameof<Type>("getIndexInfoOrThrow"), () => {
+      it("should throw when no matching index info exists", () => {
+        expect(() => typesByName["emptyObjectType"].getIndexInfoOrThrow(IndexKind.String)).to.throw("Expected to find a string index info.");
+        expect(() => typesByName["emptyObjectType"].getIndexInfoOrThrow(IndexKind.Number)).to.throw("Expected to find a number index info.");
+        expect(() => typesByName["emptyObjectType"].getIndexInfoOrThrow(IndexKind.String, "Custom message.")).to.throw("Custom message.");
+      });
+
+      it("should return the index info when it exists", () => {
+        expect(typesByName["indexedType"].getIndexInfoOrThrow(IndexKind.String).getType().getText()).to.equal("object");
+        expect(typesByName["indexedType"].getIndexInfoOrThrow(IndexKind.Number).getType().getText()).to.equal("Date");
       });
     });
 

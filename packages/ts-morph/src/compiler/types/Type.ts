@@ -1,8 +1,9 @@
-import { errors, ObjectFlags, ts, TypeFlags, TypeFormatFlags } from "@ts-morph/common";
+import { errors, IndexKind, ObjectFlags, ts, TypeFlags, TypeFormatFlags } from "@ts-morph/common";
 import { ProjectContext } from "../../ProjectContext";
 import { getNotFoundErrorMessageForNameOrFindFunction, getSymbolByNameOrFindFunction } from "../../utils";
 import { NamedTupleMember, Node, ParameterDeclaration } from "../ast";
 import { Signature, Symbol } from "../symbols";
+import { IndexInfo } from "./IndexInfo";
 import { TypeParameter } from "./TypeParameter";
 
 export class Type<TType extends ts.Type = ts.Type> {
@@ -239,6 +240,30 @@ export class Type<TType extends ts.Type = ts.Type> {
   getStringIndexType(): Type | undefined {
     const stringIndexType = this.compilerType.getStringIndexType();
     return stringIndexType == null ? undefined : this._context.compilerFactory.getType(stringIndexType);
+  }
+
+  /**
+   * Gets the index infos of the type.
+   */
+  getIndexInfos(): IndexInfo[] {
+    return this._context.typeChecker.getIndexInfosOfType(this);
+  }
+
+  /**
+   * Gets the index info for the specified index kind.
+   * @param kind - Index kind.
+   */
+  getIndexInfo(kind: IndexKind): IndexInfo | undefined {
+    return this._context.typeChecker.getIndexInfoOfType(this, kind);
+  }
+
+  /**
+   * Gets the index info for the specified index kind or throws if it does not exist.
+   * @param kind - Index kind.
+   * @param message - Optional error message.
+   */
+  getIndexInfoOrThrow(kind: IndexKind, message?: string | (() => string)): IndexInfo {
+    return this._context.typeChecker.getIndexInfoOfTypeOrThrow(this, kind, message);
   }
 
   /**

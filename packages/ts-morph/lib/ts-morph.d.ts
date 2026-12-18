@@ -10012,6 +10012,24 @@ export declare class TypeChecker {
    */
   getPropertiesOfType(type: Type): Symbol[];
   /**
+   * Gets the index infos of a type.
+   * @param type - Type.
+   */
+  getIndexInfosOfType(type: Type): IndexInfo[];
+  /**
+   * Gets the index info of a type for the specified index kind.
+   * @param type - Type.
+   * @param kind - Index kind.
+   */
+  getIndexInfoOfType(type: Type, kind: IndexKind): IndexInfo | undefined;
+  /**
+   * Gets the index info of a type for the specified index kind or throws if it does not exist.
+   * @param type - Type.
+   * @param kind - Index kind.
+   * @param message - Optional error message.
+   */
+  getIndexInfoOfTypeOrThrow(type: Type, kind: IndexKind, message?: string | (() => string)): IndexInfo;
+  /**
    * Gets the type text
    * @param type - Type to get the text of.
    * @param enclosingNode - Enclosing node.
@@ -10079,6 +10097,23 @@ export declare class TypeChecker {
   /** Gets the shorthand assignment value symbol of the provided node. */
   getShorthandAssignmentValueSymbol(node: Node): Symbol | undefined;
   resolveName(name: string, location: Node | undefined, meaning: SymbolFlags, excludeGlobals: boolean): Symbol | undefined;
+}
+
+export declare class IndexInfo {
+  #private;
+  private constructor();
+  /** Gets the underlying compiler index info. */
+  get compilerObject(): ts.IndexInfo;
+  /** Gets the key type of the index signature. */
+  getKeyType(): Type;
+  /** Gets the value type of the index signature. */
+  getType(): Type;
+  /** Gets whether the index signature is readonly. */
+  isReadonly(): boolean;
+  /** Gets the index signature declaration if it exists. */
+  getDeclaration(): IndexSignatureDeclaration | undefined;
+  /** Gets the index signature declaration or throws if it does not exist. */
+  getDeclarationOrThrow(message?: string | (() => string)): IndexSignatureDeclaration;
 }
 
 export declare class Type<TType extends ts.Type = ts.Type> {
@@ -10165,6 +10200,19 @@ export declare class Type<TType extends ts.Type = ts.Type> {
   getNumberIndexType(): Type | undefined;
   /** Gets the string index type. */
   getStringIndexType(): Type | undefined;
+  /** Gets the index infos of the type. */
+  getIndexInfos(): IndexInfo[];
+  /**
+   * Gets the index info for the specified index kind.
+   * @param kind - Index kind.
+   */
+  getIndexInfo(kind: IndexKind): IndexInfo | undefined;
+  /**
+   * Gets the index info for the specified index kind or throws if it does not exist.
+   * @param kind - Index kind.
+   * @param message - Optional error message.
+   */
+  getIndexInfoOrThrow(kind: IndexKind, message?: string | (() => string)): IndexInfo;
   /**
    * Returns the generic type when the type is a type reference, returns itself when it's
    * already a generic type, or otherwise returns undefined.
@@ -11145,8 +11193,8 @@ export declare function forEachStructureChild<TStructure>(structures: ReadonlyAr
  * @param callback - Callback to do on each child of the provided structure. Returning a truthy value will return that value in the main function call.
  */
 export declare function forEachStructureChild<TStructure>(structure: Structures, callback: (child: Structures) => TStructure | void): TStructure | undefined;
-import { CompilerOptions, DiagnosticCategory, EditorSettings, EmitHint, ImportPhaseModifierSyntaxKind, LanguageVariant, ModuleKind, ModuleResolutionKind, NewLineKind, NodeFlags, ObjectFlags, ScriptKind, ScriptTarget, SymbolFlags, SyntaxKind, TypeFlags, TypeFormatFlags } from "@ts-morph/common";
-export { ts, CompilerOptions, DiagnosticCategory, EditorSettings, EmitHint, ImportPhaseModifierSyntaxKind, LanguageVariant, ModuleKind, ModuleResolutionKind, NewLineKind, NodeFlags, ObjectFlags, ScriptKind, ScriptTarget, SymbolFlags, SyntaxKind, TypeFlags, TypeFormatFlags };
+import { CompilerOptions, DiagnosticCategory, EditorSettings, EmitHint, ImportPhaseModifierSyntaxKind, IndexKind, LanguageVariant, ModuleKind, ModuleResolutionKind, NewLineKind, NodeFlags, ObjectFlags, ScriptKind, ScriptTarget, SymbolFlags, SyntaxKind, TypeFlags, TypeFormatFlags } from "@ts-morph/common";
+export { ts, CompilerOptions, DiagnosticCategory, EditorSettings, EmitHint, ImportPhaseModifierSyntaxKind, IndexKind, LanguageVariant, ModuleKind, ModuleResolutionKind, NewLineKind, NodeFlags, ObjectFlags, ScriptKind, ScriptTarget, SymbolFlags, SyntaxKind, TypeFlags, TypeFormatFlags };
 
 /** Code writer that assists with formatting and visualizing blocks of JavaScript or TypeScript code. */
 export declare class CodeBlockWriter {
