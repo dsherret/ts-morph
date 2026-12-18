@@ -176,7 +176,6 @@ export class Project {
     tsConfigResolver: TsConfigResolver | undefined;
   }, options: ProjectOptions) {
     const { tsConfigResolver } = objs;
-    this.fileSystem = objs.fileSystem;
     this.#fileSystemWrapper = objs.fileSystemWrapper;
 
     // initialize the compiler options
@@ -191,6 +190,10 @@ export class Project {
       resolutionHost: options.resolutionHost?.(() => this.compilerOptions.get()),
       initialHeapSize: options.initialHeapSize,
     });
+    this.fileSystem = createInvalidatingFileSystemProxy(
+      objs.fileSystem,
+      () => this.#sourceFileCache.documentRegistry.invalidateFileSystem(),
+    );
     this.#configFileParsingDiagnostics = tsConfigResolver?.getErrors() ?? [];
 
     function getCompilerOptions(): ts.CompilerOptions {
@@ -671,4 +674,32 @@ async function addSourceFilesForTsConfigResolver(project: Project, tsConfigResol
 
 function addSourceFilesForTsConfigResolverSync(project: Project, tsConfigResolver: TsConfigResolver, compilerOptions: ts.CompilerOptions) {
   return tsConfigResolver.getPaths(compilerOptions).filePaths.map(p => project.addSourceFileAtPathSync(p));
+}
+
+const syncMutatingFileSystemMethods = new Set<PropertyKey>(["writeFileSync", "deleteSync", "mkdirSync", "moveSync", "copySync"]);
+const asyncMutatingFileSystemMethods = new Set<PropertyKey>(["writeFile", "delete", "mkdir", "move", "copy"]);
+
+function createInvalidatingFileSystemProxy(fileSystem: FileSystemHost, invalidate: () => void): FileSystemHost {
+  return new Proxy(fileSystem, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver);
+      if (typeof value !== "function")
+        return value;
+      if (syncMutatingFileSystemMethods.has(prop)) {
+        return (...args: unknown[]) => {
+          const result = value.apply(target, args);
+          invalidate();
+          return result;
+        };
+      }
+      if (asyncMutatingFileSystemMethods.has(prop)) {
+        return (...args: unknown[]) =>
+          Promise.resolve(value.apply(target, args)).then(result => {
+            invalidate();
+            return result;
+          });
+      }
+      return value.bind(target);
+    },
+  });
 }

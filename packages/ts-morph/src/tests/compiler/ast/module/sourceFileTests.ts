@@ -341,10 +341,9 @@ describe("SourceFile", () => {
         { targetPath: "/lib/file.ts", specifier: "../lib/file", expected: "../../lib/file" },
       ];
 
-      function moveImporter(compilerOptions: CompilerOptions, targetPath: string, specifier: string, isEsmPackage = true) {
+      function moveImporter(compilerOptions: CompilerOptions, targetPath: string, specifier: string, packageType = "module") {
         const project = new Project({ useInMemoryFileSystem: true, compilerOptions });
-        if (isEsmPackage)
-          project.getFileSystem().writeFileSync("/package.json", `{ "type": "module" }`);
+        project.getFileSystem().writeFileSync("/package.json", JSON.stringify({ type: packageType }));
         project.createSourceFile(targetPath, "export const value = 1;");
         const sourceFile = project.createSourceFile("/src/file.ts", `import { value } from "${specifier}";\nexport const other = value;`);
         sourceFile.move("/src/deep/file.ts");
@@ -354,12 +353,11 @@ describe("SourceFile", () => {
       for (const { name, moduleResolution, module } of moduleKinds) {
         for (const { targetPath, specifier, expected } of extensionCases) {
           it(`should update ${specifier} to ${expected} for ${name}`, () => {
-            // node16/nodenext ESM packages forbid extensionless relative imports (TS2835)
-            const isEsmPackage = !(
-              (moduleResolution === ModuleResolutionKind.Node16 || moduleResolution === ModuleResolutionKind.NodeNext)
-              && !/\.[cm]?js$/i.test(specifier)
-            );
-            const sourceFile = moveImporter({ moduleResolution, module }, targetPath, specifier, isEsmPackage);
+            // extensionless relative imports are only valid in CommonJS under Node16/NodeNext
+            const packageType = specifier === "../lib/file" && (module === ModuleKind.Node16 || module === ModuleKind.NodeNext)
+              ? "commonjs"
+              : "module";
+            const sourceFile = moveImporter({ moduleResolution, module }, targetPath, specifier, packageType);
             const importDeclaration = sourceFile.getImportDeclarations()[0];
             expect(importDeclaration.getModuleSpecifierValue()).to.equal(expected);
             expect(importDeclaration.getModuleSpecifierSourceFile()?.getFilePath()).to.equal(targetPath);

@@ -551,13 +551,17 @@ export class DocumentRegistry {
   }
 
   #parse(fileName: string, text: string, scriptKind?: ScriptKind): SourceFile {
-    if (this.#needsProgramParseOptions(fileName, scriptKind)) {
+    const retained = this.#api.createSourceFile(fileName, text, scriptKind == null ? {} : { scriptKind });
+    if (retained.sourceFile.externalModuleIndicator == null && this.#needsProgramParseOptions(fileName, scriptKind)) {
+      retained.dispose();
       this.#releaseLease(fileName);
       const fromProgram = this.getSourceFile(fileName);
       if (fromProgram != null && (scriptKind == null || fromProgram.scriptKind === scriptKind))
         return fromProgram;
+      const fallback = this.#api.createSourceFile(fileName, text, scriptKind == null ? {} : { scriptKind });
+      this.#leases.set(fileName, fallback);
+      return fallback.sourceFile;
     }
-    const retained = this.#api.createSourceFile(fileName, text, scriptKind == null ? {} : { scriptKind });
     this.#leases.get(fileName)?.dispose();
     this.#leases.set(fileName, retained);
     return retained.sourceFile;
