@@ -4174,31 +4174,61 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
    * Gets if the node has an expression.
    * @param node - Node to check.
    */
-  static hasExpression<T extends Node>(node: T): node is T & {
+  static hasExpression<T extends Node>(node: T): node is [T] extends [{
         getExpression(): Expression;
-    };
+    }] ? T & {
+        getExpression: {
+            (): Expression;
+            readonly _?: never;
+        };
+    } : {
+        getExpression(): Expression;
+    } & T;
   /**
    * Gets if the node has a name.
    * @param node - Node to check.
    */
-  static hasName<T extends Node>(node: T): node is T & {
+  static hasName<T extends Node>(node: T): node is T & ([T] extends [{
         getName(): string;
         getNameNode(): Node;
-    };
+    }] ? {
+        getName: {
+            (): string;
+            readonly _?: never;
+        };
+        getNameNode(): Node;
+    } : {
+        getName(): string;
+        getNameNode(): Node;
+    });
   /**
    * Gets if the node has a body.
    * @param node - Node to check.
    */
-  static hasBody<T extends Node>(node: T): node is T & {
+  static hasBody<T extends Node>(node: T): node is [T] extends [{
         getBody(): Node;
-    };
+    }] ? T & {
+        getBody: {
+            (): Node;
+            readonly _?: never;
+        };
+    } : {
+        getBody(): Node;
+    } & T;
   /**
    * Gets if the node has a structure.
    * @param node - Node to check.
    */
-  static hasStructure<T extends Node>(node: T): node is T & {
+  static hasStructure<T extends Node>(node: T): node is T & ([T] extends [{
         getStructure(): Structures;
-    };
+    }] ? {
+        getStructure: {
+            (): Structures;
+            readonly _?: never;
+        };
+    } : {
+        getStructure(): Structures;
+    });
   /** Creates a type guard for syntax kinds. */
   static is<TKind extends keyof KindToNodeMappings>(kind: TKind): (node: Node | undefined) => node is KindToNodeMappings[TKind];
   /** Gets if the provided value is a Node. */
