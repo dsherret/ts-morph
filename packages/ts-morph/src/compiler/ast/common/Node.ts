@@ -2008,7 +2008,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * @internal
    */
   _getCompilerChildrenOfKind(kind: SyntaxKind) {
-    const children: readonly ts.Node[] = useParseTreeSearchForKind(this, kind) ? this._getCompilerForEachChildren() : this._getCompilerChildren();
+    const children: readonly ts.Node[] = useParseTreeSearchForChildrenOfKind(this, kind) ? this._getCompilerForEachChildren() : this._getCompilerChildren();
     return children.filter(c => c.kind === kind);
   }
 
@@ -4440,6 +4440,25 @@ function* getCompilerDescendantsIterator(node: ts.Node, sourceFile: ts.SourceFil
     yield child;
     yield* getCompilerDescendantsIterator(child, sourceFile);
   }
+}
+
+function useParseTreeSearchForChildrenOfKind(thisNode: Node, searchingKind: SyntaxKind) {
+  if (useParseTreeSearchForKind(thisNode, searchingKind))
+    return true;
+
+  // literal tokens appear inside syntax lists (ex. array elements, call arguments, jsx children)
+  // so search via forEachChild, except on syntax lists and jsdoc nodes where getChildren() is needed
+  const thisKind = thisNode.compilerNode.kind;
+  return isLiteralTokenKind(searchingKind)
+    && thisKind !== SyntaxKind.SyntaxList
+    && !(thisKind >= SyntaxKind.FirstJSDocNode && thisKind <= SyntaxKind.LastJSDocNode);
+}
+
+function isLiteralTokenKind(kind: SyntaxKind) {
+  return (kind >= SyntaxKind.FirstLiteralToken && kind <= SyntaxKind.LastLiteralToken)
+    || kind === SyntaxKind.TrueKeyword
+    || kind === SyntaxKind.FalseKeyword
+    || kind === SyntaxKind.NullKeyword;
 }
 
 /**

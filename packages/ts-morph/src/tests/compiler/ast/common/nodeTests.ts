@@ -874,6 +874,85 @@ class MyClass {
       doTest("class C {} interface I {}", sourceFile => sourceFile.getChildSyntaxListOrThrow(), SyntaxKind.ClassDeclaration, ["class C {}"]);
     });
 
+    it("should get string literal children of an array literal", () => {
+      doTest(
+        "[\"abc\", \"def\"];",
+        sourceFile => sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ArrayLiteralExpression),
+        SyntaxKind.StringLiteral,
+        ["\"abc\"", "\"def\""],
+      );
+    });
+
+    it("should get string literal children of a call expression", () => {
+      doTest(
+        "fn(\"abc\", \"def\");",
+        sourceFile => sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.CallExpression),
+        SyntaxKind.StringLiteral,
+        ["\"abc\"", "\"def\""],
+      );
+    });
+
+    it("should get string literal children of a syntax list", () => {
+      doTest(
+        "[\"abc\", \"def\"];",
+        sourceFile => sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ArrayLiteralExpression).getFirstChildByKindOrThrow(SyntaxKind.SyntaxList),
+        SyntaxKind.StringLiteral,
+        ["\"abc\"", "\"def\""],
+      );
+    });
+
+    it("should get the first and last string literal children by kind", () => {
+      const { sourceFile } = getInfoFromText("[\"abc\", \"def\"];");
+      const arrayLiteral = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ArrayLiteralExpression);
+      expect(arrayLiteral.getFirstChildByKindOrThrow(SyntaxKind.StringLiteral).getLiteralValue()).to.equal("abc");
+      expect(arrayLiteral.getLastChildByKindOrThrow(SyntaxKind.StringLiteral).getLiteralValue()).to.equal("def");
+    });
+
+    it("should get other literal token children inside array literals and new expressions", () => {
+      const { sourceFile } = getInfoFromText("[1, 2n, `a`, /b/, true, false, null]; new Foo(\"a\", 1);");
+      const arrayLiteral = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ArrayLiteralExpression);
+      expect(arrayLiteral.getChildrenOfKind(SyntaxKind.NumericLiteral).map(n => n.getText())).to.deep.equal(["1"]);
+      expect(arrayLiteral.getChildrenOfKind(SyntaxKind.BigIntLiteral).map(n => n.getText())).to.deep.equal(["2n"]);
+      expect(arrayLiteral.getChildrenOfKind(SyntaxKind.NoSubstitutionTemplateLiteral).map(n => n.getText())).to.deep.equal(["`a`"]);
+      expect(arrayLiteral.getChildrenOfKind(SyntaxKind.RegularExpressionLiteral).map(n => n.getText())).to.deep.equal(["/b/"]);
+      expect(arrayLiteral.getChildrenOfKind(SyntaxKind.TrueKeyword).map(n => n.getText())).to.deep.equal(["true"]);
+      expect(arrayLiteral.getChildrenOfKind(SyntaxKind.FalseKeyword).map(n => n.getText())).to.deep.equal(["false"]);
+      expect(arrayLiteral.getChildrenOfKind(SyntaxKind.NullKeyword).map(n => n.getText())).to.deep.equal(["null"]);
+
+      const newExpr = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.NewExpression);
+      expect(newExpr.getChildrenOfKind(SyntaxKind.StringLiteral).map(n => n.getText())).to.deep.equal(["\"a\""]);
+      expect(newExpr.getChildrenOfKind(SyntaxKind.NumericLiteral).map(n => n.getText())).to.deep.equal(["1"]);
+    });
+
+    it("should get jsx text children of jsx elements and fragments", () => {
+      const { sourceFile } = getInfoFromText("<div>hello<span>world</span>bye</div>; <>frag</>;", { isJsx: true });
+      const jsxElement = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JsxElement);
+      expect(jsxElement.getChildrenOfKind(SyntaxKind.JsxText).map(n => n.getText())).to.deep.equal(["hello", "bye"]);
+
+      const jsxFragment = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JsxFragment);
+      expect(jsxFragment.getChildrenOfKind(SyntaxKind.JsxText).map(n => n.getText())).to.deep.equal(["frag"]);
+    });
+
+    it("should get direct string literal children on imports, exports, and jsdoc tags", () => {
+      doTest("import \"foo\";", sourceFile => sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ImportDeclaration), SyntaxKind.StringLiteral, ["\"foo\""]);
+      doTest(
+        "export { a } from \"foo\";",
+        sourceFile => sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ExportDeclaration),
+        SyntaxKind.StringLiteral,
+        ["\"foo\""],
+      );
+      doTest(
+        "/** @import { Foo } from \"./foo\" */\nconst x = 1;",
+        sourceFile => sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JSDocImportTag),
+        SyntaxKind.StringLiteral,
+        ["\"./foo\""],
+      );
+    });
+
+    it("should not include argument identifiers when querying identifier children of a call expression", () => {
+      doTest("fn(a, b);", sourceFile => sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.CallExpression), SyntaxKind.Identifier, ["fn"]);
+    });
+
     it("should get children using .getChildren() when specifying a token kind", () => {
       doTest("class C {}", sourceFile => sourceFile.getClassOrThrow("C"), SyntaxKind.OpenBraceToken, ["{"]);
     });
@@ -884,6 +963,11 @@ class MyClass {
   });
 
   describe(nameof<Node>("getDescendantsOfKind"), () => {
+    it("should get nested string literals once in source order", () => {
+      const { sourceFile } = getInfoFromText("fn(\"abc\", [\"def\", \"ghi\"]);");
+      expect(sourceFile.getDescendantsOfKind(SyntaxKind.StringLiteral).map(node => node.getLiteralValue())).to.deep.equal(["abc", "def", "ghi"]);
+    });
+
     it("should get the descendant by a kind", () => {
       const { sourceFile } = getInfoFromText("interface Identifier { prop: string; }\ninterface MyInterface { nextProp: string; }");
       const properties = sourceFile.getDescendantsOfKind(SyntaxKind.PropertySignature);
@@ -941,12 +1025,24 @@ class MyClass {
     it("should get comments", () => {
       doTest("//1", sourceFile => sourceFile, SyntaxKind.SingleLineCommentTrivia, ["//1"]);
     });
+
+    it("should include string literals inside jsdoc comments", () => {
+      doTest("/** @import { Foo } from \"./foo\" */\nconst x = \"bar\";", sourceFile => sourceFile, SyntaxKind.StringLiteral, ["\"./foo\"", "\"bar\""]);
+      doTest("/** @type {\"abc\"} */\nconst x = \"def\";", sourceFile => sourceFile, SyntaxKind.StringLiteral, ["\"abc\"", "\"def\""]);
+      doTest("/** @type {import(\"./foo\").Bar} */\nconst x = 1;", sourceFile => sourceFile, SyntaxKind.StringLiteral, ["\"./foo\""]);
+      doTest("/** @param {\"a\" | \"b\"} x */\nfunction f(x) {}", sourceFile => sourceFile, SyntaxKind.StringLiteral, ["\"a\"", "\"b\""]);
+    });
   });
 
   describe(nameof<Node>("getFirstDescendantByKind"), () => {
     function getSourceFile() {
       return getInfoFromText<ClassDeclaration>("interface Identifier { prop: string; }\ninterface MyInterface { nextProp: string; }").sourceFile;
     }
+
+    it("should get a string literal inside a jsdoc comment", () => {
+      const { sourceFile } = getInfoFromText("/** @import { Foo } from \"./foo\" */\nconst x = 1;");
+      expect(sourceFile.getFirstDescendantByKind(SyntaxKind.StringLiteral)?.getText()).to.equal("\"./foo\"");
+    });
 
     it("should get the first descendant by a condition", () => {
       const prop = getSourceFile().getFirstDescendantByKind(SyntaxKind.PropertySignature);
