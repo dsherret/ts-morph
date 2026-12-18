@@ -98,7 +98,10 @@ export class FunctionDeclaration extends FunctionDeclarationBase<ts.FunctionDecl
    * Removes this function declaration.
    */
   remove() {
-    removeOverloadableStatementedNodeChild(this);
+    if (ts.isIfStatement(this.compilerNode.parent))
+      super.remove();
+    else
+      removeOverloadableStatementedNodeChild(this);
   }
 
   /**

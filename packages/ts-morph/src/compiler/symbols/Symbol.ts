@@ -46,7 +46,9 @@ export class Symbol {
   }
 
   /**
-   * Gets the aliased symbol or throws if it doesn't exist.
+   * Follows all aliases (ex. imports, re-exports, or `export default` aliases) to get the original symbol,
+   * or throws if this symbol is not an alias.
+   * @remarks Use `getImmediatelyAliasedSymbolOrThrow()` to follow only a single alias.
    */
   getAliasedSymbolOrThrow(message?: string | (() => string)): Symbol {
     return errors.throwIfNullOrUndefined(this.getAliasedSymbol(), message ?? "Expected to find an aliased symbol.");
@@ -67,7 +69,9 @@ export class Symbol {
   }
 
   /**
-   * Gets the aliased symbol or returns undefined if it doesn't exist.
+   * Follows all aliases (ex. imports, re-exports, or `export default` aliases) to get the original symbol,
+   * or returns undefined if this symbol is not an alias.
+   * @remarks Use `getImmediatelyAliasedSymbol()` to follow only a single alias.
    */
   getAliasedSymbol(): Symbol | undefined {
     return this.#context.typeChecker.getAliasedSymbol(this);
