@@ -627,8 +627,10 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     let node: Node = this;
     if (Node.isBodyable(node) || Node.isBodied(node)) {
       do {
-        const bodyNode = Node.isBodyable(node) ? node.getBody() : node.getBody();
+        const bodyNode = node.getBody();
         if (bodyNode == null)
+          return undefined;
+        if (Node.isArrowFunction(node) && !Node.isBlock(bodyNode))
           return undefined;
         node = bodyNode;
       } while ((Node.isBodyable(node) || Node.isBodied(node)) && (node.compilerNode as ts.Block).statements == null);
