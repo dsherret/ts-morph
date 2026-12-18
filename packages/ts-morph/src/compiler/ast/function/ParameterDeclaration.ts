@@ -21,7 +21,7 @@ import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common/Node";
 
 const createBase = <T extends typeof Node>(ctor: T) =>
-  OverrideableNode(QuestionTokenableNode(DecoratableNode(JSDocableNode(ScopeableNode(ReadonlyableNode(ModifierableNode(
+  JSDocableNode(OverrideableNode(QuestionTokenableNode(DecoratableNode(ScopeableNode(ReadonlyableNode(ModifierableNode(
     DotDotDotTokenableNode(TypedNode(InitializerExpressionableNode(BindingNamedNode(ctor)))),
   )))))));
 export const ParameterDeclarationBase = createBase(Node);

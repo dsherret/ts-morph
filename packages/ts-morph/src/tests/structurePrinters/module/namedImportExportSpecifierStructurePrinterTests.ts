@@ -58,5 +58,12 @@ describe("NamedImportExportSpecifierStructurePrinter", () => {
     it("should write with queued child identation", () => {
       doTest([{ name: "test\n", alias: "test2" }], `{ test\n    as test2 }`);
     });
+
+    it("should write mixed export specifiers with and without docs", () => {
+      doTest(
+        [{ name: "a" }, { docs: [{ description: "Doc for b" }], name: "b", isTypeOnly: true }, { name: "c", alias: "d" }],
+        `{ a, /** Doc for b */\n    type b, c as d }`,
+      );
+    });
   });
 });
