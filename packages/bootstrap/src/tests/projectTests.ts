@@ -1,4 +1,4 @@
-import { getLibFiles, InMemoryFileSystemHost, nameof, ts } from "@ts-morph/common";
+import { getLibFiles, InMemoryFileSystemHost, nameof, ResolutionHosts, ts } from "@ts-morph/common";
 import { expect } from "chai";
 import { EOL } from "node:os";
 import { createProject, createProjectSync, Project, ProjectOptions } from "../Project";
@@ -161,6 +161,20 @@ describe("Project", () => {
             "/main.ts",
             "/main.ts",
           ]);
+        });
+
+        it("should handle unresolved imports with ResolutionHosts.deno", async () => {
+          const project = await create({
+            useInMemoryFileSystem: true,
+            resolutionHost: ResolutionHosts.deno,
+          });
+          project.createSourceFile("/Test.ts", "export class Test {}");
+          const mainFile = project.createSourceFile("/main.ts", `import "./missing.ts";\nimport { Test } from "./Test.ts";\nconst t = new Test();`);
+          const typeChecker = project.createProgram().getTypeChecker();
+          const missingSpec = (mainFile.statements[0] as ts.ImportDeclaration).moduleSpecifier;
+          const existingSpec = (mainFile.statements[1] as ts.ImportDeclaration).moduleSpecifier;
+          expect(typeChecker.getSymbolAtLocation(missingSpec)).to.be.undefined;
+          expect(typeChecker.getSymbolAtLocation(existingSpec)?.getName()).to.equal(`"/Test"`);
         });
       });
 

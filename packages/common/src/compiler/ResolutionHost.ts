@@ -17,12 +17,11 @@ const denoResolutionHostFactory: ResolutionHostFactory = (moduleResolutionHost, 
   return {
     resolveModuleNames: (moduleNames, containingFile) => {
       const compilerOptions = getCompilerOptions();
-      const resolvedModules: ts.ResolvedModule[] = [];
+      const resolvedModules: (ts.ResolvedModule | undefined)[] = [];
 
       for (const moduleName of moduleNames.map(removeTsExtension)) {
         const result = ts.resolveModuleName(moduleName, containingFile, compilerOptions, moduleResolutionHost);
-        if (result.resolvedModule)
-          resolvedModules.push(result.resolvedModule);
+        resolvedModules.push(result.resolvedModule);
       }
 
       return resolvedModules;
