@@ -23,6 +23,7 @@ import { ManipulationSettings, ManipulationSettingsContainer } from "./options";
 import { ProjectContext } from "./ProjectContext";
 import { OptionalKind, SourceFileStructure } from "./structures";
 import { WriterFunction } from "./types";
+import { disposeSymbol } from "./utils/disposeSymbol";
 
 /** Options for creating a project. */
 export interface ProjectOptions {
@@ -697,6 +698,21 @@ export class Project {
    */
   getModuleResolutionHost(): ts.ModuleResolutionHost {
     return this._context.getModuleResolutionHost();
+  }
+
+  /**
+   * Disposes the project, releasing the language service, program, cached nodes, and other compiler resources.
+   * Safe to call multiple times.
+   */
+  dispose(): void {
+    this._context.dispose();
+  }
+
+  /**
+   * Disposes the project, releasing the language service, program, cached nodes, and other compiler resources.
+   */
+  [disposeSymbol](): void {
+    this.dispose();
   }
 }
 

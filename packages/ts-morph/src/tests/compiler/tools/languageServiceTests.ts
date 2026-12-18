@@ -252,6 +252,102 @@ describe("LanguageService", () => {
       expect(() => project.getLanguageService().getSuggestionDiagnostics("someFile.ts")).to.throw(errors.FileNotFoundError);
     });
   });
+
+  describe(nameof<LanguageService>("getFormattedDocumentText"), () => {
+    it("should not duplicate a trailing newline when converting LF to CRLF with ensureNewLineAtEndOfFile", () => {
+      const { project, sourceFile } = getInfoFromText("const a = 1;\nconst b = 2;\n");
+      const result = project.getLanguageService().getFormattedDocumentText(sourceFile.getFilePath(), {
+        newLineCharacter: "\r\n",
+        ensureNewLineAtEndOfFile: true,
+      });
+      expect(result).to.equal("const a = 1;\r\nconst b = 2;\r\n");
+    });
+
+    it("should add a trailing CRLF when missing and ensureNewLineAtEndOfFile is true", () => {
+      const { project, sourceFile } = getInfoFromText("const a = 1;\nconst b = 2;");
+      const result = project.getLanguageService().getFormattedDocumentText(sourceFile.getFilePath(), {
+        newLineCharacter: "\r\n",
+        ensureNewLineAtEndOfFile: true,
+      });
+      expect(result).to.equal("const a = 1;\r\nconst b = 2;\r\n");
+    });
+
+    it("should normalize CRLF to LF without duplicating the trailing newline", () => {
+      const { project, sourceFile } = getInfoFromText("const a = 1;\r\nconst b = 2;\r\n");
+      const result = project.getLanguageService().getFormattedDocumentText(sourceFile.getFilePath(), {
+        newLineCharacter: "\n",
+        ensureNewLineAtEndOfFile: true,
+      });
+      expect(result).to.equal("const a = 1;\nconst b = 2;\n");
+    });
+  });
+
+  describe(nameof<LanguageService>("dispose"), () => {
+    it("should dispose the underlying compiler language service once and be idempotent", () => {
+      const { project } = getInfoFromText("export const x = 1;");
+      const languageService = project.getLanguageService();
+      const compilerObject = languageService.compilerObject;
+      const originalDispose = compilerObject.dispose.bind(compilerObject);
+      let disposeCount = 0;
+      compilerObject.dispose = () => {
+        disposeCount++;
+        return originalDispose();
+      };
+
+      languageService.dispose();
+      expect(disposeCount).to.equal(1);
+
+      languageService.dispose();
+      expect(disposeCount).to.equal(1);
+    });
+
+    it("should throw when accessing compiler tools after disposal", () => {
+      const { project } = getInfoFromText("export const x = 1;");
+      const languageService = project.getLanguageService();
+      project.getPreEmitDiagnostics();
+      languageService.dispose();
+
+      expect(() => languageService.compilerObject).to.throw(errors.InvalidOperationError);
+      expect(() => languageService.getProgram().compilerObject).to.throw(errors.InvalidOperationError);
+      expect(() => project.getTypeChecker().compilerObject).to.throw(errors.InvalidOperationError);
+    });
+
+    it("should not throw or recreate the compiler program when source files change after standalone disposal", () => {
+      const { project, sourceFile } = getInfoFromText("export const x = 1;");
+      const languageService = project.getLanguageService();
+      const program = languageService.getProgram();
+      project.getPreEmitDiagnostics();
+      expect(program._isCompilerProgramCreated()).to.be.true;
+
+      languageService.dispose();
+      expect(program._isCompilerProgramCreated()).to.be.false;
+
+      expect(() => {
+        const added = project.createSourceFile("added.ts", "export const y = 2;");
+        sourceFile.replaceText([0, sourceFile.getEnd()], "export const x = 2;");
+        project.removeSourceFile(added);
+      }).to.not.throw();
+
+      expect(program._isCompilerProgramCreated()).to.be.false;
+      expect(() => program.compilerObject).to.throw(errors.InvalidOperationError);
+    });
+
+    it("should dispose via Symbol.dispose", () => {
+      const { project } = getInfoFromText("export const x = 1;");
+      const languageService = project.getLanguageService();
+      const compilerObject = languageService.compilerObject;
+      const originalDispose = compilerObject.dispose.bind(compilerObject);
+      let disposeCount = 0;
+      compilerObject.dispose = () => {
+        disposeCount++;
+        return originalDispose();
+      };
+
+      languageService[Symbol.dispose]();
+      expect(disposeCount).to.equal(1);
+      expect(() => languageService.compilerObject).to.throw(errors.InvalidOperationError);
+    });
+  });
 });
 
 function checkOutput(

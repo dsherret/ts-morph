@@ -1,6 +1,6 @@
 import { nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
-import { BindingElement } from "../../../../compiler";
+import { ArrayBindingPattern, BindingElement, Node, ObjectBindingPattern } from "../../../../compiler";
 import { getInfoFromTextWithDescendant } from "../../testHelpers";
 
 function getInfoFromTextWithBindingElement(text: string) {
@@ -98,6 +98,222 @@ describe("BindingElement", () => {
 
     it("should return undefined when it doesn't exit", () => {
       doTest("const { a } = { a: 1 };", undefined);
+    });
+  });
+
+  describe(nameof<BindingElement>("remove"), () => {
+    describe("object binding pattern", () => {
+      function doTest(text: string, index: number, expectedText: string) {
+        const { sourceFile, descendant } = getInfoFromTextWithDescendant<ObjectBindingPattern>(text, SyntaxKind.ObjectBindingPattern);
+        const elements = descendant.getElements();
+        const target = elements[index];
+        const siblings = elements.filter((_, i) => i !== index);
+        target.remove();
+        expect(target.wasForgotten()).to.be.true;
+        for (const sibling of siblings)
+          expect(sibling.wasForgotten()).to.be.false;
+        expect(sourceFile.getFullText()).to.equal(expectedText);
+      }
+
+      it("should remove when it's the only element", () => {
+        doTest("const { a } = obj;", 0, "const { } = obj;");
+      });
+
+      it("should remove when it's the only element without spaces", () => {
+        doTest("const {a} = obj;", 0, "const {} = obj;");
+      });
+
+      it("should remove when it's the only element with a trailing comma", () => {
+        doTest("const { a, } = obj;", 0, "const { } = obj;");
+      });
+
+      it("should remove when it's the only element on a separate line", () => {
+        doTest("const {\n    a\n} = obj;", 0, "const {\n} = obj;");
+      });
+
+      it("should remove the first element", () => {
+        doTest("const { a, b } = obj;", 0, "const { b } = obj;");
+      });
+
+      it("should remove a middle element", () => {
+        doTest("const { a, b, c } = obj;", 1, "const { a, c } = obj;");
+      });
+
+      it("should remove the last element", () => {
+        doTest("const { a, b } = obj;", 1, "const { a } = obj;");
+      });
+
+      it("should remove the last element when there is a trailing comma", () => {
+        doTest("const { a, b, } = obj;", 1, "const { a } = obj;");
+      });
+
+      it("should remove the first element when on separate lines", () => {
+        doTest(
+          "const {\n    a,\n    b,\n    c\n} = obj;",
+          0,
+          "const {\n    b,\n    c\n} = obj;",
+        );
+      });
+
+      it("should remove a middle element when on separate lines", () => {
+        doTest(
+          "const {\n    a,\n    b,\n    c\n} = obj;",
+          1,
+          "const {\n    a,\n    c\n} = obj;",
+        );
+      });
+
+      it("should remove the last element when on separate lines", () => {
+        doTest(
+          "const {\n    a,\n    b,\n    c\n} = obj;",
+          2,
+          "const {\n    a,\n    b\n} = obj;",
+        );
+      });
+
+      it("should remove the last element with a trailing comma when on separate lines", () => {
+        doTest(
+          "const {\n    a,\n    b,\n    c,\n} = obj;",
+          2,
+          "const {\n    a,\n    b\n} = obj;",
+        );
+      });
+
+      it("should remove an element with a property name and initializer", () => {
+        doTest("const { a: b = 1, c } = obj;", 0, "const { c } = obj;");
+      });
+
+      it("should remove a rest element", () => {
+        doTest("const { a, ...rest } = obj;", 1, "const { a } = obj;");
+      });
+
+      it("should remove a nested object binding element", () => {
+        doTest("const { a: { b, c }, d } = obj;", 0, "const { d } = obj;");
+      });
+
+      it("should remove an element inside a nested object binding pattern", () => {
+        const { sourceFile, descendant } = getInfoFromTextWithDescendant<ObjectBindingPattern>(
+          "const { a: { b, c }, d } = obj;",
+          SyntaxKind.ObjectBindingPattern,
+        );
+        const nested = descendant.getElements()[0].getNameNode() as ObjectBindingPattern;
+        nested.getElements()[0].remove();
+        expect(sourceFile.getFullText()).to.equal("const { a: { c }, d } = obj;");
+      });
+
+      it("should remove an element inside a parameter declaration", () => {
+        doTest(
+          "function f({ a, b }: { a: number; b: number }) {}",
+          0,
+          "function f({ b }: { a: number; b: number }) {}",
+        );
+      });
+    });
+
+    describe("array binding pattern", () => {
+      function doTest(text: string, index: number, expectedText: string) {
+        const { sourceFile, descendant } = getInfoFromTextWithDescendant<ArrayBindingPattern>(text, SyntaxKind.ArrayBindingPattern);
+        const elements = descendant.getElements();
+        const target = elements[index];
+        if (!Node.isBindingElement(target))
+          throw new Error("Expected a BindingElement at index.");
+        const siblings = elements.filter((_, i) => i !== index);
+        target.remove();
+        expect(target.wasForgotten()).to.be.true;
+        for (const sibling of siblings)
+          expect(sibling.wasForgotten()).to.be.false;
+        expect(sourceFile.getFullText()).to.equal(expectedText);
+      }
+
+      it("should remove when it's the only element", () => {
+        doTest("const [a] = arr;", 0, "const [] = arr;");
+      });
+
+      it("should remove when it's the only element on a separate line", () => {
+        doTest("const [\n    a\n] = arr;", 0, "const [\n] = arr;");
+      });
+
+      it("should remove the first element", () => {
+        doTest("const [a, b] = arr;", 0, "const [b] = arr;");
+      });
+
+      it("should remove a middle element", () => {
+        doTest("const [a, b, c] = arr;", 1, "const [a, c] = arr;");
+      });
+
+      it("should remove the last element", () => {
+        doTest("const [a, b] = arr;", 1, "const [a] = arr;");
+      });
+
+      it("should remove the last element when there is a trailing comma", () => {
+        doTest("const [a, b,] = arr;", 1, "const [a] = arr;");
+      });
+
+      it("should remove the first element when on separate lines", () => {
+        doTest(
+          "const [\n    a,\n    b,\n    c\n] = arr;",
+          0,
+          "const [\n    b,\n    c\n] = arr;",
+        );
+      });
+
+      it("should remove a middle element when on separate lines", () => {
+        doTest(
+          "const [\n    a,\n    b,\n    c\n] = arr;",
+          1,
+          "const [\n    a,\n    c\n] = arr;",
+        );
+      });
+
+      it("should remove the last element when on separate lines", () => {
+        doTest(
+          "const [\n    a,\n    b,\n    c\n] = arr;",
+          2,
+          "const [\n    a,\n    b\n] = arr;",
+        );
+      });
+
+      it("should remove an element with an initializer", () => {
+        doTest("const [a = 1, b] = arr;", 0, "const [b] = arr;");
+      });
+
+      it("should remove a rest element", () => {
+        doTest("const [a, ...rest] = arr;", 1, "const [a] = arr;");
+      });
+
+      it("should remove the last element when preceded by an omitted expression", () => {
+        doTest("const [, a] = arr;", 1, "const [,] = arr;");
+      });
+
+      it("should remove the last element with a trailing comma when preceded by an omitted expression", () => {
+        doTest("const [, a,] = arr;", 1, "const [,] = arr;");
+      });
+
+      it("should remove the last element when preceded by an element and an omitted expression", () => {
+        doTest("const [a, , b] = arr;", 2, "const [a, ,] = arr;");
+      });
+
+      it("should remove the first element when followed by an omitted expression", () => {
+        doTest("const [a, , b] = arr;", 0, "const [, b] = arr;");
+      });
+
+      it("should remove an element between omitted expressions", () => {
+        doTest("const [, a, , b] = arr;", 1, "const [, , b] = arr;");
+      });
+
+      it("should remove the last element preceded by an omitted expression on separate lines", () => {
+        doTest("const [\n    ,\n    a,\n] = arr;", 1, "const [\n    ,\n] = arr;");
+      });
+
+      it("should remove an element inside a nested array binding pattern", () => {
+        const { sourceFile, descendant } = getInfoFromTextWithDescendant<ArrayBindingPattern>(
+          "const [[a, b], c] = arr;",
+          SyntaxKind.ArrayBindingPattern,
+        );
+        const nested = (descendant.getElements()[0] as BindingElement).getNameNode() as ArrayBindingPattern;
+        (nested.getElements()[0] as BindingElement).remove();
+        expect(sourceFile.getFullText()).to.equal("const [[b], c] = arr;");
+      });
     });
   });
 });

@@ -17,6 +17,9 @@ import {
 } from "@ts-morph/common";
 import { SourceFileCache } from "./SourceFileCache";
 
+// fall back to Symbol.for("Symbol.dispose") on older runtimes to match TypeScript's downleveled using helper
+const disposeSymbol: typeof Symbol.dispose = (Symbol as any).dispose ?? Symbol.for("Symbol.dispose");
+
 /** Options for creating a project. */
 export interface ProjectOptions {
   /** Compiler options */
@@ -143,6 +146,9 @@ export class Project {
   readonly #languageServiceHost: ts.LanguageServiceHost;
   readonly #compilerHost: ts.CompilerHost;
   readonly #configFileParsingDiagnostics: ts.Diagnostic[];
+  #oldProgram: ts.Program | undefined;
+  #languageService: ts.LanguageService | undefined;
+  #isDisposed = false;
 
   /** @private */
   constructor(objs: {
@@ -425,14 +431,13 @@ export class Project {
     this.createProgram();
   }
 
-  /** @internal */
-  #oldProgram: ts.Program | undefined;
-
   /**
    * Creates a new program.
    * Note: You should get a new program any time source files are added, removed, or changed.
    */
   createProgram(options?: ts.CreateProgramOptions): ts.Program {
+    if (this.#isDisposed)
+      throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Project.");
     const oldProgram = this.#oldProgram;
     const program = ts.createProgram({
       rootNames: Array.from(this.#sourceFileCache.getSourceFilePaths()),
@@ -449,9 +454,12 @@ export class Project {
   /**
    * Gets the language service.
    */
-  @Memoize
   getLanguageService(): ts.LanguageService {
-    return ts.createLanguageService(this.#languageServiceHost, this.#sourceFileCache.documentRegistry);
+    if (this.#isDisposed)
+      throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Project.");
+    if (this.#languageService == null)
+      this.#languageService = ts.createLanguageService(this.#languageServiceHost, this.#sourceFileCache.documentRegistry);
+    return this.#languageService;
   }
 
   /**
@@ -569,6 +577,32 @@ export class Project {
       getEncoding: () => this.compilerOptions.getEncoding(),
       sourceFileContainer: this.#sourceFileCache,
     });
+  }
+
+  /**
+   * Disposes the project, releasing the language service, cached program, and cached source files.
+   * Safe to call multiple times.
+   */
+  dispose(): void {
+    if (this.#isDisposed)
+      return;
+
+    this.#isDisposed = true;
+    const languageService = this.#languageService;
+    this.#languageService = undefined;
+    this.#oldProgram = undefined;
+    try {
+      languageService?.dispose();
+    } finally {
+      this.#sourceFileCache.clear();
+    }
+  }
+
+  /**
+   * Disposes the project, releasing the language service, cached program, and cached source files.
+   */
+  [disposeSymbol](): void {
+    this.dispose();
   }
 }
 

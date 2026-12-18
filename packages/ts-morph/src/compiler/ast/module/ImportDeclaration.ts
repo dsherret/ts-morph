@@ -150,8 +150,12 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
     }
 
     // a namespace import or named import must exist... insert it beforehand
+    const phaseModifier = importClause.getPhaseModifier();
+    const insertPos = phaseModifier != null
+      ? importClause.getFirstChildByKindOrThrow(phaseModifier).getEnd()
+      : importKeyword.getEnd();
     insertIntoParentTextRange({
-      insertPos: importKeyword.getEnd(),
+      insertPos,
       parent: importClause,
       newText: ` ${text},`,
     });
@@ -208,11 +212,26 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
     if (this.getNamedImports().length > 0)
       throw new errors.InvalidOperationError("Cannot add a namespace import to an import declaration that has named imports.");
 
+    const importClause = this.getImportClause();
+    const namedBindings = importClause?.getNamedBindings();
+    if (namedBindings != null && Node.isNamedImports(namedBindings)) {
+      const needsTrailingSpace = importClause!.getNextSiblingIfKind(SyntaxKind.FromKeyword)?.getStart() === namedBindings.getEnd();
+      insertIntoParentTextRange({
+        parent: importClause!,
+        insertPos: namedBindings.getStart(),
+        newText: `* as ${text}${needsTrailingSpace ? " " : ""}`,
+        replacing: {
+          textLength: namedBindings.getWidth(),
+        },
+      });
+      return this;
+    }
+
     const defaultImport = this.getDefaultImport();
     if (defaultImport != null) {
       insertIntoParentTextRange({
         insertPos: defaultImport.getEnd(),
-        parent: this.getImportClause()!,
+        parent: importClause!,
         newText: `, * as ${text}`,
       });
       return this;
@@ -235,6 +254,21 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
     if (namespaceImport == null)
       return this;
 
+    const defaultImport = this.getDefaultImport();
+    const importClause = this.getImportClauseOrThrow();
+    if (defaultImport == null && importClause.isTypeOnly()) {
+      const namedBindings = importClause.getNamedBindingsOrThrow();
+      insertIntoParentTextRange({
+        parent: importClause,
+        newText: "{}",
+        insertPos: namedBindings.getStart(),
+        replacing: {
+          textLength: namedBindings.getWidth(),
+        },
+      });
+      return this;
+    }
+
     removeChildren({
       children: getChildrenToRemove.call(this),
       removePrecedingSpaces: true,
@@ -244,10 +278,8 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
     return this;
 
     function getChildrenToRemove(this: ImportDeclaration) {
-      const defaultImport = this.getDefaultImport();
-
       if (defaultImport == null)
-        return [this.getImportClauseOrThrow(), this.getLastChildByKindOrThrow(SyntaxKind.FromKeyword)];
+        return [importClause, this.getLastChildByKindOrThrow(SyntaxKind.FromKeyword)];
       else
         return [defaultImport.getNextSiblingIfKindOrThrow(SyntaxKind.CommaToken), namespaceImport!];
     }
@@ -422,6 +454,20 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
     }
 
     // ex. import { Export1 } from "module-name";
+    if (importClause.isTypeOnly()) {
+      if (this.getNamedImports().length === 0)
+        return this;
+      insertIntoParentTextRange({
+        parent: importClause,
+        newText: "{}",
+        insertPos: namedImportsNode.getStart(),
+        replacing: {
+          textLength: namedImportsNode.getWidth(),
+        },
+      });
+      return this;
+    }
+
     const fromKeyword = importClause.getNextSiblingIfKindOrThrow(SyntaxKind.FromKeyword);
     removeChildren({ children: [importClause, fromKeyword], removePrecedingSpaces: true });
     return this;
@@ -475,6 +521,9 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
   set(structure: Partial<ImportDeclarationStructure>) {
     callBaseSet(ImportDeclarationBase.prototype, this, structure);
 
+    if (structure.isTypeOnly === false)
+      this.setIsTypeOnly(false);
+
     if (structure.defaultImport != null)
       this.setDefaultImport(structure.defaultImport);
     else if (structure.hasOwnProperty(nameof(structure, "defaultImport")))
@@ -496,8 +545,8 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
     if (structure.moduleSpecifier != null)
       this.setModuleSpecifier(structure.moduleSpecifier);
 
-    if (structure.isTypeOnly != null)
-      this.setIsTypeOnly(structure.isTypeOnly);
+    if (structure.isTypeOnly)
+      this.setIsTypeOnly(true);
 
     if (structure.hasOwnProperty(nameof(structure, "attributes")))
       this.setAttributes(structure.attributes);

@@ -422,5 +422,12 @@ describe("InMemoryFileSystemHost", () => {
         "/dir/subDir/file2.ts",
       ]);
     });
+
+    it("should exclude files matching a negated relative dot glob", () => {
+      expect(fs.globSync(["./dir/**/*.ts", "!./dir/file1.d.ts"])).to.deep.equal([
+        "/dir/file1.ts",
+        "/dir/subDir/file2.ts",
+      ]);
+    });
   });
 });

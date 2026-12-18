@@ -56,6 +56,8 @@ export class Program {
   #getOrCreateCompilerObject!: () => ts.Program;
   /** @internal */
   #configFileParsingDiagnostics: ts.Diagnostic[];
+  /** @internal */
+  #isDisposed = false;
 
   /** @private */
   constructor(opts: ProgramCreationData) {
@@ -85,6 +87,9 @@ export class Program {
    * @internal
    */
   _reset(rootNames: ReadonlyArray<string>, host: ts.CompilerHost) {
+    if (this.#isDisposed)
+      return;
+
     const compilerOptions = this.#context.compilerOptions.get();
     this.#getOrCreateCompilerObject = () => {
       // need to use ts.createProgram instead of languageService.getProgram() because the
@@ -109,6 +114,26 @@ export class Program {
     }
 
     this.#typeChecker._reset(() => this.compilerObject.getTypeChecker());
+  }
+
+  /**
+   * Disposes the program, releasing references to the underlying compiler program.
+   * @internal
+   */
+  _dispose() {
+    if (this.#isDisposed)
+      return;
+
+    this.#isDisposed = true;
+    this.#createdCompilerObject = undefined;
+    this.#oldProgram = undefined;
+    this.#configFileParsingDiagnostics = [];
+    this.#getOrCreateCompilerObject = () => {
+      throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Program.");
+    };
+    this.#typeChecker._reset(() => {
+      throw new errors.InvalidOperationError("Cannot perform this operation on a disposed TypeChecker.");
+    });
   }
 
   /**

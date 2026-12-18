@@ -49,18 +49,15 @@ export function TypedNode<T extends Constructor<TypedNodeExtensionType>>(Base: T
       if (typeNode != null && typeNode.getText() === text)
         return this;
 
-      // remove previous type
-      const separatorSyntaxKind = getSeparatorSyntaxKindForNode(this);
-      const separatorNode = this.getFirstChildByKind(separatorSyntaxKind);
-
       let insertPos: number;
       let newText: string;
 
-      if (separatorNode == null) {
+      if (typeNode == null) {
+        const separatorSyntaxKind = getSeparatorSyntaxKindForNode(this);
         insertPos = getInsertPosWhenNoType(this);
         newText = (separatorSyntaxKind === SyntaxKind.EqualsToken ? " = " : ": ") + text;
       } else {
-        insertPos = typeNode!.getStart();
+        insertPos = typeNode.getStart();
         newText = text;
       }
 
@@ -77,15 +74,17 @@ export function TypedNode<T extends Constructor<TypedNodeExtensionType>>(Base: T
       return this;
 
       function getInsertPosWhenNoType(node: Node) {
-        let identifier = node.getFirstChildByKind(SyntaxKind.Identifier) ?? node.getFirstChildByKind(
-          SyntaxKind.ArrayBindingPattern,
-        ) ?? node.getFirstChildIfKindOrThrow(
-          SyntaxKind.ObjectBindingPattern,
-          "A first child of the kind Identifier, ArrayBindingPattern, or ObjectBindingPattern was expected.",
-        );
+        const nameNode = Node.hasName(node)
+          ? node.getNameNode()
+          : node.getFirstChildByKind(SyntaxKind.Identifier)
+            ?? node.getFirstChildByKind(SyntaxKind.ArrayBindingPattern)
+            ?? node.getFirstChildIfKindOrThrow(
+              SyntaxKind.ObjectBindingPattern,
+              "A first child of the kind Identifier, ArrayBindingPattern, or ObjectBindingPattern was expected.",
+            );
 
-        const nextSibling = identifier.getNextSibling();
-        const insertAfterNode = isQuestionOrExclamation(nextSibling) ? nextSibling : identifier;
+        const nextSibling = nameNode.getNextSibling();
+        const insertAfterNode = isQuestionOrExclamation(nextSibling) ? nextSibling : nameNode;
 
         return insertAfterNode.getEnd();
       }
@@ -110,8 +109,14 @@ export function TypedNode<T extends Constructor<TypedNodeExtensionType>>(Base: T
     }
 
     removeType() {
-      if (this.getKind() === SyntaxKind.TypeAliasDeclaration)
-        throw new errors.NotSupportedError(`Cannot remove the type of a type alias. Use ${nameof<TypedNode>("setType")} instead.`);
+      switch (this.getKind()) {
+        case SyntaxKind.TypeAliasDeclaration:
+          throw new errors.NotSupportedError(`Cannot remove the type of a type alias. Use ${nameof<TypedNode>("setType")} instead.`);
+        case SyntaxKind.AsExpression:
+        case SyntaxKind.SatisfiesExpression:
+        case SyntaxKind.TypeAssertionExpression:
+          throw new errors.NotSupportedError(`Cannot remove the type of a ${this.getKindName()}. Use ${nameof<TypedNode>("setType")} instead.`);
+      }
 
       const typeNode = this.getTypeNode();
       if (typeNode == null)

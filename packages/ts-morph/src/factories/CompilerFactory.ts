@@ -74,6 +74,7 @@ export class CompilerFactory {
   readonly #directoryCache: DirectoryCache;
   readonly #sourceFileAddedEventContainer = new EventContainer<SourceFile>();
   readonly #sourceFileRemovedEventContainer = new EventContainer<SourceFile>();
+  readonly #onCompilerOptionsModified: () => void;
 
   readonly documentRegistry: DocumentRegistry;
 
@@ -86,14 +87,15 @@ export class CompilerFactory {
     this.#directoryCache = new DirectoryCache(context);
 
     // prevent memory leaks when the document registry key changes by just resetting it
-    context.compilerOptions.onModified(() => {
+    this.#onCompilerOptionsModified = () => {
       // repopulate the cache
       const currentSourceFiles = Array.from(this.#sourceFileCacheByFilePath.values()); // store this to prevent modifying while iterating
       for (const sourceFile of currentSourceFiles) {
         // re-parse the source files in the new document registry, then populate the cache with the new nodes
         replaceSourceFileForCacheUpdate(sourceFile);
       }
-    });
+    };
+    context.compilerOptions.onModified(this.#onCompilerOptionsModified);
     this.#context = context;
   }
 
@@ -142,10 +144,14 @@ export class CompilerFactory {
 
   /**
    * Occurs when a source file is removed from the cache.
-   * @param subscription - Subscripton.
+   * @param subscription - Subscription.
+   * @param subscribe - Whether to subscribe or unsubscribe (default to true).
    */
-  onSourceFileRemoved(subscription: (sourceFile: SourceFile) => void) {
-    this.#sourceFileRemovedEventContainer.subscribe(subscription);
+  onSourceFileRemoved(subscription: (sourceFile: SourceFile) => void, subscribe = true) {
+    if (subscribe)
+      this.#sourceFileRemovedEventContainer.subscribe(subscription);
+    else
+      this.#sourceFileRemovedEventContainer.unsubscribe(subscription);
   }
 
   /**
@@ -685,11 +691,16 @@ export class CompilerFactory {
       if (isPromise(result)) {
         wasPromise = true;
         return result.then(value => {
-          if (Node.isNode(value))
-            this.#nodeCache.rememberNode(value);
-
-          this.#nodeCache.forgetLastPoint();
+          try {
+            if (Node.isNode(value))
+              this.#nodeCache.rememberNode(value);
+          } finally {
+            this.#nodeCache.forgetLastPoint();
+          }
           return value;
+        }, err => {
+          this.#nodeCache.forgetLastPoint();
+          throw err;
         });
       }
     } finally {
@@ -701,5 +712,20 @@ export class CompilerFactory {
     function isPromise<TValue>(value: unknown): value is Promise<TValue> {
       return value != null && typeof (value as any).then === "function";
     }
+  }
+
+  /**
+   * Disposes all cached nodes, source files, directories, and event listeners.
+   */
+  dispose() {
+    this.#context.compilerOptions.onModified(this.#onCompilerOptionsModified, false);
+    this.#sourceFileAddedEventContainer.clear();
+    this.#sourceFileRemovedEventContainer.clear();
+    for (const node of this.#nodeCache.getValues())
+      node._dispose();
+    this.#nodeCache.clear();
+    this.#sourceFileCacheByFilePath.clear();
+    this.#directoryCache.clear();
+    this.documentRegistry.clear();
   }
 }

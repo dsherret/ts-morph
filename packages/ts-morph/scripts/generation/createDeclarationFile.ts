@@ -46,6 +46,8 @@ export async function createDeclarationFile() {
   hideSpecificDeclarations();
   log("Hiding base declarations...");
   hideBaseDeclarations();
+  log("Normalizing dispose symbol names...");
+  normalizeDisposeSymbolNames();
   log("Removing import types...");
   statements.forEach(statement =>
     forEachTypeText(
@@ -138,6 +140,18 @@ export async function createDeclarationFile() {
 
       // the trick is to mark these as not exported in the declaration file
       statement.isExported = false;
+    }
+  }
+
+  function normalizeDisposeSymbolNames() {
+    for (const statement of statements) {
+      if (statement.kind === tsMorph.StructureKind.Class && statement.methods) {
+        for (const method of statement.methods) {
+          // qualify via globalThis because ts-morph.d.ts exports its own `Symbol` class in the same scope
+          if (method.name === "[disposeSymbol]")
+            method.name = "[globalThis.Symbol.dispose]";
+        }
+      }
     }
   }
 

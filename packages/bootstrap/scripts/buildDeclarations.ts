@@ -6,7 +6,7 @@ const declarationProject = createDeclarationProject({
 const emitMainFile = declarationProject.getSourceFileOrThrow("./dist/index.d.ts");
 const writeProject = new tsMorph.Project({
   compilerOptions: {
-    target: tsMorph.ts.ScriptTarget.ES2018,
+    target: tsMorph.ts.ScriptTarget.ESNext,
     moduleResolution: tsMorph.ts.ModuleResolutionKind.Bundler,
   },
   manipulationSettings: {
@@ -45,6 +45,12 @@ writer.writeLine(`export { ts };`);
 // todo: format using dprint
 declarationFile.replaceWithText(writer.toString());
 makeConstructorsPrivate(declarationFile);
+for (const classDec of declarationFile.getClasses()) {
+  for (const method of classDec.getMethods()) {
+    if (method.getName() === "[disposeSymbol]")
+      method.getNameNode().replaceWithText("[Symbol.dispose]");
+  }
+}
 declarationFile.saveSync();
 
 const diagnostics = writeProject.getPreEmitDiagnostics().filter(d => !d.getSourceFile()?.isInNodeModules());

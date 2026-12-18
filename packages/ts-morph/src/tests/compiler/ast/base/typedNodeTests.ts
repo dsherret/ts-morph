@@ -1,8 +1,21 @@
-import { errors, nameof } from "@ts-morph/common";
+import { errors, nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
-import { ClassDeclaration, FunctionDeclaration, Node, PropertyDeclaration, TypeAliasDeclaration, TypedNode, VariableStatement } from "../../../../compiler";
+import {
+  AsExpression,
+  ClassDeclaration,
+  FunctionDeclaration,
+  InterfaceDeclaration,
+  NamedTupleMember,
+  Node,
+  PropertyDeclaration,
+  SatisfiesExpression,
+  TypeAliasDeclaration,
+  TypeAssertion,
+  TypedNode,
+  VariableStatement,
+} from "../../../../compiler";
 import { TypedNodeStructure } from "../../../../structures";
-import { getInfoFromText } from "../../testHelpers";
+import { getInfoFromText, getInfoFromTextWithDescendant } from "../../testHelpers";
 
 describe("TypedNode", () => {
   const { sourceFile: mainSourceFile } = getInfoFromText("var myImplicitVar = 1; var myExplicitVar: string; type TypeAlias1 = string;");
@@ -84,6 +97,81 @@ describe("TypedNode", () => {
       it("should remove when the type is empty", () => {
         doTest(`class Identifier { prop: string = ""; }`, "", `class Identifier { prop = ""; }`);
       });
+
+      it("should set on private, string, numeric, and computed property names", () => {
+        doTest(`class Identifier { #prop = foo; }`, "number", `class Identifier { #prop: number = foo; }`);
+        doTest(`class Identifier { #prop?; }`, "number", `class Identifier { #prop?: number; }`);
+        doTest(`class Identifier { "prop-name" = foo; }`, "number", `class Identifier { "prop-name": number = foo; }`);
+        doTest(`class Identifier { 123 = foo; }`, "number", `class Identifier { 123: number = foo; }`);
+        doTest(`class Identifier { [key] = foo; }`, "number", `class Identifier { [key]: number = foo; }`);
+      });
+    });
+
+    describe("interface properties", () => {
+      it("should set on non-identifier property signatures", () => {
+        const { firstChild } = getInfoFromText<InterfaceDeclaration>(`interface I { "a-b"?; [key]; 123; }`);
+        for (const prop of firstChild.getProperties())
+          prop.setType("number");
+        expect(firstChild.getText()).to.equal(`interface I { "a-b"?: number; [key]: number; 123: number; }`);
+      });
+    });
+
+    describe("type expressions", () => {
+      it("should set the type of an as expression", () => {
+        const { descendant, sourceFile } = getInfoFromTextWithDescendant<AsExpression>(`const x = a as string;`, SyntaxKind.AsExpression);
+        descendant.setType("number");
+        expect(sourceFile.getFullText()).to.equal(`const x = a as number;`);
+      });
+
+      it("should set the type of an as expression with a non-identifier operand", () => {
+        const { descendant, sourceFile } = getInfoFromTextWithDescendant<AsExpression>(`const x = 1 as string;`, SyntaxKind.AsExpression);
+        descendant.setType("number");
+        expect(sourceFile.getFullText()).to.equal(`const x = 1 as number;`);
+      });
+
+      it("should set the type of a satisfies expression", () => {
+        const { descendant, sourceFile } = getInfoFromTextWithDescendant<SatisfiesExpression>(`const x = a satisfies string;`, SyntaxKind.SatisfiesExpression);
+        descendant.setType("number");
+        expect(sourceFile.getFullText()).to.equal(`const x = a satisfies number;`);
+      });
+
+      it("should set the type of a type assertion expression", () => {
+        const { descendant, sourceFile } = getInfoFromTextWithDescendant<TypeAssertion>(
+          `const x = <string>a; const y = 1;`,
+          SyntaxKind.TypeAssertionExpression,
+        );
+        descendant.setType("number | undefined");
+        expect(descendant.wasForgotten()).to.be.false;
+        expect(sourceFile.getFullText()).to.equal(`const x = <number | undefined>a; const y = 1;`);
+      });
+
+      it("should throw NotSupportedError when setting empty type on type expressions", () => {
+        const { descendant: asExpr } = getInfoFromTextWithDescendant<AsExpression>(`const x = a as string;`, SyntaxKind.AsExpression);
+        expect(() => asExpr.setType("")).to.throw(errors.NotSupportedError);
+
+        const { descendant: satisfiesExpr } = getInfoFromTextWithDescendant<SatisfiesExpression>(
+          `const x = a satisfies string;`,
+          SyntaxKind.SatisfiesExpression,
+        );
+        expect(() => satisfiesExpr.setType("")).to.throw(errors.NotSupportedError);
+
+        const { descendant: assertionExpr } = getInfoFromTextWithDescendant<TypeAssertion>(`const x = <string>a;`, SyntaxKind.TypeAssertionExpression);
+        expect(() => assertionExpr.setType("")).to.throw(errors.NotSupportedError);
+      });
+    });
+
+    describe("named tuple member", () => {
+      it("should set the type of a named tuple member", () => {
+        const { descendant, sourceFile } = getInfoFromTextWithDescendant<NamedTupleMember>(`type T = [a: string];`, SyntaxKind.NamedTupleMember);
+        descendant.setType("number");
+        expect(sourceFile.getFullText()).to.equal(`type T = [a: number];`);
+      });
+
+      it("should set the type of a rest named tuple member", () => {
+        const { descendant, sourceFile } = getInfoFromTextWithDescendant<NamedTupleMember>(`type T = [...a: string[]];`, SyntaxKind.NamedTupleMember);
+        descendant.setType("number[]");
+        expect(sourceFile.getFullText()).to.equal(`type T = [...a: number[]];`);
+      });
     });
 
     describe("function parameters", () => {
@@ -108,6 +196,10 @@ describe("TypedNode", () => {
 
       it("should set with array binding pattern", () => {
         doTest(`function Identifier([foo]) {}`, "number[]", `function Identifier([foo]: number[]) {}`);
+      });
+
+      it("should set on a rest parameter", () => {
+        doTest(`function Identifier(...args) {}`, "string[]", `function Identifier(...args: string[]) {}`);
       });
 
       it("should set when explicit", () => {
@@ -157,6 +249,11 @@ describe("TypedNode", () => {
         doTest(`var identifier;`, "number", `var identifier: number;`);
       });
 
+      it("should set with binding pattern and exclamation token", () => {
+        doTest(`const { a } = foo;`, "{ a: number }", `const { a }: { a: number } = foo;`);
+        doTest(`let x!;`, "number", `let x!: number;`);
+      });
+
       it("should set when type exists", () => {
         doTest(`var identifier: string;`, "number", `var identifier: number;`);
       });
@@ -196,7 +293,21 @@ describe("TypedNode", () => {
 
     it("should throw an error when removing a type alias", () => {
       const { firstChild } = getInfoFromText<TypeAliasDeclaration>(`type Identifier = string;`);
-      expect(() => firstChild.removeType()).to.throw();
+      expect(() => firstChild.removeType()).to.throw(errors.NotSupportedError);
+    });
+
+    it("should throw NotSupportedError when removing the type of type expressions", () => {
+      const { descendant: asExpr } = getInfoFromTextWithDescendant<AsExpression>(`const x = a as string;`, SyntaxKind.AsExpression);
+      expect(() => asExpr.removeType()).to.throw(errors.NotSupportedError);
+
+      const { descendant: satisfiesExpr } = getInfoFromTextWithDescendant<SatisfiesExpression>(
+        `const x = a satisfies string;`,
+        SyntaxKind.SatisfiesExpression,
+      );
+      expect(() => satisfiesExpr.removeType()).to.throw(errors.NotSupportedError);
+
+      const { descendant: assertionExpr } = getInfoFromTextWithDescendant<TypeAssertion>(`const x = <string>a;`, SyntaxKind.TypeAssertionExpression);
+      expect(() => assertionExpr.removeType()).to.throw(errors.NotSupportedError);
     });
   });
 

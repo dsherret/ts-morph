@@ -40,6 +40,7 @@ export class ProjectContext {
   readonly #compilerOptions: CompilerOptionsContainer;
   readonly #customTypeChecker: TypeChecker | undefined;
   readonly #project: Project | undefined;
+  #isDisposed = false;
 
   get project(): Project {
     if (this.#project == null)
@@ -210,6 +211,23 @@ export class ProjectContext {
       getEncoding: () => this.getEncoding(),
       sourceFileContainer: this.getSourceFileContainer(),
     });
+  }
+
+  /**
+   * Disposes the project context and releases its resources.
+   */
+  dispose() {
+    if (this.#isDisposed)
+      return;
+
+    this.#isDisposed = true;
+    try {
+      this.#languageService?.dispose();
+    } finally {
+      this.compilerFactory.dispose();
+      this.inProjectCoordinator.clear();
+      this.lazyReferenceCoordinator.clearDirtySourceFiles();
+    }
   }
 
   #getToolRequiredError(name: string) {

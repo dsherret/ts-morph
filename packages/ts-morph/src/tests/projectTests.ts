@@ -1629,6 +1629,106 @@ describe("Project", () => {
         const result = await resultPromise;
         expect(result).to.equal(5);
       });
+
+      it("should forget nodes and pop the forget point when the promise rejects", async () => {
+        const project = new Project({ useInMemoryFileSystem: true });
+        const sourceFile = project.createSourceFile("file.ts", "class A {} class B {}");
+        let classA!: ClassDeclaration;
+        let classB!: ClassDeclaration;
+        let caughtError: unknown;
+
+        try {
+          await project.forgetNodesCreatedInBlock(async remember => {
+            await Promise.resolve();
+            classA = sourceFile.getClassOrThrow("A");
+            classB = sourceFile.getClassOrThrow("B");
+            remember(classB);
+            throw new Error("boom");
+          });
+        } catch (err) {
+          caughtError = err;
+        }
+
+        expect(caughtError).to.be.instanceOf(Error);
+        expect((caughtError as Error).message).to.equal("boom");
+        expect(classA.wasForgotten()).to.be.true;
+        expect(classB.wasForgotten()).to.be.false;
+      });
+
+      it("should pop the inner forget point when a nested async block rejects", async () => {
+        const project = new Project({ useInMemoryFileSystem: true });
+        const sourceFileA = project.createSourceFile("a.ts", "class A {}");
+        const sourceFileB = project.createSourceFile("b.ts", "class B {}");
+        const sourceFileC = project.createSourceFile("c.ts", "class C {}");
+        let classA!: ClassDeclaration;
+        let classB!: ClassDeclaration;
+        let classC!: ClassDeclaration;
+
+        await project.forgetNodesCreatedInBlock(async () => {
+          classA = sourceFileA.getClassOrThrow("A");
+          try {
+            await project.forgetNodesCreatedInBlock(async () => {
+              await Promise.resolve();
+              classB = sourceFileB.getClassOrThrow("B");
+              throw new Error("inner boom");
+            });
+          } catch {
+            // expected
+          }
+          expect(classA.wasForgotten()).to.be.false;
+          expect(classB.wasForgotten()).to.be.true;
+          classC = sourceFileC.getClassOrThrow("C");
+        });
+
+        expect(classA.wasForgotten()).to.be.true;
+        expect(classC.wasForgotten()).to.be.true;
+      });
+
+      it("should forget nodes when a custom thenable without finally rejects", async () => {
+        const project = new Project({ useInMemoryFileSystem: true });
+        const sourceFile = project.createSourceFile("file.ts", "class A {}");
+        let classA!: ClassDeclaration;
+        let caughtError: unknown;
+
+        try {
+          await project.forgetNodesCreatedInBlock(() => {
+            classA = sourceFile.getClassOrThrow("A");
+            return {
+              then(_onFulfilled?: any, onRejected?: any) {
+                return Promise.resolve().then(() => onRejected(new Error("thenable boom")));
+              },
+            } as Promise<void>;
+          });
+        } catch (err) {
+          caughtError = err;
+        }
+
+        expect(caughtError).to.be.instanceOf(Error);
+        expect((caughtError as Error).message).to.equal("thenable boom");
+        expect(classA.wasForgotten()).to.be.true;
+      });
+
+      it("should forget other nodes if the promise resolves to a forgotten node", async () => {
+        const project = new Project({ useInMemoryFileSystem: true });
+        const sourceFile = project.createSourceFile("file.ts", "class A {} class B {}");
+        let classA!: ClassDeclaration;
+        let caughtError: unknown;
+
+        try {
+          await project.forgetNodesCreatedInBlock(async () => {
+            await Promise.resolve();
+            classA = sourceFile.getClassOrThrow("A");
+            const classB = sourceFile.getClassOrThrow("B");
+            classB.forget();
+            return classB;
+          });
+        } catch (err) {
+          caughtError = err;
+        }
+
+        expect(caughtError).to.be.instanceOf(errors.InvalidOperationError);
+        expect(classA.wasForgotten()).to.be.true;
+      });
     });
   });
 
@@ -1864,6 +1964,135 @@ describe("Project", () => {
       expect(project.getConfigFileParsingDiagnostics().map(d => d.getMessageText())).to.deep.equal([
         `No inputs were found in config file '/tsconfig.json'. Specified 'include' paths were '["**/*"]' and 'exclude' paths were '[]'.`,
       ]);
+    });
+  });
+
+  describe(nameof<Project>("dispose"), () => {
+    it("should dispose the underlying language service once and be idempotent", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      project.createSourceFile("file.ts", "export const x = 1;");
+      project.getPreEmitDiagnostics();
+
+      const compilerLanguageService = project.getLanguageService().compilerObject;
+      const originalDispose = compilerLanguageService.dispose.bind(compilerLanguageService);
+      let disposeCount = 0;
+      compilerLanguageService.dispose = () => {
+        disposeCount++;
+        return originalDispose();
+      };
+
+      project.dispose();
+      expect(disposeCount).to.equal(1);
+
+      project.dispose();
+      expect(disposeCount).to.equal(1);
+    });
+
+    it("should clear the created compiler program and forget cached source files and nodes", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const sourceFile = project.createSourceFile("file.ts", "export class Foo { bar() {} }");
+      const classDecl = sourceFile.getClassOrThrow("Foo");
+      const methodDecl = classDecl.getMethodOrThrow("bar");
+      const program = project.getProgram();
+
+      project.getPreEmitDiagnostics();
+      expect(program._isCompilerProgramCreated()).to.be.true;
+      expect(sourceFile.wasForgotten()).to.be.false;
+      expect(classDecl.wasForgotten()).to.be.false;
+      expect(methodDecl.wasForgotten()).to.be.false;
+
+      project.dispose();
+
+      expect(program._isCompilerProgramCreated()).to.be.false;
+      expect(sourceFile.wasForgotten()).to.be.true;
+      expect(classDecl.wasForgotten()).to.be.true;
+      expect(methodDecl.wasForgotten()).to.be.true;
+      expect(project.getSourceFiles()).to.deep.equal([]);
+      expect(project.getDirectories()).to.deep.equal([]);
+    });
+
+    it("should throw when accessing underlying compiler objects or disposed nodes after disposal", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const sourceFile = project.createSourceFile("file.ts", "export const x = 1;");
+      const varStmt = sourceFile.getVariableStatements()[0];
+      project.getPreEmitDiagnostics();
+      project.dispose();
+
+      expect(() => project.getPreEmitDiagnostics()).to.throw(errors.InvalidOperationError);
+      expect(() => project.getProgram().compilerObject).to.throw(errors.InvalidOperationError);
+      expect(() => project.getTypeChecker().compilerObject).to.throw(errors.InvalidOperationError);
+      expect(() => project.getLanguageService().compilerObject).to.throw(errors.InvalidOperationError);
+      expect(() => sourceFile.getFullText()).to.throw(errors.InvalidOperationError);
+      expect(() => varStmt.getText()).to.throw(errors.InvalidOperationError);
+      expect(() => project.compilerOptions.set({ strict: true })).to.not.throw();
+    });
+
+    it("should allow disposing project and language service in either order", () => {
+      const project1 = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const ls1 = project1.getLanguageService();
+      expect(() => project1.dispose()).to.not.throw();
+      expect(() => ls1.dispose()).to.not.throw();
+
+      const project2 = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const ls2 = project2.getLanguageService();
+      expect(() => ls2.dispose()).to.not.throw();
+      expect(() => project2.dispose()).to.not.throw();
+    });
+
+    it("should retain files saved to a caller-supplied file system", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      const project = new Project({ fileSystem, skipLoadingLibFiles: true });
+      project.createSourceFile("/saved.ts", "export const saved = true;");
+      project.saveSync();
+
+      project.dispose();
+
+      expect(fileSystem.fileExistsSync("/saved.ts")).to.be.true;
+      expect(fileSystem.readFileSync("/saved.ts")).to.equal("export const saved = true;");
+    });
+
+    it("should not throw when disposed inside forgetNodesCreatedInBlock", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const sourceFile = project.createSourceFile("file.ts", "export const x = 1;");
+
+      expect(() => {
+        project.forgetNodesCreatedInBlock(() => {
+          sourceFile.getVariableStatements();
+          project.dispose();
+        });
+      }).to.not.throw();
+    });
+
+    it("should allow creating and using fresh projects after disposing prior ones", () => {
+      for (let i = 0; i < 5; i++) {
+        const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+        const sf = project.createSourceFile(`file${i}.ts`, `export const v${i}: number = ${i};`);
+        expect(project.getProgram().getSemanticDiagnostics(sf)).to.have.lengthOf(0);
+        project.dispose();
+      }
+
+      const fresh = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const finalSf = fresh.createSourceFile("final.ts", "export const done: number = 1;");
+      expect(fresh.getProgram().getSemanticDiagnostics(finalSf)).to.have.lengthOf(0);
+      fresh.dispose();
+    });
+
+    it("should dispose via Symbol.dispose and using declarations", () => {
+      const directProject = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      directProject.createSourceFile("a.ts", "export const a = 1;");
+      directProject[Symbol.dispose]();
+      expect(() => directProject.getLanguageService().compilerObject).to.throw(errors.InvalidOperationError);
+
+      let capturedProject!: Project;
+      {
+        using scopedProject = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+        capturedProject = scopedProject;
+        const sf = scopedProject.createSourceFile("b.ts", "export const b: number = 2;");
+        expect(scopedProject.getProgram().getSemanticDiagnostics(sf)).to.have.lengthOf(0);
+      }
+
+      expect(() => capturedProject.getLanguageService().compilerObject).to.throw(errors.InvalidOperationError);
+      expect(() => capturedProject.getProgram().compilerObject).to.throw(errors.InvalidOperationError);
     });
   });
 });

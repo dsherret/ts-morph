@@ -1,4 +1,4 @@
-import { getLibFiles, InMemoryFileSystemHost, nameof, ts } from "@ts-morph/common";
+import { errors, getLibFiles, InMemoryFileSystemHost, nameof, ResolutionHosts, ts } from "@ts-morph/common";
 import { expect } from "chai";
 import { EOL } from "node:os";
 import { createProject, createProjectSync, Project, ProjectOptions } from "../Project";
@@ -161,6 +161,20 @@ describe("Project", () => {
             "/main.ts",
             "/main.ts",
           ]);
+        });
+
+        it("should handle unresolved imports with ResolutionHosts.deno", async () => {
+          const project = await create({
+            useInMemoryFileSystem: true,
+            resolutionHost: ResolutionHosts.deno,
+          });
+          project.createSourceFile("/Test.ts", "export class Test {}");
+          const mainFile = project.createSourceFile("/main.ts", `import "./missing.ts";\nimport { Test } from "./Test.ts";\nconst t = new Test();`);
+          const typeChecker = project.createProgram().getTypeChecker();
+          const missingSpec = (mainFile.statements[0] as ts.ImportDeclaration).moduleSpecifier;
+          const existingSpec = (mainFile.statements[1] as ts.ImportDeclaration).moduleSpecifier;
+          expect(typeChecker.getSymbolAtLocation(missingSpec)).to.be.undefined;
+          expect(typeChecker.getSymbolAtLocation(existingSpec)?.getName()).to.equal(`"/Test"`);
         });
       });
 
@@ -793,6 +807,84 @@ describe("Project", () => {
       expect(project.createProgram().getConfigFileParsingDiagnostics().map(d => d.messageText)).to.deep.equal([
         `No inputs were found in config file '/tsconfig.json'. Specified 'include' paths were '["**/*"]' and 'exclude' paths were '[]'.`,
       ]);
+    });
+  });
+
+  describe(nameof<Project>("dispose"), () => {
+    it("should dispose the language service once when created and be idempotent", () => {
+      const { project } = setup();
+      project.createSourceFile("file.ts", "export const x = 1;");
+      const languageService = project.getLanguageService();
+      const originalDispose = languageService.dispose.bind(languageService);
+      let disposeCount = 0;
+      languageService.dispose = () => {
+        disposeCount++;
+        return originalDispose();
+      };
+
+      project.dispose();
+      expect(disposeCount).to.equal(1);
+
+      project.dispose();
+      expect(disposeCount).to.equal(1);
+    });
+
+    it("should not create a language service if never requested before disposal", () => {
+      function countHostCalls(action: (project: Project) => void) {
+        const fileSystem = new InMemoryFileSystemHost();
+        const project = createProjectSync({ fileSystem, skipLoadingLibFiles: true });
+        project.createSourceFile("file.ts", "export const x = 1;");
+
+        let getCurrentDirectoryCalls = 0;
+        const originalGetCurrentDirectory = fileSystem.getCurrentDirectory.bind(fileSystem);
+        fileSystem.getCurrentDirectory = () => {
+          getCurrentDirectoryCalls++;
+          return originalGetCurrentDirectory();
+        };
+
+        action(project);
+        return getCurrentDirectoryCalls;
+      }
+
+      // control: creating a language service queries the host
+      expect(countHostCalls(project => project.getLanguageService())).to.be.greaterThan(0);
+      expect(countHostCalls(project => project.dispose())).to.equal(0);
+    });
+
+    it("should clear cached source files and throw on compiler operations after disposal", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync("/existing.ts", "export const a = 1;");
+      const project = createProjectSync({ fileSystem, skipLoadingLibFiles: true });
+      project.createSourceFile("/file.ts", "export const x = 1;");
+      project.createProgram();
+      expect(project.getSourceFiles()).to.have.lengthOf(1);
+
+      project.dispose();
+
+      expect(project.getSourceFiles()).to.deep.equal([]);
+      expect(project.getSourceFile("/file.ts")).to.be.undefined;
+      expect(fileSystem.fileExistsSync("/existing.ts")).to.be.true;
+
+      expect(() => project.createProgram()).to.throw(errors.InvalidOperationError);
+      expect(() => project.getLanguageService()).to.throw(errors.InvalidOperationError);
+    });
+
+    it("should dispose via Symbol.dispose and using declarations", () => {
+      const directProject = createProjectSync({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      directProject.createSourceFile("a.ts", "export const a = 1;");
+      directProject[Symbol.dispose]();
+      expect(() => directProject.createProgram()).to.throw(errors.InvalidOperationError);
+
+      let capturedProject!: Project;
+      {
+        using scopedProject = createProjectSync({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+        capturedProject = scopedProject;
+        scopedProject.createSourceFile("b.ts", "export const b = 2;");
+        expect(scopedProject.createProgram().getSourceFile("/b.ts")).to.not.be.undefined;
+      }
+
+      expect(() => capturedProject.createProgram()).to.throw(errors.InvalidOperationError);
+      expect(() => capturedProject.getLanguageService()).to.throw(errors.InvalidOperationError);
     });
   });
 

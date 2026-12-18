@@ -457,7 +457,7 @@ describe("ClassLikeDeclarationBase", () => {
         docs: [{ description: "Test" }],
         statements: ["console;"],
       };
-      doTest("class c {\n}", 0, structure, "class c {\n    static {\n        console;\n    }\n}");
+      doTest("class c {\n}", 0, structure, "class c {\n    /** Test */\n    static {\n        console;\n    }\n}");
     });
   });
 
@@ -680,6 +680,13 @@ describe("ClassLikeDeclarationBase", () => {
 
     it("should insert at index", () => {
       doTest("class c {\n    prop1;\n    prop3;\n}", 1, { name: "prop2" }, "class c {\n    prop1;\n    prop2;\n    prop3;\n}");
+    });
+
+    it("should insert at a negative index", () => {
+      const { firstChild } = getInfoFromText<ClassDeclaration>("class c {\n    prop1;\n    prop3;\n}");
+      const result = firstChild.insertProperty(-1, { name: "prop2" });
+      expect(result.getName()).to.equal("prop2");
+      expect(firstChild.getText()).to.equal("class c {\n    prop1;\n    prop2;\n    prop3;\n}");
     });
   });
 

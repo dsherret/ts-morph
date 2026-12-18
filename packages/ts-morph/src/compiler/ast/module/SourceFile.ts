@@ -108,6 +108,17 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
     this.#modifiedEventContainer.fire(this);
   }
 
+  /**
+   * Releases internal references when the owning project is disposed.
+   * @internal
+   */
+  _dispose() {
+    super._dispose();
+    this._referenceContainer.clear();
+    this.#modifiedEventContainer.clear();
+    this.#preModifiedEventContainer.clear();
+  }
+
   /** @internal */
   protected _clearInternals() {
     super._clearInternals();
@@ -176,15 +187,32 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
   }
 
   /**
-   * Gets the line and column number at the provided position (1-indexed).
+   * Gets the line and column number (1-indexed) at the provided position.
    * @param pos - Position in the source file.
    */
   getLineAndColumnAtPos(pos: number) {
-    const fullText = this.getFullText();
+    errors.throwIfOutOfRange(pos, [0, this.getFullText().length], "pos");
+    const { line, character } = this.compilerNode.getLineAndCharacterOfPosition(pos);
     return {
-      line: StringUtils.getLineNumberAtPos(fullText, pos),
-      column: StringUtils.getLengthFromLineStartAtPos(fullText, pos) + 1,
+      line: line + 1,
+      column: character + 1,
     };
+  }
+
+  /**
+   * Gets the position at the provided line and column number (1-indexed).
+   * @param line - Line number in the source file (1-indexed).
+   * @param column - Column number in the source file (1-indexed).
+   */
+  getPosAtLineAndColumn(line: number, column: number) {
+    const lineStarts = this.compilerNode.getLineStarts();
+    errors.throwIfOutOfRange(line, [1, lineStarts.length], "line");
+    const lineIndex = line - 1;
+    const maxColumn = lineIndex < lineStarts.length - 1
+      ? lineStarts[lineIndex + 1] - lineStarts[lineIndex]
+      : this.getFullText().length - lineStarts[lineIndex] + 1;
+    errors.throwIfOutOfRange(column, [1, maxColumn], "column");
+    return this.compilerNode.getPositionOfLineAndCharacter(lineIndex, column - 1);
   }
 
   /**

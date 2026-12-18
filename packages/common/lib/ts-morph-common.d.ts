@@ -236,6 +236,10 @@ export declare class DocumentRegistry implements ts.DocumentRegistry {
      * @param fileName - File name to remove.
      */
     removeSourceFile(fileName: StandardizedFilePath): void;
+    /**
+     * Clears all source files from the document registry.
+     */
+    clear(): void;
     /** @inheritdoc */
     acquireDocument(fileName: string, compilationSettingsOrHost: ts.CompilerOptions | ts.MinimalResolutionCacheHost, scriptSnapshot: ts.IScriptSnapshot, version: string, scriptKind?: ts.ScriptKind, sourceFileOptions?: ts.CreateSourceFileOptions | ts.ScriptTarget): ts.SourceFile;
     /** @inheritdoc */
@@ -868,10 +872,11 @@ export declare abstract class SettingsContainer<T extends object> {
      */
     set(settings: Partial<T>): void;
     /**
-     * Subscribe to modifications in the settings container.
+     * Subscribe or unsubscribe to modifications in the settings container.
      * @param action - Action to execute when the settings change.
+     * @param subscribe - Whether to subscribe or unsubscribe (defaults to true).
      */
-    onModified(action: () => void): void;
+    onModified(action: () => void, subscribe?: boolean): void;
 }
 
 export declare const runtime: Runtime;
@@ -1010,6 +1015,10 @@ export declare class EventContainer<EventArgType = undefined> {
      * @param subscription - Subscription.
      */
     unsubscribe(subscription: EventContainerSubscription<EventArgType>): void;
+    /**
+     * Clears all subscriptions.
+     */
+    clear(): void;
     /**
      * Fire an event.
      */
