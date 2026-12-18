@@ -1,8 +1,30 @@
 import { nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
 import { assert, IsExact } from "conditional-type-checks";
-import { ClassDeclaration, ExpressionStatement, FunctionDeclaration, Node, TypeAliasDeclaration, VariableStatement } from "../../../../compiler";
-import { StructureKind, Structures } from "../../../../structures";
+import {
+  ArrowFunction,
+  BindingElement,
+  BodiedNode,
+  BodyableNode,
+  CallExpression,
+  ClassDeclaration,
+  ClassStaticBlockDeclaration,
+  EnumDeclaration,
+  ExportedDeclarations,
+  Expression,
+  ExpressionStatement,
+  FunctionDeclaration,
+  FunctionExpression,
+  JsxNamespacedName,
+  LeftHandSideExpression,
+  LocalTargetDeclarations,
+  Node,
+  ReturnStatement,
+  Statement,
+  TypeAliasDeclaration,
+  VariableStatement,
+} from "../../../../compiler";
+import { ClassDeclarationStructure, StructureKind, Structures } from "../../../../structures";
 import { getInfoFromText } from "../../testHelpers";
 
 describe("Node", () => {
@@ -12,8 +34,12 @@ describe("Node", () => {
     it("should have an expression when it's a function call", () => {
       const { firstChild } = getInfoFromText("funcCall()");
       expect(Node.hasExpression(firstChild)).to.be.true;
-      if (Node.hasExpression(firstChild))
+      if (Node.hasExpression(firstChild)) {
+        assert<IsExact<typeof firstChild, Node & { getExpression(): Expression }>>(true);
         expect(firstChild.getExpression().getText()).to.equal("funcCall()");
+      } else {
+        assert<IsExact<typeof firstChild, Node>>(true);
+      }
     });
 
     it("should not have an expression when it doesn't", () => {
@@ -22,15 +48,47 @@ describe("Node", () => {
     });
 
     it("should have an expression when it's a return statement with a value", () => {
-      const { firstChild } = getInfoFromText("return 5;");
+      const { firstChild } = getInfoFromText<ReturnStatement>("return 5;");
       expect(Node.hasExpression(firstChild)).to.be.true;
-      if (Node.hasExpression(firstChild))
-        expect(firstChild.getExpression().getText()).to.equal("5");
+      if (Node.hasExpression(firstChild)) {
+        const expr = firstChild.getExpression();
+        assert<IsExact<typeof expr, Expression>>(true);
+        expect(expr.getText()).to.equal("5");
+      } else {
+        assert<IsExact<typeof firstChild, ReturnStatement>>(true);
+      }
     });
 
     it("should not have an expression when it's a return statement without a value", () => {
-      const { firstChild } = getInfoFromText("return;");
+      const { firstChild } = getInfoFromText<ReturnStatement>("return;");
       expect(Node.hasExpression(firstChild)).to.be.false;
+      if (!Node.hasExpression(firstChild)) {
+        assert<IsExact<typeof firstChild, ReturnStatement>>(true);
+        expect(firstChild.getFullText()).to.equal("return;");
+      }
+    });
+
+    it("should not narrow to never in false branch when node already has getExpression", () => {
+      const { firstChild } = getInfoFromText<ExpressionStatement>("funcCall();");
+      const callExpr = firstChild.getExpression().asKindOrThrow(SyntaxKind.CallExpression);
+
+      if (!Node.hasExpression(firstChild)) {
+        assert<IsExact<typeof firstChild, ExpressionStatement>>(true);
+        expect(firstChild.getFullText()).to.be.a("string");
+      } else {
+        const expr = firstChild.getExpression();
+        assert<IsExact<typeof expr, Expression>>(true);
+        expect(expr.getText()).to.equal("funcCall()");
+      }
+
+      if (!Node.hasExpression(callExpr)) {
+        assert<IsExact<typeof callExpr, CallExpression>>(true);
+        expect(callExpr.getFullText()).to.be.a("string");
+      } else {
+        const expr = callExpr.getExpression();
+        assert<IsExact<typeof expr, LeftHandSideExpression>>(true);
+        expect(expr.getText()).to.equal("funcCall");
+      }
     });
   });
 
@@ -41,12 +99,113 @@ describe("Node", () => {
       if (Node.hasName(firstChild)) {
         assert<IsExact<typeof firstChild, ClassDeclaration & { getName(): string; getNameNode(): Node }>>(true);
         expect(firstChild.getName()).to.equal("MyClass");
+      } else {
+        assert<IsExact<typeof firstChild, ClassDeclaration>>(true);
       }
     });
 
     it("should not have a name when it doesn't", () => {
       const { firstChild } = getInfoFromText("func()");
       expect(Node.hasName(firstChild)).to.be.false;
+    });
+
+    it("should not narrow to never in false branch when node already has getName", () => {
+      const { firstChild } = getInfoFromText<EnumDeclaration>("enum MyEnum {}");
+      expect(Node.hasName(firstChild)).to.be.true;
+      if (!Node.hasName(firstChild)) {
+        assert<IsExact<typeof firstChild, EnumDeclaration>>(true);
+        expect(firstChild.getFullText()).to.be.a("string");
+      } else {
+        expect(firstChild.getName()).to.equal("MyEnum");
+      }
+    });
+  });
+
+  describe(nameof(Node, "hasBody"), () => {
+    it("should have a body when it does", () => {
+      const { firstChild } = getInfoFromText<Node>("function f() {}");
+      expect(Node.hasBody(firstChild)).to.be.true;
+      if (Node.hasBody(firstChild)) {
+        assert<IsExact<typeof firstChild, Node & { getBody(): Node }>>(true);
+        expect(firstChild.getBody().getText()).to.equal("{}");
+      } else {
+        assert<IsExact<typeof firstChild, Node>>(true);
+      }
+    });
+
+    it("should narrow FunctionDeclaration body to non-undefined and preserve false branch", () => {
+      const { firstChild: withBody } = getInfoFromText<FunctionDeclaration>("function f() {}");
+      expect(Node.hasBody(withBody)).to.be.true;
+      if (Node.hasBody(withBody)) {
+        const body = withBody.getBody();
+        assert<IsExact<typeof body, Node>>(true);
+        expect(body.getText()).to.equal("{}");
+      } else {
+        assert<IsExact<typeof withBody, FunctionDeclaration>>(true);
+      }
+
+      const { firstChild: withoutBody } = getInfoFromText<FunctionDeclaration>("declare function f(): void;");
+      expect(Node.hasBody(withoutBody)).to.be.false;
+      if (!Node.hasBody(withoutBody)) {
+        assert<IsExact<typeof withoutBody, FunctionDeclaration>>(true);
+        expect(withoutBody.getFullText()).to.equal("declare function f(): void;");
+      }
+    });
+
+    it("should not have a body when it doesn't", () => {
+      const { firstChild } = getInfoFromText<ClassDeclaration>("class Test {}");
+      expect(Node.hasBody(firstChild)).to.be.false;
+      if (!Node.hasBody(firstChild)) {
+        assert<IsExact<typeof firstChild, ClassDeclaration>>(true);
+        expect(firstChild.getFullText()).to.equal("class Test {}");
+      }
+    });
+
+    it("should not narrow to never in false branch for BodiedNode and unions", () => {
+      const { sourceFile } = getInfoFromText("const a = () => {}; const b = function() {}; function f() {}");
+      const arrowFn = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ArrowFunction);
+      expect(Node.hasBody(arrowFn)).to.be.true;
+      if (!Node.hasBody(arrowFn)) {
+        assert<IsExact<typeof arrowFn, ArrowFunction>>(true);
+        expect(arrowFn.getFullText()).to.be.a("string");
+      } else {
+        const body = arrowFn.getBody();
+        assert<IsExact<typeof body, Node>>(true);
+        expect(body.getText()).to.equal("{}");
+      }
+
+      const bodied: BodiedNode & Node = arrowFn;
+      if (!Node.hasBody(bodied)) {
+        assert<IsExact<typeof bodied, BodiedNode & Node>>(true);
+        expect(bodied.getFullText()).to.be.a("string");
+      } else {
+        const body = bodied.getBody();
+        assert<IsExact<typeof body, Node>>(true);
+      }
+
+      const bodyable: BodyableNode & Node = sourceFile.getFunctions()[0];
+      if (!Node.hasBody(bodyable))
+        assert<IsExact<typeof bodyable, BodyableNode & Node>>(true);
+      else {
+        const body = bodyable.getBody();
+        assert<IsExact<typeof body, Node>>(true);
+      }
+
+      const bodiedUnion = arrowFn as ArrowFunction | FunctionExpression;
+      if (!Node.hasBody(bodiedUnion))
+        assert<IsExact<typeof bodiedUnion, ArrowFunction | FunctionExpression>>(true);
+
+      const mixedUnion = sourceFile.getFunctions()[0] as ArrowFunction | FunctionDeclaration;
+      if (!Node.hasBody(mixedUnion))
+        assert<IsExact<typeof mixedUnion, FunctionDeclaration>>(true);
+      else {
+        const body = mixedUnion.getBody();
+        assert<IsExact<typeof body, Node>>(true);
+      }
+
+      const withBodies = sourceFile.getStatements().filter(Node.hasBody);
+      assert<IsExact<typeof withBodies, ({ getBody(): Node } & Statement)[]>>(true);
+      expect(withBodies.length).to.equal(1);
     });
   });
 
@@ -57,7 +216,88 @@ describe("Node", () => {
       if (Node.hasStructure(firstChild)) {
         assert<IsExact<typeof firstChild, Node & { getStructure(): Structures }>>(true);
         expect((firstChild.getStructure() as any).name).to.equal("MyClass");
+      } else {
+        assert<IsExact<typeof firstChild, Node>>(true);
       }
+    });
+
+    it("should not narrow to never in false branch", () => {
+      const { sourceFile, firstChild } = getInfoFromText<ClassDeclaration>("export class MyClass { static {} }");
+      if (!Node.hasStructure(firstChild)) {
+        assert<IsExact<typeof firstChild, ClassDeclaration>>(true);
+        expect(firstChild.getFullText()).to.be.a("string");
+      } else {
+        const structure = firstChild.getStructure();
+        assert<IsExact<typeof structure, ClassDeclarationStructure>>(true);
+        expect(structure.name).to.equal("MyClass");
+      }
+
+      const localDecl = firstChild as LocalTargetDeclarations;
+      if (!Node.hasStructure(localDecl)) {
+        assert<IsExact<typeof localDecl, LocalTargetDeclarations>>(true);
+        expect(localDecl.getFullText()).to.be.a("string");
+      } else {
+        expect(localDecl.getStructure().kind).to.equal(StructureKind.Class);
+      }
+
+      const exportedDecl = firstChild as ExportedDeclarations;
+      if (!Node.hasStructure(exportedDecl)) {
+        assert<IsExact<typeof exportedDecl, BindingElement | Expression>>(true);
+        expect(exportedDecl.getFullText()).to.be.a("string");
+      } else {
+        expect(exportedDecl.getStructure().kind).to.equal(StructureKind.Class);
+      }
+
+      const declUnion = firstChild as ClassDeclaration | FunctionDeclaration;
+      if (!Node.hasStructure(declUnion)) {
+        assert<IsExact<typeof declUnion, ClassDeclaration | FunctionDeclaration>>(true);
+        expect(declUnion.getFullText()).to.be.a("string");
+      }
+
+      const staticBlock: ClassStaticBlockDeclaration = firstChild.getStaticBlocks()[0];
+      if (Node.hasStructure(staticBlock)) {
+        if (!Node.hasBody(staticBlock)) {
+          assert<IsExact<typeof staticBlock, never>>(false);
+          expect(staticBlock.getFullText()).to.be.a("string");
+        } else {
+          expect(staticBlock.getBody().getText()).to.equal("{}");
+          expect(staticBlock.getStructure().kind).to.equal(StructureKind.ClassStaticBlock);
+        }
+      }
+
+      const jsxNs = firstChild as unknown as JsxNamespacedName;
+      if (!Node.hasStructure(jsxNs))
+        assert<IsExact<typeof jsxNs, JsxNamespacedName>>(true);
+
+      function checkGeneric<T extends Node, C extends ClassDeclaration>(node: T, cls: C) {
+        if (!Node.hasStructure(node)) {
+          assert<IsExact<typeof node, T>>(true);
+          return node.getFullText();
+        }
+        const nodeStruct = node.getStructure();
+        assert<IsExact<typeof nodeStruct, Structures>>(true);
+
+        if (!Node.hasStructure(cls)) {
+          assert<IsExact<typeof cls, C>>(true);
+          return cls.getFullText();
+        }
+        const clsStruct = cls.getStructure();
+        assert<IsExact<typeof clsStruct, ClassDeclarationStructure>>(true);
+        return clsStruct.name;
+      }
+      expect(checkGeneric(firstChild, firstChild)).to.equal("MyClass");
+
+      const stmtsWithStructure = sourceFile.getStatements().filter(Node.hasStructure);
+      assert<IsExact<typeof stmtsWithStructure, (Statement & { getStructure(): Structures })[]>>(true);
+      expect(stmtsWithStructure.length).to.equal(1);
+
+      const firstStmtWithStructure = sourceFile.getStatement(Node.hasStructure);
+      assert<IsExact<typeof firstStmtWithStructure, (Statement & { getStructure(): Structures }) | undefined>>(true);
+      expect(firstStmtWithStructure).to.equal(firstChild);
+
+      const ancestorWithStructure = staticBlock.getFirstAncestor(Node.hasStructure);
+      assert<IsExact<typeof ancestorWithStructure, (Node & { getStructure(): Structures }) | undefined>>(true);
+      expect(ancestorWithStructure).to.equal(firstChild);
     });
 
     it("should have a structure for a source file and function overload", () => {
