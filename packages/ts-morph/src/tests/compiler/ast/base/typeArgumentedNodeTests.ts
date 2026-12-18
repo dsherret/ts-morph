@@ -190,6 +190,41 @@ describe("TypeArgumentedNode", () => {
           expect(sourceFile.getFullText()).to.equal(expected);
         }
       });
+
+      it("should insert on jsx opening elements", () => {
+        for (
+          const [code, expected] of [
+            ["<Select></Select>;", "<Select<string>></Select>;"],
+            ["<Select foo={1}></Select>;", "<Select<string> foo={1}></Select>;"],
+            ["<ns.Select foo={1}></ns.Select>;", "<ns.Select<string> foo={1}></ns.Select>;"],
+            ["<Select /* c */ foo={1}></Select>;", "<Select<string> /* c */ foo={1}></Select>;"],
+          ]
+        ) {
+          const { sourceFile } = getInfoFromText(code, { isJsx: true });
+          const openingElement = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JsxOpeningElement);
+          const result = openingElement.addTypeArgument("string");
+          expect(result.getText()).to.equal("string");
+          expect(sourceFile.getFullText()).to.equal(expected);
+        }
+      });
+
+      it("should insert on jsx self-closing elements", () => {
+        for (
+          const [code, expected] of [
+            ["<Select />;", "<Select<string> />;"],
+            ["<Select/>;", "<Select<string>/>;"],
+            ["<Select foo={1} />;", "<Select<string> foo={1} />;"],
+            ["<ns.Select foo={1} />;", "<ns.Select<string> foo={1} />;"],
+            ["<Select /* c */ foo={1} />;", "<Select<string> /* c */ foo={1} />;"],
+          ]
+        ) {
+          const { sourceFile } = getInfoFromText(code, { isJsx: true });
+          const selfClosingElement = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JsxSelfClosingElement);
+          const result = selfClosingElement.addTypeArgument("string");
+          expect(result.getText()).to.equal("string");
+          expect(sourceFile.getFullText()).to.equal(expected);
+        }
+      });
     });
   });
 
