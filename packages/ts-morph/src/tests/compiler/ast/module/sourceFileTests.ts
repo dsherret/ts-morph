@@ -783,27 +783,35 @@ describe("SourceFile", () => {
       expect(librarySourceFile.isFromExternalLibrary()).to.be.true;
     });
 
-    it("should not cache false before the compiler program is created", () => {
-      const fileSystem = getFileSystemHostWithFiles([
-        { filePath: "package.json", text: `{ "name": "testing", "version": "0.0.1" }` },
-        {
-          filePath: "node_modules/library/package.json",
-          text: `{ "name": "library", "version": "0.0.1", "main": "index.js", `
-            + `"typings": "index.d.ts", "typescript": { "definition": "index.d.ts" } }`,
-        },
-        { filePath: "node_modules/library/index.js", text: "export class Test {}" },
-        { filePath: "node_modules/library/index.d.ts", text: "export class Test {}" },
-      ], ["node_modules", "node_modules/library"]);
-      const { sourceFile, project } = getInfoFromText("import { Test } from 'library';", { host: fileSystem });
-      const definitions = project.getLanguageService().getDefinitions(sourceFile.getImportDeclarations()[0].getNamedImports()[0].getNameNode());
-      const librarySourceFile = definitions[0].getSourceFile();
+    it("should be when discovered via language service and after manipulating the file", () => {
+      const { librarySourceFile } = languageServiceSetup();
+      expect(librarySourceFile.isFromExternalLibrary()).to.be.true;
+
+      const { librarySourceFile: modifiedLibraryFile } = languageServiceSetup();
+      modifiedLibraryFile.addStatements("console;");
+      expect(modifiedLibraryFile.isFromExternalLibrary()).to.be.true;
+    });
+
+    it("should be when discovered via language service and after manipulating another source file", () => {
+      const { sourceFile, librarySourceFile } = languageServiceSetup();
+      sourceFile.addStatements("console;");
+      expect(librarySourceFile.isFromExternalLibrary()).to.be.true;
+    });
+
+    it("should not cache false before any program is created", () => {
+      const fileSystem = createLibraryFileSystem();
+      const { project } = getInfoFromText("import { Test } from 'library';", { host: fileSystem });
+      const librarySourceFile = project._context.compilerFactory.addOrGetSourceFileFromFilePath(
+        project._context.fileSystemWrapper.getStandardizedAbsolutePath("node_modules/library/index.d.ts"),
+        { markInProject: false, scriptKind: undefined },
+      )!;
       expect(librarySourceFile.isFromExternalLibrary()).to.be.false;
       project.getProgram().compilerObject;
       expect(librarySourceFile.isFromExternalLibrary()).to.be.true;
     });
 
-    function trueSetup() {
-      const fileSystem = getFileSystemHostWithFiles([
+    function createLibraryFileSystem() {
+      return getFileSystemHostWithFiles([
         { filePath: "package.json", text: `{ "name": "testing", "version": "0.0.1" }` },
         {
           filePath: "node_modules/library/package.json",
@@ -814,6 +822,18 @@ describe("SourceFile", () => {
         { filePath: "node_modules/library/index.d.ts", text: "export class Test {}" },
         { filePath: "node_modules/other/referenced-file.d.ts", text: "declare function nameof(): void;" },
       ], ["node_modules", "node_modules/library"]);
+    }
+
+    function languageServiceSetup() {
+      const fileSystem = createLibraryFileSystem();
+      const { sourceFile, project } = getInfoFromText("import { Test } from 'library';", { host: fileSystem });
+      const definitions = project.getLanguageService().getDefinitions(sourceFile.getImportDeclarations()[0].getNamedImports()[0].getNameNode());
+      const librarySourceFile = definitions[0].getSourceFile();
+      return { sourceFile, librarySourceFile };
+    }
+
+    function trueSetup() {
+      const fileSystem = createLibraryFileSystem();
       const fileText = "/// <reference path='node_modules/other/referenced-file.d.ts' />\n\nimport { Test } from 'library';";
       const { sourceFile, project } = getInfoFromText(fileText, { host: fileSystem });
       const librarySourceFile = sourceFile.getImportDeclarations()[0].getModuleSpecifierSourceFileOrThrow();

@@ -89,8 +89,8 @@ export class InProjectCoordinator {
    */
   memoizeExternalLibraryFiles(compilerProgram: ts.Program) {
     for (const sourceFile of this.#notInProjectFiles) {
-      if (!sourceFile.wasForgotten() && compilerProgram.isSourceFileFromExternalLibrary(sourceFile.compilerNode))
-        sourceFile.isFromExternalLibrary();
+      if (!sourceFile.wasForgotten())
+        sourceFile._memoizeIsFromExternalLibraryIfTrue(compilerProgram);
     }
   }
 

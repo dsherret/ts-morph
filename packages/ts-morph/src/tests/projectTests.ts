@@ -571,6 +571,41 @@ describe("Project", () => {
       expect(project.getSourceFileOrThrow("/monorepo/package-a/dependency.ts").isFromExternalLibrary()).to.be.true;
     });
 
+    it("should not mark symlinked external library files as in project after language service discovery and reset", () => {
+      const { project } = symlinkMonorepoSetup({ skipFileDependencyResolution: true });
+      const indexFile = project.getSourceFileOrThrow("/monorepo/package-b/index.ts");
+      const depImportName = indexFile.getImportDeclarations()[0].getNamedImports()[0].getNameNode();
+
+      project.getLanguageService().getDefinitions(depImportName);
+      indexFile.addStatements("export const extra = 2;");
+
+      const resolved = project.resolveSourceFileDependencies();
+      expect(resolved.map(f => f.getFilePath())).to.deep.equal(["/monorepo/package-b/local.ts"]);
+      assertHasSourceFiles(project, ["/monorepo/package-b/index.ts", "/monorepo/package-b/local.ts"]);
+      assertHasDirectories(project, ["/monorepo/package-b"]);
+      expect(project.getSourceFileOrThrow("/monorepo/package-a/dependency.ts").isFromExternalLibrary()).to.be.true;
+      expect(project.getSourceFileOrThrow("/monorepo/package-a/sub/helper.ts").isFromExternalLibrary()).to.be.true;
+    });
+
+    it("should not mark symlinked external library files as in project after language service discovery and adding a file", () => {
+      const { project } = symlinkMonorepoSetup({ skipFileDependencyResolution: true });
+      const indexFile = project.getSourceFileOrThrow("/monorepo/package-b/index.ts");
+      const depImportName = indexFile.getImportDeclarations()[0].getNamedImports()[0].getNameNode();
+
+      project.getLanguageService().getDefinitions(depImportName);
+      project.createSourceFile("/monorepo/package-b/extra.ts", "export const extra = 3;\n");
+
+      const resolved = project.resolveSourceFileDependencies();
+      expect(resolved.map(f => f.getFilePath())).to.deep.equal(["/monorepo/package-b/local.ts"]);
+      assertHasSourceFiles(project, [
+        "/monorepo/package-b/extra.ts",
+        "/monorepo/package-b/index.ts",
+        "/monorepo/package-b/local.ts",
+      ]);
+      assertHasDirectories(project, ["/monorepo/package-b"]);
+      expect(project.getSourceFileOrThrow("/monorepo/package-a/dependency.ts").isFromExternalLibrary()).to.be.true;
+    });
+
     it("should not mark symlinked @types external library files outside node_modules as in project", () => {
       const fileSystem = createSymlinkFileSystem([
         { from: "/monorepo/node_modules/@types/my-types", to: "/monorepo/types-pkg" },
