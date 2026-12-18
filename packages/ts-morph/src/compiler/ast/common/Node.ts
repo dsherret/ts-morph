@@ -1566,6 +1566,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       // children changed no longer knows where in the file it came from
       const start = node.getStart(compilerSourceFile, true);
       const end = node.end;
+      const initialTransformationCount = transformations.length;
       let currentNode = node;
       const traversal: TransformTraversalControl = {
         factory: ts.factory,
@@ -1576,11 +1577,18 @@ export class Node<NodeType extends ts.Node = ts.Node> {
         currentNode: node,
       };
       const resultNode = visitNode(traversal);
-      handleTransformation(currentNode, resultNode, start, end);
+      handleTransformation(node, currentNode, resultNode, start, end, initialTransformationCount);
       return resultNode;
     }
 
-    function handleTransformation(oldNode: ts.Node, newNode: ts.Node, start: number, end: number) {
+    function handleTransformation(
+      originalNode: ts.Node,
+      oldNode: ts.Node,
+      newNode: ts.Node,
+      start: number,
+      end: number,
+      initialTransformationCount: number,
+    ) {
       // an annotated node counts as changed even when it is the same object: synthetic
       // comments live in the emit context rather than in the node's own fields
       if (
@@ -1591,13 +1599,9 @@ export class Node<NodeType extends ts.Node = ts.Node> {
         return;
       }
 
-      let lastTransformation: Transformation | undefined;
+      transformations.length = initialTransformationCount;
 
-      // remove any prior transformations nested within this transformation
-      while ((lastTransformation = transformations[transformations.length - 1]) && lastTransformation.start > start)
-        transformations.pop();
-
-      const wrappedNode = compilerFactory.getExistingNodeFromCompilerNode(oldNode);
+      const wrappedNode = compilerFactory.getExistingNodeFromCompilerNode(originalNode);
       transformations.push({
         start,
         end,
@@ -1607,7 +1611,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       // It's very difficult and expensive to tell about changes that could have happened to the descendants
       // via updating properties. For this reason, descendant nodes will always be forgotten.
       if (wrappedNode != null) {
-        if (oldNode.kind !== newNode.kind)
+        if (originalNode.kind !== newNode.kind)
           wrappedNode.forget();
         else
           wrappedNode.forgetDescendants();

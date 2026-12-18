@@ -2528,6 +2528,49 @@ class MyClass {
       expect(node.wasForgotten()).to.be.false;
       expect(node === newNode).to.be.true;
     });
+
+    it("should handle nested transformations sharing the same start position", () => {
+      let outerCall: Node;
+      doTest(
+        `a(); fetch("http://example.com").json().data.x;`,
+        sourceFile => {
+          sourceFile.getDescendants();
+          outerCall = sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression)[1];
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isCallExpression(node))
+            return traversal.factory.createParenthesizedExpression(traversal.factory.createAwaitExpression(node));
+          return node;
+        },
+        `(await a()); (await (await fetch("http://example.com")).json()).data.x;`,
+        () => {
+          expect(outerCall!.wasForgotten()).to.be.true;
+        },
+      );
+    });
+
+    it("should handle nested same-start transformations on a child node", () => {
+      let targetNode: Node;
+      doTest(
+        `export default fetch("http://example.com").json().data.x;`,
+        sourceFile => {
+          targetNode = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.PropertyAccessExpression);
+          return targetNode;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isCallExpression(node))
+            return traversal.factory.createParenthesizedExpression(traversal.factory.createAwaitExpression(node));
+          return node;
+        },
+        `export default (await (await fetch("http://example.com")).json()).data.x;`,
+        () => {
+          expect(targetNode!.wasForgotten()).to.be.false;
+        },
+      );
+    });
   });
 
   describe(nameof<Node>("getLocals"), () => {
