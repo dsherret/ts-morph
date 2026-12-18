@@ -41,6 +41,7 @@ export function removeChildren(opts: RemoveChildrenOptions) {
 export interface RemoveChildrenWithFormattingOptions<TNode extends Node> {
   children: Node[];
   getSiblingFormatting: (parent: TNode, sibling: Node) => FormattingKind;
+  preserveBlankLines?: boolean;
 }
 
 export function removeChildrenWithFormattingFromCollapsibleSyntaxList<TNode extends Node>(opts: RemoveChildrenWithFormattingOptions<TNode>) {
@@ -60,7 +61,7 @@ export function removeChildrenWithFormattingFromCollapsibleSyntaxList<TNode exte
 }
 
 export function removeChildrenWithFormatting<TNode extends Node>(opts: RemoveChildrenWithFormattingOptions<TNode>) {
-  const { children, getSiblingFormatting } = opts;
+  const { children, getSiblingFormatting, preserveBlankLines } = opts;
   if (children.length === 0)
     return;
 
@@ -69,6 +70,7 @@ export function removeChildrenWithFormatting<TNode extends Node>(opts: RemoveChi
     new RemoveChildrenWithFormattingTextManipulator<TNode>({
       children,
       getSiblingFormatting,
+      preserveBlankLines,
     }),
     new NodeHandlerFactory().getForChildIndex({
       parent: children[0].getParentSyntaxList() || children[0].getParentOrThrow(),
@@ -170,6 +172,7 @@ export function removeStatementedNodeChildren(nodes: Node[]) {
   removeChildrenWithFormatting({
     getSiblingFormatting: getStatementedNodeChildFormatting,
     children: nodes,
+    preserveBlankLines: true,
   });
 }
 
