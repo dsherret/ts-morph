@@ -4219,6 +4219,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       case SyntaxKind.ClassDeclaration:
       case SyntaxKind.ClassExpression:
       case SyntaxKind.Constructor:
+      case SyntaxKind.ConstructorType:
       case SyntaxKind.ConstructSignature:
       case SyntaxKind.FunctionDeclaration:
       case SyntaxKind.FunctionExpression:
