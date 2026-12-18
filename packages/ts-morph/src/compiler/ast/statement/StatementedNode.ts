@@ -943,11 +943,13 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
       if (Node.isBodyable(this) && !this.hasBody())
         structure.statements = undefined;
       else {
-        structure.statements = this.getStatements().map(s => {
-          if (Node.hasStructure(s))
-            return s.getStructure() as any; // todo: resolve this
-          return s.getText({ trimLeadingIndentation: true });
-        });
+        structure.statements = this.getStatements()
+          .filter(s => !(Node.isFunctionDeclaration(s) && s.isOverload() && s.getImplementation() != null))
+          .map(s => {
+            if (Node.hasStructure(s))
+              return s.getStructure() as any; // todo: resolve this
+            return s.getText({ trimLeadingIndentation: true });
+          });
       }
 
       return callBaseGetStructure<any>(Base.prototype, this, structure);

@@ -1519,7 +1519,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     } else {
       const parent = this.getParentSyntaxList() || this.getParentOrThrow();
       const childIndex = this.getChildIndex();
-      const start = this.getStart(true);
+      const start = getNodeStart(compilerNode);
       const end = this.getEnd();
 
       ts.transform(compilerNode, [transformerFactory], this._context.compilerOptions.get());
@@ -1537,6 +1537,8 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     }
 
     function innerVisit(node: ts.Node, context: ts.TransformationContext) {
+      const originalNode = node;
+      const initialTransformationCount = transformations.length;
       const traversal: TransformTraversalControl = {
         factory: context.factory,
         visitChildren() {
@@ -1546,23 +1548,20 @@ export class Node<NodeType extends ts.Node = ts.Node> {
         currentNode: node,
       };
       const resultNode = visitNode(traversal);
-      handleTransformation(node, resultNode);
+      handleTransformation(originalNode, node, resultNode, initialTransformationCount);
       return resultNode;
     }
 
-    function handleTransformation(oldNode: ts.Node, newNode: ts.Node) {
+    function handleTransformation(originalNode: ts.Node, oldNode: ts.Node, newNode: ts.Node, initialTransformationCount: number) {
       if (oldNode === newNode && (newNode as any).emitNode == null)
         return;
 
-      const start = oldNode.getStart(compilerSourceFile, true);
-      const end = oldNode.end;
-      let lastTransformation: Transformation | undefined;
+      const start = getNodeStart(originalNode);
+      const end = originalNode.end;
 
-      // remove any prior transformations nested within this transformation
-      while ((lastTransformation = transformations[transformations.length - 1]) && lastTransformation.start > start)
-        transformations.pop();
+      transformations.length = initialTransformationCount;
 
-      const wrappedNode = compilerFactory.getExistingNodeFromCompilerNode(oldNode);
+      const wrappedNode = compilerFactory.getExistingNodeFromCompilerNode(originalNode);
       transformations.push({
         start,
         end,
@@ -1572,7 +1571,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       // It's very difficult and expensive to tell about changes that could have happened to the descendants
       // via updating properties. For this reason, descendant nodes will always be forgotten.
       if (wrappedNode != null) {
-        if (oldNode.kind !== newNode.kind)
+        if (originalNode.kind !== newNode.kind)
           wrappedNode.forget();
         else
           wrappedNode.forgetDescendants();
@@ -1592,6 +1591,11 @@ export class Node<NodeType extends ts.Node = ts.Node> {
 
       finalText += fileText.substring(lastPos, replaceRange[1]);
       return finalText;
+    }
+
+    function getNodeStart(node: ts.Node) {
+      // leading whitespace is part of JsxText's content, so getStart() would skip it
+      return node.kind === ts.SyntaxKind.JsxText ? node.pos : node.getStart(compilerSourceFile, true);
     }
   }
 
@@ -1950,7 +1954,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * @internal
    */
   _getCompilerChildrenOfKind(kind: SyntaxKind) {
-    const children: readonly ts.Node[] = useParseTreeSearchForKind(this, kind) ? this._getCompilerForEachChildren() : this._getCompilerChildren();
+    const children: readonly ts.Node[] = useParseTreeSearchForChildrenOfKind(this, kind) ? this._getCompilerForEachChildren() : this._getCompilerChildren();
     return children.filter(c => c.kind === kind);
   }
 
@@ -4383,7 +4387,8 @@ function getReplaceWithTextWriter(node: Node) {
 
 function insertWhiteSpaceTextAtPos(node: Node, insertPos: number, textOrWriterFunction: string | WriterFunction, methodName: string) {
   const parent = Node.isSourceFile(node) ? node.getChildSyntaxListOrThrow() : node.getParentSyntaxList() || node.getParentOrThrow();
-  const newText = getTextFromStringOrWriter(node._getWriterWithQueuedIndentation(), textOrWriterFunction);
+  // do not queue indentation so caller-specified whitespace after newlines is preserved verbatim
+  const newText = getTextFromStringOrWriter(node._getWriter(), textOrWriterFunction);
 
   if (!/^[\s\r\n]*$/.test(newText))
     throw new errors.InvalidOperationError(`Cannot insert non-whitespace into ${methodName}.`);
@@ -4415,6 +4420,25 @@ function* getCompilerDescendantsIterator(node: ts.Node, sourceFile: ts.SourceFil
     yield child;
     yield* getCompilerDescendantsIterator(child, sourceFile);
   }
+}
+
+function useParseTreeSearchForChildrenOfKind(thisNode: Node, searchingKind: SyntaxKind) {
+  if (useParseTreeSearchForKind(thisNode, searchingKind))
+    return true;
+
+  // literal tokens appear inside syntax lists (ex. array elements, call arguments, jsx children)
+  // so search via forEachChild, except on syntax lists and jsdoc nodes where getChildren() is needed
+  const thisKind = thisNode.compilerNode.kind;
+  return isLiteralTokenKind(searchingKind)
+    && thisKind !== SyntaxKind.SyntaxList
+    && !(thisKind >= SyntaxKind.FirstJSDocNode && thisKind <= SyntaxKind.LastJSDocNode);
+}
+
+function isLiteralTokenKind(kind: SyntaxKind) {
+  return (kind >= SyntaxKind.FirstLiteralToken && kind <= SyntaxKind.LastLiteralToken)
+    || kind === SyntaxKind.TrueKeyword
+    || kind === SyntaxKind.FalseKeyword
+    || kind === SyntaxKind.NullKeyword;
 }
 
 /**

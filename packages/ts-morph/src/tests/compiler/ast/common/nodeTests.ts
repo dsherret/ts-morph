@@ -873,6 +873,85 @@ class MyClass {
       doTest("class C {} interface I {}", sourceFile => sourceFile.getChildSyntaxListOrThrow(), SyntaxKind.ClassDeclaration, ["class C {}"]);
     });
 
+    it("should get string literal children of an array literal", () => {
+      doTest(
+        "[\"abc\", \"def\"];",
+        sourceFile => sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ArrayLiteralExpression),
+        SyntaxKind.StringLiteral,
+        ["\"abc\"", "\"def\""],
+      );
+    });
+
+    it("should get string literal children of a call expression", () => {
+      doTest(
+        "fn(\"abc\", \"def\");",
+        sourceFile => sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.CallExpression),
+        SyntaxKind.StringLiteral,
+        ["\"abc\"", "\"def\""],
+      );
+    });
+
+    it("should get string literal children of a syntax list", () => {
+      doTest(
+        "[\"abc\", \"def\"];",
+        sourceFile => sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ArrayLiteralExpression).getFirstChildByKindOrThrow(SyntaxKind.SyntaxList),
+        SyntaxKind.StringLiteral,
+        ["\"abc\"", "\"def\""],
+      );
+    });
+
+    it("should get the first and last string literal children by kind", () => {
+      const { sourceFile } = getInfoFromText("[\"abc\", \"def\"];");
+      const arrayLiteral = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ArrayLiteralExpression);
+      expect(arrayLiteral.getFirstChildByKindOrThrow(SyntaxKind.StringLiteral).getLiteralValue()).to.equal("abc");
+      expect(arrayLiteral.getLastChildByKindOrThrow(SyntaxKind.StringLiteral).getLiteralValue()).to.equal("def");
+    });
+
+    it("should get other literal token children inside array literals and new expressions", () => {
+      const { sourceFile } = getInfoFromText("[1, 2n, `a`, /b/, true, false, null]; new Foo(\"a\", 1);");
+      const arrayLiteral = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ArrayLiteralExpression);
+      expect(arrayLiteral.getChildrenOfKind(SyntaxKind.NumericLiteral).map(n => n.getText())).to.deep.equal(["1"]);
+      expect(arrayLiteral.getChildrenOfKind(SyntaxKind.BigIntLiteral).map(n => n.getText())).to.deep.equal(["2n"]);
+      expect(arrayLiteral.getChildrenOfKind(SyntaxKind.NoSubstitutionTemplateLiteral).map(n => n.getText())).to.deep.equal(["`a`"]);
+      expect(arrayLiteral.getChildrenOfKind(SyntaxKind.RegularExpressionLiteral).map(n => n.getText())).to.deep.equal(["/b/"]);
+      expect(arrayLiteral.getChildrenOfKind(SyntaxKind.TrueKeyword).map(n => n.getText())).to.deep.equal(["true"]);
+      expect(arrayLiteral.getChildrenOfKind(SyntaxKind.FalseKeyword).map(n => n.getText())).to.deep.equal(["false"]);
+      expect(arrayLiteral.getChildrenOfKind(SyntaxKind.NullKeyword).map(n => n.getText())).to.deep.equal(["null"]);
+
+      const newExpr = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.NewExpression);
+      expect(newExpr.getChildrenOfKind(SyntaxKind.StringLiteral).map(n => n.getText())).to.deep.equal(["\"a\""]);
+      expect(newExpr.getChildrenOfKind(SyntaxKind.NumericLiteral).map(n => n.getText())).to.deep.equal(["1"]);
+    });
+
+    it("should get jsx text children of jsx elements and fragments", () => {
+      const { sourceFile } = getInfoFromText("<div>hello<span>world</span>bye</div>; <>frag</>;", { isJsx: true });
+      const jsxElement = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JsxElement);
+      expect(jsxElement.getChildrenOfKind(SyntaxKind.JsxText).map(n => n.getText())).to.deep.equal(["hello", "bye"]);
+
+      const jsxFragment = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JsxFragment);
+      expect(jsxFragment.getChildrenOfKind(SyntaxKind.JsxText).map(n => n.getText())).to.deep.equal(["frag"]);
+    });
+
+    it("should get direct string literal children on imports, exports, and jsdoc tags", () => {
+      doTest("import \"foo\";", sourceFile => sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ImportDeclaration), SyntaxKind.StringLiteral, ["\"foo\""]);
+      doTest(
+        "export { a } from \"foo\";",
+        sourceFile => sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ExportDeclaration),
+        SyntaxKind.StringLiteral,
+        ["\"foo\""],
+      );
+      doTest(
+        "/** @import { Foo } from \"./foo\" */\nconst x = 1;",
+        sourceFile => sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JSDocImportTag),
+        SyntaxKind.StringLiteral,
+        ["\"./foo\""],
+      );
+    });
+
+    it("should not include argument identifiers when querying identifier children of a call expression", () => {
+      doTest("fn(a, b);", sourceFile => sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.CallExpression), SyntaxKind.Identifier, ["fn"]);
+    });
+
     it("should get children using .getChildren() when specifying a token kind", () => {
       doTest("class C {}", sourceFile => sourceFile.getClassOrThrow("C"), SyntaxKind.OpenBraceToken, ["{"]);
     });
@@ -883,6 +962,11 @@ class MyClass {
   });
 
   describe(nameof<Node>("getDescendantsOfKind"), () => {
+    it("should get nested string literals once in source order", () => {
+      const { sourceFile } = getInfoFromText("fn(\"abc\", [\"def\", \"ghi\"]);");
+      expect(sourceFile.getDescendantsOfKind(SyntaxKind.StringLiteral).map(node => node.getLiteralValue())).to.deep.equal(["abc", "def", "ghi"]);
+    });
+
     it("should get the descendant by a kind", () => {
       const { sourceFile } = getInfoFromText("interface Identifier { prop: string; }\ninterface MyInterface { nextProp: string; }");
       const properties = sourceFile.getDescendantsOfKind(SyntaxKind.PropertySignature);
@@ -940,12 +1024,24 @@ class MyClass {
     it("should get comments", () => {
       doTest("//1", sourceFile => sourceFile, SyntaxKind.SingleLineCommentTrivia, ["//1"]);
     });
+
+    it("should include string literals inside jsdoc comments", () => {
+      doTest("/** @import { Foo } from \"./foo\" */\nconst x = \"bar\";", sourceFile => sourceFile, SyntaxKind.StringLiteral, ["\"./foo\"", "\"bar\""]);
+      doTest("/** @type {\"abc\"} */\nconst x = \"def\";", sourceFile => sourceFile, SyntaxKind.StringLiteral, ["\"abc\"", "\"def\""]);
+      doTest("/** @type {import(\"./foo\").Bar} */\nconst x = 1;", sourceFile => sourceFile, SyntaxKind.StringLiteral, ["\"./foo\""]);
+      doTest("/** @param {\"a\" | \"b\"} x */\nfunction f(x) {}", sourceFile => sourceFile, SyntaxKind.StringLiteral, ["\"a\"", "\"b\""]);
+    });
   });
 
   describe(nameof<Node>("getFirstDescendantByKind"), () => {
     function getSourceFile() {
       return getInfoFromText<ClassDeclaration>("interface Identifier { prop: string; }\ninterface MyInterface { nextProp: string; }").sourceFile;
     }
+
+    it("should get a string literal inside a jsdoc comment", () => {
+      const { sourceFile } = getInfoFromText("/** @import { Foo } from \"./foo\" */\nconst x = 1;");
+      expect(sourceFile.getFirstDescendantByKind(SyntaxKind.StringLiteral)?.getText()).to.equal("\"./foo\"");
+    });
 
     it("should get the first descendant by a condition", () => {
       const prop = getSourceFile().getFirstDescendantByKind(SyntaxKind.PropertySignature);
@@ -1376,7 +1472,7 @@ class MyClass {
         "class Test{\n  prop:string;\n}",
         f => f.getClassOrThrow("Test").getProperties()[0],
         "  \t\n ",
-        "class Test{\n    \t\n     prop:string;\n}",
+        "class Test{\n    \t\n prop:string;\n}",
       );
     });
 
@@ -1389,9 +1485,56 @@ class MyClass {
       );
     });
 
+    it("should not add extra indentation after newlines when prepending whitespace with a writer", () => {
+      doTest(
+        "class Test{\n  prop:string;\n}",
+        f => f.getClassOrThrow("Test").getProperties()[0],
+        writer => writer.newLine().write("  "),
+        "class Test{\n  \n  prop:string;\n}",
+      );
+      doTest(
+        "class Test{\n  prop:string;\n}",
+        f => f.getClassOrThrow("Test").getProperties()[0],
+        writer => writer.newLine().indent(() => writer.space()),
+        "class Test{\n  \n     prop:string;\n}",
+      );
+    });
+
+    it("should not indent newlines when prepending whitespace to a jsx attribute", () => {
+      function doJsxTest(whitespace: string | WriterFunction, expectedPrefix: string) {
+        const { sourceFile } = getInfoFromText(
+          `const MyComponent = () => {\n    return (\n        <div\n            className="my-class"\n        >\n            Text\n        </div>\n    );\n};\n`,
+          { isJsx: true },
+        );
+        const jsxEl = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JsxOpeningElement);
+        const newAttr = jsxEl.addAttribute({ name: "align", initializer: `"center"` });
+        newAttr.prependWhitespace(whitespace);
+        expect(sourceFile.getFullText()).to.equal(
+          `const MyComponent = () => {\n    return (\n        <div\n            className="my-class" ${expectedPrefix}align="center"\n        >\n            Text\n        </div>\n    );\n};\n`,
+        );
+        expect(newAttr.wasForgotten()).to.be.false;
+      }
+
+      doJsxTest("\n    ", "\n    ");
+      doJsxTest("\n ", "\n ");
+      doJsxTest("\n", "\n");
+      doJsxTest("\n\n    ", "\n\n    ");
+      doJsxTest("\n            ", "\n            ");
+      doJsxTest(writer => writer.newLine().write("    "), "\n    ");
+    });
+
+    it("should normalize newlines using manipulation settings", () => {
+      const { project, sourceFile } = getInfoFromText("class Test {\r\n    prop: string;\r\n}");
+      project.manipulationSettings.set({ newLineKind: NewLineKind.CarriageReturnLineFeed });
+      const prop = sourceFile.getClassOrThrow("Test").getProperties()[0];
+      prop.prependWhitespace("\n    ");
+      expect(sourceFile.getFullText()).to.equal("class Test {\r\n    \r\n    prop: string;\r\n}");
+    });
+
     it("should throw if providing non-whitespace text", () => {
       const { sourceFile } = getInfoFromText("");
       expect(() => sourceFile.prependWhitespace("testing")).to.throw(errors.InvalidOperationError);
+      expect(() => sourceFile.prependWhitespace(writer => writer.write("testing"))).to.throw(errors.InvalidOperationError);
     });
   });
 
@@ -1409,7 +1552,7 @@ class MyClass {
         "class Test{\n  prop:string;\n}",
         f => f.getClassOrThrow("Test").getProperties()[0],
         "  \t\n ",
-        "class Test{\n  prop:string;  \t\n     \n}",
+        "class Test{\n  prop:string;  \t\n \n}",
       );
     });
 
@@ -1422,9 +1565,39 @@ class MyClass {
       );
     });
 
+    it("should not add extra indentation after newlines when appending whitespace", () => {
+      doTest(
+        "class Test{\n    prop:string;\n}",
+        f => f.getClassOrThrow("Test").getProperties()[0],
+        "\n    ",
+        "class Test{\n    prop:string;\n    \n}",
+      );
+      doTest(
+        "class Test{\n    prop:string;\n}",
+        f => f.getClassOrThrow("Test").getProperties()[0],
+        writer => writer.newLine(),
+        "class Test{\n    prop:string;\n\n}",
+      );
+      doTest(
+        "class Test{\n    prop:string;\n}",
+        f => f.getClassOrThrow("Test").getProperties()[0],
+        writer => writer.newLine().write("  "),
+        "class Test{\n    prop:string;\n  \n}",
+      );
+    });
+
+    it("should normalize newlines using manipulation settings", () => {
+      const { project, sourceFile } = getInfoFromText("class Test {\r\n    prop: string;\r\n}");
+      project.manipulationSettings.set({ newLineKind: NewLineKind.CarriageReturnLineFeed });
+      const prop = sourceFile.getClassOrThrow("Test").getProperties()[0];
+      prop.appendWhitespace("\n    ");
+      expect(sourceFile.getFullText()).to.equal("class Test {\r\n    prop: string;\r\n    \r\n}");
+    });
+
     it("should throw if providing non-whitespace text", () => {
       const { sourceFile } = getInfoFromText("");
       expect(() => sourceFile.appendWhitespace("testing")).to.throw(errors.InvalidOperationError);
+      expect(() => sourceFile.appendWhitespace(writer => writer.write("testing"))).to.throw(errors.InvalidOperationError);
     });
   });
 
@@ -2105,8 +2278,9 @@ class MyClass {
       visitNode: (traversal: { factory: ts.NodeFactory; visitChildren(): ts.Node; currentNode: ts.Node }) => ts.Node,
       expectedText: string,
       additionalChecks?: (sourceFile: SourceFile) => void,
+      opts?: { isJsx?: boolean },
     ) {
-      const { sourceFile } = getInfoFromText(text);
+      const { sourceFile } = getInfoFromText(text, opts);
       const node = selectNode(sourceFile);
 
       node.transform(visitNode);
@@ -2295,6 +2469,162 @@ class MyClass {
       expect(sourceFile.getText()).to.equal(`function test() { }`);
       expect(node.wasForgotten()).to.be.false;
       expect(node === newNode).to.be.true;
+    });
+
+    it("should handle nested transformations sharing the same start position", () => {
+      let outerCall: Node;
+      doTest(
+        `a(); fetch("http://example.com").json().data.x;`,
+        sourceFile => {
+          sourceFile.getDescendants();
+          outerCall = sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression)[1];
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isCallExpression(node))
+            return traversal.factory.createParenthesizedExpression(traversal.factory.createAwaitExpression(node));
+          return node;
+        },
+        `(await a()); (await (await fetch("http://example.com")).json()).data.x;`,
+        () => {
+          expect(outerCall!.wasForgotten()).to.be.true;
+        },
+      );
+    });
+
+    it("should handle nested same-start transformations on a child node", () => {
+      let targetNode: Node;
+      doTest(
+        `export default fetch("http://example.com").json().data.x;`,
+        sourceFile => {
+          targetNode = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.PropertyAccessExpression);
+          return targetNode;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isCallExpression(node))
+            return traversal.factory.createParenthesizedExpression(traversal.factory.createAwaitExpression(node));
+          return node;
+        },
+        `export default (await (await fetch("http://example.com")).json()).data.x;`,
+        () => {
+          expect(targetNode!.wasForgotten()).to.be.false;
+        },
+      );
+    });
+
+    it("should transform jsx text starting with whitespace without duplicating whitespace", () => {
+      let targetJsxText: Node;
+      doTest(
+        "<Text><Text>Foo</Text> is great</Text>",
+        sourceFile => {
+          targetJsxText = sourceFile.getDescendantsOfKind(SyntaxKind.JsxText)[1];
+          return sourceFile;
+        },
+        traversal => {
+          if (ts.isJsxText(traversal.currentNode) && traversal.currentNode.text !== "Foo")
+            return traversal.factory.createJsxText(" is NOT great", false);
+          return traversal.visitChildren();
+        },
+        "<Text><Text>Foo</Text> is NOT great</Text>",
+        () => {
+          expect(targetJsxText!.wasForgotten()).to.be.false;
+          expect(targetJsxText!.asKindOrThrow(SyntaxKind.JsxText).getLiteralText()).to.equal(" is NOT great");
+        },
+        { isJsx: true },
+      );
+    });
+
+    it("should transform a jsx text node directly including its leading whitespace", () => {
+      let targetJsxText: Node;
+      doTest(
+        "<Text><Text>Foo</Text> is great</Text>",
+        sourceFile => {
+          targetJsxText = sourceFile.getDescendantsOfKind(SyntaxKind.JsxText)[1];
+          return targetJsxText;
+        },
+        traversal => traversal.factory.createJsxText(" is NOT great", false),
+        "<Text><Text>Foo</Text> is NOT great</Text>",
+        () => {
+          expect(targetJsxText!.wasForgotten()).to.be.false;
+        },
+        { isJsx: true },
+      );
+
+      doTest(
+        "<Text><Text>Foo</Text> is great</Text>",
+        sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.JsxText)[1],
+        traversal => traversal.factory.createJsxText("is NOT great", false),
+        "<Text><Text>Foo</Text>is NOT great</Text>",
+        undefined,
+        { isJsx: true },
+      );
+    });
+
+    it("should transform jsx text starting with whitespace into a jsx expression", () => {
+      let targetJsxText: Node;
+      doTest(
+        "<Text><Text>Foo</Text> is great</Text>",
+        sourceFile => {
+          sourceFile.getDescendants();
+          targetJsxText = sourceFile.getDescendantsOfKind(SyntaxKind.JsxText)[1];
+          return sourceFile;
+        },
+        traversal => {
+          if (ts.isJsxText(traversal.currentNode) && traversal.currentNode.text !== "Foo")
+            return traversal.factory.createJsxExpression(undefined, traversal.factory.createStringLiteral(" is NOT great"));
+          return traversal.visitChildren();
+        },
+        `<Text><Text>Foo</Text>{" is NOT great"}</Text>`,
+        () => {
+          expect(targetJsxText!.wasForgotten()).to.be.true;
+        },
+        { isJsx: true },
+      );
+    });
+
+    it("should transform whitespace-only jsx text nodes", () => {
+      doTest(
+        "<Text><Foo /> <Bar /></Text>",
+        sourceFile => sourceFile,
+        traversal => {
+          if (ts.isJsxText(traversal.currentNode))
+            return traversal.factory.createJsxText(" - ", false);
+          return traversal.visitChildren();
+        },
+        "<Text><Foo /> - <Bar /></Text>",
+        undefined,
+        { isJsx: true },
+      );
+
+      doTest(
+        "<Text>\n  <Foo />\n</Text>",
+        sourceFile => sourceFile,
+        traversal => {
+          if (ts.isJsxText(traversal.currentNode) && traversal.currentNode.text === "\n  ")
+            return traversal.factory.createJsxText("\n  Hello\n  ", false);
+          return traversal.visitChildren();
+        },
+        "<Text>\n  Hello\n  <Foo />\n</Text>",
+        undefined,
+        { isJsx: true },
+      );
+    });
+
+    it("should update jsx text inside a jsx fragment", () => {
+      doTest(
+        "const x = <>\n  hello\n</>;",
+        sourceFile => sourceFile,
+        traversal => {
+          if (ts.isJsxText(traversal.currentNode))
+            return traversal.factory.updateJsxText(traversal.currentNode, "\n  world\n", false);
+          return traversal.visitChildren();
+        },
+        "const x = <>\n  world\n</>;",
+        undefined,
+        { isJsx: true },
+      );
     });
   });
 
