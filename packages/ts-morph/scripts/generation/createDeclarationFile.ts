@@ -64,7 +64,6 @@ export async function createDeclarationFile() {
   mainFile.set({
     statements,
   });
-  mainFile.insertText(0, `/// <reference lib="esnext.disposable" />\n`);
 
   // todo: will work on improving the rest of this later
   log("Making constructors private...");

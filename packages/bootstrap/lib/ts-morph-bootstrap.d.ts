@@ -1,4 +1,3 @@
-/// <reference lib="esnext.disposable" />
 import { RuntimeDirEntry, ts } from "@ts-morph/common";
 
 /**

@@ -1,4 +1,3 @@
-/// <reference lib="esnext.disposable" />
 import { errors, ts } from "@ts-morph/common";
 
 /** A compiled `WebAssembly.Module`, ready to instantiate. */
