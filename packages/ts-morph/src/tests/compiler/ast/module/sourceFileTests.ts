@@ -1725,6 +1725,61 @@ function myFunction(param: MyClass) {
       expectResult(fileA, [fileC]);
       expectResult(fileB, [fileC]);
     });
+
+    it("should not throw when adding a source file after modifying a file with an unresolved import", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const fileA = project.createSourceFile("/a.ts", `import "./c";`);
+      expectResult(fileA, []);
+
+      fileA.replaceWithText("export const x = 1;");
+      const fileC = project.createSourceFile("/c.ts", "export const c = 1;");
+      expectResult(fileA, []);
+      expect(fileC.getReferencingSourceFiles()).to.deep.equal([]);
+    });
+
+    it("should resolve an import after replacing file text with the same unresolved import", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const fileA = project.createSourceFile("/a.ts", `import "./c";`);
+      expectResult(fileA, []);
+
+      fileA.replaceWithText(`import "./c";`);
+      const fileC = project.createSourceFile("/c.ts", "export const c = 1;");
+      expect(fileC.getReferencingSourceFiles()).to.deep.equal([fileA]);
+      expectResult(fileA, [fileC]);
+    });
+
+    it("should resolve an import after forgetting descendants without modifying the file", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const fileA = project.createSourceFile("/a.ts", `import "./c";`);
+      expectResult(fileA, []);
+
+      fileA.forgetDescendants();
+      const fileC = project.createSourceFile("/c.ts", "export const c = 1;");
+      expect(fileC.getReferencingSourceFiles()).to.deep.equal([fileA]);
+      expectResult(fileA, [fileC]);
+    });
+
+    it("should resolve remaining unresolved imports after removing one unresolved import", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const fileA = project.createSourceFile("/a.ts", `import "./c";\nimport "./d";`);
+      expectResult(fileA, []);
+
+      // remove the second import so the reverse loop encounters the forgotten literal first
+      fileA.getImportDeclarations()[1].remove();
+      const fileC = project.createSourceFile("/c.ts", "export const c = 1;");
+      expect(fileC.getReferencingSourceFiles()).to.deep.equal([fileA]);
+      expectResult(fileA, [fileC]);
+    });
+
+    it("should not throw when adding a source file after removing a file with an unresolved import", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const fileA = project.createSourceFile("/a.ts", `import "./c";`);
+      expectResult(fileA, []);
+
+      project.removeSourceFile(fileA);
+      const fileC = project.createSourceFile("/c.ts", "export const c = 1;");
+      expect(fileC.getReferencingSourceFiles()).to.deep.equal([]);
+    });
   });
 
   describe(nameof<SourceFile>("getNodesReferencingOtherSourceFiles"), () => {
