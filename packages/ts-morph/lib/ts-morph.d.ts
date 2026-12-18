@@ -8683,14 +8683,12 @@ export declare class ExpressionWithTypeArguments extends ExpressionWithTypeArgum
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ExpressionWithTypeArguments>>;
 }
 
-declare const FunctionOrConstructorTypeNodeBaseBase: Constructor<SignaturedDeclaration> & typeof TypeNode;
+declare const FunctionOrConstructorTypeNodeBaseBase: Constructor<TypeParameteredNode> & Constructor<SignaturedDeclaration> & typeof TypeNode;
 
 export declare class FunctionOrConstructorTypeNodeBase<T extends ts.FunctionOrConstructorTypeNode = ts.FunctionOrConstructorTypeNode> extends FunctionOrConstructorTypeNodeBaseBase<T> {
 }
 
-declare const FunctionTypeNodeBase: Constructor<TypeParameteredNode> & typeof FunctionOrConstructorTypeNodeBase;
-
-export declare class FunctionTypeNode extends FunctionTypeNodeBase<ts.FunctionTypeNode> {
+export declare class FunctionTypeNode extends FunctionOrConstructorTypeNodeBase<ts.FunctionTypeNode> {
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.FunctionTypeNode>;
   /** @inheritdoc **/
