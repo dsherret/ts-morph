@@ -45,7 +45,7 @@ describe("PropertyDeclarationStructurePrinter", () => {
         [
           "/** test */",
           "@dec",
-          "declare public static override abstract readonly accessor prop?: number = 5;",
+          "declare public static abstract override readonly accessor prop?: number = 5;",
         ].join("\n"),
       );
     });

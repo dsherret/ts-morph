@@ -1,10 +1,10 @@
 import { CodeBlockWriter } from "../../codeBlockWriter";
-import { OverrideableNode } from "../../compiler";
 import {
   AbstractableNodeStructure,
   AmbientableNodeStructure,
   AsyncableNodeStructure,
   ExportableNodeStructure,
+  OverrideableNodeStructure,
   PropertyDeclarationStructure,
   ReadonlyableNodeStructure,
   ScopeableNodeStructure,
@@ -18,6 +18,7 @@ export type ModifierableNodeStructures =
   | AmbientableNodeStructure
   | AsyncableNodeStructure
   | ExportableNodeStructure
+  | OverrideableNodeStructure
   | ReadonlyableNodeStructure
   | ScopeableNodeStructure
   | ScopedNodeStructure
@@ -37,10 +38,10 @@ export class ModifierableNodeStructurePrinter extends Printer<ModifierableNodeSt
       writer.write(`${scope} `);
     if ((structure as StaticableNodeStructure).isStatic)
       writer.write("static ");
-    if ((structure as OverrideableNode).hasOverrideKeyword)
-      writer.write("override ");
     if ((structure as AbstractableNodeStructure).isAbstract)
       writer.write("abstract ");
+    if ((structure as OverrideableNodeStructure).hasOverrideKeyword)
+      writer.write("override ");
     if ((structure as AsyncableNodeStructure).isAsync)
       writer.write("async ");
     if ((structure as ReadonlyableNodeStructure).isReadonly)

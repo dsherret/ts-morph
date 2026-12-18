@@ -214,9 +214,9 @@ function getAddAfterModifierTexts(text: ModifierTexts): ModifierTexts[] {
     case "static":
       return ["public", "protected", "private"];
     case "override":
-      return ["public", "private", "protected", "static"];
+      return ["public", "private", "protected", "static", "abstract"];
     case "abstract":
-      return ["export", "default", "declare", "public", "private", "protected", "static", "override"];
+      return ["export", "default", "declare", "public", "private", "protected", "static"];
     case "async":
       return ["export", "default", "declare", "public", "private", "protected", "static", "override", "abstract"];
     case "readonly":
