@@ -45,4 +45,49 @@ describe("getNormalizedCompilerOptions", () => {
       paths: { "vs/*": ["./vs/*"] },
     });
   });
+
+  it("should set pathsBasePath from a relative or absolute configFilePath when paths are provided without pathsBasePath", () => {
+    const fs = getFileSystem("/repo");
+    expect(getNormalizedCompilerOptions({
+      configFilePath: "src/tsconfig.json",
+      paths: { "vs/*": ["./vs/*"] },
+    }, fs)).to.deep.equal({
+      configFilePath: "src/tsconfig.json",
+      paths: { "vs/*": ["./vs/*"] },
+      pathsBasePath: "/repo/src",
+    });
+
+    expect(getNormalizedCompilerOptions({
+      configFilePath: "/other/src/tsconfig.json",
+      paths: { "vs/*": ["./vs/*"] },
+    }, fs)).to.deep.equal({
+      configFilePath: "/other/src/tsconfig.json",
+      paths: { "vs/*": ["./vs/*"] },
+      pathsBasePath: "/other/src",
+    });
+  });
+
+  it("should normalize relative backslash baseUrl, pathsBasePath, and configFilePath values", () => {
+    const fs = getFileSystem("/repo");
+    expect(getNormalizedCompilerOptions({
+      baseUrl: ".\\src",
+      pathsBasePath: ".\\custom",
+      paths: { "vs/*": ["./vs/*"] },
+    }, fs)).to.deep.equal({
+      baseUrl: "/repo/src",
+      pathsBasePath: "/repo/custom",
+      paths: { "vs/*": ["./vs/*"] },
+    });
+
+    expect(getNormalizedCompilerOptions({
+      configFilePath: "src\\tsconfig.json",
+      baseUrl: ".\\nested",
+      paths: { "vs/*": ["./vs/*"] },
+    }, fs)).to.deep.equal({
+      configFilePath: "src\\tsconfig.json",
+      baseUrl: "/repo/src/nested",
+      paths: { "vs/*": ["./vs/*"] },
+      pathsBasePath: "/repo/src",
+    });
+  });
 });

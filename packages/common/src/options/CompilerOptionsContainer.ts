@@ -7,7 +7,7 @@ import { SettingsContainer } from "./SettingsContainer";
  */
 export class CompilerOptionsContainer extends SettingsContainer<ts.CompilerOptions> {
   constructor(defaultSettings: ts.CompilerOptions = {}) {
-    super(defaultSettings);
+    super(getSettingsWithPathsBasePath(defaultSettings, {}));
   }
 
   /**
@@ -33,17 +33,20 @@ function getSettingsWithPathsBasePath(
   currentSettings: ts.CompilerOptions,
 ): Partial<ts.CompilerOptions> {
   const configFilePath = "configFilePath" in settings ? settings.configFilePath : currentSettings.configFilePath;
-  if (typeof configFilePath !== "string" || configFilePath.length === 0)
-    return settings;
+  const hasAbsoluteConfigFilePath = typeof configFilePath === "string" && FileUtils.pathIsAbsolute(configFilePath);
 
-  // keep pathsBasePath aligned with the tsconfig directory when paths are set programmatically
+  // keep pathsBasePath aligned with an absolute tsconfig directory when paths are set programmatically
   if ("paths" in settings && !("pathsBasePath" in settings)) {
-    if (settings.paths != null)
+    if (settings.paths != null && hasAbsoluteConfigFilePath)
       return { ...settings, pathsBasePath: FileUtils.getDirPath(configFilePath) };
     if (currentSettings.pathsBasePath != null)
       return { ...settings, pathsBasePath: undefined };
-  } else if ("configFilePath" in settings && !("pathsBasePath" in settings) && currentSettings.paths != null && currentSettings.pathsBasePath == null) {
-    return { ...settings, pathsBasePath: FileUtils.getDirPath(configFilePath) };
+    return settings;
+  }
+
+  if ("configFilePath" in settings && !("pathsBasePath" in settings) && currentSettings.paths != null && currentSettings.pathsBasePath == null) {
+    if (hasAbsoluteConfigFilePath)
+      return { ...settings, pathsBasePath: FileUtils.getDirPath(configFilePath) };
   }
 
   return settings;

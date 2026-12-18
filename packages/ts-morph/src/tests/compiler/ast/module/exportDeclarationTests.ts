@@ -333,6 +333,14 @@ describe("ExportDeclaration", () => {
 
       expect(mainSourceFile.getExportDeclarations()[0].getModuleSpecifierSourceFile()).to.be.undefined;
     });
+
+    it("should get the source file when the referenced file is a non-module script", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const mainSourceFile = project.createSourceFile("/main.ts", `export * from "./script";`);
+      const scriptSourceFile = project.createSourceFile("/script.ts", `console.log("script");`);
+
+      expect(mainSourceFile.getExportDeclarations()[0].getModuleSpecifierSourceFile()).to.equal(scriptSourceFile);
+    });
   });
 
   describe(nameof<ExportDeclaration>("isModuleSpecifierRelative"), () => {

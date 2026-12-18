@@ -1825,6 +1825,147 @@ function myFunction(param: MyClass) {
       expectResult(main, [fileA]);
       expect(fileA.getFilePath()).to.equal("/repo/src/vs/editor/a.ts");
     });
+
+    it("should resolve non-module script files for export, import-equals, and import-type references", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const scriptExport = project.createSourceFile("/scriptExport.ts", `console.log("export");`);
+      const scriptRequire = project.createSourceFile("/scriptRequire.ts", `console.log("require");`);
+      const scriptType = project.createSourceFile("/scriptType.ts", `console.log("type");`);
+      const main = project.createSourceFile(
+        "/main.ts",
+        `export * from "./scriptExport";\n`
+          + `import req = require("./scriptRequire");\n`
+          + `declare const t: import("./scriptType").Foo;\n`
+          + `export { req, t };`,
+      );
+
+      expectResult(main, [scriptExport, scriptRequire, scriptType]);
+      expect(scriptExport.getReferencingSourceFiles()).to.deep.equal([main]);
+      expect(scriptRequire.getReferencingSourceFiles()).to.deep.equal([main]);
+      expect(scriptType.getReferencingSourceFiles()).to.deep.equal([main]);
+    });
+
+    it("should respect NodeNext dual-export resolution modes when resolving non-module script files", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync(
+        "/node_modules/dual-pkg/package.json",
+        JSON.stringify({
+          name: "dual-pkg",
+          exports: {
+            ".": {
+              import: { types: "./esm.d.mts" },
+              require: { types: "./cjs.d.cts" },
+            },
+          },
+        }),
+      );
+      fileSystem.writeFileSync("/node_modules/dual-pkg/esm.d.mts", `declare const esmGlobal: number;`);
+      fileSystem.writeFileSync("/node_modules/dual-pkg/cjs.d.cts", `declare const cjsGlobal: number;`);
+
+      const project = new Project({
+        fileSystem,
+        compilerOptions: {
+          module: ModuleKind.NodeNext,
+          moduleResolution: ModuleResolutionKind.NodeNext,
+          moduleDetection: ts.ModuleDetectionKind.Legacy,
+        },
+        skipLoadingLibFiles: true,
+      });
+
+      const esmSideEffect = project.createSourceFile("/esmSideEffect.mts", `import "dual-pkg";`);
+      const esmRequireTypeImport = project.createSourceFile(
+        "/esmRequireTypeImport.mts",
+        `import type {} from "dual-pkg" with { "resolution-mode": "require" };`,
+      );
+      const esmRequireExport = project.createSourceFile(
+        "/esmRequireExport.mts",
+        `export type * from "dual-pkg" with { "resolution-mode": "require" };`,
+      );
+      const esmRequireImportType = project.createSourceFile(
+        "/esmRequireImportType.mts",
+        `export type T = import("dual-pkg", { with: { "resolution-mode": "require" } }).Foo;`,
+      );
+      const cjsRequire = project.createSourceFile("/cjsRequire.cts", `import pkg = require("dual-pkg"); export { pkg };`);
+      const cjsDynamicImport = project.createSourceFile("/cjsDynamicImport.cts", `export const p = import("dual-pkg");`);
+
+      expect(esmSideEffect.getImportDeclarations()[0].getModuleSpecifier().getSymbol()).to.be.undefined;
+      expect(esmSideEffect.getReferencedSourceFiles().map(s => s.getFilePath())).to.deep.equal(["/node_modules/dual-pkg/esm.d.mts"]);
+      expect(esmRequireTypeImport.getReferencedSourceFiles().map(s => s.getFilePath())).to.deep.equal(["/node_modules/dual-pkg/cjs.d.cts"]);
+      expect(esmRequireExport.getReferencedSourceFiles().map(s => s.getFilePath())).to.deep.equal(["/node_modules/dual-pkg/cjs.d.cts"]);
+      expect(esmRequireImportType.getReferencedSourceFiles().map(s => s.getFilePath())).to.deep.equal(["/node_modules/dual-pkg/cjs.d.cts"]);
+      expect(cjsRequire.getReferencedSourceFiles().map(s => s.getFilePath())).to.deep.equal(["/node_modules/dual-pkg/cjs.d.cts"]);
+      expect(cjsDynamicImport.getReferencedSourceFiles().map(s => s.getFilePath())).to.deep.equal(["/node_modules/dual-pkg/esm.d.mts"]);
+    });
+
+    it("should resolve programmatic paths with a relative configFilePath without doubling pathsBasePath", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.getCurrentDirectory = () => "/repo";
+      fileSystem.writeFileSync("/repo/src/vs/editor/a.ts", "export const a = 1;");
+      fileSystem.writeFileSync("/repo/src/vs/editor/editor.main.ts", `import { a } from "vs/editor/a"; export { a };`);
+
+      const project = new Project({
+        fileSystem,
+        compilerOptions: {
+          configFilePath: "src/tsconfig.json",
+          paths: {
+            "vs/*": ["./vs/*"],
+          },
+        },
+        skipLoadingLibFiles: true,
+      });
+      const main = project.addSourceFileAtPath("/repo/src/vs/editor/editor.main.ts");
+      const fileA = project.addSourceFileAtPath("/repo/src/vs/editor/a.ts");
+
+      expectResult(main, [fileA]);
+      expect(fileA.getFilePath()).to.equal("/repo/src/vs/editor/a.ts");
+    });
+
+    it("should resolve paths from defaultCompilerOptions with configFilePath including after reset", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync("/repo/src/vs/editor/a.ts", "export const a = 1;");
+      fileSystem.writeFileSync("/repo/src/vs/editor/editor.main.ts", `import { a } from "vs/editor/a"; export { a };`);
+
+      const project = new Project({
+        fileSystem,
+        defaultCompilerOptions: {
+          configFilePath: "/repo/src/tsconfig.json",
+          paths: {
+            "vs/*": ["./vs/*"],
+          },
+        },
+        skipLoadingLibFiles: true,
+      });
+      const main = project.addSourceFileAtPath("/repo/src/vs/editor/editor.main.ts");
+      const fileA = project.addSourceFileAtPath("/repo/src/vs/editor/a.ts");
+
+      expectResult(main, [fileA]);
+
+      project.compilerOptions.set({ paths: undefined });
+      expectResult(main, []);
+
+      project.compilerOptions.reset();
+      expectResult(main, [fileA]);
+    });
+
+    it("should resolve relative backslash baseUrl without corrupting source file paths", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.getCurrentDirectory = () => "/repo";
+      const project = new Project({
+        fileSystem,
+        skipLoadingLibFiles: true,
+        compilerOptions: {
+          baseUrl: ".\\src",
+          paths: {
+            "vs/*": ["./vs/*"],
+          },
+        },
+      });
+      const main = project.createSourceFile("/repo/src/vs/editor/editor.main.ts", `import { a } from "vs/editor/a"; export { a };`);
+      const fileA = project.createSourceFile("/repo/src/vs/editor/a.ts", "export const a = 1;");
+
+      expectResult(main, [fileA]);
+      expect(fileA.getFilePath()).to.equal("/repo/src/vs/editor/a.ts");
+    });
   });
 
   describe(nameof<SourceFile>("getNodesReferencingOtherSourceFiles"), () => {
