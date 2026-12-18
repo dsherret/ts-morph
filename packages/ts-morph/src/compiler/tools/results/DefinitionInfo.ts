@@ -1,21 +1,29 @@
-import { Memoize, SyntaxKind, ts } from "@ts-morph/common";
+import { Memoize, ts } from "@ts-morph/common";
 import { ProjectContext } from "../../../ProjectContext";
 import { Node } from "../../ast";
-import { ExtendedParser, isComment } from "../../ast/utils";
 import { DocumentSpan } from "./DocumentSpan";
+import { findDefinitionDeclarationNode, PreModificationSpanCache } from "./PreModificationSpanCache";
 
 /**
  * Definition info.
  */
 export class DefinitionInfo<TCompilerObject extends ts.DefinitionInfo = ts.DefinitionInfo> extends DocumentSpan<TCompilerObject> {
+  #preModificationDeclarationCache: PreModificationSpanCache | undefined;
+
   /**
    * @private
    */
   constructor(context: ProjectContext, compilerObject: TCompilerObject) {
     super(context, compilerObject);
 
-    // fill memoize before the source file is modified
-    this.getSourceFile()._doActionPreNextModification(() => this.getDeclarationNode());
+    // track the declaration span so getDeclarationNode() resolves across modifications without retaining this info
+    const preModificationSpanCache = this._sourceFile._getPreModificationSpanCache();
+    preModificationSpanCache.trackDeclarationSpan(
+      compilerObject.textSpan.start,
+      compilerObject.textSpan.length,
+      compilerObject.kind === "module",
+    );
+    this.#preModificationDeclarationCache = preModificationSpanCache;
   }
 
   /**
@@ -51,38 +59,13 @@ export class DefinitionInfo<TCompilerObject extends ts.DefinitionInfo = ts.Defin
    */
   @Memoize
   getDeclarationNode(): Node | undefined {
-    const sourceFile = this.getSourceFile();
-    const start = this.getTextSpan().getStart();
-    const end = this.getTextSpan().getEnd();
-    if (this.getKind() === "module" && start === sourceFile.getStart() && end === sourceFile.getEnd())
-      return sourceFile;
-    if (start === end)
-      return undefined;
+    const cache = this.#preModificationDeclarationCache;
+    this.#preModificationDeclarationCache = undefined;
+    const { start, length } = this.compilerObject.textSpan;
+    const isModule = this.getKind() === "module";
+    if (cache != null && cache.isResolved())
+      return cache.getResolvedDeclarationNode(start, length, isModule);
 
-    const compilerSourceFile = sourceFile.compilerNode;
-    const spanNode = findNode(compilerSourceFile);
-    if (spanNode == null)
-      return undefined;
-
-    // the text span is either a declaration name (ex. an identifier or `#prop`) or,
-    // for anonymous declarations (ex. `export default function() {}`), the declaration itself
-    const parent = spanNode.parent;
-    if (parent != null && (spanNode.kind === SyntaxKind.Identifier || ts.getNameOfDeclaration(parent as ts.Declaration) === spanNode))
-      return sourceFile._getNodeFromCompilerNode(parent);
-    return sourceFile._getNodeFromCompilerNode(spanNode);
-
-    function findNode(node: ts.Node): ts.Node | undefined {
-      for (const child of ExtendedParser.getCompilerChildren(node, compilerSourceFile)) {
-        if (child.pos <= start && child.end >= end) {
-          const inner = findNode(child);
-          if (inner != null)
-            return inner;
-          if (child.kind !== SyntaxKind.SyntaxList && !isComment(child) && child.getStart(compilerSourceFile) === start && child.end === end)
-            return child;
-        }
-      }
-
-      return undefined;
-    }
+    return findDefinitionDeclarationNode(this.getSourceFile(), start, length, isModule);
   }
 }

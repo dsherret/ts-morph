@@ -1,9 +1,10 @@
 import { errors, ts } from "@ts-morph/common";
+import { JSDocableNode } from "../base";
 import { Block } from "./Block";
 import { CatchClause } from "./CatchClause";
 import { Statement } from "./Statement";
 
-export const TryStatementBase = Statement;
+export const TryStatementBase = JSDocableNode(Statement);
 export class TryStatement extends TryStatementBase<ts.TryStatement> {
   /**
    * Gets this try statement's try block.

@@ -1,10 +1,11 @@
 import { ts } from "@ts-morph/common";
 import { CaseOrDefaultClause } from "../aliases";
+import { JSDocableNode } from "../base";
 import { ExpressionedNode } from "../expression";
 import { CaseBlock } from "./CaseBlock";
 import { Statement } from "./Statement";
 
-export const SwitchStatementBase = ExpressionedNode(Statement);
+export const SwitchStatementBase = ExpressionedNode(JSDocableNode(Statement));
 export class SwitchStatement extends SwitchStatementBase<ts.SwitchStatement> {
   /**
    * Gets this switch statement's case block.

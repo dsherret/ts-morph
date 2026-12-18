@@ -154,6 +154,7 @@ describe("ParameterDeclaration", () => {
     it("should get for parameter that doesn't have anything", () => {
       doTest("function f(param) {}", {
         kind: StructureKind.Parameter,
+        docs: [],
         name: "param",
         type: undefined,
         hasQuestionToken: false,
@@ -168,8 +169,9 @@ describe("ParameterDeclaration", () => {
 
     it("should get for parameter that has everything", () => {
       // not semantically correct, but good enough for testing
-      doTest("function g(@dec public override readonly ...matrix?: boolean = true) {}", {
+      doTest("function g(/** Test */ @dec public override readonly ...matrix?: boolean = true) {}", {
         kind: StructureKind.Parameter,
+        docs: [{ kind: StructureKind.JSDoc, description: "Test", tags: [] }],
         hasQuestionToken: true,
         hasOverrideKeyword: true,
         name: "matrix",
@@ -235,6 +237,103 @@ describe("ParameterDeclaration", () => {
 
     it("should set the type when there is parens in an arrow function", () => {
       doTest("const t = (u) => '';", "any", "const t = (u: any) => '';");
+    });
+  });
+
+  describe(nameof<ParameterDeclaration>("insertJsDocs"), () => {
+    it("should add parens when inserting a js doc on an unparenthesized arrow function parameter", () => {
+      const { descendant, sourceFile } = getInfoFromTextWithDescendant<ParameterDeclaration>("const t = u => '';", SyntaxKind.Parameter);
+      const doc = descendant.addJsDoc("Description");
+      expect(descendant.wasForgotten()).to.be.false;
+      expect(descendant.getJsDocs()).to.deep.equal([doc]);
+      expect(sourceFile.getFullText()).to.equal("const t = (\n    /** Description */\n    u) => '';");
+    });
+
+    it("should add parens when inserting a js doc on an async unparenthesized arrow function parameter", () => {
+      const { descendant, sourceFile } = getInfoFromTextWithDescendant<ParameterDeclaration>("const t = async u => '';", SyntaxKind.Parameter);
+      const arrowFunc = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ArrowFunction);
+      const doc = descendant.addJsDoc("Description");
+      expect(arrowFunc.wasForgotten()).to.be.false;
+      expect(descendant.wasForgotten()).to.be.false;
+      expect(descendant.getJsDocs()).to.deep.equal([doc]);
+      expect(sourceFile.getFullText()).to.equal("const t = async (\n    /** Description */\n    u) => '';");
+    });
+
+    it("should preserve the arrow function's js doc when inserting a js doc on an unparenthesized arrow function parameter", () => {
+      const { descendant, sourceFile } = getInfoFromTextWithDescendant<ParameterDeclaration>("const t = /** fn doc */ u => '';", SyntaxKind.Parameter);
+      const arrowFunc = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ArrowFunction);
+      const fnDoc = arrowFunc.getJsDocs()[0];
+      const paramDoc = descendant.addJsDoc("Param doc");
+      expect(arrowFunc.wasForgotten()).to.be.false;
+      expect(fnDoc.wasForgotten()).to.be.false;
+      expect(descendant.wasForgotten()).to.be.false;
+      expect(arrowFunc.getJsDocs()).to.deep.equal([fnDoc]);
+      expect(arrowFunc.getJsDocs()[0].getDescription()).to.equal("fn doc");
+      expect(descendant.getJsDocs()).to.deep.equal([paramDoc]);
+      expect(sourceFile.getFullText()).to.equal("const t = /** fn doc */ (\n    /** Param doc */\n    u) => '';");
+    });
+
+    it("should keep existing parens when inserting a js doc on an arrow function parameter", () => {
+      const { descendant, sourceFile } = getInfoFromTextWithDescendant<ParameterDeclaration>("const t = (u) => '';", SyntaxKind.Parameter);
+      const doc = descendant.addJsDoc("Description");
+      expect(descendant.wasForgotten()).to.be.false;
+      expect(descendant.getJsDocs()).to.deep.equal([doc]);
+      expect(sourceFile.getFullText()).to.equal("const t = (\n    /** Description */\n    u) => '';");
+    });
+
+    it("should not add parens when inserting an empty js docs array", () => {
+      const { descendant, sourceFile } = getInfoFromTextWithDescendant<ParameterDeclaration>("const t = u => '';", SyntaxKind.Parameter);
+      expect(descendant.insertJsDocs(0, [])).to.deep.equal([]);
+      expect(sourceFile.getFullText()).to.equal("const t = u => '';");
+    });
+
+    it("should not add parens when index is out of range", () => {
+      const { descendant, sourceFile } = getInfoFromTextWithDescendant<ParameterDeclaration>("const t = u => '';", SyntaxKind.Parameter);
+      expect(() => descendant.insertJsDocs(5, ["Description"])).to.throw();
+      expect(sourceFile.getFullText()).to.equal("const t = u => '';");
+    });
+
+    it("should add parens when setting docs via set()", () => {
+      const { descendant, sourceFile } = getInfoFromTextWithDescendant<ParameterDeclaration>("const t = u => '';", SyntaxKind.Parameter);
+      descendant.set({ docs: ["Description"] });
+      expect(descendant.getJsDocs().length).to.equal(1);
+      expect(sourceFile.getFullText()).to.equal("const t = (\n    /** Description */\n    u) => '';");
+    });
+  });
+
+  describe(nameof<ParameterDeclaration>("set"), () => {
+    it("should preserve formatting when replacing both docs and decorators", () => {
+      const { descendant, sourceFile } = getInfoFromTextWithDescendant<ParameterDeclaration>(
+        "class C {\n    m(\n        /** Old doc */\n        @dec p: string,\n    ) {}\n}",
+        SyntaxKind.Parameter,
+      );
+      descendant.set({ docs: ["New doc"], decorators: [{ name: "newDec" }] });
+      expect(sourceFile.getFullText()).to.equal("class C {\n    m(\n        /** New doc */\n        @newDec p: string,\n    ) {}\n}");
+      expect(descendant.getJsDocs().map(d => d.getDescription())).to.deep.equal(["New doc"]);
+      expect(descendant.getDecorators().map(d => d.getName())).to.deep.equal(["newDec"]);
+    });
+
+    it("should preserve formatting when updating docs and clearing decorators", () => {
+      const { descendant, sourceFile } = getInfoFromTextWithDescendant<ParameterDeclaration>(
+        "class C {\n    m(\n        /** Old doc */\n        @dec p: string,\n    ) {}\n}",
+        SyntaxKind.Parameter,
+      );
+      descendant.set({ docs: ["New doc"], decorators: [] });
+      expect(sourceFile.getFullText()).to.equal("class C {\n    m(\n        /** New doc */\n        p: string,\n    ) {}\n}");
+      expect(descendant.getJsDocs().map(d => d.getDescription())).to.deep.equal(["New doc"]);
+      expect(descendant.getDecorators()).to.deep.equal([]);
+    });
+
+    it("should round-trip getStructure() after updating docs on a decorated parameter", () => {
+      const { descendant, sourceFile } = getInfoFromTextWithDescendant<ParameterDeclaration>(
+        "class C {\n    m(\n        /** Old doc */\n        @dec p: string,\n    ) {}\n}",
+        SyntaxKind.Parameter,
+      );
+      const structure = descendant.getStructure();
+      structure.docs = ["Updated doc"];
+      descendant.set(structure);
+      expect(sourceFile.getFullText()).to.equal("class C {\n    m(\n        /** Updated doc */\n        @dec p: string,\n    ) {}\n}");
+      expect(descendant.getJsDocs().map(d => d.getDescription())).to.deep.equal(["Updated doc"]);
     });
   });
 });

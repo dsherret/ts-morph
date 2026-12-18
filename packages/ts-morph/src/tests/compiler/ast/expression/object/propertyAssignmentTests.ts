@@ -96,10 +96,11 @@ describe("PropertyAssignment", () => {
 
     it("should set when everything is specified", () => {
       const structure: OptionalKindAndTrivia<MakeRequired<PropertyAssignmentStructure>> = {
+        docs: [{ description: "Test" }],
         name: "NewName",
         initializer: "5",
       };
-      test("const t = { prop1: 1 };", structure, "const t = { NewName: 5 };");
+      test("const t = { prop1: 1 };", structure, "const t = {\n    /** Test */\n    NewName: 5 };");
     });
 
     it("should remove initializer when specifying undefined", () => {
@@ -116,6 +117,16 @@ describe("PropertyAssignment", () => {
     it("should get the structure", () => {
       test("const t = { prop1: 1};", {
         kind: StructureKind.PropertyAssignment,
+        docs: [],
+        name: "prop1",
+        initializer: "1",
+      });
+    });
+
+    it("should get the structure with docs", () => {
+      test("const t = {\n    /** Test */\n    prop1: 1\n};", {
+        kind: StructureKind.PropertyAssignment,
+        docs: [{ kind: StructureKind.JSDoc, description: "Test", tags: [] }],
         name: "prop1",
         initializer: "1",
       });

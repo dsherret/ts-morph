@@ -28,6 +28,7 @@ import { SourceFileSpecificStructure, SourceFileStructure, StructureKind } from 
 import { Constructor } from "../../../types";
 import { CharCodes, ModuleUtils, SourceFileReferenceContainer, SourceFileReferencingNodes } from "../../../utils";
 import { Diagnostic, EmitOptionsBase, EmitOutput, EmitResult, FormatCodeSettings, TextChange, UserPreferences } from "../../tools";
+import { PreModificationSpanCache } from "../../tools/results/PreModificationSpanCache";
 import { ModuledNode, TextInsertableNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
@@ -65,6 +66,8 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
   #isFromExternalLibrary: boolean | undefined;
   readonly #modifiedEventContainer = new EventContainer<SourceFile>();
   readonly #preModifiedEventContainer = new EventContainer<SourceFile>();
+  // weak reference lets the cache be collected once no unresolved DocumentSpan or DefinitionInfo holds it
+  #preModificationSpanCache: WeakRef<PreModificationSpanCache> | undefined;
   /** @internal */
   readonly _referenceContainer = new SourceFileReferenceContainer(this);
   #referencedFiles: FileReference[] | undefined;
@@ -122,6 +125,7 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
     this._referenceContainer.clear();
     this.#modifiedEventContainer.clear();
     this.#preModifiedEventContainer.clear();
+    this.#preModificationSpanCache = undefined;
   }
 
   /** @internal */
@@ -928,7 +932,20 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
   }
 
   /** @internal */
+  _getPreModificationSpanCache() {
+    let cache = this.#preModificationSpanCache?.deref();
+    if (cache == null) {
+      cache = new PreModificationSpanCache();
+      this.#preModificationSpanCache = new WeakRef(cache);
+    }
+    return cache;
+  }
+
+  /** @internal */
   _firePreModified() {
+    const cache = this.#preModificationSpanCache?.deref();
+    this.#preModificationSpanCache = undefined;
+    cache?.resolve(this);
     this.#preModifiedEventContainer.fire(this);
   }
 

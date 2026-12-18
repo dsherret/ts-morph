@@ -104,6 +104,7 @@ describe("VariableDeclaration", () => {
     it("should get from declaration with nothing", () => {
       doTest("var t;", {
         kind: StructureKind.VariableDeclaration,
+        docs: [],
         name: "t",
         initializer: undefined,
         type: undefined,
@@ -112,8 +113,9 @@ describe("VariableDeclaration", () => {
     });
 
     it("should get from declaration with everything", () => {
-      doTest("var t!: number = 5;", {
+      doTest("var /** Test */ t!: number = 5;", {
         kind: StructureKind.VariableDeclaration,
+        docs: [{ kind: StructureKind.JSDoc, description: "Test", tags: [] }],
         name: "t",
         initializer: "5",
         type: "number",
