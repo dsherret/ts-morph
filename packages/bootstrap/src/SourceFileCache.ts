@@ -126,6 +126,11 @@ export class SourceFileCache implements TsSourceFileContainer {
     this.#sourceFilesByFilePath.delete(filePath);
   }
 
+  clear() {
+    this.#sourceFilesByFilePath.clear();
+    this.documentRegistry.clear();
+  }
+
   containsDirectoryAtPath(dirPath: StandardizedFilePath) {
     return this.#fileSystemWrapper.directoryExistsSync(dirPath);
   }

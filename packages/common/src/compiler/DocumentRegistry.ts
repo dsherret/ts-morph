@@ -48,6 +48,13 @@ export class DocumentRegistry implements ts.DocumentRegistry {
     this.#sourceFileCacheByFilePath.delete(fileName);
   }
 
+  /**
+   * Clears all source files from the document registry.
+   */
+  clear() {
+    this.#sourceFileCacheByFilePath.clear();
+  }
+
   /** @inheritdoc */
   acquireDocument(
     fileName: string,

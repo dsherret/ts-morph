@@ -41,13 +41,18 @@ export abstract class SettingsContainer<T extends object> {
   }
 
   /**
-   * Subscribe to modifications in the settings container.
+   * Subscribe or unsubscribe to modifications in the settings container.
    * @param action - Action to execute when the settings change.
+   * @param subscribe - Whether to subscribe or unsubscribe (defaults to true).
    */
-  onModified(action: () => void) {
-    if (this.#modifiedEventContainer == null)
-      this.#modifiedEventContainer = new EventContainer();
-    this.#modifiedEventContainer.subscribe(action);
+  onModified(action: () => void, subscribe = true) {
+    if (subscribe) {
+      if (this.#modifiedEventContainer == null)
+        this.#modifiedEventContainer = new EventContainer();
+      this.#modifiedEventContainer.subscribe(action);
+    } else {
+      this.#modifiedEventContainer?.unsubscribe(action);
+    }
   }
 
   #fireModified() {

@@ -163,4 +163,19 @@ describe("DocumentRegistry", () => {
     );
     expect(ts.isExternalModule(json)).to.equal(false);
   });
+
+  it("should clear cached source files", () => {
+    const { fileSystem, registry } = setup();
+    const fileName = fileSystem.getStandardizedAbsolutePath("/file.ts");
+    const first = registry.createOrUpdateSourceFile(fileName, {}, ts.ScriptSnapshot.fromString("const a = 1;"), ts.ScriptKind.TS);
+    const updated = registry.createOrUpdateSourceFile(fileName, {}, ts.ScriptSnapshot.fromString("const a = 2;"), ts.ScriptKind.TS);
+    expect(registry.getSourceFileVersion(first)).to.equal("0");
+    expect(registry.getSourceFileVersion(updated)).to.equal("1");
+
+    registry.clear();
+
+    const recreated = registry.createOrUpdateSourceFile(fileName, {}, ts.ScriptSnapshot.fromString("const a = 2;"), ts.ScriptKind.TS);
+    expect(registry.getSourceFileVersion(recreated)).to.equal("0");
+    expect(recreated).to.not.equal(updated);
+  });
 });

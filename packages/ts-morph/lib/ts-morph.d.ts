@@ -1,3 +1,4 @@
+/// <reference lib="esnext.disposable" />
 import { errors, ts } from "@ts-morph/common";
 
 /** Holds the compiler options. */
@@ -164,10 +165,11 @@ export declare abstract class SettingsContainer<T extends object> {
    */
   set(settings: Partial<T>): void;
   /**
-   * Subscribe to modifications in the settings container.
+   * Subscribe or unsubscribe to modifications in the settings container.
    * @param action - Action to execute when the settings change.
+   * @param subscribe - Whether to subscribe or unsubscribe (defaults to true).
    */
-  onModified(action: () => void): void;
+  onModified(action: () => void, subscribe?: boolean): void;
 }
 
 /** Nominal type to denote a file path that has been standardized. */
@@ -674,19 +676,6 @@ export declare class Project {
   getPreEmitDiagnostics(): Diagnostic[];
   /** Gets the language service. */
   getLanguageService(): LanguageService;
-  /**
-   * Disposes the project, releasing the internal `ts.LanguageService` and the
-   * compiler caches it holds. The TypeScript language service keeps type
-   * resolution tables, symbol maps, and parsed ASTs in internal data
-   * structures that the JS garbage collector cannot reclaim, so a `Project`
-   * that is simply dropped leaks memory — visible when many `Project` instances
-   * are created and discarded (pools, batch processing, serverless handlers).
-   * Call `dispose()` once a `Project` is no longer needed (#1666).
-   *
-   * Using the project (or its language service / source files / program) after
-   * disposal is undefined.
-   */
-  dispose(): void;
   /** Gets the program. */
   getProgram(): Program;
   /** Gets the type checker. */
@@ -741,6 +730,13 @@ export declare class Project {
     }): string;
   /** Gets a ts.ModuleResolutionHost for the project. */
   getModuleResolutionHost(): ts.ModuleResolutionHost;
+  /**
+   * Disposes the project, releasing the language service, program, cached nodes, and other compiler resources.
+   * Safe to call multiple times.
+   */
+  dispose(): void;
+  /** Disposes the project, releasing the language service, program, cached nodes, and other compiler resources. */
+  [globalThis.Symbol.dispose](): void;
 }
 
 /** Options for creating a project. */
@@ -9280,18 +9276,6 @@ export declare class LanguageService {
   private constructor();
   /** Gets the compiler language service. */
   get compilerObject(): ts.LanguageService;
-  /**
-   * Disposes the language service, releasing the internal `ts.LanguageService`
-   * and the compiler caches (type resolution tables, symbol maps, parsed ASTs)
-   * it holds. These caches are not reclaimable by the JS garbage collector, so
-   * a `Project` that is dropped without disposing its language service leaks
-   * memory — visible in pools / batch processing / serverless handlers that
-   * create and discard many `Project` instances (#1666).
-   *
-   * Safe to call once; calling `dispose()` again or using the language service
-   * afterwards is undefined (the underlying compiler object has been disposed).
-   */
-  dispose(): void;
   /** Gets the language service's program. */
   getProgram(): Program;
   /**
@@ -9435,6 +9419,13 @@ export declare class LanguageService {
    * @param preferences - User preferences for refactoring.
    */
   getCodeFixesAtPosition(filePathOrSourceFile: string | SourceFile, start: number, end: number, errorCodes: ReadonlyArray<number>, formatOptions?: FormatCodeSettings, preferences?: UserPreferences): CodeFixAction[];
+  /**
+   * Disposes the language service, releasing the underlying compiler language service and program resources.
+   * Safe to call multiple times.
+   */
+  dispose(): void;
+  /** Disposes the language service, releasing the underlying compiler language service and program resources. */
+  [globalThis.Symbol.dispose](): void;
 }
 
 /** Options for emitting from a Program. */

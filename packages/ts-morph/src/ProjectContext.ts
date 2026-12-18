@@ -40,6 +40,7 @@ export class ProjectContext {
   readonly #compilerOptions: CompilerOptionsContainer;
   readonly #customTypeChecker: TypeChecker | undefined;
   readonly #project: Project | undefined;
+  #isDisposed = false;
 
   get project(): Project {
     if (this.#project == null)
@@ -210,6 +211,38 @@ export class ProjectContext {
       getEncoding: () => this.getEncoding(),
       sourceFileContainer: this.getSourceFileContainer(),
     });
+  }
+
+  /**
+   * Gets whether this project context has been disposed.
+   */
+  isDisposed() {
+    return this.#isDisposed;
+  }
+
+  /**
+   * Throws an error if this project context has been disposed.
+   */
+  throwIfDisposed() {
+    if (this.#isDisposed)
+      throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Project.");
+  }
+
+  /**
+   * Disposes the project context and releases its resources.
+   */
+  dispose() {
+    if (this.#isDisposed)
+      return;
+
+    this.#isDisposed = true;
+    try {
+      this.#languageService?.dispose();
+    } finally {
+      this.compilerFactory.dispose();
+      this.inProjectCoordinator.clear();
+      this.lazyReferenceCoordinator.clearDirtySourceFiles();
+    }
   }
 
   #getToolRequiredError(name: string) {

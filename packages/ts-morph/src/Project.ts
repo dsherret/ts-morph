@@ -23,6 +23,7 @@ import { ManipulationSettings, ManipulationSettingsContainer } from "./options";
 import { ProjectContext } from "./ProjectContext";
 import { OptionalKind, SourceFileStructure } from "./structures";
 import { WriterFunction } from "./types";
+import { disposeSymbol } from "./utils/disposeSymbol";
 
 /** Options for creating a project. */
 export interface ProjectOptions {
@@ -178,6 +179,7 @@ export class Project {
    * not specifying to not add the source files.
    */
   resolveSourceFileDependencies() {
+    this._context.throwIfDisposed();
     const sourceFiles = new Set<SourceFile>();
     const onSourceFileAdded = (sourceFile: SourceFile) => sourceFiles.add(sourceFile);
     const { compilerFactory, inProjectCoordinator } = this._context;
@@ -336,6 +338,7 @@ export class Project {
    * @param tsConfigFilePath - File path to the tsconfig.json file.
    */
   addSourceFilesFromTsConfig(tsConfigFilePath: string): SourceFile[] {
+    this._context.throwIfDisposed();
     const resolver = new TsConfigResolver(
       this._context.fileSystemWrapper,
       this._context.fileSystemWrapper.getStandardizedAbsolutePath(tsConfigFilePath),
@@ -595,22 +598,6 @@ export class Project {
   }
 
   /**
-   * Disposes the project, releasing the internal `ts.LanguageService` and the
-   * compiler caches it holds. The TypeScript language service keeps type
-   * resolution tables, symbol maps, and parsed ASTs in internal data
-   * structures that the JS garbage collector cannot reclaim, so a `Project`
-   * that is simply dropped leaks memory — visible when many `Project` instances
-   * are created and discarded (pools, batch processing, serverless handlers).
-   * Call `dispose()` once a `Project` is no longer needed (#1666).
-   *
-   * Using the project (or its language service / source files / program) after
-   * disposal is undefined.
-   */
-  dispose(): void {
-    this._context.languageService.dispose();
-  }
-
-  /**
    * Gets the program.
    */
   getProgram(): Program {
@@ -713,6 +700,21 @@ export class Project {
    */
   getModuleResolutionHost(): ts.ModuleResolutionHost {
     return this._context.getModuleResolutionHost();
+  }
+
+  /**
+   * Disposes the project, releasing the language service, program, cached nodes, and other compiler resources.
+   * Safe to call multiple times.
+   */
+  dispose(): void {
+    this._context.dispose();
+  }
+
+  /**
+   * Disposes the project, releasing the language service, program, cached nodes, and other compiler resources.
+   */
+  [disposeSymbol](): void {
+    this.dispose();
   }
 }
 

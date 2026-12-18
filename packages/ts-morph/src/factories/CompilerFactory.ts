@@ -74,6 +74,7 @@ export class CompilerFactory {
   readonly #directoryCache: DirectoryCache;
   readonly #sourceFileAddedEventContainer = new EventContainer<SourceFile>();
   readonly #sourceFileRemovedEventContainer = new EventContainer<SourceFile>();
+  readonly #onCompilerOptionsModified: () => void;
 
   readonly documentRegistry: DocumentRegistry;
 
@@ -86,14 +87,15 @@ export class CompilerFactory {
     this.#directoryCache = new DirectoryCache(context);
 
     // prevent memory leaks when the document registry key changes by just resetting it
-    context.compilerOptions.onModified(() => {
+    this.#onCompilerOptionsModified = () => {
       // repopulate the cache
       const currentSourceFiles = Array.from(this.#sourceFileCacheByFilePath.values()); // store this to prevent modifying while iterating
       for (const sourceFile of currentSourceFiles) {
         // re-parse the source files in the new document registry, then populate the cache with the new nodes
         replaceSourceFileForCacheUpdate(sourceFile);
       }
-    });
+    };
+    context.compilerOptions.onModified(this.#onCompilerOptionsModified);
     this.#context = context;
   }
 
@@ -142,10 +144,14 @@ export class CompilerFactory {
 
   /**
    * Occurs when a source file is removed from the cache.
-   * @param subscription - Subscripton.
+   * @param subscription - Subscription.
+   * @param subscribe - Whether to subscribe or unsubscribe (default to true).
    */
-  onSourceFileRemoved(subscription: (sourceFile: SourceFile) => void) {
-    this.#sourceFileRemovedEventContainer.subscribe(subscription);
+  onSourceFileRemoved(subscription: (sourceFile: SourceFile) => void, subscribe = true) {
+    if (subscribe)
+      this.#sourceFileRemovedEventContainer.subscribe(subscription);
+    else
+      this.#sourceFileRemovedEventContainer.unsubscribe(subscription);
   }
 
   /**
@@ -159,6 +165,7 @@ export class CompilerFactory {
     sourceFileText: string | OptionalKind<SourceFileStructure> | WriterFunction,
     options: SourceFileCreateOptions & { markInProject: boolean },
   ) {
+    this.throwIfDisposed();
     sourceFileText = sourceFileText instanceof Function ? getTextFromStringOrWriter(this.#context.createWriter(), sourceFileText) : sourceFileText || "";
     if (typeof sourceFileText === "string")
       return this.createSourceFileFromText(filePath, sourceFileText, options);
@@ -181,6 +188,7 @@ export class CompilerFactory {
    * @throws InvalidOperationError if the file exists.
    */
   createSourceFileFromText(filePath: StandardizedFilePath, sourceText: string, options: SourceFileCreateOptions & { markInProject: boolean }) {
+    this.throwIfDisposed();
     filePath = this.#context.fileSystemWrapper.getStandardizedAbsolutePath(filePath);
     if (options.overwrite === true)
       return this.#createOrOverwriteSourceFileFromText(filePath, sourceText, options as MakeOptionalUndefined<typeof options>);
@@ -233,6 +241,7 @@ export class CompilerFactory {
     | SourceFile
     | undefined
   {
+    this.throwIfDisposed();
     filePath = this.#context.fileSystemWrapper.getStandardizedAbsolutePath(filePath);
     let sourceFile = this.#sourceFileCacheByFilePath.get(filePath);
     if (sourceFile == null) {
@@ -303,6 +312,7 @@ export class CompilerFactory {
    * @param node - Node to get the wrapped object from.
    */
   getNodeFromCompilerNode<NodeType extends ts.Node>(compilerNode: NodeType, sourceFile: SourceFile | undefined): CompilerNodeToWrappedType<NodeType> {
+    this.throwIfDisposed();
     if (compilerNode.kind === SyntaxKind.SourceFile)
       return this.getSourceFile(compilerNode as any as ts.SourceFile, { markInProject: false }) as Node as CompilerNodeToWrappedType<NodeType>;
 
@@ -378,6 +388,7 @@ export class CompilerFactory {
    * @param sourceFile - Compiler source file.
    */
   getSourceFile(compilerSourceFile: ts.SourceFile, options: { markInProject: boolean }): SourceFile {
+    this.throwIfDisposed();
     let wasAdded = false;
     // check the file path cache first in case this source file object is for an old manipulation (see issue 1164)
     const sourceFile = this.#sourceFileCacheByFilePath.get(compilerSourceFile.fileName as StandardizedFilePath)
@@ -412,6 +423,7 @@ export class CompilerFactory {
    * @param dirPath - Directory path.
    */
   getDirectoryFromPath(dirPath: StandardizedFilePath, options: { markInProject: boolean }) {
+    this.throwIfDisposed();
     dirPath = this.#context.fileSystemWrapper.getStandardizedAbsolutePath(dirPath);
     let directory = this.#directoryCache.get(dirPath);
 
@@ -429,6 +441,7 @@ export class CompilerFactory {
    * @param dirPath - Directory path.
    */
   createDirectoryOrAddIfExists(dirPath: StandardizedFilePath, options: { markInProject: boolean }) {
+    this.throwIfDisposed();
     const directory = this.#directoryCache.createOrAddIfExists(dirPath);
     if (directory != null && options.markInProject)
       directory._markAsInProject();
@@ -701,5 +714,27 @@ export class CompilerFactory {
     function isPromise<TValue>(value: unknown): value is Promise<TValue> {
       return value != null && typeof (value as any).then === "function";
     }
+  }
+
+  /**
+   * Throws an error if the owning project has been disposed.
+   */
+  throwIfDisposed() {
+    this.#context.throwIfDisposed();
+  }
+
+  /**
+   * Disposes all cached nodes, source files, directories, and event listeners.
+   */
+  dispose() {
+    this.#context.compilerOptions.onModified(this.#onCompilerOptionsModified, false);
+    this.#sourceFileAddedEventContainer.clear();
+    this.#sourceFileRemovedEventContainer.clear();
+    for (const node of this.#nodeCache.getValues())
+      node._dispose();
+    this.#nodeCache.clear();
+    this.#sourceFileCacheByFilePath.clear();
+    this.#directoryCache.clear();
+    this.documentRegistry.clear();
   }
 }

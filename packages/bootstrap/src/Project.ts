@@ -17,6 +17,9 @@ import {
 } from "@ts-morph/common";
 import { SourceFileCache } from "./SourceFileCache";
 
+// fall back to Symbol.for("Symbol.dispose") on older runtimes to match TypeScript's downleveled using helper
+const disposeSymbol: typeof Symbol.dispose = (Symbol as any).dispose ?? Symbol.for("Symbol.dispose");
+
 /** Options for creating a project. */
 export interface ProjectOptions {
   /** Compiler options */
@@ -143,6 +146,9 @@ export class Project {
   readonly #languageServiceHost: ts.LanguageServiceHost;
   readonly #compilerHost: ts.CompilerHost;
   readonly #configFileParsingDiagnostics: ts.Diagnostic[];
+  #oldProgram: ts.Program | undefined;
+  #languageService: ts.LanguageService | undefined;
+  #isDisposed = false;
 
   /** @private */
   constructor(objs: {
@@ -212,6 +218,7 @@ export class Project {
    * @throws FileNotFoundError when the file is not found.
    */
   async addSourceFileAtPath(filePath: string, options?: { scriptKind?: ts.ScriptKind }): Promise<ts.SourceFile> {
+    this.#throwIfDisposed();
     const sourceFile = await this.addSourceFileAtPathIfExists(filePath, options);
     if (sourceFile == null)
       throw new errors.FileNotFoundError(this.#fileSystemWrapper.getStandardizedAbsolutePath(filePath));
@@ -227,6 +234,7 @@ export class Project {
    * @throws FileNotFoundError when the file is not found.
    */
   addSourceFileAtPathSync(filePath: string, options?: { scriptKind?: ts.ScriptKind }): ts.SourceFile {
+    this.#throwIfDisposed();
     const sourceFile = this.addSourceFileAtPathIfExistsSync(filePath, options);
     if (sourceFile == null)
       throw new errors.FileNotFoundError(this.#fileSystemWrapper.getStandardizedAbsolutePath(filePath));
@@ -241,8 +249,9 @@ export class Project {
    * @param options - Options for adding the file.
    * @skipOrThrowCheck
    */
-  addSourceFileAtPathIfExists(filePath: string, options?: { scriptKind?: ts.ScriptKind }): Promise<ts.SourceFile | undefined> {
-    return this.#sourceFileCache.addOrGetSourceFileFromFilePath(this.#fileSystemWrapper.getStandardizedAbsolutePath(filePath), {
+  async addSourceFileAtPathIfExists(filePath: string, options?: { scriptKind?: ts.ScriptKind }): Promise<ts.SourceFile | undefined> {
+    this.#throwIfDisposed();
+    return await this.#sourceFileCache.addOrGetSourceFileFromFilePath(this.#fileSystemWrapper.getStandardizedAbsolutePath(filePath), {
       scriptKind: options && options.scriptKind,
     });
   }
@@ -256,6 +265,7 @@ export class Project {
    * @skipOrThrowCheck
    */
   addSourceFileAtPathIfExistsSync(filePath: string, options?: { scriptKind?: ts.ScriptKind }): ts.SourceFile | undefined {
+    this.#throwIfDisposed();
     return this.#sourceFileCache.addOrGetSourceFileFromFilePathSync(this.#fileSystemWrapper.getStandardizedAbsolutePath(filePath), {
       scriptKind: options && options.scriptKind,
     });
@@ -267,6 +277,7 @@ export class Project {
    * @returns The matched source files.
    */
   async addSourceFilesByPaths(fileGlobs: string | ReadonlyArray<string>): Promise<ts.SourceFile[]> {
+    this.#throwIfDisposed();
     if (typeof fileGlobs === "string")
       fileGlobs = [fileGlobs];
 
@@ -293,6 +304,7 @@ export class Project {
    * @remarks This is much slower than the asynchronous version.
    */
   addSourceFilesByPathsSync(fileGlobs: string | ReadonlyArray<string>): ts.SourceFile[] {
+    this.#throwIfDisposed();
     if (typeof fileGlobs === "string")
       fileGlobs = [fileGlobs];
 
@@ -314,9 +326,10 @@ export class Project {
    * `skipAddingSourceFilesFromTsConfig` option to `true`.
    * @param tsConfigFilePath - File path to the tsconfig.json file.
    */
-  addSourceFilesFromTsConfig(tsConfigFilePath: string): Promise<ts.SourceFile[]> {
+  async addSourceFilesFromTsConfig(tsConfigFilePath: string): Promise<ts.SourceFile[]> {
+    this.#throwIfDisposed();
     const resolver = this.#getTsConfigResolver(tsConfigFilePath);
-    return addSourceFilesForTsConfigResolver(this, resolver, resolver.getCompilerOptions());
+    return await addSourceFilesForTsConfigResolver(this, resolver, resolver.getCompilerOptions());
   }
 
   /**
@@ -327,6 +340,7 @@ export class Project {
    * @param tsConfigFilePath - File path to the tsconfig.json file.
    */
   addSourceFilesFromTsConfigSync(tsConfigFilePath: string): ts.SourceFile[] {
+    this.#throwIfDisposed();
     const resolver = this.#getTsConfigResolver(tsConfigFilePath);
     return addSourceFilesForTsConfigResolverSync(this, resolver, resolver.getCompilerOptions());
   }
@@ -350,6 +364,7 @@ export class Project {
     sourceFileText?: string,
     options?: { scriptKind?: ts.ScriptKind },
   ): ts.SourceFile {
+    this.#throwIfDisposed();
     return this.#sourceFileCache.createSourceFileFromText(
       this.#fileSystemWrapper.getStandardizedAbsolutePath(filePath),
       sourceFileText || "",
@@ -370,6 +385,7 @@ export class Project {
    */
   updateSourceFile(newSourceFile: ts.SourceFile): ts.SourceFile;
   updateSourceFile(filePathOrSourceFile: string | ts.SourceFile, sourceFileText?: string, options?: { scriptKind?: ts.ScriptKind }) {
+    this.#throwIfDisposed();
     if (typeof filePathOrSourceFile === "string")
       return this.createSourceFile(filePathOrSourceFile, sourceFileText, options);
 
@@ -425,14 +441,12 @@ export class Project {
     this.createProgram();
   }
 
-  /** @internal */
-  #oldProgram: ts.Program | undefined;
-
   /**
    * Creates a new program.
    * Note: You should get a new program any time source files are added, removed, or changed.
    */
   createProgram(options?: ts.CreateProgramOptions): ts.Program {
+    this.#throwIfDisposed();
     const oldProgram = this.#oldProgram;
     const program = ts.createProgram({
       rootNames: Array.from(this.#sourceFileCache.getSourceFilePaths()),
@@ -449,9 +463,11 @@ export class Project {
   /**
    * Gets the language service.
    */
-  @Memoize
   getLanguageService(): ts.LanguageService {
-    return ts.createLanguageService(this.#languageServiceHost, this.#sourceFileCache.documentRegistry);
+    this.#throwIfDisposed();
+    if (this.#languageService == null)
+      this.#languageService = ts.createLanguageService(this.#languageServiceHost, this.#sourceFileCache.documentRegistry);
+    return this.#languageService;
   }
 
   /**
@@ -569,6 +585,37 @@ export class Project {
       getEncoding: () => this.compilerOptions.getEncoding(),
       sourceFileContainer: this.#sourceFileCache,
     });
+  }
+
+  /**
+   * Disposes the project, releasing the language service, cached program, and cached source files.
+   * Safe to call multiple times.
+   */
+  dispose(): void {
+    if (this.#isDisposed)
+      return;
+
+    this.#isDisposed = true;
+    const languageService = this.#languageService;
+    this.#languageService = undefined;
+    this.#oldProgram = undefined;
+    try {
+      languageService?.dispose();
+    } finally {
+      this.#sourceFileCache.clear();
+    }
+  }
+
+  /**
+   * Disposes the project, releasing the language service, cached program, and cached source files.
+   */
+  [disposeSymbol](): void {
+    this.dispose();
+  }
+
+  #throwIfDisposed() {
+    if (this.#isDisposed)
+      throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Project.");
   }
 }
 

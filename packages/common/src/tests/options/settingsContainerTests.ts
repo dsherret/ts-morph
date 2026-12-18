@@ -173,4 +173,22 @@ describe("SettingsContainer", () => {
     container.reset();
     expect(count).to.equal(1);
   });
+
+  it("should unsubscribe from onModified when subscribe is false", () => {
+    const container = new CompilerOptionsContainer({ lib: ["es5"] });
+    let count = 0;
+    const listener = () => count++;
+
+    // unsubscribing before any subscription should be a no-op
+    container.onModified(listener, false);
+
+    container.onModified(listener);
+    container.set({ allowJs: true });
+    expect(count).to.equal(1);
+
+    container.onModified(listener, false);
+    container.set({ allowJs: false });
+    container.reset();
+    expect(count).to.equal(1);
+  });
 });

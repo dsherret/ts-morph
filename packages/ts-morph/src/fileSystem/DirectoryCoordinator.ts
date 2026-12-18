@@ -60,6 +60,7 @@ export class DirectoryCoordinator {
   }
 
   addSourceFilesAtPaths(fileGlobs: string | ReadonlyArray<string>, options: { markInProject: boolean }): SourceFile[] {
+    this.#compilerFactory.throwIfDisposed();
     if (typeof fileGlobs === "string")
       fileGlobs = [fileGlobs];
 

@@ -37,4 +37,14 @@ describe("EventContainer", () => {
     container.fire(undefined);
     expect(firedCount).to.equal(0);
   });
+
+  it("should clear all subscriptions", () => {
+    let firedCount = 0;
+    const container = new EventContainer();
+    container.subscribe(() => firedCount++);
+    container.subscribe(() => firedCount++);
+    container.clear();
+    container.fire(undefined);
+    expect(firedCount).to.equal(0);
+  });
 });
