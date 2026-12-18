@@ -21,8 +21,12 @@ export function ChildOrderableNode<T extends Constructor<ChildOrderableNodeExten
     getOrder() {
       const parent = this.getParentSyntaxListOrThrow();
       const children = parent._getCompilerChildren();
-      if (!isCommaSeparated(this, parent, children))
-        return this.getChildIndex();
+      if (!isCommaSeparated(this, parent, children)) {
+        const index = children.indexOf(this.compilerNode);
+        if (index === -1)
+          throw new errors.NotImplementedError("For some reason the child's parent did not contain the child.");
+        return index;
+      }
 
       let order = 0;
       for (const child of children) {
@@ -64,7 +68,10 @@ export function ChildOrderableNode<T extends Constructor<ChildOrderableNodeExten
         return this;
       }
 
-      const childIndex = this.getChildIndex();
+      const childIndex = children.indexOf(this.compilerNode);
+      if (childIndex === -1)
+        throw new errors.NotImplementedError("For some reason the child's parent did not contain the child.");
+
       errors.throwIfOutOfRange(order, [0, children.length - 1], "order");
 
       if (childIndex === order)
@@ -93,7 +100,6 @@ function isCommaSeparated(node: Node, parentSyntaxList: SyntaxList, children: re
 
   switch (grandParent.getKind()) {
     case SyntaxKind.ObjectLiteralExpression:
-    case SyntaxKind.ArrayLiteralExpression:
     case SyntaxKind.NamedImports:
     case SyntaxKind.NamedExports:
     case SyntaxKind.ObjectBindingPattern:
@@ -101,7 +107,6 @@ function isCommaSeparated(node: Node, parentSyntaxList: SyntaxList, children: re
     case SyntaxKind.VariableDeclarationList:
     case SyntaxKind.HeritageClause:
     case SyntaxKind.ImportAttributes:
-    case SyntaxKind.TupleType:
       return true;
     case SyntaxKind.EnumDeclaration:
       return node.getKind() === SyntaxKind.EnumMember;

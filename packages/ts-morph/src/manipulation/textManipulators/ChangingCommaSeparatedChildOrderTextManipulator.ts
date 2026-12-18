@@ -130,7 +130,10 @@ export class ChangingCommaSeparatedChildOrderTextManipulator implements TextMani
     for (let k = 0; k < reorderedSpans.length; k++) {
       const span = reorderedSpans[k];
       const needsComma = getNeedsComma(span, k);
-      parts.push(renderSpan(span, needsComma));
+      const rendered = renderSpan(span, needsComma);
+      if (k === 0 && endsWithIdentifierPart(prefix) && startsWithIdentifierPart(rendered))
+        parts.push(" ");
+      parts.push(rendered);
 
       const itemEndsWithLineComment = getRenderedEndsWithLineComment(span, needsComma);
 
@@ -147,10 +150,12 @@ export class ChangingCommaSeparatedChildOrderTextManipulator implements TextMani
           || (span.entry.isComment && nextEntryAfterRange != null)
           || (nextEntryAfterRange?.isComment ?? false);
         if (requiresNewLine && !startsWithNewLineIgnoringHorizontalWhitespace(suffix)) {
-          const indent = nextEntryAfterRange != null
+          const trimmedSuffix = trimLeadingHorizontalWhitespace(suffix);
+          const isCommentSuffix = trimmedSuffix.startsWith("//") || trimmedSuffix.startsWith("/*");
+          const indent = nextEntryAfterRange != null || isCommentSuffix
             ? parent.getParentOrThrow().getChildIndentationText()
             : parent.getParentOrThrow().getIndentationText();
-          suffix = newLineKind + indent + trimLeadingHorizontalWhitespace(suffix);
+          suffix = newLineKind + indent + trimmedSuffix;
         }
       }
     }
@@ -222,6 +227,9 @@ function renderSpan(span: ItemSpan, needsComma: boolean) {
     return span.beforeComma;
   if (needsComma)
     return span.beforeComma + "," + span.afterComma;
+  // keep the line break from beforeComma so afterComma is not swallowed by a line comment
+  if (span.beforeCommaEndsWithLineComment && span.afterComma.length > 0)
+    return span.beforeComma + trimLeadingHorizontalWhitespace(span.afterComma);
   return span.beforeCommaWithoutTrailingWhitespace + span.afterComma;
 }
 
@@ -364,4 +372,20 @@ function trimTrailingHorizontalWhitespace(text: string) {
   while (i >= 0 && (text[i] === " " || text[i] === "\t"))
     i--;
   return text.substring(0, i + 1);
+}
+
+function endsWithIdentifierPart(text: string) {
+  if (text.length === 0)
+    return false;
+  const lastCodeUnit = text.charCodeAt(text.length - 1);
+  const codePoint = lastCodeUnit >= 0xDC00 && lastCodeUnit <= 0xDFFF && text.length >= 2
+    ? text.codePointAt(text.length - 2)!
+    : lastCodeUnit;
+  return ts.isIdentifierPart(codePoint, ts.ScriptTarget.Latest);
+}
+
+function startsWithIdentifierPart(text: string) {
+  if (text.length === 0)
+    return false;
+  return ts.isIdentifierPart(text.codePointAt(0)!, ts.ScriptTarget.Latest);
 }
