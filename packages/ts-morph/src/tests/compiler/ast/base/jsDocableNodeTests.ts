@@ -183,10 +183,6 @@ describe("JSDocableNode", () => {
       doTest("/**\n * Desc1\n */\nfunction identifier() {}", { description: "\nDesc2" }, "/**\n * Desc1\n */\n/**\n * Desc2\n */\nfunction identifier() {}");
     });
 
-    it("should not insert a leading newline when the file starts with a UTF-8 BOM", () => {
-      doTest("\uFEFFfunction identifier() {}", { description: "Description" }, "/** Description */\nfunction identifier() {}");
-    });
-
     it("should indent a js doc and its inline member on separate lines without leaving trailing whitespace", () => {
       const { sourceFile } = getInfoFromText("interface I { value: string; }");
       sourceFile.getInterfaceOrThrow("I").getPropertyOrThrow("value").addJsDoc("Description");

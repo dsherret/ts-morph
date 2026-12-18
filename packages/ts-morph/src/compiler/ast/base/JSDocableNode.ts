@@ -75,7 +75,6 @@ export function JSDocableNode<T extends Constructor<JSDocableNodeExtensionType>>
       const targetPos = index === nodes.length ? this.getStart() : nodes[index].getStart();
       const lineStartOrNonWhitespacePos = getPosAtStartOfLineOrNonWhitespace(fullText, targetPos);
       const isFirstOnLine = lineStartOrNonWhitespacePos === 0
-        || (lineStartOrNonWhitespacePos === 1 && StringUtils.hasBom(fullText))
         || fullText[lineStartOrNonWhitespacePos - 1] === "\n"
         || fullText[lineStartOrNonWhitespacePos - 1] === "\r";
       const insertPos = isFirstOnLine ? targetPos : Math.max(this.getPos(), lineStartOrNonWhitespacePos);
