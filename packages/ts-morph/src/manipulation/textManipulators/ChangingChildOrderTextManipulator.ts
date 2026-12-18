@@ -1,5 +1,5 @@
-import { SyntaxKind } from "@ts-morph/common";
-import { CommentRange, Node } from "../../compiler";
+import { ts } from "@ts-morph/common";
+import { Node } from "../../compiler";
 import { FormattingKind } from "../formatting";
 import { getPosAtNextNonBlankLine } from "../textSeek";
 import { getSpacingBetweenNodes } from "./getSpacingBetweenNodes";
@@ -25,12 +25,12 @@ export class ChangingChildOrderTextManipulator<TParentNode extends Node> impleme
     const newLineKind = parent._context.manipulationSettings.getNewLineKindAsString();
     const movingNode = children[oldIndex];
     const fullText = parent._sourceFile.getFullText();
+    const isParentSourceFile = Node.isSourceFile(parent.getParentOrThrow());
     const movingNodeStart = getPosAtNextNonBlankLine(fullText, getBoundary(oldIndex));
     const movingNodeText = fullText.substring(movingNodeStart, getBoundary(oldIndex + 1));
     const lowerIndex = Math.min(newIndex, oldIndex);
     const upperIndex = Math.max(newIndex, oldIndex);
     const childrenInNewOrder = getChildrenInNewOrder();
-    const isParentSourceFile = Node.isSourceFile(parent.getParentOrThrow());
 
     let finalText = "";
     fillPrefixText();
@@ -40,26 +40,25 @@ export class ChangingChildOrderTextManipulator<TParentNode extends Node> impleme
     fillSuffixText();
     return finalText;
 
-    // A declaration's pos can include standalone comment nodes and the previous sibling's trailing comment.
+    // a declaration's pos can include preceding standalone comments and trailing comments on the previous line
     function getBoundary(index: number) {
-      if (index === 0)
-        return parent.getPos();
-      const previous = children[index - 1];
-      const trailing = previous.getTrailingCommentRanges().at(-1);
-      if (trailing == null || isCommentDirective(trailing))
-        return previous.getEnd();
-      return trailing.getEnd();
-    }
+      const basePos = index === 0 ? parent.getPos() : children[index - 1].getEnd();
+      if (index === 0 && isParentSourceFile)
+        return basePos;
 
-    function isCommentDirective(comment: CommentRange) {
-      if (comment.getKind() === SyntaxKind.SingleLineCommentTrivia)
-        return /^\/\/\/?\s*@ts-(?:expect-error|ignore)/.test(comment.getText());
+      const trailingComments = ts.getTrailingCommentRanges(fullText, basePos);
+      if (trailingComments == null || trailingComments.length === 0)
+        return basePos;
 
-      // TypeScript only scans the last line of a block comment for a directive.
-      const end = comment.getEnd();
-      const { character } = parent._sourceFile.compilerNode.getLineAndCharacterOfPosition(end);
-      const lastLine = fullText.slice(Math.max(comment.getPos(), end - character), end).trimStart();
-      return /^[/*]*\s*@ts-(?:expect-error|ignore)/.test(lastLine);
+      // exclude comments already owned by the next child (ex. JSDoc on the same line after a standalone comment)
+      const maxPos = children[index]?.getStart(true);
+      let end = basePos;
+      for (const comment of trailingComments) {
+        if (maxPos != null && comment.end > maxPos)
+          break;
+        end = comment.end;
+      }
+      return end;
     }
 
     function getChildrenInNewOrder() {
