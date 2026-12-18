@@ -779,6 +779,15 @@ describe("Project", () => {
       expect(sourceFile).to.not.be.undefined;
       expect(sourceFile!.getLanguageVersion()).to.equal(ScriptTarget.Latest);
     });
+
+    it("should return undefined for an untracked descendant file after deleting its ancestor directory", () => {
+      const fileSystem = testHelpers.getFileSystemHostWithFiles([{ filePath: "/dir/sub/file.ts", text: "const x = 1;" }]);
+      const project = new Project({ fileSystem });
+      const dir = project.addDirectoryAtPath("/dir");
+      dir.delete();
+
+      expect(project.addSourceFileAtPathIfExists("/dir/sub/file.ts")).to.be.undefined;
+    });
   });
 
   describe(nameof<Project>("addSourceFilesAtPaths"), () => {
