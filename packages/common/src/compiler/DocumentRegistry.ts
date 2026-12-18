@@ -9,6 +9,7 @@ import { createCompilerSourceFile } from "./createCompilerSourceFile";
 export class DocumentRegistry implements ts.DocumentRegistry {
   readonly #sourceFileCacheByFilePath = new Map<StandardizedFilePath, ts.SourceFile>();
   readonly #transactionalFileSystem: TransactionalFileSystem;
+  readonly #moduleResolutionHost: ts.ModuleResolutionHost;
   static readonly #initialVersion = "0";
 
   /**
@@ -17,6 +18,10 @@ export class DocumentRegistry implements ts.DocumentRegistry {
    */
   constructor(transactionalFileSystem: TransactionalFileSystem) {
     this.#transactionalFileSystem = transactionalFileSystem;
+    this.#moduleResolutionHost = {
+      fileExists: path => transactionalFileSystem.fileExistsSync(transactionalFileSystem.getStandardizedAbsolutePath(path)),
+      readFile: path => transactionalFileSystem.readFileIfExistsSync(transactionalFileSystem.getStandardizedAbsolutePath(path)),
+    };
   }
 
   /**
@@ -138,7 +143,15 @@ export class DocumentRegistry implements ts.DocumentRegistry {
     version: string,
     scriptKind: ts.ScriptKind | undefined,
   ): ts.SourceFile {
-    const newSourceFile = createCompilerSourceFile(fileName, scriptSnapshot, compilationSettings.target, version, true, scriptKind);
+    const impliedNodeFormat = ts.getImpliedNodeFormatForFile(fileName, undefined, this.#moduleResolutionHost, compilationSettings);
+    const newSourceFile = createCompilerSourceFile(
+      fileName,
+      scriptSnapshot,
+      { languageVersion: compilationSettings.target ?? ts.ScriptTarget.Latest, impliedNodeFormat },
+      version,
+      true,
+      scriptKind,
+    );
     this.#sourceFileCacheByFilePath.set(fileName, newSourceFile);
     return newSourceFile;
   }

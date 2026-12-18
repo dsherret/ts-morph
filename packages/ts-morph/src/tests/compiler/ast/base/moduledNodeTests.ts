@@ -1,4 +1,4 @@
-import { nameof } from "@ts-morph/common";
+import { ModuleKind, nameof } from "@ts-morph/common";
 import { expect } from "chai";
 import {
   ExportAssignment,
@@ -589,6 +589,25 @@ describe("ModuledNode", () => {
         ["SubClass3", ["class SubClass3 {}"]],
       ], mainSourceFile.getExportedDeclarations());
     });
+
+    for (const module of [ModuleKind.Node16, ModuleKind.NodeNext]) {
+      it(`should resolve conditional package exports under ${ModuleKind[module]}`, () => {
+        const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { module } });
+        const fs = project.getFileSystem();
+        fs.writeFileSync("/esm/package.json", "{\"type\":\"module\"}");
+        fs.writeFileSync(
+          "/node_modules/example/package.json",
+          "{\"exports\":{\".\":{\"import\":\"./import.d.mts\",\"require\":\"./require.d.cts\"}}}",
+        );
+        fs.writeFileSync("/node_modules/example/import.d.mts", "export type Value = \"ESM\";");
+        fs.writeFileSync("/node_modules/example/require.d.cts", "export type Value = \"CJS\";");
+
+        for (const [filePath, expected] of [["/esm/main.ts", "ESM"], ["/main.mts", "ESM"], ["/esm/main.cts", "CJS"]]) {
+          const sourceFile = project.createSourceFile(filePath, "export type { Value } from \"example\";");
+          assertMapsEqual([["Value", [`export type Value = "${expected}";`]]], sourceFile.getExportedDeclarations());
+        }
+      });
+    }
 
     it("should get the original declaration of one that's imported then exported", () => {
       const project = new Project({ useInMemoryFileSystem: true });
