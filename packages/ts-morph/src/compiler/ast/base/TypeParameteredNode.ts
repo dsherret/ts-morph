@@ -149,10 +149,15 @@ export function TypeParameteredNode<T extends Constructor<TypeParameteredNodeExt
 
 function getInsertPos(node: TypeParameteredNode & Node) {
   const namedNode = node as any as (NamedNode & Node);
-  if (namedNode.getNameNode != null)
-    return namedNode.getNameNode().getEnd();
-  else if (Node.isCallSignatureDeclaration(node) || Node.isFunctionTypeNode(node) || Node.isConstructorTypeNode(node) || Node.isArrowFunction(node))
-    return node.getFirstChildByKindOrThrow(SyntaxKind.OpenParenToken).getStart();
-  else
-    throw new errors.NotImplementedError(`Not implemented scenario inserting type parameters for node with kind ${node.getKindName()}.`);
+  const nameNode = namedNode.getNameNode?.();
+  if (nameNode != null) {
+    const questionToken = Node.isQuestionTokenable(node) ? node.getQuestionTokenNode() : undefined;
+    return (questionToken ?? nameNode).getEnd();
+  }
+  if (Node.isClassDeclaration(node) || Node.isClassExpression(node))
+    return node.getFirstChildByKindOrThrow(SyntaxKind.ClassKeyword).getEnd();
+  const openParenToken = node.getFirstChildByKind(SyntaxKind.OpenParenToken);
+  if (openParenToken != null)
+    return openParenToken.getStart();
+  throw new errors.NotImplementedError(`Not implemented scenario inserting type parameters for node with kind ${node.getKindName()}.`);
 }

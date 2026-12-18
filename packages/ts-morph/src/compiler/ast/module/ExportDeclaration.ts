@@ -61,8 +61,11 @@ export class ExportDeclaration extends ExportDeclarationBase<ts.ExportDeclaratio
   /** Sets the namespace export name. */
   setNamespaceExport(name: string) {
     const exportClause = this.getNodeProperty("exportClause");
-    const newText = StringUtils.isNullOrWhitespace(name) ? "*" : `* as ${name}`;
+    const isEmpty = StringUtils.isNullOrWhitespace(name);
+    const newText = isEmpty ? "*" : `* as ${name}`;
     if (exportClause == null) {
+      if (isEmpty)
+        return this;
       const asteriskToken = this.getFirstChildByKindOrThrow(SyntaxKind.AsteriskToken);
       insertIntoParentTextRange({
         insertPos: asteriskToken.getStart(),
@@ -72,7 +75,7 @@ export class ExportDeclaration extends ExportDeclarationBase<ts.ExportDeclaratio
           textLength: 1,
         },
       });
-    } else if (Node.isNamespaceExport(exportClause))
+    } else if (Node.isNamespaceExport(exportClause) && !isEmpty)
       exportClause.getNameNode().replaceWithText(name);
     else {
       insertIntoParentTextRange({
@@ -374,6 +377,8 @@ export class ExportDeclaration extends ExportDeclarationBase<ts.ExportDeclaratio
 
     if (structure.namespaceExport != null)
       this.setNamespaceExport(structure.namespaceExport);
+    else if (structure.hasOwnProperty(nameof(structure, "namespaceExport")) && this.getNamespaceExport() != null)
+      this.setNamespaceExport("");
 
     if (structure.isTypeOnly != null)
       this.setIsTypeOnly(structure.isTypeOnly);
@@ -402,13 +407,13 @@ export class ExportDeclaration extends ExportDeclarationBase<ts.ExportDeclaratio
 }
 
 function setEmptyNamedExport(node: ExportDeclaration) {
-  const namedExportsNode = node.getNodeProperty("exportClause");
+  const exportClause = node.getNodeProperty("exportClause");
   let replaceNode: Node;
 
-  if (namedExportsNode != null) {
-    if (node.getNamedExports().length === 0)
+  if (exportClause != null) {
+    if (Node.isNamedExports(exportClause) && node.getNamedExports().length === 0)
       return;
-    replaceNode = namedExportsNode;
+    replaceNode = exportClause;
   } else {
     replaceNode = node.getFirstChildByKindOrThrow(SyntaxKind.AsteriskToken);
   }

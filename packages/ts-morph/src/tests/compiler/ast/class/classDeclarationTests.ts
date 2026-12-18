@@ -268,6 +268,42 @@ declare class Identifier {
         typeParameters: [],
       });
     });
+
+    it("should get the structure of an abstract class with abstract methods", () => {
+      const code = `
+abstract class Identifier {
+    abstract method(): void;
+    abstract overloaded(a: string): void;
+    abstract overloaded(a: number): void;
+    concrete(): void;
+    concrete() {}
+}
+`;
+      doTest(code, {
+        kind: StructureKind.Class,
+        ctors: [],
+        staticBlocks: [],
+        decorators: [],
+        docs: [],
+        extends: undefined,
+        implements: [],
+        getAccessors: [],
+        hasDeclareKeyword: false,
+        isAbstract: true,
+        isDefaultExport: false,
+        isExported: false,
+        methods: [
+          { name: "method", isAbstract: true, returnType: "void" },
+          { name: "overloaded", isAbstract: true, parameters: [{ name: "a", type: "string" }], returnType: "void" },
+          { name: "overloaded", isAbstract: true, parameters: [{ name: "a", type: "number" }], returnType: "void" },
+          { name: "concrete", statements: [], overloads: [{ returnType: "void" }] },
+        ],
+        name: "Identifier",
+        properties: [],
+        setAccessors: [],
+        typeParameters: [],
+      });
+    });
   });
 
   describe(nameof<ClassDeclaration>("extractInterface"), () => {

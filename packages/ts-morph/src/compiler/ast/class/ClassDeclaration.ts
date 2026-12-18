@@ -83,7 +83,9 @@ export class ClassDeclaration extends ClassDeclarationBase<ts.ClassDeclaration> 
       kind: StructureKind.Class,
       ctors: this.getConstructors().filter(ctor => isAmbient || !ctor.isOverload()).map(ctor => ctor.getStructure() as ConstructorDeclarationStructure),
       staticBlocks: this.getStaticBlocks().map(ctor => ctor.getStructure() as ClassStaticBlockDeclarationStructure),
-      methods: this.getMethods().filter(method => isAmbient || !method.isOverload()).map(method => method.getStructure() as MethodDeclarationStructure),
+      methods: this.getMethods().filter(method => isAmbient || method.isAbstract() || !method.isOverload()).map(method =>
+        method.getStructure() as MethodDeclarationStructure
+      ),
       properties: this.getProperties().map(property => property.getStructure()),
       extends: getExtends ? getExtends.getText() : undefined,
       getAccessors: this.getGetAccessors().map(getAccessor => getAccessor.getStructure()),

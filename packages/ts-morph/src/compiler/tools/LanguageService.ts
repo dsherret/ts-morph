@@ -255,13 +255,13 @@ export class LanguageService {
 
     formatSettings = this.#getFilledSettings(formatSettings);
     const formattingEdits = this.getFormattingEditsForDocument(standardizedFilePath, formatSettings);
-    let newText = getTextFromTextChanges(sourceFile, formattingEdits);
     const newLineChar = formatSettings.newLineCharacter!;
+    let newText = getTextFromTextChanges(sourceFile, formattingEdits).replace(/\r?\n/g, newLineChar);
 
     if (formatSettings.ensureNewLineAtEndOfFile && !newText.endsWith(newLineChar))
       newText += newLineChar;
 
-    return newText.replace(/\r?\n/g, newLineChar);
+    return newText;
   }
 
   /**

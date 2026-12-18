@@ -62,7 +62,7 @@ export class DocumentSpan<TCompilerObject extends ts.DocumentSpan = ts.DocumentS
     const textSpan = this.getTextSpan();
     const sourceFile = this.getSourceFile();
     const start = textSpan.getStart();
-    const width = textSpan.getEnd();
+    const width = textSpan.getLength();
 
     return findBestMatchingNode();
 
