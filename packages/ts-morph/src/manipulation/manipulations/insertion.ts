@@ -384,7 +384,7 @@ export function insertIntoBracesOrSourceFileWithGetChildren<TNode extends Node>(
     write: opts.write,
   });
 
-  return getRangeWithoutCommentsFromArray<TNode>(opts.getIndexedChildren(), opts.index - previousJsDocCount, opts.structures.length, opts.expectedKind);
+  return getRangeWithoutCommentsFromArray<TNode>(opts.getIndexedChildren(), index - previousJsDocCount, opts.structures.length, opts.expectedKind);
 
   function getChildIndex() {
     if (index === 0)
