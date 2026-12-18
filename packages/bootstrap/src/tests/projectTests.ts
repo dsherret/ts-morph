@@ -166,6 +166,20 @@ const test = new Test();`,
           // a symbol carries its name as a field rather than behind getName()
           expect(symbol?.name).to.equal(`"/Test"`);
         });
+
+        it("should handle unresolved imports with ResolutionHosts.deno", async () => {
+          const project = await create({
+            useInMemoryFileSystem: true,
+            resolutionHost: ResolutionHosts.deno,
+          });
+          project.createSourceFile("/Test.ts", "export class Test {}");
+          const mainFile = project.createSourceFile("/main.ts", `import "./missing.ts";\nimport { Test } from "./Test.ts";\nconst t = new Test();`);
+          const typeChecker = project.getTypeChecker();
+          const missingSpec = (mainFile.statements[0] as ts.ImportDeclaration).moduleSpecifier;
+          const existingSpec = (mainFile.statements[1] as ts.ImportDeclaration).moduleSpecifier;
+          expect(typeChecker.getSymbolAtLocation(missingSpec)).to.be.undefined;
+          expect(typeChecker.getSymbolAtLocation(existingSpec)?.name).to.equal(`"/Test"`);
+        });
       });
 
       // Deferred, not dropped: type reference directives resolve down a separate
