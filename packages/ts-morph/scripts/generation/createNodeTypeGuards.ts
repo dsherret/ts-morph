@@ -72,7 +72,12 @@ export function createNodeTypeGuards(inspector: TsMorphInspector, tsInspector: T
           if (method.syntaxKinds.length === 0)
             throw new Error(`For some reason ${method.name} had no syntax kinds.`);
 
-          writeSyntaxKinds(writer, method.syntaxKinds);
+          // keyword types and TemplateLiteralTypeSpan do not have TypeNode wrapper subclasses,
+          // and VoidKeyword also appears as the operator token of a VoidExpression
+          const fallback = method.name === "TypeNode"
+            ? "node != null && ts.isTypeNode(node.compilerNode) && node.compilerNode.parent?.kind !== SyntaxKind.VoidExpression"
+            : undefined;
+          writeSyntaxKinds(writer, method.syntaxKinds, fallback);
         },
       };
       methodsAndProperties.push(methodStructure);
@@ -309,8 +314,8 @@ export function createNodeTypeGuards(inspector: TsMorphInspector, tsInspector: T
   }
 }
 
-function writeSyntaxKinds(writer: tsMorph.CodeBlockWriter, kinds: string[]) {
-  if (kinds.length === 1) {
+function writeSyntaxKinds(writer: tsMorph.CodeBlockWriter, kinds: string[], fallback = "false") {
+  if (kinds.length === 1 && fallback === "false") {
     writer.writeLine(`return node?.getKind() === SyntaxKind.${kinds[0]};`);
     return;
   }
@@ -320,7 +325,7 @@ function writeSyntaxKinds(writer: tsMorph.CodeBlockWriter, kinds: string[]) {
       writer.writeLine(`case SyntaxKind.${syntaxKindName}:`);
     writer.indent().write("return true;").newLine();
     writer.writeLine("default:")
-      .indent().write("return false;").newLine();
+      .indent().write(`return ${fallback};`).newLine();
   });
 }
 
