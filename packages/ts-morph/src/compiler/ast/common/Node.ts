@@ -1510,8 +1510,9 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * });
    * ```
    */
-  transform(visitNode: (traversal: TransformTraversalControl) => ts.Node): Node {
+  transform(visitNode: (traversal: TransformTraversalControl) => ts.VisitResult<ts.Node | undefined>): Node {
     const compilerFactory = this._context.compilerFactory;
+    const newLineText = this._context.manipulationSettings.getNewLineKindAsString();
     const printer = ts.createPrinter({
       newLine: this._context.manipulationSettings.getNewLineKind(),
       removeComments: false,
@@ -1519,94 +1520,250 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     interface Transformation {
       start: number;
       end: number;
+      removalParent?: ts.Node;
+      getText: () => string;
+    }
+    interface ForgetTarget {
       compilerNode: ts.Node;
+      forgetSelf: boolean;
+    }
+    interface VisitContext {
+      originalNode: ts.Node;
+      hasStructuralChildChange: boolean;
+      hasDelimiterlessChildCountChange: boolean;
     }
     const transformations: Transformation[] = [];
+    const forgetTargets: ForgetTarget[] = [];
     const compilerSourceFile = this._sourceFile.compilerNode;
+    const fileText = compilerSourceFile.getFullText();
     const compilerNode = this.compilerNode;
+    const isSourceFile = this.getKind() === ts.SyntaxKind.SourceFile;
+    const rangeStart = isSourceFile ? 0 : getNodeStart(compilerNode);
+    const rangeEnd = this.getEnd();
     const transformerFactory: ts.TransformerFactory<ts.Node> = context => {
-      return rootNode => innerVisit(rootNode, context);
+      return rootNode => innerVisit(rootNode, context, undefined) as ts.Node;
     };
 
-    if (this.getKind() === ts.SyntaxKind.SourceFile) {
+    if (isSourceFile) {
       ts.transform(compilerNode, [transformerFactory], this._context.compilerOptions.get());
+      applyForgetTargets();
 
       replaceSourceFileTextStraight({
         sourceFile: this._sourceFile,
-        newText: getTransformedText([0, this.getEnd()]),
+        newText: getTransformedText([rangeStart, rangeEnd]),
       });
 
       return this;
     } else {
       const parent = this.getParentSyntaxList() || this.getParentOrThrow();
       const childIndex = this.getChildIndex();
-      const start = getNodeStart(compilerNode);
-      const end = this.getEnd();
 
       ts.transform(compilerNode, [transformerFactory], this._context.compilerOptions.get());
+      applyForgetTargets();
 
       insertIntoParentTextRange({
         parent,
-        insertPos: start,
-        newText: getTransformedText([start, end]),
+        insertPos: rangeStart,
+        newText: getTransformedText([rangeStart, rangeEnd]),
         replacing: {
-          textLength: end - start,
+          textLength: rangeEnd - rangeStart,
         },
       });
 
       return parent.getChildren()[childIndex];
     }
 
-    function innerVisit(node: ts.Node, context: ts.TransformationContext) {
+    function innerVisit(
+      node: ts.Node,
+      context: ts.TransformationContext,
+      parentContext: VisitContext | undefined,
+    ): ts.VisitResult<ts.Node | undefined> {
       const originalNode = node;
       const initialTransformationCount = transformations.length;
+      const initialForgetCount = forgetTargets.length;
+      const visitContext: VisitContext = {
+        originalNode,
+        hasStructuralChildChange: false,
+        hasDelimiterlessChildCountChange: false,
+      };
       const traversal: TransformTraversalControl = {
         factory: context.factory,
         visitChildren() {
-          node = ts.visitEachChild(node, child => innerVisit(child, context), context);
+          visitContext.hasStructuralChildChange = false;
+          visitContext.hasDelimiterlessChildCountChange = false;
+          node = ts.visitEachChild(node, child => innerVisit(child, context, visitContext), context);
           return node;
         },
         currentNode: node,
       };
       const resultNode = visitNode(traversal);
-      handleTransformation(originalNode, node, resultNode, initialTransformationCount);
-      return resultNode;
+      handleTransformation(
+        originalNode,
+        node,
+        resultNode,
+        initialTransformationCount,
+        initialForgetCount,
+        visitContext,
+        parentContext,
+      );
+      return parentContext == null && ArrayUtils.isReadonlyArray(resultNode) ? resultNode[0] : resultNode;
     }
 
-    function handleTransformation(originalNode: ts.Node, oldNode: ts.Node, newNode: ts.Node, initialTransformationCount: number) {
-      if (oldNode === newNode && (newNode as any).emitNode == null)
+    function handleTransformation(
+      originalNode: ts.Node,
+      oldNode: ts.Node,
+      resultNode: ts.VisitResult<ts.Node | undefined>,
+      initialTransformationCount: number,
+      initialForgetCount: number,
+      visitContext: VisitContext,
+      parentContext: VisitContext | undefined,
+    ) {
+      if (resultNode == null || ArrayUtils.isReadonlyArray(resultNode)) {
+        const resultNodes = resultNode == null ? [] : resultNode;
+        if (resultNodes.length === 1) {
+          handleSingleNodeTransformation(
+            originalNode,
+            oldNode,
+            resultNodes[0],
+            initialTransformationCount,
+            initialForgetCount,
+            visitContext,
+          );
+          return;
+        }
+
+        if (parentContext == null) {
+          if (resultNodes.length === 0)
+            throw new errors.InvalidOperationError("Cannot remove the root node being transformed. Transform an ancestor node instead.");
+          throw new errors.InvalidOperationError("Cannot replace the root node being transformed with multiple nodes. Transform an ancestor node instead.");
+        }
+
+        transformations.length = initialTransformationCount;
+        forgetTargets.length = initialForgetCount;
+
+        if (isDelimiterlessListChild(parentContext.originalNode, originalNode)) {
+          parentContext.hasDelimiterlessChildCountChange = true;
+          if (resultNodes.length === 0)
+            addDelimiterlessListRemoval(originalNode, parentContext.originalNode);
+          else
+            addDelimiterlessListMultiNodeReplacement(originalNode, resultNodes);
+        } else {
+          parentContext.hasStructuralChildChange = true;
+        }
         return;
+      }
+
+      handleSingleNodeTransformation(
+        originalNode,
+        oldNode,
+        resultNode,
+        initialTransformationCount,
+        initialForgetCount,
+        visitContext,
+      );
+    }
+
+    function handleSingleNodeTransformation(
+      originalNode: ts.Node,
+      oldNode: ts.Node,
+      newNode: ts.Node,
+      initialTransformationCount: number,
+      initialForgetCount: number,
+      visitContext: VisitContext,
+    ) {
+      if (!visitContext.hasStructuralChildChange && oldNode === newNode && (newNode as any).emitNode == null) {
+        if (visitContext.hasDelimiterlessChildCountChange)
+          forgetTargets.push({ compilerNode: originalNode, forgetSelf: false });
+        return;
+      }
 
       const start = getNodeStart(originalNode);
       const end = originalNode.end;
 
       transformations.length = initialTransformationCount;
+      forgetTargets.length = initialForgetCount;
 
-      const wrappedNode = compilerFactory.getExistingNodeFromCompilerNode(originalNode);
       transformations.push({
         start,
         end,
-        compilerNode: newNode,
+        getText: () => printCompilerNode(newNode),
       });
 
       // It's very difficult and expensive to tell about changes that could have happened to the descendants
       // via updating properties. For this reason, descendant nodes will always be forgotten.
-      if (wrappedNode != null) {
-        if (originalNode.kind !== newNode.kind)
+      forgetTargets.push({
+        compilerNode: originalNode,
+        forgetSelf: shouldForgetTransformedNode(originalNode, newNode),
+      });
+    }
+
+    function addDelimiterlessListRemoval(originalNode: ts.Node, parentNode: ts.Node) {
+      const nodeStart = getNodeStart(originalNode);
+      const nodeEnd = originalNode.end;
+      let spanStart = nodeStart;
+      const lastTransform = transformations[transformations.length - 1];
+      if (
+        lastTransform != null
+        && lastTransform.removalParent === parentNode
+        && isOnlyWhitespaceInRange(fileText, lastTransform.end, nodeStart)
+      ) {
+        spanStart = lastTransform.start;
+        transformations.pop();
+      }
+
+      const prevTransformEnd = transformations.length > 0 ? transformations[transformations.length - 1].end : rangeStart;
+      const minStart = Math.max(rangeStart, prevTransformEnd);
+      const [removalStart, removalEnd] = getDelimiterlessRemovalRange(fileText, spanStart, nodeEnd, minStart, rangeStart, rangeEnd);
+
+      transformations.push({
+        start: removalStart,
+        end: removalEnd,
+        removalParent: parentNode,
+        getText: () => "",
+      });
+    }
+
+    function addDelimiterlessListMultiNodeReplacement(originalNode: ts.Node, resultNodes: readonly ts.Node[]) {
+      const start = getNodeStart(originalNode);
+      const end = originalNode.end;
+      const horizStart = skipHorizontalWhitespaceBackwards(fileText, start, rangeStart);
+      const isAloneBeforeOnLine = horizStart === rangeStart || getPosBeforeNewLine(fileText, horizStart, rangeStart) != null;
+      const horizEnd = skipHorizontalWhitespaceForwards(fileText, end, rangeEnd);
+      const isAloneAfterOnLine = horizEnd === rangeEnd || getPosAfterNewLine(fileText, horizEnd, rangeEnd) != null;
+      const separator = isAloneBeforeOnLine && isAloneAfterOnLine
+        ? newLineText + fileText.substring(horizStart, start)
+        : " ";
+
+      transformations.push({
+        start,
+        end,
+        getText: () => resultNodes.map(n => printCompilerNode(n)).join(separator),
+      });
+    }
+
+    function applyForgetTargets() {
+      for (const target of forgetTargets) {
+        const wrappedNode = compilerFactory.getExistingNodeFromCompilerNode(target.compilerNode);
+        if (wrappedNode == null)
+          continue;
+        if (target.forgetSelf)
           wrappedNode.forget();
         else
           wrappedNode.forgetDescendants();
       }
     }
 
+    function printCompilerNode(node: ts.Node) {
+      return printer.printNode(ts.EmitHint.Unspecified, node, node.getSourceFile() ?? compilerSourceFile);
+    }
+
     function getTransformedText(replaceRange: [number, number]) {
-      const fileText = compilerSourceFile.getFullText();
       let finalText = "";
       let lastPos = replaceRange[0];
 
       for (const transform of transformations) {
         finalText += fileText.substring(lastPos, transform.start);
-        finalText += printer.printNode(ts.EmitHint.Unspecified, transform.compilerNode, transform.compilerNode.getSourceFile() ?? compilerSourceFile);
+        finalText += transform.getText();
         lastPos = transform.end;
       }
 
@@ -1615,8 +1772,10 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     }
 
     function getNodeStart(node: ts.Node) {
-      // leading whitespace is part of JsxText's content, so getStart() would skip it
-      return node.kind === ts.SyntaxKind.JsxText ? node.pos : node.getStart(compilerSourceFile, true);
+      // leading whitespace is part of JsxText's content, and printing a SourceFile emits from pos 0
+      if (node.kind === ts.SyntaxKind.JsxText || node.kind === ts.SyntaxKind.SourceFile)
+        return node.pos;
+      return node.getStart(compilerSourceFile, true);
     }
   }
 
@@ -4556,4 +4715,177 @@ function useParseTreeSearchForKind(thisNodeOrSyntaxKind: Node | SyntaxKind, sear
       return thisNodeOrSyntaxKind;
     return thisNodeOrSyntaxKind.compilerNode.kind;
   }
+}
+
+function shouldForgetTransformedNode(originalNode: ts.Node, newNode: ts.Node) {
+  if (originalNode.kind === ts.SyntaxKind.SourceFile)
+    return false;
+  // single-member union/intersection types and zero-span templates reparse as different syntax kinds
+  return originalNode.kind !== newNode.kind
+    || (ts.isUnionTypeNode(newNode) || ts.isIntersectionTypeNode(newNode)) && newNode.types.length < 2
+    || ts.isTemplateExpression(newNode) && newNode.templateSpans.length === 0;
+}
+
+function isDelimiterlessListChild(parent: ts.Node, child: ts.Node) {
+  if (
+    ts.isSourceFile(parent)
+    || ts.isBlock(parent)
+    || ts.isModuleBlock(parent)
+    || ts.isCaseClause(parent)
+    || ts.isDefaultClause(parent)
+  ) {
+    return (parent.statements as readonly ts.Node[]).includes(child);
+  }
+  if (ts.isClassLike(parent))
+    return (parent.members as readonly ts.Node[]).includes(child);
+  if (ts.isCaseBlock(parent))
+    return (parent.clauses as readonly ts.Node[]).includes(child);
+  return false;
+}
+
+function getDelimiterlessRemovalRange(
+  text: string,
+  spanStart: number,
+  spanEnd: number,
+  minStart: number,
+  rangeStart: number,
+  maxEnd: number,
+): [number, number] {
+  const horizStart = skipHorizontalWhitespaceBackwards(text, spanStart, minStart);
+  const horizEnd = skipHorizontalWhitespaceForwards(text, spanEnd, maxEnd);
+  const isAloneBeforeOnLine = horizStart === rangeStart || getPosBeforeNewLine(text, horizStart, minStart) != null;
+  const afterNewLineEnd = getPosAfterNewLine(text, horizEnd, maxEnd);
+  const isAloneAfterOnLine = horizEnd === maxEnd || afterNewLineEnd != null;
+
+  if (isAloneBeforeOnLine && isAloneAfterOnLine) {
+    if (afterNewLineEnd != null) {
+      let removalStart = horizStart;
+      let removalEnd = afterNewLineEnd;
+      const followingBlankLineEnd = getFollowingBlankLineEnd(text, removalEnd, maxEnd);
+      if (
+        followingBlankLineEnd != null
+        && (
+          removalStart === rangeStart
+          || getPrecedingBlankLineStart(text, removalStart, minStart, rangeStart) != null
+          || isPrecededByOpeningBraceLine(text, removalStart, rangeStart)
+        )
+      ) {
+        removalEnd = followingBlankLineEnd;
+      } else if (followingBlankLineEnd == null && isFollowedByClosingBraceOrEnd(text, removalEnd, maxEnd)) {
+        let blankStart = getPrecedingBlankLineStart(text, removalStart, minStart, rangeStart);
+        while (blankStart != null) {
+          removalStart = blankStart;
+          blankStart = getPrecedingBlankLineStart(text, removalStart, minStart, rangeStart);
+        }
+      }
+      return [removalStart, removalEnd];
+    }
+
+    // at end of range without trailing newline: consume preceding blank lines and line break
+    let removalStart = horizStart;
+    let blankStart = getPrecedingBlankLineStart(text, removalStart, minStart, rangeStart);
+    while (blankStart != null) {
+      removalStart = blankStart;
+      blankStart = getPrecedingBlankLineStart(text, removalStart, minStart, rangeStart);
+    }
+    const beforeNewLine = getPosBeforeNewLine(text, removalStart, minStart);
+    if (beforeNewLine != null)
+      removalStart = beforeNewLine;
+    return [removalStart, horizEnd];
+  }
+
+  if (
+    horizStart > minStart
+    && text.charCodeAt(horizStart - 1) === CharCodes.OPEN_BRACE
+    && horizEnd < maxEnd
+    && text.charCodeAt(horizEnd) === CharCodes.CLOSE_BRACE
+  ) {
+    return [horizStart, horizEnd];
+  }
+
+  if (isAloneAfterOnLine)
+    return [horizStart, horizEnd];
+
+  if (horizEnd > spanEnd && text.charCodeAt(horizEnd) !== CharCodes.CLOSE_BRACE)
+    return [spanStart, horizEnd];
+
+  if (horizStart < spanStart)
+    return [horizStart, spanEnd];
+
+  return [spanStart, spanEnd];
+}
+
+function isOnlyWhitespaceInRange(text: string, start: number, end: number) {
+  for (let i = start; i < end; i++) {
+    const code = text.charCodeAt(i);
+    if (!isHorizontalWhitespace(code) && code !== CharCodes.NEWLINE && code !== CharCodes.CARRIAGE_RETURN)
+      return false;
+  }
+  return true;
+}
+
+function skipHorizontalWhitespaceBackwards(text: string, pos: number, minStart: number) {
+  while (pos > minStart && isHorizontalWhitespace(text.charCodeAt(pos - 1)))
+    pos--;
+  return pos;
+}
+
+function skipHorizontalWhitespaceForwards(text: string, pos: number, maxEnd: number) {
+  while (pos < maxEnd && isHorizontalWhitespace(text.charCodeAt(pos)))
+    pos++;
+  return pos;
+}
+
+function isHorizontalWhitespace(charCode: number) {
+  return charCode === CharCodes.SPACE || charCode === CharCodes.TAB;
+}
+
+function getPosAfterNewLine(text: string, pos: number, maxEnd: number): number | undefined {
+  if (pos < maxEnd) {
+    if (text.charCodeAt(pos) === CharCodes.CARRIAGE_RETURN)
+      return pos + 1 < maxEnd && text.charCodeAt(pos + 1) === CharCodes.NEWLINE ? pos + 2 : pos + 1;
+    if (text.charCodeAt(pos) === CharCodes.NEWLINE)
+      return pos + 1;
+  }
+  return undefined;
+}
+
+function getPosBeforeNewLine(text: string, pos: number, minStart: number): number | undefined {
+  if (pos > minStart) {
+    if (text.charCodeAt(pos - 1) === CharCodes.NEWLINE)
+      return pos - 2 >= minStart && text.charCodeAt(pos - 2) === CharCodes.CARRIAGE_RETURN ? pos - 2 : pos - 1;
+    if (text.charCodeAt(pos - 1) === CharCodes.CARRIAGE_RETURN)
+      return pos - 1;
+  }
+  return undefined;
+}
+
+function getFollowingBlankLineEnd(text: string, pos: number, maxEnd: number): number | undefined {
+  const horizEnd = skipHorizontalWhitespaceForwards(text, pos, maxEnd);
+  return getPosAfterNewLine(text, horizEnd, maxEnd);
+}
+
+function getPrecedingBlankLineStart(text: string, pos: number, minStart: number, rangeStart: number): number | undefined {
+  const beforeNewLine = getPosBeforeNewLine(text, pos, minStart);
+  if (beforeNewLine == null)
+    return undefined;
+  const lineStart = skipHorizontalWhitespaceBackwards(text, beforeNewLine, rangeStart);
+  if (lineStart < minStart)
+    return undefined;
+  if (lineStart === rangeStart || getPosBeforeNewLine(text, lineStart, rangeStart) != null)
+    return lineStart;
+  return undefined;
+}
+
+function isPrecededByOpeningBraceLine(text: string, pos: number, rangeStart: number) {
+  const beforeNewLine = getPosBeforeNewLine(text, pos, rangeStart);
+  if (beforeNewLine == null)
+    return false;
+  const trimmedEnd = skipHorizontalWhitespaceBackwards(text, beforeNewLine, rangeStart);
+  return trimmedEnd > rangeStart && text.charCodeAt(trimmedEnd - 1) === CharCodes.OPEN_BRACE;
+}
+
+function isFollowedByClosingBraceOrEnd(text: string, pos: number, maxEnd: number) {
+  const nextNonHoriz = skipHorizontalWhitespaceForwards(text, pos, maxEnd);
+  return nextNonHoriz === maxEnd || text.charCodeAt(nextNonHoriz) === CharCodes.CLOSE_BRACE;
 }
