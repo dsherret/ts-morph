@@ -1967,6 +1967,258 @@ describe("Project", () => {
     });
   });
 
+  describe("project references", () => {
+    function createMultiProjectFileSystem(options: {
+      buildLib?: boolean;
+      explicitConfigFile?: boolean;
+      libComposite?: boolean;
+      useExtends?: boolean;
+    } = {}) {
+      const { buildLib = true, explicitConfigFile = false, libComposite = true, useExtends = false } = options;
+      const fileSystem = new InMemoryFileSystemHost();
+      if (useExtends) {
+        fileSystem.writeFileSync(
+          "/tsconfig.base.json",
+          JSON.stringify({
+            compilerOptions: { strict: true, declaration: true, composite: libComposite },
+          }),
+        );
+      }
+      const libConfigPath = explicitConfigFile ? "/nodeLib/tsconfig.lib.json" : "/nodeLib/tsconfig.json";
+      fileSystem.writeFileSync(
+        libConfigPath,
+        JSON.stringify(
+          useExtends
+            ? { extends: "../tsconfig.base.json", compilerOptions: { outDir: "dist" } }
+            : { compilerOptions: { strict: true, outDir: "dist", declaration: true, composite: libComposite } },
+        ),
+      );
+      fileSystem.writeFileSync(
+        "/nodeLib/index.ts",
+        `export interface Greeting { message: string; }\nexport function greet(name: string): Greeting { let bad: string = 1; return { message: name }; }\n`,
+      );
+      if (buildLib) {
+        fileSystem.writeFileSync(
+          "/nodeLib/dist/index.d.ts",
+          `export interface Greeting {\n    message: string;\n}\nexport declare function greet(name: string): Greeting;\n`,
+        );
+      }
+      fileSystem.writeFileSync(
+        "/nodeApp/tsconfig.json",
+        JSON.stringify({
+          compilerOptions: { strict: true, outDir: "dist" },
+          references: [{ path: explicitConfigFile ? "../nodeLib/tsconfig.lib.json" : "../nodeLib" }],
+        }),
+      );
+      fileSystem.writeFileSync(
+        "/nodeApp/index.ts",
+        `import { greet } from "../nodeLib";\nexport const greeting = greet("world");\nexport const msg = greeting.message;\n`,
+      );
+      return fileSystem;
+    }
+
+    it("should resolve built composite project references via declaration files and ignore errors in unreferenced lib source", () => {
+      const fileSystem = createMultiProjectFileSystem({ buildLib: true });
+      const project = new Project({ fileSystem, tsConfigFilePath: "/nodeApp/tsconfig.json" });
+
+      assertHasSourceFiles(project, ["/nodeApp/index.ts", "/nodeLib/dist/index.d.ts"]);
+      expect(project.getPreEmitDiagnostics()).to.deep.equal([]);
+
+      const appFile = project.getSourceFileOrThrow("/nodeApp/index.ts");
+      expect(appFile.getImportDeclarationOrThrow("../nodeLib").getModuleSpecifierSourceFile()?.getFilePath())
+        .to.equal("/nodeLib/dist/index.d.ts");
+      expect(appFile.getVariableDeclarationOrThrow("msg").getType().getText()).to.equal("string");
+
+      const program = project.getProgram().compilerObject;
+      expect(program.getProjectReferences()?.map(r => r.path)).to.deep.equal(["/nodeLib"]);
+      expect(program.getResolvedProjectReferences()?.map(r => r?.sourceFile.fileName)).to.deep.equal(["/nodeLib/tsconfig.json"]);
+
+      const ls = project.getLanguageService();
+      expect(ls.compilerObject.getProgram()?.getProjectReferences()?.map(r => r.path)).to.deep.equal(["/nodeLib"]);
+      const callExpr = appFile.getFirstDescendantByKindOrThrow(SyntaxKind.CallExpression);
+      expect(ls.getDefinitions(callExpr.getExpression()).map(d => d.getSourceFile().getFilePath())).to.deep.equal(["/nodeLib/dist/index.d.ts"]);
+
+      expect(project.emitToMemory().getFiles().map(f => f.filePath)).to.deep.equal(["/nodeApp/dist/index.js"]);
+
+      // editing a source file re-runs type checking against the referenced declarations
+      appFile.addStatements("export const wrong: number = greeting.message;");
+      expect(project.getPreEmitDiagnostics().map(d => d.getCode())).to.deep.equal([2322]);
+    });
+
+    it("should report TS6305 when a referenced composite project has not been built and recover after building", () => {
+      const fileSystem = createMultiProjectFileSystem({ buildLib: false });
+      const project = new Project({ fileSystem, tsConfigFilePath: "/nodeApp/tsconfig.json" });
+
+      assertHasSourceFiles(project, ["/nodeApp/index.ts"]);
+      expect(project.getPreEmitDiagnostics().map(d => d.getCode())).to.deep.equal([6305]);
+
+      fileSystem.writeFileSync(
+        "/nodeLib/dist/index.d.ts",
+        `export interface Greeting {\n    message: string;\n}\nexport declare function greet(name: string): Greeting;\n`,
+      );
+      project.getSourceFileOrThrow("/nodeApp/index.ts").addStatements("export const ok = true;");
+      expect(project.getPreEmitDiagnostics()).to.deep.equal([]);
+    });
+
+    it("should resolve project references specified by explicit config file path with extends", () => {
+      const fileSystem = createMultiProjectFileSystem({ buildLib: true, explicitConfigFile: true, useExtends: true });
+      const project = new Project({ fileSystem, tsConfigFilePath: "/nodeApp/tsconfig.json" });
+
+      assertHasSourceFiles(project, ["/nodeApp/index.ts", "/nodeLib/dist/index.d.ts"]);
+      expect(project.getPreEmitDiagnostics()).to.deep.equal([]);
+      expect(project.getSourceFileOrThrow("/nodeApp/index.ts").getVariableDeclarationOrThrow("msg").getType().getText()).to.equal("string");
+      expect(project.getProgram().compilerObject.getResolvedProjectReferences()?.map(r => r?.sourceFile.fileName))
+        .to.deep.equal(["/nodeLib/tsconfig.lib.json"]);
+    });
+
+    it("should report diagnostics for non-composite and missing project references without leaking tsconfig files into the project", () => {
+      const nonCompositeFs = createMultiProjectFileSystem({ buildLib: true, libComposite: false });
+      const nonCompositeProject = new Project({ fileSystem: nonCompositeFs, tsConfigFilePath: "/nodeApp/tsconfig.json" });
+      const nonCompositeDiags = nonCompositeProject.getPreEmitDiagnostics();
+      expect(nonCompositeDiags.map(d => d.getCode())).to.deep.equal([6306]);
+      expect(nonCompositeDiags[0].getSourceFile()).to.be.undefined;
+      expect(nonCompositeDiags[0].getLineNumber()).to.equal(1);
+      expect(nonCompositeProject.formatDiagnosticsWithColorAndContext(nonCompositeDiags)).to.contain("nodeApp/tsconfig.json");
+      nonCompositeProject.resolveSourceFileDependencies();
+      assertHasSourceFiles(nonCompositeProject, ["/nodeApp/index.ts", "/nodeLib/dist/index.d.ts"]);
+      expect(nonCompositeProject.getDirectoryOrThrow("/nodeApp").getSourceFiles().map(s => s.getFilePath())).to.deep.equal(["/nodeApp/index.ts"]);
+
+      // when the user explicitly adds tsconfig.json to the project, diagnostic.getSourceFile() returns it
+      const missingFs = new InMemoryFileSystemHost();
+      missingFs.writeFileSync("/app/tsconfig.json", JSON.stringify({ references: [{ path: "../missing" }] }));
+      missingFs.writeFileSync("/app/index.ts", "export const x = 1;");
+      const missingProject = new Project({ fileSystem: missingFs, tsConfigFilePath: "/app/tsconfig.json" });
+      const missingDiags = missingProject.getPreEmitDiagnostics();
+      expect(missingDiags.map(d => d.getCode())).to.deep.equal([6053]);
+      expect(missingDiags[0].getSourceFile()).to.be.undefined;
+      assertHasSourceFiles(missingProject, ["/app/index.ts"]);
+
+      const explicitTsConfigProject = new Project({ fileSystem: missingFs, tsConfigFilePath: "/app/tsconfig.json" });
+      const tsConfigSourceFile = explicitTsConfigProject.addSourceFileAtPath("/app/tsconfig.json");
+      const explicitDiags = explicitTsConfigProject.getPreEmitDiagnostics();
+      expect(explicitDiags.map(d => d.getCode())).to.deep.equal([6053]);
+      expect(explicitDiags[0].getSourceFile()).to.equal(tsConfigSourceFile);
+    });
+
+    it("should support transitive project references and transitive reference diagnostics", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync("/lib/tsconfig.json", JSON.stringify({ compilerOptions: { composite: true, outDir: "dist", declaration: true } }));
+      fileSystem.writeFileSync("/lib/index.ts", "export interface Item { id: number; }");
+      fileSystem.writeFileSync("/lib/dist/index.d.ts", "export interface Item { id: number; }\n");
+      fileSystem.writeFileSync(
+        "/mid/tsconfig.json",
+        JSON.stringify({ compilerOptions: { composite: true, outDir: "dist", declaration: true }, references: [{ path: "../lib" }] }),
+      );
+      fileSystem.writeFileSync("/mid/index.ts", `import { Item } from "../lib";\nexport function getItem(): Item { return { id: 42 }; }\n`);
+      fileSystem.writeFileSync("/mid/dist/index.d.ts", `import { Item } from "../lib";\nexport declare function getItem(): Item;\n`);
+      fileSystem.writeFileSync(
+        "/app/tsconfig.json",
+        JSON.stringify({ compilerOptions: { strict: true, outDir: "dist" }, references: [{ path: "../mid" }] }),
+      );
+      fileSystem.writeFileSync("/app/index.ts", `import { getItem } from "../mid";\nexport const id = getItem().id;\n`);
+
+      const project = new Project({ fileSystem, tsConfigFilePath: "/app/tsconfig.json" });
+      expect(project.getPreEmitDiagnostics()).to.deep.equal([]);
+      expect(project.getSourceFileOrThrow("/app/index.ts").getVariableDeclarationOrThrow("id").getType().getText()).to.equal("number");
+      assertHasSourceFiles(project, ["/app/index.ts", "/lib/dist/index.d.ts", "/mid/dist/index.d.ts"]);
+      expect(project.getProgram().compilerObject.getResolvedProjectReferences()?.[0]?.references?.[0]?.sourceFile.fileName)
+        .to.equal("/lib/tsconfig.json");
+
+      // transitive missing reference diagnostic does not leak intermediate tsconfig into project
+      const brokenFs = new InMemoryFileSystemHost();
+      brokenFs.writeFileSync("/app/tsconfig.json", JSON.stringify({ compilerOptions: { outDir: "dist" }, references: [{ path: "../mid" }] }));
+      brokenFs.writeFileSync("/app/index.ts", "export const x = 1;");
+      brokenFs.writeFileSync(
+        "/mid/tsconfig.json",
+        JSON.stringify({ compilerOptions: { composite: true, outDir: "dist" }, references: [{ path: "../missing" }] }),
+      );
+      brokenFs.writeFileSync("/mid/index.ts", "export const y = 2;");
+
+      const brokenProject = new Project({ fileSystem: brokenFs, tsConfigFilePath: "/app/tsconfig.json" });
+      const diags = brokenProject.getPreEmitDiagnostics();
+      expect(diags.map(d => d.getCode())).to.deep.equal([6053]);
+      expect(diags[0].getSourceFile()).to.be.undefined;
+      brokenProject.resolveSourceFileDependencies();
+      assertHasSourceFiles(brokenProject, ["/app/index.ts"]);
+    });
+
+    it("should support circular project references including after compilerOptions.set", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync(
+        "/a/tsconfig.json",
+        JSON.stringify({ compilerOptions: { composite: true, outDir: "dist", strict: false }, references: [{ path: "../b" }] }),
+      );
+      fileSystem.writeFileSync("/a/index.ts", `import { b } from "../b";\nexport function compute(x) { return b + x; }\nexport const a: number = b + 1;\n`);
+      fileSystem.writeFileSync(
+        "/b/tsconfig.json",
+        JSON.stringify({ compilerOptions: { composite: true, outDir: "dist" }, references: [{ path: "../a" }] }),
+      );
+      fileSystem.writeFileSync("/b/index.ts", `import { a } from "../a";\nexport const b: number = a + 1;\n`);
+      fileSystem.writeFileSync("/b/dist/index.d.ts", `export declare const b: number;\n`);
+
+      const project = new Project({ fileSystem, tsConfigFilePath: "/a/tsconfig.json" });
+      assertHasSourceFiles(project, ["/a/index.ts", "/b/dist/index.d.ts"]);
+      expect(project.getPreEmitDiagnostics()).to.deep.equal([]);
+      expect(project.getSourceFileOrThrow("/a/index.ts").getVariableDeclarationOrThrow("a").getType().getText()).to.equal("number");
+      expect(project.getLanguageService().compilerObject.getSemanticDiagnostics("/a/index.ts")).to.deep.equal([]);
+
+      // changing compiler options invalidates cached configFile while preserving circular reference handling
+      project.compilerOptions.set({ noImplicitAny: true });
+      expect(project.getPreEmitDiagnostics().map(d => d.getCode())).to.deep.equal([7006]);
+      expect(project.getProgram().compilerObject.getSourceFile("/a/index.ts")).to.not.be.undefined;
+      expect(project.getLanguageService().compilerObject.getSemanticDiagnostics("/a/index.ts").map(d => d.code)).to.deep.equal([7006]);
+    });
+
+    it("should respect skipAddingFilesFromTsConfig and skipFileDependencyResolution with project references", () => {
+      const fileSystem = createMultiProjectFileSystem({ buildLib: true });
+
+      const skippedAddProject = new Project({
+        fileSystem,
+        tsConfigFilePath: "/nodeApp/tsconfig.json",
+        skipAddingFilesFromTsConfig: true,
+      });
+      assertHasSourceFiles(skippedAddProject, []);
+      expect(skippedAddProject.getProgram().compilerObject.getProjectReferences()?.map(r => r.path)).to.deep.equal(["/nodeLib"]);
+      skippedAddProject.addSourceFilesFromTsConfig("/nodeApp/tsconfig.json");
+      expect(skippedAddProject.getPreEmitDiagnostics()).to.deep.equal([]);
+      expect(skippedAddProject.getSourceFileOrThrow("/nodeApp/index.ts").getVariableDeclarationOrThrow("msg").getType().getText()).to.equal("string");
+
+      const skippedDepsProject = new Project({
+        fileSystem,
+        tsConfigFilePath: "/nodeApp/tsconfig.json",
+        skipFileDependencyResolution: true,
+      });
+      assertHasSourceFiles(skippedDepsProject, ["/nodeApp/index.ts"]);
+      const resolved = skippedDepsProject.resolveSourceFileDependencies();
+      expect(resolved.map(s => s.getFilePath())).to.deep.equal(["/nodeLib/dist/index.d.ts"]);
+      assertHasSourceFiles(skippedDepsProject, ["/nodeApp/index.ts", "/nodeLib/dist/index.d.ts"]);
+    });
+
+    it("should support solution-style tsconfig.json files with empty files and references", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync(
+        "/tsconfig.json",
+        JSON.stringify({
+          files: [],
+          references: [{ path: "./tsconfig.app.json" }, { path: "./tsconfig.node.json" }],
+        }),
+      );
+      fileSystem.writeFileSync("/tsconfig.app.json", JSON.stringify({ compilerOptions: { composite: true }, files: ["src/app.ts"] }));
+      fileSystem.writeFileSync("/tsconfig.node.json", JSON.stringify({ compilerOptions: { composite: true }, files: ["scripts/build.ts"] }));
+      fileSystem.writeFileSync("/src/app.ts", "export const app = 1;");
+      fileSystem.writeFileSync("/scripts/build.ts", "export const build = 2;");
+
+      const project = new Project({ fileSystem, tsConfigFilePath: "/tsconfig.json" });
+      assertHasSourceFiles(project, []);
+      expect(project.getConfigFileParsingDiagnostics()).to.deep.equal([]);
+      expect(project.getPreEmitDiagnostics()).to.deep.equal([]);
+      expect(project.getProgram().compilerObject.getProjectReferences()?.map(r => r.path))
+        .to.deep.equal(["/tsconfig.app.json", "/tsconfig.node.json"]);
+      expect(project.getProgram().compilerObject.getResolvedProjectReferences()?.map(r => r?.sourceFile.fileName))
+        .to.deep.equal(["/tsconfig.app.json", "/tsconfig.node.json"]);
+    });
+  });
+
   describe(nameof<Project>("dispose"), () => {
     it("should dispose the underlying language service once and be idempotent", () => {
       const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });

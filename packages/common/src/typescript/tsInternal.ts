@@ -3,9 +3,9 @@ import { ts } from "../typescript";
 export function matchFiles(
   this: any,
   path: string,
-  extensions: ReadonlyArray<string>,
-  excludes: ReadonlyArray<string>,
-  includes: ReadonlyArray<string>,
+  extensions: ReadonlyArray<string> | undefined,
+  excludes: ReadonlyArray<string> | undefined,
+  includes: ReadonlyArray<string> | undefined,
   useCaseSensitiveFileNames: boolean,
   currentDirectory: string,
   depth: number | undefined,
@@ -29,8 +29,8 @@ export interface FileMatcherPatterns {
 export function getFileMatcherPatterns(
   this: any,
   path: string,
-  excludes: ReadonlyArray<string>,
-  includes: ReadonlyArray<string>,
+  excludes: ReadonlyArray<string> | undefined,
+  includes: ReadonlyArray<string> | undefined,
   useCaseSensitiveFileNames: boolean,
   currentDirectory: string,
 ): FileMatcherPatterns {

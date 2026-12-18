@@ -5,9 +5,9 @@ export function readDirectory(
   fileSystemWrapper: TransactionalFileSystem,
   useCaseSensitiveFileNames: boolean,
   rootDir: string,
-  extensions: ReadonlyArray<string>,
+  extensions: ReadonlyArray<string> | undefined,
   excludes: ReadonlyArray<string> | undefined,
-  includes: ReadonlyArray<string>,
+  includes: ReadonlyArray<string> | undefined,
   depth?: number,
 ) {
   const currentDir = fileSystemWrapper.getCurrentDirectory();

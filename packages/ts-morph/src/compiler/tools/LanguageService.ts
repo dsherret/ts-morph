@@ -24,6 +24,7 @@ import {
 export interface LanguageServiceCreationParams {
   context: ProjectContext;
   configFileParsingDiagnostics: ts.Diagnostic[];
+  projectReferences?: ReadonlyArray<ts.ProjectReference>;
   resolutionHost?: ResolutionHost;
   skipLoadingLibFiles: boolean | undefined;
   libFolderPath: string | undefined;
@@ -66,6 +67,7 @@ export class LanguageService {
       compilerOptions: this.#context.compilerOptions,
       getNewLine: () => this.#context.manipulationSettings.getNewLineKindAsString(),
       getProjectVersion: () => `${this.#projectVersion}`,
+      getProjectReferences: params.projectReferences != null ? () => params.projectReferences : undefined,
       resolutionHost: params.resolutionHost ?? {},
       libFolderPath: params.libFolderPath,
       skipLoadingLibFiles: params.skipLoadingLibFiles,
@@ -78,6 +80,7 @@ export class LanguageService {
       rootNames: Array.from(this.#context.compilerFactory.getSourceFilePaths()),
       host: this.#compilerHost,
       configFileParsingDiagnostics: params.configFileParsingDiagnostics,
+      projectReferences: params.projectReferences,
     });
 
     this.#onSourceFileAdded = sourceFile => {

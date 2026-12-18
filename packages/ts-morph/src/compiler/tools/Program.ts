@@ -38,6 +38,7 @@ export interface ProgramCreationData {
   rootNames: ReadonlyArray<string>;
   host: ts.CompilerHost;
   configFileParsingDiagnostics: ts.Diagnostic[];
+  projectReferences?: ReadonlyArray<ts.ProjectReference>;
 }
 
 /**
@@ -57,12 +58,15 @@ export class Program {
   /** @internal */
   #configFileParsingDiagnostics: ts.Diagnostic[];
   /** @internal */
+  #projectReferences: ReadonlyArray<ts.ProjectReference> | undefined;
+  /** @internal */
   #isDisposed = false;
 
   /** @private */
   constructor(opts: ProgramCreationData) {
     this.#context = opts.context;
     this.#configFileParsingDiagnostics = opts.configFileParsingDiagnostics;
+    this.#projectReferences = opts.projectReferences;
     this.#typeChecker = new TypeChecker(this.#context);
     this._reset(opts.rootNames, opts.host);
   }
@@ -95,13 +99,15 @@ export class Program {
       // need to use ts.createProgram instead of languageService.getProgram() because the
       // program created by the language service is not fully featured (ex. does not write to the file system)
       if (this.#createdCompilerObject == null) {
-        this.#createdCompilerObject = ts.createProgram(
+        const options = getCompilerOptionsForProgram(compilerOptions, this.#projectReferences, host);
+        this.#createdCompilerObject = ts.createProgram({
           rootNames,
-          compilerOptions,
+          options,
           host,
-          this.#oldProgram,
-          this.#configFileParsingDiagnostics,
-        );
+          oldProgram: this.#oldProgram,
+          configFileParsingDiagnostics: this.#configFileParsingDiagnostics,
+          projectReferences: this.#projectReferences,
+        });
         this.#oldProgram = undefined;
       }
 
@@ -128,6 +134,7 @@ export class Program {
     this.#createdCompilerObject = undefined;
     this.#oldProgram = undefined;
     this.#configFileParsingDiagnostics = [];
+    this.#projectReferences = undefined;
     this.#getOrCreateCompilerObject = () => {
       throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Program.");
     };
@@ -264,4 +271,29 @@ export class Program {
     // Read more in sourceFile.isFromExternalLibrary()'s method body.
     return sourceFile.isFromExternalLibrary();
   }
+}
+
+function getCompilerOptionsForProgram(
+  compilerOptions: ts.CompilerOptions,
+  projectReferences: ReadonlyArray<ts.ProjectReference> | undefined,
+  host: ts.CompilerHost,
+) {
+  if (
+    projectReferences == null
+    || projectReferences.length === 0
+    || typeof compilerOptions.configFilePath !== "string"
+    || compilerOptions.configFile != null
+  ) {
+    return compilerOptions;
+  }
+  const parsedCommandLine = host.getParsedCommandLine?.(compilerOptions.configFilePath);
+  if (parsedCommandLine?.options.configFile == null)
+    return compilerOptions;
+
+  Object.defineProperty(compilerOptions, "configFile", {
+    enumerable: false,
+    writable: false,
+    value: parsedCommandLine.options.configFile,
+  });
+  return compilerOptions;
 }

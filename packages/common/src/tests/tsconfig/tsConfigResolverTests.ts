@@ -74,6 +74,68 @@ describe("TsConfigResolver", () => {
     });
   });
 
+  describe(nameof<TsConfigResolver>("getProjectReferences"), () => {
+    function getProjectReferences(fileSystem: FileSystemHost, tsConfigPath = "/tsconfig.json") {
+      const fileSystemWrapper = new TransactionalFileSystem({
+        fileSystem,
+        libFolderPath: undefined,
+        skipLoadingLibFiles: false,
+      });
+      const resolver = new TsConfigResolver(
+        fileSystemWrapper,
+        fileSystemWrapper.getStandardizedAbsolutePath(tsConfigPath),
+        "utf-8",
+      );
+      return resolver.getProjectReferences();
+    }
+
+    it("should return undefined when there are no references", () => {
+      const fs = new InMemoryFileSystemHost();
+      fs.writeFileSync("/tsconfig.json", `{ "compilerOptions": {} }`);
+      expect(getProjectReferences(fs)).to.be.undefined;
+    });
+
+    it("should return undefined when references is empty", () => {
+      const fs = new InMemoryFileSystemHost();
+      fs.writeFileSync("/tsconfig.json", `{ "references": [] }`);
+      expect(getProjectReferences(fs)).to.be.undefined;
+    });
+
+    it("should resolve directory and explicit config file reference paths relative to the tsconfig directory", () => {
+      const fs = new InMemoryFileSystemHost();
+      fs.writeFileSync(
+        "/packages/app/tsconfig.json",
+        JSON.stringify({
+          references: [
+            { path: "../lib" },
+            { path: "../shared/tsconfig.shared.json", circular: true },
+          ],
+        }),
+      );
+      expect(getProjectReferences(fs, "/packages/app/tsconfig.json")).to.deep.equal([
+        {
+          path: "/packages/lib",
+          originalPath: "../lib",
+          prepend: undefined,
+          circular: undefined,
+        },
+        {
+          path: "/packages/shared/tsconfig.shared.json",
+          originalPath: "../shared/tsconfig.shared.json",
+          prepend: undefined,
+          circular: true,
+        },
+      ]);
+    });
+
+    it("should memoize the returned project references", () => {
+      const fs = new InMemoryFileSystemHost();
+      fs.writeFileSync("/tsconfig.json", JSON.stringify({ references: [{ path: "./sub" }] }));
+      const resolver = getResolver(fs);
+      expect(resolver.getProjectReferences()).to.equal(resolver.getProjectReferences());
+    });
+  });
+
   describe(nameof<TsConfigResolver>("getPaths"), () => {
     function getPaths(fileSystem: FileSystemHost) {
       return getResolver(fileSystem).getPaths();

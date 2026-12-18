@@ -146,6 +146,7 @@ export class Project {
   readonly #languageServiceHost: ts.LanguageServiceHost;
   readonly #compilerHost: ts.CompilerHost;
   readonly #configFileParsingDiagnostics: ts.Diagnostic[];
+  readonly #projectReferences: ReadonlyArray<ts.ProjectReference> | undefined;
   #oldProgram: ts.Program | undefined;
   #languageService: ts.LanguageService | undefined;
   #isDisposed = false;
@@ -174,6 +175,7 @@ export class Project {
       : options.resolutionHost(this.getModuleResolutionHost(), () => this.compilerOptions.get());
     // setup context
     const newLineKind = "\n";
+    this.#projectReferences = tsConfigResolver?.getProjectReferences();
     const { languageServiceHost, compilerHost } = createHosts({
       transactionalFileSystem: this.#fileSystemWrapper,
       sourceFileContainer: this.#sourceFileCache,
@@ -181,6 +183,7 @@ export class Project {
       getNewLine: () => newLineKind,
       resolutionHost: resolutionHost || {},
       getProjectVersion: () => this.#sourceFileCache.getProjectVersion().toString(),
+      getProjectReferences: this.#projectReferences != null ? () => this.#projectReferences : undefined,
       isKnownTypesPackageName: options.isKnownTypesPackageName,
       libFolderPath: options.libFolderPath,
       skipLoadingLibFiles: options.skipLoadingLibFiles,
@@ -439,13 +442,22 @@ export class Project {
     if (this.#isDisposed)
       throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Project.");
     const oldProgram = this.#oldProgram;
+    const projectReferences = options && "projectReferences" in options ? options.projectReferences : this.#projectReferences;
+    const host = options?.host ?? this.#compilerHost;
+    const compilerOptions = getCompilerOptionsForProgram(
+      options?.options ?? this.compilerOptions.get(),
+      options?.options != null,
+      projectReferences,
+      host,
+    );
     const program = ts.createProgram({
       rootNames: Array.from(this.#sourceFileCache.getSourceFilePaths()),
-      options: this.compilerOptions.get(),
-      host: this.#compilerHost,
       oldProgram,
       configFileParsingDiagnostics: this.#configFileParsingDiagnostics,
       ...options,
+      options: compilerOptions,
+      host,
+      projectReferences,
     });
     this.#oldProgram = program;
     return program;
@@ -617,4 +629,31 @@ async function addSourceFilesForTsConfigResolver(project: Project, tsConfigResol
 
 function addSourceFilesForTsConfigResolverSync(project: Project, tsConfigResolver: TsConfigResolver, compilerOptions: ts.CompilerOptions) {
   return tsConfigResolver.getPaths(compilerOptions).filePaths.map(p => project.addSourceFileAtPathSync(p));
+}
+
+function getCompilerOptionsForProgram(
+  compilerOptions: ts.CompilerOptions,
+  shouldClone: boolean,
+  projectReferences: ReadonlyArray<ts.ProjectReference> | undefined,
+  host: ts.CompilerHost,
+) {
+  if (
+    projectReferences == null
+    || projectReferences.length === 0
+    || typeof compilerOptions.configFilePath !== "string"
+    || compilerOptions.configFile != null
+  ) {
+    return compilerOptions;
+  }
+  const parsedCommandLine = host.getParsedCommandLine?.(compilerOptions.configFilePath);
+  if (parsedCommandLine?.options.configFile == null)
+    return compilerOptions;
+
+  const result = shouldClone ? { ...compilerOptions } : compilerOptions;
+  Object.defineProperty(result, "configFile", {
+    enumerable: false,
+    writable: false,
+    value: parsedCommandLine.options.configFile,
+  });
+  return result;
 }

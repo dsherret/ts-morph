@@ -24,6 +24,7 @@ export interface ProjectContextCreationParams {
   fileSystemWrapper: TransactionalFileSystem;
   compilerOptionsContainer: CompilerOptionsContainer;
   configFileParsingDiagnostics: ts.Diagnostic[];
+  projectReferences?: ReadonlyArray<ts.ProjectReference>;
   createLanguageService: boolean;
   resolutionHost?: ResolutionHostFactory;
   typeChecker?: ts.TypeChecker;
@@ -70,6 +71,7 @@ export class ProjectContext {
       ? new LanguageService({
         context: this,
         configFileParsingDiagnostics: params.configFileParsingDiagnostics,
+        projectReferences: params.projectReferences,
         resolutionHost: params.resolutionHost && params.resolutionHost(this.getModuleResolutionHost(), () => this.compilerOptions.get()),
         skipLoadingLibFiles: params.skipLoadingLibFiles,
         libFolderPath: params.libFolderPath,
