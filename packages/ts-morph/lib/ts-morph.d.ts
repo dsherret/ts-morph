@@ -6368,7 +6368,7 @@ export declare class JsxNamespacedName extends JsxNamespacedNameBase<ts.JsxNames
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.JsxNamespacedName>>;
 }
 
-declare const JsxOpeningElementBase: Constructor<JsxAttributedNode> & Constructor<JsxTagNamedNode> & typeof Expression;
+declare const JsxOpeningElementBase: Constructor<TypeArgumentedNode> & Constructor<JsxAttributedNode> & Constructor<JsxTagNamedNode> & typeof Expression;
 
 export declare class JsxOpeningElement extends JsxOpeningElementBase<ts.JsxOpeningElement> {
   /** @inheritdoc **/
@@ -6384,7 +6384,7 @@ export declare class JsxOpeningFragment extends Expression<ts.JsxOpeningFragment
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.JsxOpeningFragment>>;
 }
 
-declare const JsxSelfClosingElementBase: Constructor<JsxAttributedNode> & Constructor<JsxTagNamedNode> & typeof PrimaryExpression;
+declare const JsxSelfClosingElementBase: Constructor<TypeArgumentedNode> & Constructor<JsxAttributedNode> & Constructor<JsxTagNamedNode> & typeof PrimaryExpression;
 
 export declare class JsxSelfClosingElement extends JsxSelfClosingElementBase<ts.JsxSelfClosingElement> {
   /**
