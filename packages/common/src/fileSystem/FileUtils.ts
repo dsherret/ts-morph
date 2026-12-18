@@ -278,6 +278,14 @@ export class FileUtils {
    */
   static toAbsoluteGlob(glob: string, cwd: string) {
     // adapted from https://github.com/micromatch/to-absolute-glob
+    // check to see if glob is negated (and not a leading negated-extglob)
+    const isNegated = FileUtils.isNegatedGlob(glob);
+    if (isNegated)
+      glob = glob.slice(1); // remove the leading "!"
+
+    // store last character before glob is modified
+    const suffix = glob.slice(-1);
+
     // trim starting ./ from glob patterns
     if (glob.slice(0, 2) === "./")
       glob = glob.slice(2);
@@ -285,14 +293,6 @@ export class FileUtils {
     // when the glob pattern is only a . use an empty string
     if (glob.length === 1 && glob === ".")
       glob = "";
-
-    // store last character before glob is modified
-    const suffix = glob.slice(-1);
-
-    // check to see if glob is negated (and not a leading negated-extglob)
-    const isNegated = FileUtils.isNegatedGlob(glob);
-    if (isNegated)
-      glob = glob.slice(1); // remove the leading "!"
 
     // make glob absolute
     if (!isAbsolutePath(glob) || glob.slice(0, 1) === "\\")
@@ -318,12 +318,12 @@ export class FileUtils {
 
 function globJoin(dir: string, glob: string) {
   // from https://github.com/micromatch/to-absolute-glob
+  if (!glob)
+    return !FileUtils.isRootDirPath(dir) && dir.charAt(dir.length - 1) === "/" ? dir.slice(0, -1) : dir;
   if (dir.charAt(dir.length - 1) === "/")
     dir = dir.slice(0, -1);
   if (glob.charAt(0) === "/")
     glob = glob.slice(1);
-  if (!glob)
-    return dir;
   return dir + "/" + glob;
 }
 

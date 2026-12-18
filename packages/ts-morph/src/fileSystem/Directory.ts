@@ -291,10 +291,12 @@ export class Directory {
   addSourceFilesAtPaths(fileGlobs: string | ReadonlyArray<string>): SourceFile[] {
     fileGlobs = typeof fileGlobs === "string" ? [fileGlobs] : fileGlobs;
     fileGlobs = fileGlobs.map(g => {
-      if (FileUtils.pathIsAbsolute(g))
-        return g;
-
-      return FileUtils.pathJoin(this.getPath(), g);
+      const isNegated = FileUtils.isNegatedGlob(g);
+      const pattern = isNegated ? g.slice(1) : g;
+      const resolved = FileUtils.pathIsAbsolute(pattern)
+        ? pattern
+        : FileUtils.pathJoin(this.getPath(), pattern);
+      return isNegated ? `!${resolved}` : resolved;
     });
 
     return this._context.directoryCoordinator.addSourceFilesAtPaths(fileGlobs, { markInProject: this._isInProject() });
