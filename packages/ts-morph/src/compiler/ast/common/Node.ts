@@ -26,7 +26,7 @@ import {
 } from "../../../manipulation";
 import { Project } from "../../../Project";
 import { ProjectContext } from "../../../ProjectContext";
-import { Structure, Structures } from "../../../structures";
+import { Structures } from "../../../structures";
 import { WriterFunction } from "../../../types";
 import { CharCodes, getParentSyntaxList, getTextFromStringOrWriter, isStringKind, PrintNodeOptions } from "../../../utils";
 import { Symbol } from "../../symbols";
@@ -2285,8 +2285,72 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * @param node - Node to check.
    */
   static hasStructure<T extends compiler.Node>(node: T): node is T & { getStructure(): Structures } {
-    // this method is manually maintained
-    return typeof (node as any).getStructure === "function";
+    // automatically generated: run `deno task code-generate` to update
+    switch (node?.getKind()) {
+      case SyntaxKind.CallSignature:
+      case SyntaxKind.ClassDeclaration:
+      case SyntaxKind.ClassStaticBlockDeclaration:
+      case SyntaxKind.Constructor:
+      case SyntaxKind.ConstructSignature:
+      case SyntaxKind.Decorator:
+      case SyntaxKind.EnumDeclaration:
+      case SyntaxKind.EnumMember:
+      case SyntaxKind.ExportAssignment:
+      case SyntaxKind.ExportDeclaration:
+      case SyntaxKind.ExportSpecifier:
+      case SyntaxKind.FunctionDeclaration:
+      case SyntaxKind.GetAccessor:
+      case SyntaxKind.ImportAttribute:
+      case SyntaxKind.ImportDeclaration:
+      case SyntaxKind.ImportSpecifier:
+      case SyntaxKind.IndexSignature:
+      case SyntaxKind.InterfaceDeclaration:
+      case SyntaxKind.JSDoc:
+      case SyntaxKind.JSDocAugmentsTag:
+      case SyntaxKind.JSDocCallbackTag:
+      case SyntaxKind.JSDocDeprecatedTag:
+      case SyntaxKind.JSDocImplementsTag:
+      case SyntaxKind.JSDocImportTag:
+      case SyntaxKind.JSDocOverloadTag:
+      case SyntaxKind.JSDocOverrideTag:
+      case SyntaxKind.JSDocParameterTag:
+      case SyntaxKind.JSDocPrivateTag:
+      case SyntaxKind.JSDocPropertyTag:
+      case SyntaxKind.JSDocProtectedTag:
+      case SyntaxKind.JSDocPublicTag:
+      case SyntaxKind.JSDocReadonlyTag:
+      case SyntaxKind.JSDocReturnTag:
+      case SyntaxKind.JSDocSatisfiesTag:
+      case SyntaxKind.JSDocSeeTag:
+      case SyntaxKind.JSDocTemplateTag:
+      case SyntaxKind.JSDocThisTag:
+      case SyntaxKind.JSDocThrowsTag:
+      case SyntaxKind.JSDocTypedefTag:
+      case SyntaxKind.JSDocTypeTag:
+      case SyntaxKind.JSDocUnknownTag:
+      case SyntaxKind.JsxAttribute:
+      case SyntaxKind.JsxElement:
+      case SyntaxKind.JsxSelfClosingElement:
+      case SyntaxKind.JsxSpreadAttribute:
+      case SyntaxKind.MethodDeclaration:
+      case SyntaxKind.MethodSignature:
+      case SyntaxKind.ModuleDeclaration:
+      case SyntaxKind.Parameter:
+      case SyntaxKind.PropertyAssignment:
+      case SyntaxKind.PropertyDeclaration:
+      case SyntaxKind.PropertySignature:
+      case SyntaxKind.SetAccessor:
+      case SyntaxKind.ShorthandPropertyAssignment:
+      case SyntaxKind.SourceFile:
+      case SyntaxKind.SpreadAssignment:
+      case SyntaxKind.TypeAliasDeclaration:
+      case SyntaxKind.TypeParameter:
+      case SyntaxKind.VariableDeclaration:
+      case SyntaxKind.VariableStatement:
+        return true;
+      default:
+        return false;
+    }
   }
 
   /** Creates a type guard for syntax kinds. */
@@ -4324,54 +4388,6 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isWithStatement: (node: compiler.Node | undefined) => node is compiler.WithStatement = createKindGuard(SyntaxKind.WithStatement);
   /** Gets if the node is a YieldExpression. */
   static readonly isYieldExpression: (node: compiler.Node | undefined) => node is compiler.YieldExpression = createKindGuard(SyntaxKind.YieldExpression);
-
-  /** @internal */
-  static _hasStructure(node: compiler.Node | undefined): node is compiler.Node & { getStructure(): Structure; } {
-    switch (node?.getKind()) {
-      case SyntaxKind.CallSignature:
-      case SyntaxKind.ClassDeclaration:
-      case SyntaxKind.ClassStaticBlockDeclaration:
-      case SyntaxKind.Constructor:
-      case SyntaxKind.ConstructSignature:
-      case SyntaxKind.Decorator:
-      case SyntaxKind.EnumDeclaration:
-      case SyntaxKind.EnumMember:
-      case SyntaxKind.ExportAssignment:
-      case SyntaxKind.ExportDeclaration:
-      case SyntaxKind.ExportSpecifier:
-      case SyntaxKind.FunctionDeclaration:
-      case SyntaxKind.GetAccessor:
-      case SyntaxKind.ImportAttribute:
-      case SyntaxKind.ImportDeclaration:
-      case SyntaxKind.ImportSpecifier:
-      case SyntaxKind.IndexSignature:
-      case SyntaxKind.InterfaceDeclaration:
-      case SyntaxKind.JSDoc:
-      case SyntaxKind.JsxAttribute:
-      case SyntaxKind.JsxElement:
-      case SyntaxKind.JsxNamespacedName:
-      case SyntaxKind.JsxSelfClosingElement:
-      case SyntaxKind.JsxSpreadAttribute:
-      case SyntaxKind.MethodDeclaration:
-      case SyntaxKind.MethodSignature:
-      case SyntaxKind.ModuleDeclaration:
-      case SyntaxKind.Parameter:
-      case SyntaxKind.PropertyAssignment:
-      case SyntaxKind.PropertyDeclaration:
-      case SyntaxKind.PropertySignature:
-      case SyntaxKind.SetAccessor:
-      case SyntaxKind.ShorthandPropertyAssignment:
-      case SyntaxKind.SourceFile:
-      case SyntaxKind.SpreadAssignment:
-      case SyntaxKind.TypeAliasDeclaration:
-      case SyntaxKind.TypeParameter:
-      case SyntaxKind.VariableDeclaration:
-      case SyntaxKind.VariableStatement:
-        return true;
-      default:
-        return false;
-    }
-  }
 }
 
 function getWrappedCondition(thisNode: Node, condition: ((c: Node) => boolean) | undefined): ((c: ts.Node) => boolean) | undefined {
