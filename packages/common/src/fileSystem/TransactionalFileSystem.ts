@@ -156,12 +156,14 @@ class Directory {
 
   *getChildrenEntriesIterator(): Iterable<DirEntry> {
     for (const childDir of this.#childDirs.entries()) {
-      yield {
-        path: childDir.path,
-        isDirectory: true,
-        isFile: false,
-        isSymlink: false,
-      };
+      if (!childDir.getIsDeleted()) {
+        yield {
+          path: childDir.path,
+          isDirectory: true,
+          isFile: false,
+          isSymlink: false,
+        };
+      }
     }
   }
 
@@ -259,7 +261,7 @@ export class TransactionalFileSystem {
   }
 
   removeFileDelete(filePath: StandardizedFilePath) {
-    this.#getOrCreateParentDirectory(filePath).dequeueFileDelete(filePath);
+    this.#getDirectoryIfExists(FileUtils.getDirPath(filePath))?.dequeueFileDelete(filePath);
   }
 
   queueMkdir(dirPath: StandardizedFilePath) {
@@ -687,21 +689,28 @@ export class TransactionalFileSystem {
         throw new errors.InvalidOperationError(`Cannot read directory at ${dirPath} because one of its ancestor directories was once deleted or moved.`);
     }
 
+    const isTrackedDir = nearestDir != null && nearestDir.path === dirPath;
     const uniqueDirPaths = new Map<StandardizedFilePath, DirEntry>();
-    if (nearestDir != null && nearestDir.path === dirPath) {
+    if (isTrackedDir) {
       for (const entry of nearestDir.getChildrenEntriesIterator())
         uniqueDirPaths.set(entry.path, entry);
     }
-    for (const runtimeDirEntry of this.#fileSystem.readDirSync(dirPath)) {
-      const standardizedChildDirOrFilePath = this.getStandardizedAbsolutePath(runtimeDirEntry.name);
-      if (!this.#isPathQueuedForDeletion(standardizedChildDirOrFilePath)) {
-        uniqueDirPaths.set(standardizedChildDirOrFilePath, {
-          path: standardizedChildDirOrFilePath,
-          isDirectory: runtimeDirEntry.isDirectory,
-          isFile: runtimeDirEntry.isFile,
-          isSymlink: runtimeDirEntry.isSymlink,
-        });
+    try {
+      for (const runtimeDirEntry of this.#fileSystem.readDirSync(dirPath)) {
+        const standardizedChildDirOrFilePath = this.getStandardizedAbsolutePath(runtimeDirEntry.name);
+        if (!this.#isPathQueuedForDeletion(standardizedChildDirOrFilePath)) {
+          uniqueDirPaths.set(standardizedChildDirOrFilePath, {
+            path: standardizedChildDirOrFilePath,
+            isDirectory: runtimeDirEntry.isDirectory,
+            isFile: runtimeDirEntry.isFile,
+            isSymlink: runtimeDirEntry.isSymlink,
+          });
+        }
       }
+    } catch (err) {
+      // a tracked directory may exist only in memory before flushing to the underlying file system
+      if (!isTrackedDir || !FileUtils.isNotExistsError(err))
+        throw err;
     }
     return ArrayUtils.sortByProperty(Array.from(uniqueDirPaths.values()), e => e.path);
   }

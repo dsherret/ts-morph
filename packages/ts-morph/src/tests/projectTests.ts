@@ -1931,6 +1931,7 @@ describe("Project", () => {
     it("should read the directories in a folder combining that with directores that exist in the project", () => {
       const { moduleResolutionHost, fileSystem, project } = setup();
       fileSystem.mkdirSync("/dir1");
+      fileSystem.writeFileSync("/file.ts", "");
       project.createDirectory("/dir2").saveSync(); // exists on both file system and project
       project.createDirectory("/dir3");
       expect(moduleResolutionHost.getDirectories!("/")).to.deep.equal([
@@ -1938,6 +1939,15 @@ describe("Project", () => {
         "/dir2",
         "/dir3",
       ]);
+    });
+
+    it("should read directories inside an unsaved nested folder and return empty array for missing folders", () => {
+      const { moduleResolutionHost, project } = setup();
+      project.createSourceFile("/node_modules/@types/node/index.d.ts", "");
+      expect(moduleResolutionHost.getDirectories!("/node_modules/@types")).to.deep.equal([
+        "/node_modules/@types/node",
+      ]);
+      expect(moduleResolutionHost.getDirectories!("/does-not-exist")).to.deep.equal([]);
     });
 
     it("should get the real path", () => {

@@ -83,6 +83,30 @@ describe("TransactionalFileSystem", () => {
       checkStateForDir(objs, dirPath, [false, true]);
       checkState(objs, filePath2, [false, true]);
     });
+
+    it("should not track non-existent directories when no file delete was queued", () => {
+      const { wrapper } = setup();
+      const filePath = wrapper.getStandardizedAbsolutePath("/dir/sub/file.ts");
+
+      wrapper.removeFileDelete(filePath);
+
+      expect(wrapper.directoryExistsSync(wrapper.getStandardizedAbsolutePath("/dir/sub"))).to.be.false;
+      expect(wrapper.directoryExistsSync(wrapper.getStandardizedAbsolutePath("/dir"))).to.be.false;
+      expect(wrapper.readDirSync(wrapper.getStandardizedAbsolutePath("/"))).to.deep.equal([]);
+    });
+
+    it("should not restore a deleted ancestor directory when dequeuing a file under an untracked descendant", () => {
+      const { wrapper, fileSystem } = setup();
+      const dirPath = wrapper.getStandardizedAbsolutePath("/dir");
+      const filePath = wrapper.getStandardizedAbsolutePath("/dir/sub/file.ts");
+      fileSystem.writeFileSync(filePath, "text");
+      wrapper.queueDirectoryDelete(dirPath);
+
+      wrapper.removeFileDelete(filePath);
+
+      expect(wrapper.directoryExistsSync(dirPath)).to.be.false;
+      expect(wrapper.directoryExistsSync(wrapper.getStandardizedAbsolutePath("/dir/sub"))).to.be.false;
+    });
   });
 
   describe(nameof<TransactionalFileSystem>("queueDirectoryDelete"), () => {
@@ -968,6 +992,79 @@ describe("TransactionalFileSystem", () => {
       expect(() => wrapper.readDirSync(dirPath)).to.throw(errors.InvalidOperationError);
       wrapper.flushSync();
       expect(() => wrapper.readDirSync(dirPath)).to.not.throw();
+    });
+
+    it("should read unsaved nested directories queued for mkdir without throwing", () => {
+      const { wrapper } = setup();
+      const nodeModulesPath = wrapper.getStandardizedAbsolutePath("/node_modules");
+      const typesPath = wrapper.getStandardizedAbsolutePath("/node_modules/@types");
+      const nodeTypesPath = wrapper.getStandardizedAbsolutePath("/node_modules/@types/node");
+      wrapper.queueMkdir(nodeTypesPath);
+
+      expect(wrapper.readDirSync(nodeModulesPath)).to.deep.equal([{
+        path: typesPath,
+        isDirectory: true,
+        isFile: false,
+        isSymlink: false,
+      }]);
+      expect(wrapper.readDirSync(typesPath)).to.deep.equal([{
+        path: nodeTypesPath,
+        isDirectory: true,
+        isFile: false,
+        isSymlink: false,
+      }]);
+      expect(wrapper.getDirectories(typesPath)).to.deep.equal([nodeTypesPath]);
+      expect(wrapper.readDirSync(nodeTypesPath)).to.deep.equal([]);
+      const missingPath = wrapper.getStandardizedAbsolutePath("/node_modules/@types/node/missing");
+      expect(() => wrapper.readDirSync(missingPath)).to.throw(errors.DirectoryNotFoundError);
+      expect(() => wrapper.getDirectories(missingPath)).to.throw(errors.DirectoryNotFoundError);
+    });
+
+    it("should merge tracked unsaved child directories with entries from the underlying file system", () => {
+      const { wrapper, fileSystem } = setup();
+      const typesPath = wrapper.getStandardizedAbsolutePath("/node_modules/@types");
+      const existingPath = wrapper.getStandardizedAbsolutePath("/node_modules/@types/existing");
+      const unsavedPath = wrapper.getStandardizedAbsolutePath("/node_modules/@types/unsaved");
+      const filePath = wrapper.getStandardizedAbsolutePath("/node_modules/@types/readme.md");
+      fileSystem.mkdirSync(existingPath);
+      fileSystem.writeFileSync(filePath, "");
+      wrapper.queueMkdir(unsavedPath);
+
+      expect(wrapper.readDirSync(typesPath)).to.deep.equal([
+        { path: existingPath, isDirectory: true, isFile: false, isSymlink: false },
+        { path: filePath, isDirectory: false, isFile: true, isSymlink: false },
+        { path: unsavedPath, isDirectory: true, isFile: false, isSymlink: false },
+      ]);
+      expect(wrapper.getDirectories(typesPath)).to.deep.equal([existingPath, unsavedPath]);
+    });
+
+    it("should exclude tracked child directories queued for deletion", () => {
+      const { wrapper } = setup();
+      const typesPath = wrapper.getStandardizedAbsolutePath("/node_modules/@types");
+      const deletedPath = wrapper.getStandardizedAbsolutePath("/node_modules/@types/deleted");
+      const keptPath = wrapper.getStandardizedAbsolutePath("/node_modules/@types/kept");
+      wrapper.queueMkdir(deletedPath);
+      wrapper.queueMkdir(keptPath);
+      wrapper.queueDirectoryDelete(deletedPath);
+
+      expect(wrapper.readDirSync(typesPath)).to.deep.equal([{
+        path: keptPath,
+        isDirectory: true,
+        isFile: false,
+        isSymlink: false,
+      }]);
+      expect(wrapper.getDirectories(typesPath)).to.deep.equal([keptPath]);
+    });
+
+    it("should rethrow non-not-exists errors from the underlying file system for tracked directories", () => {
+      const { wrapper, fileSystem } = setup();
+      const dirPath = wrapper.getStandardizedAbsolutePath("/dir/sub");
+      wrapper.queueMkdir(dirPath);
+      fileSystem.readDirSync = () => {
+        throw new Error("permission denied");
+      };
+
+      expect(() => wrapper.readDirSync(dirPath)).to.throw("permission denied");
     });
   });
 

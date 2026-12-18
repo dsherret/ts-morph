@@ -5,6 +5,7 @@ import { CompilerOptionsContainer } from "../options";
 import { runtime } from "../runtimes";
 import { ScriptTarget, ts } from "../typescript";
 import { nameof } from "../utils";
+import { getHostDirectories } from "./getHostDirectories";
 import { ResolutionHost } from "./ResolutionHost";
 import { TsSourceFileContainer } from "./TsSourceFileContainer";
 
@@ -114,7 +115,7 @@ export function createHosts(options: CreateHostsOptions) {
       transactionalFileSystem.writeFileSync(filePath, writeByteOrderMark ? "\uFEFF" + data : data);
     },
     getCurrentDirectory: () => languageServiceHost.getCurrentDirectory(),
-    getDirectories: (path: string) => transactionalFileSystem.getDirectories(transactionalFileSystem.getStandardizedAbsolutePath(path)),
+    getDirectories: (path: string) => getHostDirectories(transactionalFileSystem, sourceFileContainer, path),
     fileExists: languageServiceHost.fileExists!,
     readFile: languageServiceHost.readFile!,
     getCanonicalFileName: (fileName: string) => transactionalFileSystem.getStandardizedAbsolutePath(fileName),
