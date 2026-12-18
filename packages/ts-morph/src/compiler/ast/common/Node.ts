@@ -2441,6 +2441,8 @@ export class Node<NodeType extends ts.Node = ts.Node> {
 
   /** Gets if the node is an AwaitExpression. */
   static readonly isAwaitExpression: (node: compiler.Node | undefined) => node is compiler.AwaitExpression = Node.is(SyntaxKind.AwaitExpression);
+  /** Gets if the node is a BigIntKeyword. */
+  static readonly isBigIntKeyword: (node: compiler.Node | undefined) => node is compiler.Node<ts.Token<SyntaxKind.BigIntKeyword>> = Node.is(SyntaxKind.BigIntKeyword);
   /** Gets if the node is a BigIntLiteral. */
   static readonly isBigIntLiteral: (node: compiler.Node | undefined) => node is compiler.BigIntLiteral = Node.is(SyntaxKind.BigIntLiteral);
   /** Gets if the node is a BinaryExpression. */
@@ -3004,6 +3006,9 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   static isIntersectionTypeNode(node: compiler.Node | undefined): node is compiler.IntersectionTypeNode {
     return node?.getKind() === SyntaxKind.IntersectionType;
   }
+
+  /** Gets if the node is a IntrinsicKeyword. */
+  static readonly isIntrinsicKeyword: (node: compiler.Node | undefined) => node is compiler.Node<ts.Token<SyntaxKind.IntrinsicKeyword>> = Node.is(SyntaxKind.IntrinsicKeyword);
 
   /** Gets if the node is a IterationStatement. */
   static isIterationStatement(node: compiler.Node | undefined): node is compiler.IterationStatement {
@@ -4349,6 +4354,9 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     return node?.getKind() === SyntaxKind.UnionType;
   }
 
+  /** Gets if the node is a UnknownKeyword. */
+  static readonly isUnknownKeyword: (node: compiler.Node | undefined) => node is compiler.Node<ts.Token<SyntaxKind.UnknownKeyword>> = Node.is(SyntaxKind.UnknownKeyword);
+
   /** Gets if the node is a UnwrappableNode. */
   static isUnwrappable<T extends compiler.Node>(node: T | undefined): node is compiler.UnwrappableNode & compiler.UnwrappableNodeExtensionType & T {
     switch (node?.getKind()) {
@@ -4404,6 +4412,8 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isVariableStatement: (node: compiler.Node | undefined) => node is compiler.VariableStatement = Node.is(SyntaxKind.VariableStatement);
   /** Gets if the node is a VoidExpression. */
   static readonly isVoidExpression: (node: compiler.Node | undefined) => node is compiler.VoidExpression = Node.is(SyntaxKind.VoidExpression);
+  /** Gets if the node is a VoidKeyword. */
+  static readonly isVoidKeyword: (node: compiler.Node | undefined) => node is compiler.Node<ts.Token<SyntaxKind.VoidKeyword>> = Node.is(SyntaxKind.VoidKeyword);
   /** Gets if the node is a WhileStatement. */
   static readonly isWhileStatement: (node: compiler.Node | undefined) => node is compiler.WhileStatement = Node.is(SyntaxKind.WhileStatement);
   /** Gets if the node is a WithStatement. */
