@@ -60,11 +60,17 @@ describe("IfStatement", () => {
     describe("else statement", () => {
       function doTest(text: string, expectedText: string, index = 0) {
         const { sourceFile, ifStatements } = getIfStatements(text);
-        const elseStatement = ifStatements[index].getElseStatement()!;
+        const ifStatement = ifStatements[index];
+        const thenStatement = ifStatement.getThenStatement();
+        const elseStatement = ifStatement.getElseStatement()!;
+        const elseDescendant = elseStatement.getFirstDescendant();
         elseStatement.remove();
         expect(sourceFile.getFullText()).to.equal(expectedText);
         expect(elseStatement.wasForgotten()).to.be.true;
-        expect(ifStatements[index].getElseStatement()).to.be.undefined;
+        expect(elseDescendant?.wasForgotten() ?? true).to.be.true;
+        expect(ifStatement.wasForgotten()).to.be.false;
+        expect(thenStatement.wasForgotten()).to.be.false;
+        expect(ifStatement.getElseStatement()).to.be.undefined;
       }
 
       it("should remove a block else statement along with the else keyword", () => {
@@ -150,6 +156,36 @@ describe("IfStatement", () => {
       it("should remove the else statement of an if statement in a then block when the outer if has an else", () => {
         doTest("if (a) {\n    if (b) x; else y;\n} else z;\n", "if (a) {\n    if (b) x;\n} else z;\n", 1);
       });
+
+      it("should remove a function declaration else statement", () => {
+        doTest("if (a) x; else function f() {}\n", "if (a) x;\n");
+      });
+
+      it("should remove a function declaration else statement without removing a same-named then function", () => {
+        doTest("if (a) function f(); else function f() {}\n", "if (a) function f();\n");
+      });
+
+      it("should remove the else statement of an if statement inside a do-while when the outer if has an else", () => {
+        doTest("if (a) do if (b) x; else y; while (c); else z;\n", "if (a) do if (b) x; while (c); else z;\n", 1);
+      });
+
+      it("should remove an else statement with CRLF line endings", () => {
+        doTest("if (a)\r\n    x;\r\nelse\r\n    y;\r\n", "if (a)\r\n    x;\r\n");
+      });
+    });
+
+    describe("if statement", () => {
+      it("should remove a standalone if statement with an else branch", () => {
+        const { sourceFile, ifStatements } = getIfStatements("if (a) {\n    x;\n} else {\n    y;\n}\nfoo;\n");
+        ifStatements[0].remove();
+        expect(sourceFile.getFullText()).to.equal("foo;\n");
+      });
+
+      it("should remove a standalone if statement without an else branch", () => {
+        const { sourceFile, ifStatements } = getIfStatements("if (a) {\n    x;\n}\nfoo;\n");
+        ifStatements[0].remove();
+        expect(sourceFile.getFullText()).to.equal("foo;\n");
+      });
     });
 
     describe("else statement followed by an outer else", () => {
@@ -166,6 +202,14 @@ describe("IfStatement", () => {
 
       it("should throw when removing the last else statement of an else if chain that is a then statement with an else", () => {
         doTest("if (a) if (b) x; else if (c) y; else z; else w;\n", 2);
+      });
+
+      it("should throw when removing an intermediate else if statement followed by an outer else", () => {
+        doTest("if (a) if (b) x; else if (c) y; else z; else w;\n", 1);
+      });
+
+      it("should throw when removing a function declaration else statement followed by an outer else", () => {
+        doTest("if (a) if (b) x; else function f() {} else z;\n", 1);
       });
 
       it("should throw when removing the else statement of an if statement within a loop that is a then statement with an else", () => {
@@ -195,6 +239,10 @@ describe("IfStatement", () => {
 
       it("should throw when removing an if statement that is a then statement", () => {
         doTest("if (a) if (b) x;\n");
+      });
+
+      it("should throw when removing a function declaration that is a then statement", () => {
+        doTest("if (a) function f() {}\n");
       });
 
       it("should still remove a statement within the then statement", () => {

@@ -16,7 +16,7 @@ export class Statement<T extends ts.Statement = ts.Statement> extends StatementB
     if (Node.isIfStatement(parent)) {
       if (parent.compilerNode.thenStatement === this.compilerNode)
         throw new errors.InvalidOperationError("Cannot remove the then statement of an if statement.");
-      if (isFollowedByOuterElse(parent))
+      if (isFollowedByOuterElse(parent.compilerNode))
         throw new errors.InvalidOperationError("Cannot remove the else statement because an outer else would then belong to this if statement.");
       // need to also remove the else keyword
       nodes.push(this.getPreviousSiblingIfKindOrThrow(SyntaxKind.ElseKeyword));
@@ -28,15 +28,15 @@ export class Statement<T extends ts.Statement = ts.Statement> extends StatementB
 }
 
 /** Gets if the node ends where the then statement of an outer if statement with an else ends (ex. `if (a) if (b) x; else y; else z;`). */
-function isFollowedByOuterElse(node: Node) {
-  let parent = node.getParent();
+function isFollowedByOuterElse(node: ts.Node) {
+  let parent = node.parent;
   while (parent != null) {
-    if (Node.isIfStatement(parent) && parent.compilerNode.thenStatement === node.compilerNode && parent.compilerNode.elseStatement != null)
+    if (ts.isIfStatement(parent) && parent.thenStatement === node && parent.elseStatement != null)
       return true;
-    if (parent.getEnd() !== node.getEnd())
+    if (parent.end !== node.end)
       return false;
     node = parent;
-    parent = node.getParent();
+    parent = node.parent;
   }
   return false;
 }
