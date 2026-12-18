@@ -1,7 +1,7 @@
 import { errors, ts } from "@ts-morph/common";
 import { Constructor, WriterFunction } from "../../../types";
 import { Node } from "../common";
-import { getBodyTextWithoutLeadingIndentation, setBodyTextForNode } from "./helpers";
+import { getBodyTextWithoutLeadingIndentation, isConciseArrowFunction, setBodyTextForConciseArrowFunction, setBodyTextForNode } from "./helpers";
 
 export type BodiedNodeExtensionType = Node<ts.Node & { body: ts.Node }>;
 
@@ -31,14 +31,16 @@ export function BodiedNode<T extends Constructor<BodiedNodeExtensionType>>(Base:
       return this._getNodeFromCompilerNode(body);
     }
 
-    setBodyText(textOrWriterFunction: string | WriterFunction) {
-      const body = this.getBody();
-      setBodyTextForNode(body, textOrWriterFunction);
+    setBodyText(textOrWriterFunction: string | WriterFunction): this {
+      if (isConciseArrowFunction(this))
+        setBodyTextForConciseArrowFunction(this, textOrWriterFunction);
+      else
+        setBodyTextForNode(this.getBody(), textOrWriterFunction);
       return this;
     }
 
     getBodyText() {
-      return getBodyTextWithoutLeadingIndentation(this.getBody());
+      return getBodyTextWithoutLeadingIndentation(this.getBody(), !isConciseArrowFunction(this));
     }
   };
 }

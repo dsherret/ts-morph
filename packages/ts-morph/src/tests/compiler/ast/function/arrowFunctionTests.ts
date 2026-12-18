@@ -1,6 +1,8 @@
-import { nameof, SyntaxKind } from "@ts-morph/common";
+import { nameof, NewLineKind, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
-import { ArrowFunction } from "../../../../compiler";
+import { ArrowFunction, Node, VariableDeclarationKind } from "../../../../compiler";
+import { IndentationText } from "../../../../options";
+import { StructureKind } from "../../../../structures";
 import { getInfoFromTextWithDescendant } from "../../testHelpers";
 
 function getInfoFromTextWithExpression(text: string) {
@@ -226,6 +228,430 @@ describe("ArrowFunction", () => {
 
     it("should get the correct equals greater than token", () => {
       doTest("(x) => {}", "=>");
+    });
+  });
+
+  describe("concise body", () => {
+    describe(nameof<ArrowFunction>("addStatements"), () => {
+      for (
+        const [text, expectedText] of [
+          ["const f = () => 5;", "const f = () => {\n    return 5;\n    console.log(1);\n};"],
+          ["const f = ()=>5;", "const f = ()=> {\n    return 5;\n    console.log(1);\n};"],
+          ["const f = () => foo(1);", "const f = () => {\n    return foo(1);\n    console.log(1);\n};"],
+          ["const f = () => ({ a: 1 });", "const f = () => {\n    return ({ a: 1 });\n    console.log(1);\n};"],
+          ["const f = () => [1, 2];", "const f = () => {\n    return [1, 2];\n    console.log(1);\n};"],
+          ["const f = () => class { a = 1; };", "const f = () => {\n    return class { a = 1; };\n    console.log(1);\n};"],
+          ["const f = () => () => { return 1; };", "const f = () => {\n    return () => { return 1; };\n    console.log(1);\n};"],
+          ["const f = () => function() { return 1; };", "const f = () => {\n    return function() { return 1; };\n    console.log(1);\n};"],
+          ["const f = async () => await foo();", "const f = async () => {\n    return await foo();\n    console.log(1);\n};"],
+          ["const f = x => x;", "const f = x => {\n    return x;\n    console.log(1);\n};"],
+          ["const f = async x => x;", "const f = async x => {\n    return x;\n    console.log(1);\n};"],
+          ["const f = <T>(x: T): T => x;", "const f = <T>(x: T): T => {\n    return x;\n    console.log(1);\n};"],
+        ]
+      ) {
+        it(`should convert ${text} to a block when adding a statement`, () => {
+          const { expression, sourceFile } = getInfoFromTextWithExpression(text);
+          const added = expression.addStatements("console.log(1);");
+          expect(sourceFile.getFullText()).to.equal(expectedText);
+          expect(added.map(s => s.getText())).to.deep.equal(["console.log(1);"]);
+          expect(Node.isBlock(expression.getBody())).to.equal(true);
+        });
+      }
+
+      it("should support adding multiple statements, writers, and structures", () => {
+        const { expression, sourceFile } = getInfoFromTextWithExpression("const f = () => 5;");
+        const added = expression.addStatements([
+          "const a = 1;",
+          writer => writer.writeLine("const b = 2;"),
+          {
+            kind: StructureKind.VariableStatement,
+            declarationKind: VariableDeclarationKind.Const,
+            declarations: [{ name: "c", initializer: "3" }],
+          },
+        ]);
+        expect(sourceFile.getFullText()).to.equal(
+          "const f = () => {\n    return 5;\n    const a = 1;\n    const b = 2;\n    const c = 3;\n};",
+        );
+        expect(added.map(s => s.getText())).to.deep.equal(["const a = 1;", "const b = 2;", "const c = 3;"]);
+      });
+
+      it("should strip a trailing newline when writing at the end", () => {
+        const { expression, sourceFile } = getInfoFromTextWithExpression("const f = () => 5;");
+        const added = expression.addStatements(writer => writer.writeLine("console.log(1);"));
+        expect(sourceFile.getFullText()).to.equal("const f = () => {\n    return 5;\n    console.log(1);\n};");
+        expect(added.map(s => s.getText())).to.deep.equal(["console.log(1);"]);
+      });
+
+      it("should leave the arrow function unchanged when adding empty statements", () => {
+        for (const input of ["", [], [""], () => {}] as const) {
+          const { expression, sourceFile } = getInfoFromTextWithExpression("const f = () => 5;");
+          expect(expression.addStatements(input)).to.deep.equal([]);
+          expect(sourceFile.getFullText()).to.equal("const f = () => 5;");
+          expect(Node.isBlock(expression.getBody())).to.equal(false);
+        }
+      });
+
+      it("should support subsequent statement additions and removals after conversion", () => {
+        const { expression, sourceFile } = getInfoFromTextWithExpression("const f = () => 5;");
+        expression.addStatements("console.log(1);");
+        expression.addStatements("console.log(2);");
+        expression.removeStatement(0);
+        expect(sourceFile.getFullText()).to.equal("const f = () => {\n    console.log(1);\n    console.log(2);\n};");
+      });
+
+      for (
+        const [text, badStatement] of [
+          ["const f = () => 5;", "}; const evil = 1;"],
+          ["() => 5", "} /*"],
+          ["const f = () => 5;", "} + { a: 1"],
+        ]
+      ) {
+        it(`should leave ${text} and held nodes unchanged when adding invalid statement '${badStatement}'`, () => {
+          const { expression, sourceFile } = getInfoFromTextWithExpression(text);
+          const body = expression.getBody();
+          expect(() => expression.addStatements(badStatement)).to.throw();
+          expect(sourceFile.getFullText()).to.equal(text);
+          expect(expression.wasForgotten()).to.equal(false);
+          expect(body.wasForgotten()).to.equal(false);
+        });
+      }
+    });
+
+    describe(nameof<ArrowFunction>("insertStatements"), () => {
+      it("should insert before the implicit return at index 0", () => {
+        const { expression, sourceFile } = getInfoFromTextWithExpression("const f = () => 5;");
+        const inserted = expression.insertStatements(0, "console.log(1);");
+        expect(sourceFile.getFullText()).to.equal("const f = () => {\n    console.log(1);\n    return 5;\n};");
+        expect(inserted.map(s => s.getText())).to.deep.equal(["console.log(1);"]);
+        expect(expression.getStatements().map(s => s.getText())).to.deep.equal(["console.log(1);", "return 5;"]);
+      });
+
+      it("should insert after the implicit return at index 1", () => {
+        const { expression, sourceFile } = getInfoFromTextWithExpression("const f = () => 5;");
+        const inserted = expression.insertStatements(1, "console.log(1);");
+        expect(sourceFile.getFullText()).to.equal("const f = () => {\n    return 5;\n    console.log(1);\n};");
+        expect(inserted.map(s => s.getText())).to.deep.equal(["console.log(1);"]);
+      });
+
+      it("should support negative index -1 to insert before the implicit return", () => {
+        const { expression, sourceFile } = getInfoFromTextWithExpression("const f = () => 5;");
+        const inserted = expression.insertStatements(-1, "console.log(1);");
+        expect(sourceFile.getFullText()).to.equal("const f = () => {\n    console.log(1);\n    return 5;\n};");
+        expect(inserted.map(s => s.getText())).to.deep.equal(["console.log(1);"]);
+      });
+
+      it("should insert multiple statements at index 0", () => {
+        const { expression, sourceFile } = getInfoFromTextWithExpression("const f = () => foo(1);");
+        const inserted = expression.insertStatements(0, "const a = 1;\nconst b = 2;");
+        expect(sourceFile.getFullText()).to.equal("const f = () => {\n    const a = 1;\n    const b = 2;\n    return foo(1);\n};");
+        expect(inserted.map(s => s.getText())).to.deep.equal(["const a = 1;", "const b = 2;"]);
+      });
+
+      it("should match block behavior when writing a trailing newline at index 0", () => {
+        const { expression, sourceFile } = getInfoFromTextWithExpression("const f = () => 5;");
+        const inserted = expression.insertStatements(0, writer => writer.writeLine("const a = 1;"));
+        expect(sourceFile.getFullText()).to.equal("const f = () => {\n    const a = 1;\n\n    return 5;\n};");
+        expect(inserted.map(s => s.getText())).to.deep.equal(["const a = 1;"]);
+      });
+
+      it("should insert comment statements", () => {
+        const { expression, sourceFile } = getInfoFromTextWithExpression("const f = () => 5;");
+        const inserted = expression.insertStatements(0, "// comment");
+        expect(sourceFile.getFullText()).to.equal("const f = () => {\n    // comment\n    return 5;\n};");
+        expect(inserted.map(s => s.getText())).to.deep.equal(["// comment"]);
+      });
+
+      it("should throw and leave the arrow function unchanged for out-of-range indices", () => {
+        for (const index of [2, -2]) {
+          const { expression, sourceFile } = getInfoFromTextWithExpression("const f = () => 5;");
+          expect(() => expression.insertStatements(index, "console.log(1);")).to.throw();
+          expect(sourceFile.getFullText()).to.equal("const f = () => 5;");
+        }
+      });
+
+      it("should preserve indentation for multiline expressions and blank lines", () => {
+        const startCode = [
+          "function outer() {",
+          "    const f = () => ({",
+          "        a: 1,",
+          "",
+          "        b: 2,",
+          "    });",
+          "}",
+        ].join("\n");
+        const expectedCode = [
+          "function outer() {",
+          "    const f = () => {",
+          "        const x = 1;",
+          "        return ({",
+          "            a: 1,",
+          "",
+          "            b: 2,",
+          "        });",
+          "    };",
+          "}",
+        ].join("\n");
+        const { expression, sourceFile } = getInfoFromTextWithExpression(startCode);
+        expression.insertStatements(0, "const x = 1;");
+        expect(sourceFile.getFullText()).to.equal(expectedCode);
+      });
+
+      it("should not over-indent a multiline expression starting on the next line", () => {
+        const startCode = [
+          "const f = () =>",
+          "    ({",
+          "        a: 1,",
+          "    });",
+        ].join("\n");
+        const expectedCode = [
+          "const f = () => {",
+          "    const x = 1;",
+          "    return ({",
+          "        a: 1,",
+          "    });",
+          "};",
+        ].join("\n");
+        const { expression, sourceFile } = getInfoFromTextWithExpression(startCode);
+        expression.insertStatements(0, "const x = 1;");
+        expect(sourceFile.getFullText()).to.equal(expectedCode);
+      });
+
+      it("should not indent interior lines of multiline template literals", () => {
+        const startCode = "function outer() {\n    const f = () => `hello\nworld\n${(\n        1\n    )}`;\n}";
+        const expectedCode =
+          "function outer() {\n    const f = () => {\n        const x = 1;\n        return `hello\nworld\n${(\n            1\n        )}`;\n    };\n}";
+        const { expression, sourceFile } = getInfoFromTextWithExpression(startCode);
+        expression.insertStatements(0, "const x = 1;");
+        expect(sourceFile.getFullText()).to.equal(expectedCode);
+      });
+
+      it("should handle JSX concise arrow functions", () => {
+        const { descendant, sourceFile } = getInfoFromTextWithDescendant<ArrowFunction>(
+          "const Comp = () => (\n    <div>hello</div>\n);",
+          SyntaxKind.ArrowFunction,
+          { isJsx: true },
+        );
+        descendant.insertStatements(0, "const x = 1;");
+        expect(sourceFile.getFullText()).to.equal(
+          "const Comp = () => {\n    const x = 1;\n    return (\n        <div>hello</div>\n    );\n};",
+        );
+      });
+
+      for (
+        const [description, startCode, expectedCode] of [
+          [
+            "whitespace-only newline after =>",
+            "const f = () =>\n    5;",
+            "const f = () => {\n    const x = 1;\n    return 5;\n};",
+          ],
+          [
+            "inline block comment with space",
+            "const f = () => /* c */ 5;",
+            "const f = () => /* c */ {\n    const x = 1;\n    return 5;\n};",
+          ],
+          [
+            "inline block comment without space",
+            "const f = () => /* c */5;",
+            "const f = () => /* c */ {\n    const x = 1;\n    return 5;\n};",
+          ],
+          [
+            "line comment before newline",
+            "const f = () => // c\n    5;",
+            "const f = () => // c\n{\n    const x = 1;\n    return 5;\n};",
+          ],
+          [
+            "indented line comment before newline",
+            "function outer() {\n    const f = () => // c\n        5;\n}",
+            "function outer() {\n    const f = () => // c\n    {\n        const x = 1;\n        return 5;\n    };\n}",
+          ],
+          [
+            "block comment on expression line",
+            "const f = () =>\n    /* c */ 5;",
+            "const f = () =>\n    /* c */ {\n        const x = 1;\n        return 5;\n    };",
+          ],
+          [
+            "trailing comment after expression",
+            "const f = () => 5 /* c */;",
+            "const f = () => {\n    const x = 1;\n    return 5;\n} /* c */;",
+          ],
+          [
+            "arrow function inside call expression",
+            "foo(\n    () => 5\n);",
+            "foo(\n    () => {\n        const x = 1;\n        return 5;\n    }\n);",
+          ],
+          [
+            "arrow function with multiline parameters",
+            "const f = (\n    a: number,\n) => a;",
+            "const f = (\n    a: number,\n) => {\n    const x = 1;\n    return a;\n};",
+          ],
+        ]
+      ) {
+        it(`should handle ${description}`, () => {
+          const { expression, sourceFile } = getInfoFromTextWithExpression(startCode);
+          expression.insertStatements(0, "const x = 1;");
+          expect(sourceFile.getFullText()).to.equal(expectedCode);
+        });
+      }
+
+      it("should respect custom indentation and newline settings", () => {
+        const { expression, sourceFile } = getInfoFromTextWithExpression("foo(\n  () => (\n    {\n      a: 1,\n    }\n  )\n);");
+        sourceFile.getProject().manipulationSettings.set({ indentationText: IndentationText.TwoSpaces });
+        expression.insertStatements(0, "const x = 1;");
+        expect(sourceFile.getFullText()).to.equal(
+          "foo(\n  () => {\n    const x = 1;\n    return (\n      {\n        a: 1,\n      }\n    );\n  }\n);",
+        );
+
+        const tabInfo = getInfoFromTextWithExpression("function f() {\n\tconst fn = () => 5;\n}");
+        tabInfo.sourceFile.getProject().manipulationSettings.set({ indentationText: IndentationText.Tab });
+        tabInfo.expression.insertStatements(0, "const x = 1;");
+        expect(tabInfo.sourceFile.getFullText()).to.equal("function f() {\n\tconst fn = () => {\n\t\tconst x = 1;\n\t\treturn 5;\n\t};\n}");
+
+        const crlfInfo = getInfoFromTextWithExpression("const f = () => 5;\r\n");
+        crlfInfo.sourceFile.getProject().manipulationSettings.set({ newLineKind: NewLineKind.CarriageReturnLineFeed });
+        crlfInfo.expression.addStatements(writer => writer.writeLine("const x = 1;"));
+        expect(crlfInfo.sourceFile.getFullText()).to.equal("const f = () => {\r\n    return 5;\r\n    const x = 1;\r\n};\r\n");
+      });
+
+      it("should preserve held arrow function and signature nodes across conversion", () => {
+        const { expression, sourceFile } = getInfoFromTextWithExpression("const f = async <T>(x: T): T => x;");
+        const typeParam = expression.getTypeParameters()[0];
+        const param = expression.getParameters()[0];
+        const paramName = param.getNameNode().asKindOrThrow(SyntaxKind.Identifier);
+        const paramSyntaxList = param.getParentSyntaxListOrThrow();
+        const returnType = expression.getReturnTypeNodeOrThrow();
+        const eqToken = expression.getEqualsGreaterThan();
+        const oldBody = expression.getBody();
+
+        expression.insertStatements(0, "console.log(x);");
+
+        expect(expression.wasForgotten()).to.equal(false);
+        expect(typeParam.wasForgotten()).to.equal(false);
+        expect(param.wasForgotten()).to.equal(false);
+        expect(paramName.wasForgotten()).to.equal(false);
+        expect(paramSyntaxList.wasForgotten()).to.equal(false);
+        expect(returnType.wasForgotten()).to.equal(false);
+        expect(eqToken.wasForgotten()).to.equal(false);
+        expect(oldBody.wasForgotten()).to.equal(true);
+        expect(expression.getTypeParameters()[0]).to.equal(typeParam);
+        expect(expression.getParameters()[0]).to.equal(param);
+        expect(param.getNameNode()).to.equal(paramName);
+        expect(expression.getReturnTypeNode()).to.equal(returnType);
+        expect(expression.getEqualsGreaterThan()).to.equal(eqToken);
+
+        paramName.rename("item");
+        expect(sourceFile.getFullText()).to.equal("const f = async <T>(item: T): T => {\n    console.log(item);\n    return item;\n};");
+      });
+
+      it("should preserve a held unparenthesized parameter and allow renaming it", () => {
+        const { expression, sourceFile } = getInfoFromTextWithExpression("const f = x => x;");
+        const param = expression.getParameters()[0];
+        const paramName = param.getNameNode().asKindOrThrow(SyntaxKind.Identifier);
+        expression.insertStatements(0, "console.log(x);");
+        expect(expression.getParameters()[0]).to.equal(param);
+        paramName.rename("item");
+        expect(sourceFile.getFullText()).to.equal("const f = item => {\n    console.log(item);\n    return item;\n};");
+      });
+    });
+
+    describe("structured statement insertion", () => {
+      it("should add a variable statement after the implicit return", () => {
+        const { expression, sourceFile } = getInfoFromTextWithExpression("const f = () => 5;");
+        const statement = expression.addVariableStatement({
+          declarationKind: VariableDeclarationKind.Const,
+          declarations: [{ name: "a", initializer: "1" }],
+        });
+        expect(sourceFile.getFullText()).to.equal("const f = () => {\n    return 5;\n\n    const a = 1;\n};");
+        expect(statement.getText()).to.equal("const a = 1;");
+      });
+
+      it("should insert a variable statement before the implicit return", () => {
+        const { expression, sourceFile } = getInfoFromTextWithExpression("const f = () => 5;");
+        const statement = expression.insertVariableStatement(0, {
+          declarationKind: VariableDeclarationKind.Const,
+          declarations: [{ name: "a", initializer: "1" }],
+        });
+        expect(sourceFile.getFullText()).to.equal("const f = () => {\n    const a = 1;\n\n    return 5;\n};");
+        expect(statement.getText()).to.equal("const a = 1;");
+      });
+
+      it("should insert a function declaration before the implicit return", () => {
+        const { expression, sourceFile } = getInfoFromTextWithExpression("const f = () => 5;");
+        const func = expression.insertFunction(0, { name: "helper" });
+        expect(sourceFile.getFullText()).to.equal("const f = () => {\n    function helper() {\n    }\n\n    return 5;\n};");
+        expect(func.getName()).to.equal("helper");
+      });
+
+      it("should leave the arrow function unchanged when adding no structures or using an invalid index", () => {
+        const { expression, sourceFile } = getInfoFromTextWithExpression("const f = () => 5;");
+        expect(expression.addVariableStatements([])).to.deep.equal([]);
+        expect(sourceFile.getFullText()).to.equal("const f = () => 5;");
+        expect(() => expression.insertVariableStatement(2, { declarations: [{ name: "a" }] })).to.throw();
+        expect(sourceFile.getFullText()).to.equal("const f = () => 5;");
+      });
+    });
+
+    describe(nameof<ArrowFunction>("setBodyText"), () => {
+      it("should convert a concise expression into a block with the new body text", () => {
+        const { expression, sourceFile } = getInfoFromTextWithExpression("const f = () => 5;");
+        expression.setBodyText("return 10;");
+        expect(sourceFile.getFullText()).to.equal("const f = () => {\n    return 10;\n};");
+      });
+
+      it("should replace a class expression body instead of editing the class body", () => {
+        const { expression, sourceFile } = getInfoFromTextWithExpression("const f = () => class { a = 1; };");
+        expression.setBodyText("return 10;");
+        expect(sourceFile.getFullText()).to.equal("const f = () => {\n    return 10;\n};");
+      });
+
+      it("should support setting empty body text and writer functions", () => {
+        const emptyInfo = getInfoFromTextWithExpression("const f = () => 5;");
+        emptyInfo.expression.setBodyText("");
+        expect(emptyInfo.sourceFile.getFullText()).to.equal("const f = () => {\n};");
+
+        const indentedInfo = getInfoFromTextWithExpression("foo(\n    () => 5\n);");
+        indentedInfo.expression.setBodyText(writer => writer.writeLine("const a = 1;").write("return a;"));
+        expect(indentedInfo.sourceFile.getFullText()).to.equal("foo(\n    () => {\n        const a = 1;\n        return a;\n    }\n);");
+      });
+
+      it("should leave the arrow function unchanged when setBodyText inserts invalid structure", () => {
+        const { expression, sourceFile } = getInfoFromTextWithExpression("() => 5");
+        expect(() => expression.setBodyText("} /*")).to.throw();
+        expect(sourceFile.getFullText()).to.equal("() => 5");
+      });
+    });
+
+    describe("inspection and removal without a block", () => {
+      for (
+        const [text, expectedBodyText] of [
+          ["const f = () => 5;", "5"],
+          ["const f = () => foo(1);", "foo(1)"],
+          ["const f = () => [1, 2];", "[1, 2]"],
+          ["const f = () => class { a = 1; };", "class { a = 1; }"],
+          ["const f = () => () => { return 1; };", "() => { return 1; }"],
+          ["const f = () => function() { return 1; };", "function() { return 1; }"],
+        ]
+      ) {
+        it(`should report no statements or child syntax list for ${text}`, () => {
+          const { expression, sourceFile } = getInfoFromTextWithExpression(text);
+          expect(expression.getStatements()).to.deep.equal([]);
+          expect(expression.getStatementsWithComments()).to.deep.equal([]);
+          expect(expression.getChildSyntaxList()).to.be.undefined;
+          expect(expression.getBodyText()).to.equal(expectedBodyText);
+          expect(() => expression.removeStatement(0)).to.throw();
+          expect(() => expression.removeStatements([0, 1])).to.throw();
+          expression.removeStatements([0, 0]);
+          expect(sourceFile.getFullText()).to.equal(text);
+        });
+      }
+
+      it("should get the full JSX expression from getBodyText on a concise JSX arrow function", () => {
+        const { descendant } = getInfoFromTextWithDescendant<ArrowFunction>(
+          "const Comp = () => <div>a</div>;",
+          SyntaxKind.ArrowFunction,
+          { isJsx: true },
+        );
+        expect(descendant.getBodyText()).to.equal("<div>a</div>");
+      });
     });
   });
 });
