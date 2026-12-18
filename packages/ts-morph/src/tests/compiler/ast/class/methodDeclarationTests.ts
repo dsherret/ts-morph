@@ -48,10 +48,10 @@ describe("MethodDeclaration", () => {
 
     it("should copy over the static, abstract, overload, and scope keywords", () => {
       doTest(
-        "class Identifier {\n    protected static override abstract async *identifier() {}\n }",
+        "class Identifier {\n    protected static abstract override async *identifier() {}\n }",
         0,
         [{ isStatic: false }, {}],
-        "class Identifier {\n    protected override abstract identifier();\n    protected static override abstract identifier();\n    protected static override abstract async *identifier() {}\n }",
+        "class Identifier {\n    protected abstract override identifier();\n    protected static abstract override identifier();\n    protected static abstract override async *identifier() {}\n }",
       );
     });
 

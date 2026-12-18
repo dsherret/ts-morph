@@ -97,6 +97,16 @@ describe("ModifierableNode", () => {
       firstChild.addModifier("export");
       expect(firstChild.getFullText()).to.equal("/** Test */ export class Identifier {}");
     });
+
+    it("should place abstract before override when adding modifiers", () => {
+      const { firstChild: class1 } = getInfoFromText<ClassDeclaration>("abstract class C { override p: number; }");
+      class1.getPropertyOrThrow("p").addModifier("abstract");
+      expect(class1.getText()).to.equal("abstract class C { abstract override p: number; }");
+
+      const { firstChild: class2 } = getInfoFromText<ClassDeclaration>("abstract class C { abstract m(): void; }");
+      class2.getMethodOrThrow("m").addModifier("override");
+      expect(class2.getText()).to.equal("abstract class C { abstract override m(): void; }");
+    });
   });
 
   describe(nameof<ModifierableNode>("toggleModifier"), () => {
