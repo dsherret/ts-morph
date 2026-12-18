@@ -574,6 +574,36 @@ describe("ChildOrderableNode", () => {
           0,
           "const o = {\n    b: 2,\n    a: 1,\n    // trailing\n};",
         );
+        doTest(
+          "const o = {\n    a: 1 // a comment\n    , /* after comma */\n    b: 2 };",
+          0,
+          1,
+          "const o = {\n    b: 2,\n    a: 1 // a comment\n    /* after comma */ };",
+        );
+        doTest(
+          "const o = {\n    a: 1 // a comment\n    , /* multi\n      line */\n    b: 2\n};",
+          0,
+          1,
+          "const o = {\n    b: 2,\n    a: 1 // a comment\n    /* multi\n      line */\n};",
+        );
+        doTest(
+          "const o = {\n    a: 1 // a comment\n    , // after comma\n    b: 2 };",
+          0,
+          1,
+          "const o = {\n    b: 2,\n    a: 1 // a comment\n    // after comma\n};",
+        );
+        doTest(
+          "const o = {\n    a: 1\n    // c\n    ,\n    b: 2,\n};",
+          0,
+          1,
+          "const o = {\n    b: 2,\n    a: 1\n    // c\n    ,\n};",
+        );
+        doTest(
+          "const o = {\n    a: 1,\n    b: 2\n    // trailing\n    , // after comma\n};",
+          1,
+          0,
+          "const o = {\n    b: 2,\n    a: 1,\n    // trailing\n    // after comma\n};",
+        );
       });
 
       it("should reorder all object literal element kinds and keep references valid", () => {
@@ -669,6 +699,16 @@ describe("ChildOrderableNode", () => {
         expect(sourceFile.getFullText()).to.equal("enum E { B, C, A }");
         expect([b.getOrder(), c.getOrder(), a.getOrder()]).to.deep.equal([0, 1, 2]);
       });
+
+      it("should reorder enum members when a newline comment precedes a comma", () => {
+        const { sourceFile } = getInfoFromText("enum E {\n    A = 1\n    // c\n    ,\n    B = 2,\n}");
+        const [a, b] = sourceFile.getEnumOrThrow("E").getMembers();
+        b.setOrder(0);
+        expect(sourceFile.getFullText()).to.equal("enum E {\n    B = 2,\n    A = 1\n    // c\n    ,\n}");
+        expect(a.wasForgotten()).to.be.false;
+        expect(b.wasForgotten()).to.be.false;
+        expect([b.getOrder(), a.getOrder()]).to.deep.equal([0, 1]);
+      });
     });
 
     describe("type parameter", () => {
@@ -739,6 +779,20 @@ describe("ChildOrderableNode", () => {
         forDecls[0].setOrder(1);
         expect(sourceFile.getFullText()).to.equal("const b = 2, c = 3, a = 1;\nfor (let j = 1, i = 0; i < 10; i++) {}");
         expect([b.getOrder(), c.getOrder(), a.getOrder()]).to.deep.equal([0, 1, 2]);
+      });
+
+      it("should keep a space between an adjacent keyword and identifier when a leading block comment moves out of slot 0", () => {
+        const { sourceFile: sf1 } = getInfoFromText("const/* c */a = 1, b = 2;");
+        const [a1, b1] = sf1.getVariableStatements()[0].getDeclarations();
+        a1.setOrder(1);
+        expect(sf1.getFullText()).to.equal("const b = 2, /* c */a = 1;");
+        expect([b1.getOrder(), a1.getOrder()]).to.deep.equal([0, 1]);
+
+        const { sourceFile: sf2 } = getInfoFromText("class C implements/* c */A, B {}");
+        const [a2, b2] = sf2.getClassOrThrow("C").getImplements();
+        a2.setOrder(1);
+        expect(sf2.getFullText()).to.equal("class C implements B, /* c */A {}");
+        expect([b2.getOrder(), a2.getOrder()]).to.deep.equal([0, 1]);
       });
 
       it("should reorder heritage clause type nodes", () => {
