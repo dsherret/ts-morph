@@ -2927,6 +2927,98 @@ class MyClass {
     });
   });
 
+  describe(nameof<Node>("getIndentationLevel"), () => {
+    it("should return 0 for statements and descendants after top-level local export declarations", () => {
+      for (
+        const code of [
+          "export type { T };\nclass A {}",
+          "export { T };\nclass A {}",
+          "export {};\nclass A {}",
+          "export type {\n    T,\n};\nclass A {}",
+          "export type {\n    T,\n}; class A {}",
+          "export type { T } from \"./mod\";\nclass A {}",
+          "export type { T }\nclass A {}",
+          "export type { T };\n    class A {}",
+        ]
+      ) {
+        const { sourceFile } = getInfoFromText(code);
+        expect(sourceFile.getClassOrThrow("A").getIndentationLevel(), code).to.equal(0);
+      }
+    });
+
+    it("should return the right indentation for decorators, modifiers, call expressions, jsdocs, comments, and EOF after a local export", () => {
+      {
+        const { sourceFile } = getInfoFromText("export type { T };\n/** docs */\n@dec\nclass A {}");
+        const classDec = sourceFile.getClassOrThrow("A");
+        expect(classDec.getIndentationLevel()).to.equal(0);
+        expect(classDec.getDecorators()[0].getIndentationLevel()).to.equal(0);
+        expect(classDec.getJsDocs()[0].getIndentationLevel()).to.equal(0);
+      }
+      {
+        const { sourceFile } = getInfoFromText("export type { T };\nexport class A {}");
+        const classDec = sourceFile.getClassOrThrow("A");
+        expect(classDec.getFirstModifierByKindOrThrow(SyntaxKind.ExportKeyword).getIndentationLevel()).to.equal(0);
+      }
+      {
+        const { sourceFile } = getInfoFromText("export { T };\nfoo();");
+        const callExpr = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.CallExpression);
+        expect(callExpr.getIndentationLevel()).to.equal(0);
+      }
+      {
+        const { sourceFile } = getInfoFromText("export { T };\n// comment\n");
+        const comment = sourceFile.getStatementsWithComments()[1];
+        expect(comment.getIndentationLevel()).to.equal(0);
+        expect(sourceFile.getFirstChildByKindOrThrow(SyntaxKind.EndOfFile).getIndentationLevel()).to.equal(0);
+      }
+    });
+
+    it("should preserve indentation inside modules, namespaces, dotted namespaces, and nested namespaces after local exports", () => {
+      {
+        const { sourceFile } = getInfoFromText("declare module \"foo\" {\n    export type { T };\n    class A {}\n}");
+        const mod = sourceFile.getModuleOrThrow("\"foo\"");
+        expect(mod.getClassOrThrow("A").getIndentationLevel()).to.equal(1);
+        const closeBrace = mod.getFirstDescendantByKindOrThrow(SyntaxKind.ModuleBlock).getFirstChildByKindOrThrow(SyntaxKind.CloseBraceToken);
+        expect(closeBrace.getIndentationLevel()).to.equal(0);
+      }
+      {
+        const { sourceFile } = getInfoFromText("declare module \"foo\" {\n    export type { T };\nclass A {}\n}");
+        expect(sourceFile.getModuleOrThrow("\"foo\"").getClassOrThrow("A").getIndentationLevel()).to.equal(1);
+      }
+      {
+        const { sourceFile } = getInfoFromText("declare module \"foo\" {\n    export type { T };\n}");
+        const closeBrace = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ModuleBlock).getFirstChildByKindOrThrow(SyntaxKind.CloseBraceToken);
+        expect(closeBrace.getIndentationLevel()).to.equal(0);
+      }
+      {
+        const { sourceFile } = getInfoFromText("namespace A.B {\n    export { T };\n    class C {}\n}");
+        expect(sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ClassDeclaration).getIndentationLevel()).to.equal(1);
+      }
+      {
+        const { sourceFile } = getInfoFromText(
+          "namespace Outer {\n    export { T };\n    namespace Inner {\n        export { U };\n        class C {}\n    }\n}",
+        );
+        expect(sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ClassDeclaration).getIndentationLevel()).to.equal(2);
+      }
+      {
+        const { sourceFile } = getInfoFromText("namespace N { export { T }; class A {} }");
+        expect(sourceFile.getModuleOrThrow("N").getClassOrThrow("A").getIndentationLevel()).to.equal(0);
+      }
+    });
+
+    it("should respect non-default indentation settings after a local export", () => {
+      {
+        const { sourceFile, project } = getInfoFromText("namespace N {\n  export type { T };\n  class A {}\n}");
+        project.manipulationSettings.set({ indentationText: IndentationText.TwoSpaces });
+        expect(sourceFile.getModuleOrThrow("N").getClassOrThrow("A").getIndentationLevel()).to.equal(1);
+      }
+      {
+        const { sourceFile, project } = getInfoFromText("namespace N {\n\texport type { T };\n\tclass A {}\n}");
+        project.manipulationSettings.set({ indentationText: IndentationText.Tab });
+        expect(sourceFile.getModuleOrThrow("N").getClassOrThrow("A").getIndentationLevel()).to.equal(1);
+      }
+    });
+  });
+
   describe(nameof<Node>("asKind"), () => {
     it("should get the node if it's the specified syntax kind", () => {
       const project = new Project({ useInMemoryFileSystem: true });

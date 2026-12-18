@@ -284,6 +284,40 @@ describe("LanguageService", () => {
     });
   });
 
+  describe(nameof<LanguageService>("getIdentationAtPosition"), () => {
+    it("should return the right indentation after a local export declaration", () => {
+      const { sourceFile, project } = getInfoFromText("export type { T };\nclass A {}\n", { filePath: "/file.ts" });
+      const pos = sourceFile.getClassOrThrow("A").getStart();
+      expect(project.getLanguageService().getIdentationAtPosition(sourceFile, pos)).to.equal(0);
+      expect(project.getLanguageService().getIdentationAtPosition("/file.ts", pos)).to.equal(0);
+      expect(project.getLanguageService().getIdentationAtPosition(sourceFile, pos, { baseIndentSize: 2 })).to.equal(2);
+      expect(project.getLanguageService().getIdentationAtPosition(sourceFile, pos, { indentStyle: ts.IndentStyle.None })).to.equal(0);
+    });
+
+    it("should respect IndentStyle.Block after a local export declaration", () => {
+      const { sourceFile, project } = getInfoFromText("export type { T };\n    class A {}\n");
+      const pos = sourceFile.getClassOrThrow("A").getStart();
+      expect(project.getLanguageService().getIdentationAtPosition(sourceFile, pos, { indentStyle: ts.IndentStyle.Block })).to.equal(4);
+    });
+
+    it("should delegate positions inside a multi-line comment after a local export declaration", () => {
+      const code = "namespace N {\n    export { T };\n    /*\n     * comment\n     */\n    class A {}\n}";
+      const { sourceFile, project } = getInfoFromText(code);
+      const ls = project.getLanguageService();
+      expect(ls.getIdentationAtPosition(sourceFile, code.indexOf("/*"))).to.equal(4);
+      expect(ls.getIdentationAtPosition(sourceFile, code.indexOf("* comment"))).to.equal(4);
+      expect(ls.getIdentationAtPosition(sourceFile, code.indexOf("class A"))).to.equal(4);
+    });
+
+    it("should handle block statements and closing braces inside a namespace after a local export declaration", () => {
+      const code = "namespace N {\n    export { T };\n    {\n        const x = 1;\n    }\n}";
+      const { sourceFile, project } = getInfoFromText(code);
+      const ls = project.getLanguageService();
+      expect(ls.getIdentationAtPosition(sourceFile, code.indexOf("{\n        const"))).to.equal(0);
+      expect(ls.getIdentationAtPosition(sourceFile, code.lastIndexOf("}"))).to.equal(0);
+    });
+  });
+
   describe(nameof<LanguageService>("getSuggestionDiagnostics"), () => {
     // this used to assert 80005, "'require' call may be converted to an import".
     // tsgo's suggestions come from the checker only — deprecated declarations and
