@@ -582,6 +582,21 @@ describe("TransactionalFileSystem", () => {
           runChecks(err);
         }
       });
+
+      it("should dequeue queued mkdir for the deleted directory without removing ancestor mkdir", async () => {
+        const objs = setup();
+        const { wrapper } = objs;
+        const parentPath = wrapper.getStandardizedAbsolutePath("/a");
+        const childPath = wrapper.getStandardizedAbsolutePath("/a/b");
+        wrapper.queueMkdir(parentPath);
+        wrapper.queueMkdir(childPath);
+
+        await wrapper.deleteDirectoryImmediately(childPath);
+        await wrapper.flush();
+
+        checkStateForDir(objs, parentPath, [true, true]);
+        checkStateForDir(objs, childPath, [false, false]);
+      });
     });
 
     describe("sync", () => {
@@ -592,6 +607,21 @@ describe("TransactionalFileSystem", () => {
         } catch (err) {
           runChecks(err);
         }
+      });
+
+      it("should dequeue queued mkdir for the deleted directory without removing ancestor mkdir", () => {
+        const objs = setup();
+        const { wrapper } = objs;
+        const parentPath = wrapper.getStandardizedAbsolutePath("/a");
+        const childPath = wrapper.getStandardizedAbsolutePath("/a/b");
+        wrapper.queueMkdir(parentPath);
+        wrapper.queueMkdir(childPath);
+
+        wrapper.deleteDirectoryImmediatelySync(childPath);
+        wrapper.flushSync();
+
+        checkStateForDir(objs, parentPath, [true, true]);
+        checkStateForDir(objs, childPath, [false, false]);
       });
     });
   });

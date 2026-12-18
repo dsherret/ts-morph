@@ -1,5 +1,6 @@
 import { expect } from "chai";
 import { createHosts, createModuleResolutionHost, TsSourceFileContainer } from "../../compiler";
+import { errors } from "../../errors";
 import { InMemoryFileSystemHost, StandardizedFilePath, TransactionalFileSystem } from "../../fileSystem";
 import { CompilerOptionsContainer } from "../../options";
 
@@ -99,6 +100,22 @@ describe("createHosts & createModuleResolutionHost", () => {
 
       expect(compilerHost.getDirectories!("/does-not-exist")).to.deep.equal([]);
       expect(moduleResolutionHost.getDirectories!("/does-not-exist")).to.deep.equal([]);
+    });
+
+    it("should propagate non-not-exists errors instead of returning an empty array", () => {
+      const { fileSystem, transactionalFileSystem, compilerHost, moduleResolutionHost } = setup();
+      const deletedDirPath = transactionalFileSystem.getStandardizedAbsolutePath("/deleted");
+      fileSystem.mkdirSync(deletedDirPath);
+      transactionalFileSystem.queueDirectoryDelete(deletedDirPath);
+
+      expect(() => compilerHost.getDirectories!(deletedDirPath)).to.throw(errors.InvalidOperationError);
+      expect(() => moduleResolutionHost.getDirectories!(deletedDirPath)).to.throw(errors.InvalidOperationError);
+
+      fileSystem.readDirSync = () => {
+        throw new Error("permission denied");
+      };
+      expect(() => compilerHost.getDirectories!("/other")).to.throw("permission denied");
+      expect(() => moduleResolutionHost.getDirectories!("/other")).to.throw("permission denied");
     });
   });
 });

@@ -103,4 +103,18 @@ declare module 'path' {
       "/node_modules/@types/temp",
     ]);
   });
+
+  it("should not recreate an immediately-deleted unsaved directory when saving the project", async () => {
+    const syncProject = new Project({ useInMemoryFileSystem: true });
+    const syncFile = syncProject.createSourceFile("/a/b/c.ts", "");
+    syncFile.getDirectory().deleteImmediatelySync();
+    syncProject.saveSync();
+    expect(syncProject.getFileSystem().directoryExistsSync("/a/b")).to.be.false;
+
+    const asyncProject = new Project({ useInMemoryFileSystem: true });
+    const asyncFile = asyncProject.createSourceFile("/a/b/c.ts", "");
+    await asyncFile.getDirectory().deleteImmediately();
+    await asyncProject.save();
+    expect(asyncProject.getFileSystem().directoryExistsSync("/a/b")).to.be.false;
+  });
 });

@@ -196,6 +196,10 @@ class Directory {
     this.#removeMatchingOperations(operation => operation.kind === "deleteDir" && operation.dir.path === dirPath);
   }
 
+  dequeueMkdir(dirPath: StandardizedFilePath) {
+    this.#removeMatchingOperations(operation => operation.kind === "mkdir" && operation.dir.path === dirPath);
+  }
+
   isRootDir() {
     return FileUtils.isRootDirPath(this.path);
   }
@@ -821,8 +825,10 @@ export class TransactionalFileSystem {
     dir.removeParent();
     for (const dirToRemove of [dir, ...dir.getDescendants()])
       this.#directories.removeByKey(dirToRemove.path);
-    if (originalParent != null)
+    if (originalParent != null) {
       originalParent.dequeueDirDelete(dir.path);
+      originalParent.dequeueMkdir(dir.path);
+    }
   }
 
   #addBackDirAndSubDirs(dir: Directory) {
