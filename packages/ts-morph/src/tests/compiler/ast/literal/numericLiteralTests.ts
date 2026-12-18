@@ -1,6 +1,7 @@
-import { nameof, SyntaxKind } from "@ts-morph/common";
+import { nameof, SyntaxKind, ts } from "@ts-morph/common";
 import { expect } from "chai";
 import { NumericLiteral } from "../../../../compiler";
+import { createWrappedNode } from "../../../../utils/compiler/createWrappedNode";
 import { getInfoFromTextWithDescendant } from "../../testHelpers";
 
 describe("NumericLiteral", () => {
@@ -40,6 +41,13 @@ describe("NumericLiteral", () => {
 
     it("should get Infinity for overflowing numeric literals", () => {
       doTest("const t = 1e309;", Infinity);
+    });
+
+    it("should get the correct literal value for synthetic prefixed numeric literals", () => {
+      const sourceFile = ts.createSourceFile("test.ts", "", ts.ScriptTarget.Latest);
+      expect((createWrappedNode(ts.factory.createNumericLiteral("0xff"), { sourceFile }) as NumericLiteral).getLiteralValue()).to.equal(255);
+      expect((createWrappedNode(ts.factory.createNumericLiteral("0b101"), { sourceFile }) as NumericLiteral).getLiteralValue()).to.equal(5);
+      expect((createWrappedNode(ts.factory.createNumericLiteral("0o77"), { sourceFile }) as NumericLiteral).getLiteralValue()).to.equal(63);
     });
   });
 

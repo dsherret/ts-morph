@@ -8,7 +8,7 @@ export class NumericLiteral extends NumericLiteralBase<ts.NumericLiteral> {
    * Gets the literal value.
    */
   getLiteralValue(): number {
-    return parseFloat(this.compilerNode.text);
+    return Number(this.compilerNode.text);
   }
 
   /**
