@@ -20,6 +20,7 @@ export class ClassStaticBlockDeclarationStructurePrinter extends NodePrinter<Opt
   }
 
   protected printTextInternal(writer: CodeBlockWriter, structure: OptionalKind<ClassStaticBlockDeclarationStructure>) {
+    this.factory.forJSDoc().printDocs(writer, structure.docs);
     writer.write("static");
     writer.space().inlineBlock(() => {
       this.factory.forStatementedNode({ isAmbient: false }).printText(writer, structure);

@@ -457,7 +457,7 @@ describe("ClassLikeDeclarationBase", () => {
         docs: [{ description: "Test" }],
         statements: ["console;"],
       };
-      doTest("class c {\n}", 0, structure, "class c {\n    static {\n        console;\n    }\n}");
+      doTest("class c {\n}", 0, structure, "class c {\n    /** Test */\n    static {\n        console;\n    }\n}");
     });
   });
 
