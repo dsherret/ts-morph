@@ -174,17 +174,28 @@ export declare abstract class SettingsContainer<T extends object> {
 export type StandardizedFilePath = string & {
       _standardizedFilePathBrand: undefined;
   };
-declare const ArgumentError: typeof errors.ArgumentError;
-declare const ArgumentNullOrWhitespaceError: typeof errors.ArgumentNullOrWhitespaceError;
-declare const ArgumentOutOfRangeError: typeof errors.ArgumentOutOfRangeError;
-declare const ArgumentTypeError: typeof errors.ArgumentTypeError;
-declare const BaseError: typeof errors.BaseError;
-declare const DirectoryNotFoundError: typeof errors.DirectoryNotFoundError;
-declare const FileNotFoundError: typeof errors.FileNotFoundError;
-declare const InvalidOperationError: typeof errors.InvalidOperationError;
-declare const NotImplementedError: typeof errors.NotImplementedError;
-declare const NotSupportedError: typeof errors.NotSupportedError;
-declare const PathNotFoundError: typeof errors.PathNotFoundError;
+export declare const ArgumentError: typeof errors.ArgumentError;
+export type ArgumentError = errors.ArgumentError;
+export declare const ArgumentNullOrWhitespaceError: typeof errors.ArgumentNullOrWhitespaceError;
+export type ArgumentNullOrWhitespaceError = errors.ArgumentNullOrWhitespaceError;
+export declare const ArgumentOutOfRangeError: typeof errors.ArgumentOutOfRangeError;
+export type ArgumentOutOfRangeError = errors.ArgumentOutOfRangeError;
+export declare const ArgumentTypeError: typeof errors.ArgumentTypeError;
+export type ArgumentTypeError = errors.ArgumentTypeError;
+export declare const BaseError: typeof errors.BaseError;
+export type BaseError = errors.BaseError;
+export declare const DirectoryNotFoundError: typeof errors.DirectoryNotFoundError;
+export type DirectoryNotFoundError = errors.DirectoryNotFoundError;
+export declare const FileNotFoundError: typeof errors.FileNotFoundError;
+export type FileNotFoundError = errors.FileNotFoundError;
+export declare const InvalidOperationError: typeof errors.InvalidOperationError;
+export type InvalidOperationError = errors.InvalidOperationError;
+export declare const NotImplementedError: typeof errors.NotImplementedError;
+export type NotImplementedError = errors.NotImplementedError;
+export declare const NotSupportedError: typeof errors.NotSupportedError;
+export type NotSupportedError = errors.NotSupportedError;
+export declare const PathNotFoundError: typeof errors.PathNotFoundError;
+export type PathNotFoundError = errors.PathNotFoundError;
 
 export declare class Directory {
   #private;
