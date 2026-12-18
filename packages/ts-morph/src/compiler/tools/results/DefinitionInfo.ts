@@ -1,6 +1,7 @@
 import { Memoize, SyntaxKind, ts } from "@ts-morph/common";
 import { ProjectContext } from "../../../ProjectContext";
 import { Node } from "../../ast";
+import { ExtendedParser, isComment } from "../../ast/utils";
 import { DocumentSpan } from "./DocumentSpan";
 
 /**
@@ -50,21 +51,35 @@ export class DefinitionInfo<TCompilerObject extends ts.DefinitionInfo = ts.Defin
    */
   @Memoize
   getDeclarationNode(): Node | undefined {
-    if (this.getKind() === "module" && this.getTextSpan().getLength() === this.getSourceFile().getFullWidth())
-      return this.getSourceFile();
-
+    const sourceFile = this.getSourceFile();
     const start = this.getTextSpan().getStart();
-    const identifier = findIdentifier(this.getSourceFile());
+    const end = this.getTextSpan().getEnd();
+    if (this.getKind() === "module" && start === sourceFile.getStart() && end === sourceFile.getEnd())
+      return sourceFile;
+    if (start === end)
+      return undefined;
 
-    return identifier == null ? undefined : identifier.getParentOrThrow();
+    const compilerSourceFile = sourceFile.compilerNode;
+    const spanNode = findNode(compilerSourceFile);
+    if (spanNode == null)
+      return undefined;
 
-    function findIdentifier(node: Node): Node | undefined {
-      if (node.getKind() === SyntaxKind.Identifier && node.getStart() === start)
-        return node;
+    // the text span is either a declaration name (ex. an identifier or `#prop`) or,
+    // for anonymous declarations (ex. `export default function() {}`), the declaration itself
+    const parent = spanNode.parent;
+    if (parent != null && (spanNode.kind === SyntaxKind.Identifier || ts.getNameOfDeclaration(parent as ts.Declaration) === spanNode))
+      return sourceFile._getNodeFromCompilerNode(parent);
+    return sourceFile._getNodeFromCompilerNode(spanNode);
 
-      for (const child of node._getChildrenIterator()) {
-        if (child.getPos() <= start && child.getEnd() > start)
-          return findIdentifier(child);
+    function findNode(node: ts.Node): ts.Node | undefined {
+      for (const child of ExtendedParser.getCompilerChildren(node, compilerSourceFile)) {
+        if (child.pos <= start && child.end >= end) {
+          const inner = findNode(child);
+          if (inner != null)
+            return inner;
+          if (child.kind !== SyntaxKind.SyntaxList && !isComment(child) && child.getStart(compilerSourceFile) === start && child.end === end)
+            return child;
+        }
       }
 
       return undefined;
