@@ -1,5 +1,5 @@
 import { errors, nameof, ts } from "@ts-morph/common";
-import { insertIntoParentTextRange } from "../../../manipulation";
+import { insertIntoParentTextRange, removeJsxElement } from "../../../manipulation";
 import { JsxElementSpecificStructure, JsxElementStructure, StructureKind } from "../../../structures";
 import { WriterFunction } from "../../../types";
 import { printTextFromStringOrWriter } from "../../../utils";
@@ -57,6 +57,14 @@ export class JsxElement extends JsxElementBase<ts.JsxElement> {
     }
     setText(this, writer.toString());
     return this;
+  }
+
+  /**
+   * Removes this JSX element.
+   * @throws InvalidOperationError when the parent does not allow removing this node.
+   */
+  remove() {
+    removeJsxElement(this);
   }
 
   /**

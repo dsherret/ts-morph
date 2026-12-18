@@ -1,4 +1,5 @@
 import { ts } from "@ts-morph/common";
+import { removeJsxElement } from "../../../manipulation";
 import { JsxSelfClosingElementSpecificStructure, JsxSelfClosingElementStructure, StructureKind } from "../../../structures";
 import { TypeArgumentedNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
@@ -9,6 +10,14 @@ import { JsxAttributedNode, JsxTagNamedNode } from "./base";
 const createBase = <T extends typeof PrimaryExpression>(ctor: T) => TypeArgumentedNode(JsxAttributedNode(JsxTagNamedNode(ctor)));
 export const JsxSelfClosingElementBase = createBase(PrimaryExpression);
 export class JsxSelfClosingElement extends JsxSelfClosingElementBase<ts.JsxSelfClosingElement> {
+  /**
+   * Removes this JSX self-closing element.
+   * @throws InvalidOperationError when the parent does not allow removing this node.
+   */
+  remove() {
+    removeJsxElement(this);
+  }
+
   /**
    * Sets the node from a structure.
    * @param structure - Structure to set the node with.

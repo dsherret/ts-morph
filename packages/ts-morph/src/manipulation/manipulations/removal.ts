@@ -1,5 +1,6 @@
-import { SyntaxKind } from "@ts-morph/common";
+import { errors, SyntaxKind, ts } from "@ts-morph/common";
 import { Node, OverloadableNode } from "../../compiler";
+import { CharCodes } from "../../utils";
 import {
   FormattingKind,
   getClassMemberFormatting,
@@ -10,6 +11,7 @@ import {
 import { NodeHandlerFactory } from "../nodeHandlers";
 import { RemoveChildrenTextManipulator, RemoveChildrenWithFormattingTextManipulator, UnwrapTextManipulator } from "../textManipulators";
 import { doManipulation } from "./doManipulation";
+import { insertIntoParentTextRange } from "./insertion";
 
 export interface RemoveChildrenOptions {
   children: Node[];
@@ -184,4 +186,209 @@ export function unwrapNode(node: Node) {
     new UnwrapTextManipulator(node),
     new NodeHandlerFactory().getForUnwrappingNode(node),
   );
+}
+
+export function removeJsxElement(node: Node) {
+  const parent = node.getParentOrThrow();
+
+  if (Node.isJsxElement(parent) || Node.isJsxFragment(parent)) {
+    removeJsxChild(node);
+    return;
+  }
+
+  if (isCommaSeparatedExpressionParent(parent, node)) {
+    removeCommaSeparatedChild(node);
+    return;
+  }
+
+  if (Node.isExpressionStatement(parent)) {
+    if (parent.getParentSyntaxList() != null || Node.isIfStatement(parent.getParent())) {
+      parent.remove();
+      return;
+    }
+    throw new errors.InvalidOperationError(
+      `Cannot remove a '${node.getKindName()}' in an expression statement whose parent is a '${parent.getParentOrThrow().getKindName()}'.`,
+      node,
+    );
+  }
+
+  throw new errors.InvalidOperationError(`Cannot remove a '${node.getKindName()}' whose parent is a '${parent.getKindName()}'.`, node);
+}
+
+function removeJsxChild(node: Node) {
+  const parentSyntaxList = node.getParentSyntaxListOrThrow();
+  const fullText = node._sourceFile.getFullText();
+  const [removalStart, removalEnd] = getJsxChildRemovalRange(
+    fullText,
+    parentSyntaxList.getPos(),
+    parentSyntaxList.getEnd(),
+    node.getStart(),
+    node.getEnd(),
+  );
+
+  // use range replacement so RangeParentHandler handles adjacent JsxText nodes merging
+  insertIntoParentTextRange({
+    parent: parentSyntaxList,
+    insertPos: removalStart,
+    newText: "",
+    replacing: {
+      textLength: removalEnd - removalStart,
+    },
+  });
+}
+
+function isCommaSeparatedExpressionParent(parent: Node, node: Node) {
+  if (Node.isArrayLiteralExpression(parent))
+    return true;
+  if (Node.isCallExpression(parent) || Node.isNewExpression(parent)) {
+    const args = parent.compilerNode.arguments;
+    return args != null && args.includes(node.compilerNode as ts.Expression);
+  }
+  return false;
+}
+
+function getJsxChildRemovalRange(
+  fullText: string,
+  syntaxListStart: number,
+  syntaxListEnd: number,
+  nodeStart: number,
+  nodeEnd: number,
+): [number, number] {
+  const leadingSpacesStart = skipHorizontalSpacesBackward(fullText, nodeStart, syntaxListStart);
+  const trailingSpacesEnd = skipHorizontalSpacesForward(fullText, nodeEnd, syntaxListEnd);
+
+  const precedingNewLineStart = getPrecedingNewLineStart(fullText, leadingSpacesStart, syntaxListStart);
+  const followingNewLineEnd = getFollowingNewLineEnd(fullText, trailingSpacesEnd, syntaxListEnd);
+
+  const isAfterOpeningTag = leadingSpacesStart === syntaxListStart;
+  const isBeforeClosingTag = trailingSpacesEnd === syntaxListEnd;
+
+  if (precedingNewLineStart != null) {
+    if (followingNewLineEnd != null || isBeforeClosingTag) {
+      let removalStart = precedingNewLineStart;
+      let removalEnd = trailingSpacesEnd;
+
+      if (followingNewLineEnd != null) {
+        const hasContentBefore = hasNonJsxWhitespaceInRange(fullText, syntaxListStart, removalStart);
+        const hasContentAfter = hasNonJsxWhitespaceInRange(fullText, followingNewLineEnd, syntaxListEnd);
+        if (!hasContentBefore)
+          removalEnd = skipBlankLinesForward(fullText, removalEnd, syntaxListEnd);
+        if (!hasContentAfter)
+          removalStart = skipBlankLinesBackward(fullText, removalStart, syntaxListStart);
+        else if (hasContentBefore && hasBlankLineBefore(fullText, removalStart, syntaxListStart))
+          removalEnd = skipBlankLinesForward(fullText, removalEnd, syntaxListEnd);
+      } else {
+        removalStart = skipBlankLinesBackward(fullText, removalStart, syntaxListStart);
+      }
+
+      return [removalStart, removalEnd];
+    }
+
+    return [nodeStart, trailingSpacesEnd];
+  }
+
+  if (isAfterOpeningTag) {
+    if (followingNewLineEnd != null) {
+      const removalEnd = skipBlankLinesForward(fullText, trailingSpacesEnd, syntaxListEnd);
+      return [leadingSpacesStart, removalEnd];
+    }
+
+    if (isBeforeClosingTag)
+      return [leadingSpacesStart, trailingSpacesEnd];
+
+    return [nodeStart, trailingSpacesEnd];
+  }
+
+  if (followingNewLineEnd != null)
+    return [leadingSpacesStart, trailingSpacesEnd];
+
+  if (isBeforeClosingTag)
+    return [leadingSpacesStart, nodeEnd];
+
+  if (leadingSpacesStart < nodeStart && trailingSpacesEnd > nodeEnd)
+    return [leadingSpacesStart, nodeEnd];
+
+  return [nodeStart, nodeEnd];
+}
+
+function isHorizontalSpace(charCode: number) {
+  return charCode === CharCodes.SPACE || charCode === CharCodes.TAB;
+}
+
+function skipHorizontalSpacesBackward(fullText: string, pos: number, minPos: number) {
+  while (pos > minPos && isHorizontalSpace(fullText.charCodeAt(pos - 1)))
+    pos--;
+  return pos;
+}
+
+function skipHorizontalSpacesForward(fullText: string, pos: number, maxPos: number) {
+  while (pos < maxPos && isHorizontalSpace(fullText.charCodeAt(pos)))
+    pos++;
+  return pos;
+}
+
+function getPrecedingNewLineStart(fullText: string, pos: number, minPos: number): number | undefined {
+  if (pos <= minPos)
+    return undefined;
+  const prevChar = fullText.charCodeAt(pos - 1);
+  if (prevChar === CharCodes.NEWLINE) {
+    if (pos - 2 >= minPos && fullText.charCodeAt(pos - 2) === CharCodes.CARRIAGE_RETURN)
+      return pos - 2;
+    return pos - 1;
+  }
+  if (prevChar === CharCodes.CARRIAGE_RETURN)
+    return pos - 1;
+  return undefined;
+}
+
+function getFollowingNewLineEnd(fullText: string, pos: number, maxPos: number): number | undefined {
+  if (pos >= maxPos)
+    return undefined;
+  const char = fullText.charCodeAt(pos);
+  if (char === CharCodes.NEWLINE)
+    return pos + 1;
+  if (char === CharCodes.CARRIAGE_RETURN) {
+    if (pos + 1 < maxPos && fullText.charCodeAt(pos + 1) === CharCodes.NEWLINE)
+      return pos + 2;
+    return pos + 1;
+  }
+  return undefined;
+}
+
+function hasBlankLineBefore(fullText: string, newLinePos: number, minPos: number) {
+  const lineStart = skipHorizontalSpacesBackward(fullText, newLinePos, minPos);
+  return getPrecedingNewLineStart(fullText, lineStart, minPos) != null;
+}
+
+function skipBlankLinesBackward(fullText: string, newLinePos: number, minPos: number) {
+  let pos = newLinePos;
+  while (true) {
+    const lineStart = skipHorizontalSpacesBackward(fullText, pos, minPos);
+    const prevNewLineStart = getPrecedingNewLineStart(fullText, lineStart, minPos);
+    if (prevNewLineStart == null)
+      return pos;
+    pos = prevNewLineStart;
+  }
+}
+
+function skipBlankLinesForward(fullText: string, newLinePos: number, maxPos: number) {
+  let pos = newLinePos;
+  while (true) {
+    const afterNewLine = getFollowingNewLineEnd(fullText, pos, maxPos);
+    if (afterNewLine == null)
+      return pos;
+    const nextNonSpace = skipHorizontalSpacesForward(fullText, afterNewLine, maxPos);
+    if (getFollowingNewLineEnd(fullText, nextNonSpace, maxPos) == null)
+      return pos;
+    pos = nextNonSpace;
+  }
+}
+
+function hasNonJsxWhitespaceInRange(fullText: string, start: number, end: number) {
+  for (let i = start; i < end; i++) {
+    const charCode = fullText.charCodeAt(i);
+    if (!isHorizontalSpace(charCode) && charCode !== CharCodes.NEWLINE && charCode !== CharCodes.CARRIAGE_RETURN)
+      return true;
+  }
+  return false;
 }
