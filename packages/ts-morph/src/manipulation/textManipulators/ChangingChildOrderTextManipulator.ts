@@ -1,3 +1,4 @@
+import { ts } from "@ts-morph/common";
 import { Node } from "../../compiler";
 import { FormattingKind } from "../formatting";
 import { getPosAtNextNonBlankLine } from "../textSeek";
@@ -24,12 +25,12 @@ export class ChangingChildOrderTextManipulator<TParentNode extends Node> impleme
     const newLineKind = parent._context.manipulationSettings.getNewLineKindAsString();
     const movingNode = children[oldIndex];
     const fullText = parent._sourceFile.getFullText();
-    const movingNodeStart = getPosAtNextNonBlankLine(fullText, movingNode.getPos());
-    const movingNodeText = fullText.substring(movingNodeStart, movingNode.getEnd());
+    const isParentSourceFile = Node.isSourceFile(parent.getParentOrThrow());
+    const movingNodeStart = getPosAtNextNonBlankLine(fullText, getBoundary(oldIndex));
+    const movingNodeText = fullText.substring(movingNodeStart, getBoundary(oldIndex + 1));
     const lowerIndex = Math.min(newIndex, oldIndex);
     const upperIndex = Math.max(newIndex, oldIndex);
     const childrenInNewOrder = getChildrenInNewOrder();
-    const isParentSourceFile = Node.isSourceFile(parent.getParentOrThrow());
 
     let finalText = "";
     fillPrefixText();
@@ -39,6 +40,27 @@ export class ChangingChildOrderTextManipulator<TParentNode extends Node> impleme
     fillSuffixText();
     return finalText;
 
+    // a declaration's pos can include preceding standalone comments and trailing comments on the previous line
+    function getBoundary(index: number) {
+      const basePos = index === 0 ? parent.getPos() : children[index - 1].getEnd();
+      if (index === 0 && isParentSourceFile)
+        return basePos;
+
+      const trailingComments = ts.getTrailingCommentRanges(fullText, basePos);
+      if (trailingComments == null || trailingComments.length === 0)
+        return basePos;
+
+      // exclude comments already owned by the next child (ex. JSDoc on the same line after a standalone comment)
+      const maxPos = children[index]?.getStart(true);
+      let end = basePos;
+      for (const comment of trailingComments) {
+        if (maxPos != null && comment.end > maxPos)
+          break;
+        end = comment.end;
+      }
+      return end;
+    }
+
     function getChildrenInNewOrder() {
       const result = [...children];
       result.splice(oldIndex, 1);
@@ -47,7 +69,7 @@ export class ChangingChildOrderTextManipulator<TParentNode extends Node> impleme
     }
 
     function fillPrefixText() {
-      finalText += fullText.substring(0, children[lowerIndex].getPos());
+      finalText += fullText.substring(0, getBoundary(lowerIndex));
 
       if (lowerIndex === 0 && !isParentSourceFile)
         finalText += newLineKind;
@@ -57,11 +79,11 @@ export class ChangingChildOrderTextManipulator<TParentNode extends Node> impleme
       let startPos: number;
       let endPos: number;
       if (lowerIndex === oldIndex) {
-        startPos = getPosAtNextNonBlankLine(fullText, children[lowerIndex].getEnd());
-        endPos = children[upperIndex].getEnd();
+        startPos = getPosAtNextNonBlankLine(fullText, getBoundary(lowerIndex + 1));
+        endPos = getBoundary(upperIndex + 1);
       } else {
-        startPos = getPosAtNextNonBlankLine(fullText, children[lowerIndex].getPos());
-        endPos = children[upperIndex].getPos();
+        startPos = getPosAtNextNonBlankLine(fullText, getBoundary(lowerIndex));
+        endPos = getBoundary(upperIndex);
       }
       finalText += fullText.substring(startPos, endPos);
     }
@@ -69,7 +91,7 @@ export class ChangingChildOrderTextManipulator<TParentNode extends Node> impleme
     function fillSuffixText() {
       if (children.length - 1 === upperIndex && !isParentSourceFile)
         finalText += newLineKind;
-      finalText += fullText.substring(getPosAtNextNonBlankLine(fullText, children[upperIndex].getEnd()));
+      finalText += fullText.substring(getPosAtNextNonBlankLine(fullText, getBoundary(upperIndex + 1)));
     }
 
     function fillTextForIndex(index: number) {

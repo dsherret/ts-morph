@@ -129,14 +129,186 @@ describe("ModuleDeclaration", () => {
       doTest("global {}", "global", "global {}");
     });
 
-    it("should throw an exception when using dot notation because it's not implemented", () => {
-      const { firstChild } = getInfoFromText<ModuleDeclaration>("namespace MyNamespace {}");
-      expect(() => firstChild.setName("NewName.NewName")).to.throw(errors.NotImplementedError);
+    it("should set the name to one with dot notation", () => {
+      doTest("namespace MyNamespace { export class Test {} }", "NewName.NewName", "namespace NewName.NewName { export class Test {} }");
     });
 
-    it("should throw an exception when setting a namepsace name that already uses dot notation because it's not implemented", () => {
-      const { firstChild } = getInfoFromText<ModuleDeclaration>("namespace MyNamespace.Name {}");
-      expect(() => firstChild.setName("NewName")).to.throw(errors.NotImplementedError);
+    it("should set the name when already using dot notation", () => {
+      doTest("namespace MyNamespace.Name { export class Test {} }", "NewName", "namespace NewName { export class Test {} }");
+    });
+
+    it("should set the name from dot notation to different dot notation", () => {
+      doTest("namespace A.B.C { export const x = 1; }", "X.Y", "namespace X.Y { export const x = 1; }");
+      doTest("namespace A.B { export const x = 1; }", "X.Y.Z", "namespace X.Y.Z { export const x = 1; }");
+      doTest("namespace A.B { export const x = 1; }", "C.D", "namespace C.D { export const x = 1; }");
+    });
+
+    it("should set the name from dot notation to a quoted module name with a period", () => {
+      doTest("namespace A.B { export const x = 1; }", "'my.module'", "declare module 'my.module' { export const x = 1; }");
+    });
+
+    it("should set the name from a quoted module name with a period to another quoted module name or dot notation", () => {
+      doTest("declare module 'a.b' { export const x = 1; }", "'c.d'", "declare module 'c.d' { export const x = 1; }");
+      doTest("declare module 'a.b';", "'c.d'", "declare module 'c.d';");
+      doTest("declare module 'a.b' { export const x = 1; }", "A.B", "declare module A.B { export const x = 1; }");
+    });
+
+    it("should set the name from global to dot notation", () => {
+      doTest("global { const x = 1; }", "A.B", "namespace A.B { const x = 1; }");
+    });
+
+    it("should throw when setting an empty or whitespace name", () => {
+      const { firstChild } = getInfoFromText<ModuleDeclaration>("namespace A.B {}");
+      expect(() => firstChild.setName("")).to.throw(errors.ArgumentNullOrWhitespaceError);
+      expect(() => firstChild.setName("   ")).to.throw(errors.ArgumentNullOrWhitespaceError);
+    });
+
+    it("should trim padded names when checking for quotes and global", () => {
+      doTest("namespace A.B {}", " 'my.module' ", "declare module 'my.module' {}");
+      doTest("global {}", " global ", "global {}");
+      doTest("namespace A.B {}", " X.Y ", "namespace X.Y {}");
+    });
+
+    it("should be a no-op when setting a dot-notation namespace to its current name", () => {
+      const { sourceFile, firstChild } = getInfoFromText<ModuleDeclaration>("namespace A.B { export const x = 1; }");
+      const nameNodes = firstChild.getNameNodes();
+      const innerMod = firstChild.getFirstChildByKindOrThrow(SyntaxKind.ModuleDeclaration);
+
+      firstChild.setName("A.B");
+
+      expect(sourceFile.getFullText()).to.equal("namespace A.B { export const x = 1; }");
+      expect(innerMod.wasForgotten()).to.be.false;
+      expect(Array.isArray(nameNodes) && nameNodes.every(n => !n.wasForgotten())).to.be.true;
+    });
+
+    it("should set the name on an inner ModuleDeclaration of a dot-notation namespace", () => {
+      const { sourceFile, firstChild } = getInfoFromText<ModuleDeclaration>("namespace A.B.C { export const x = 1; }");
+      const stmt = firstChild.getVariableStatementOrThrow("x");
+      const innerB = firstChild.getFirstChildByKindOrThrow(SyntaxKind.ModuleDeclaration);
+
+      innerB.setName("X.Y");
+      expect(sourceFile.getFullText()).to.equal("namespace A.X.Y { export const x = 1; }");
+      expect(innerB.wasForgotten()).to.be.false;
+      expect(stmt.wasForgotten()).to.be.false;
+
+      innerB.setName("Z");
+      expect(sourceFile.getFullText()).to.equal("namespace A.Z { export const x = 1; }");
+      expect(innerB.wasForgotten()).to.be.false;
+      expect(stmt.wasForgotten()).to.be.false;
+      expect(firstChild.getName()).to.equal("A.Z");
+    });
+
+    it("should preserve JSDoc, modifiers, and ModuleBlock while forgetting old intermediate ModuleDeclarations", () => {
+      const { sourceFile, firstChild } = getInfoFromText<ModuleDeclaration>("/** docs */\nexport namespace A.B { export const x = 1; }");
+      const jsDoc = firstChild.getJsDocs()[0];
+      const innerMod = firstChild.getFirstChildByKindOrThrow(SyntaxKind.ModuleDeclaration);
+      const innerBody = firstChild.getFirstDescendantByKindOrThrow(SyntaxKind.ModuleBlock);
+      const stmt = firstChild.getVariableStatementOrThrow("x");
+
+      firstChild.setName("C");
+      expect(sourceFile.getFullText()).to.equal("/** docs */\nexport namespace C { export const x = 1; }");
+      expect(firstChild.wasForgotten()).to.be.false;
+      expect(jsDoc.wasForgotten()).to.be.false;
+      expect(innerMod.wasForgotten()).to.be.true;
+      expect(innerBody.wasForgotten()).to.be.false;
+      expect(stmt.wasForgotten()).to.be.false;
+      expect(firstChild.getBody()).to.equal(innerBody);
+    });
+
+    it("should work when the inner body was not wrapped beforehand", () => {
+      const { sourceFile, firstChild } = getInfoFromText<ModuleDeclaration>("namespace A.B { export const x = 1; }");
+
+      firstChild.setName("C.D.E");
+      expect(sourceFile.getFullText()).to.equal("namespace C.D.E { export const x = 1; }");
+      firstChild.addStatements("export const y = 2;");
+      expect(firstChild.getStatements().map(s => s.getText())).to.deep.equal(["export const x = 1;", "export const y = 2;"]);
+    });
+
+    it("should keep preserved descendants connected after forgetNodesCreatedInBlock", () => {
+      // pre-existing nodes before block
+      {
+        const { project, sourceFile, firstChild } = getInfoFromText<ModuleDeclaration>("namespace A { export const x = 1; }");
+        const stmt = firstChild.getVariableStatementOrThrow("x");
+
+        project.forgetNodesCreatedInBlock(() => {
+          firstChild.setName("X.Y");
+        });
+
+        sourceFile.insertStatements(0, "const a = 1;");
+        expect(firstChild.wasForgotten()).to.be.false;
+        expect(stmt.wasForgotten()).to.be.false;
+        expect(stmt.getText()).to.equal("export const x = 1;");
+        stmt.setIsExported(false);
+        expect(sourceFile.getFullText()).to.equal("const a = 1;\nnamespace X.Y { const x = 1; }");
+      }
+
+      // remember(...) inside block
+      {
+        const { project, sourceFile } = getInfoFromText<ModuleDeclaration>("namespace A { export const x = 1; }");
+        let savedNs!: ModuleDeclaration;
+        let savedStmt!: ReturnType<ModuleDeclaration["getVariableStatementOrThrow"]>;
+
+        project.forgetNodesCreatedInBlock(remember => {
+          const ns = sourceFile.getModules()[0];
+          const stmt = ns.getVariableStatementOrThrow("x");
+          remember(ns, stmt);
+          ns.setName("X.Y.Z");
+          savedNs = ns;
+          savedStmt = stmt;
+        });
+
+        sourceFile.insertStatements(0, "const a = 1;");
+        expect(savedNs.wasForgotten()).to.be.false;
+        expect(savedStmt.wasForgotten()).to.be.false;
+        expect(savedStmt.getText()).to.equal("export const x = 1;");
+      }
+
+      // nested forgetNodesCreatedInBlock
+      {
+        const { project, sourceFile } = getInfoFromText<ModuleDeclaration>("namespace A { export const x = 1; }");
+        let outerStmt!: ReturnType<ModuleDeclaration["getVariableStatementOrThrow"]>;
+
+        project.forgetNodesCreatedInBlock(() => {
+          const ns = sourceFile.getModules()[0];
+          outerStmt = ns.getVariableStatementOrThrow("x");
+
+          project.forgetNodesCreatedInBlock(() => {
+            ns.setName("X.Y");
+          });
+
+          sourceFile.insertStatements(0, "const a = 1;");
+          expect(outerStmt.wasForgotten()).to.be.false;
+          expect(outerStmt.getText()).to.equal("export const x = 1;");
+        });
+
+        expect(outerStmt.wasForgotten()).to.be.true;
+      }
+    });
+
+    it("should preserve the namespace and body statements across dot-notation changes and subsequent edits", () => {
+      const { sourceFile, firstChild } = getInfoFromText<ModuleDeclaration>("export namespace A.B { export const x = 1; }");
+      const stmt = firstChild.getVariableStatementOrThrow("x");
+
+      firstChild.setName("C");
+      expect(sourceFile.getFullText()).to.equal("export namespace C { export const x = 1; }");
+      expect(firstChild.wasForgotten()).to.be.false;
+      expect(stmt.wasForgotten()).to.be.false;
+      expect(firstChild.getName()).to.equal("C");
+      expect(firstChild.getStatements()[0]).to.equal(stmt);
+
+      stmt.addDeclaration({ name: "y", initializer: "2" });
+      expect(sourceFile.getFullText()).to.equal("export namespace C { export const x = 1, y = 2; }");
+
+      firstChild.setName("X.Y.Z");
+      expect(sourceFile.getFullText()).to.equal("export namespace X.Y.Z { export const x = 1, y = 2; }");
+      expect(firstChild.wasForgotten()).to.be.false;
+      expect(stmt.wasForgotten()).to.be.false;
+      expect(firstChild.getName()).to.equal("X.Y.Z");
+      const nameNodes = firstChild.getNameNodes();
+      expect(Array.isArray(nameNodes) ? nameNodes.map(n => n.getText()) : nameNodes.getText()).to.deep.equal(["X", "Y", "Z"]);
+
+      stmt.setIsExported(false);
+      expect(sourceFile.getFullText()).to.equal("export namespace X.Y.Z { const x = 1, y = 2; }");
     });
   });
 
@@ -240,6 +412,18 @@ describe("ModuleDeclaration", () => {
       doTest("module Identifier {}", ModuleDeclarationKind.Global, "global {}");
     });
 
+    it("should change from dot-notation namespace to global while preserving body statements", () => {
+      const { firstChild, sourceFile } = getInfoFromText<ModuleDeclaration>("namespace A.B { export const x = 1; }");
+      const stmt = firstChild.getVariableStatementOrThrow("x");
+
+      firstChild.setDeclarationKind(ModuleDeclarationKind.Global);
+
+      expect(sourceFile.getFullText()).to.equal("global { export const x = 1; }");
+      expect(firstChild.wasForgotten()).to.be.false;
+      expect(stmt.wasForgotten()).to.be.false;
+      expect(stmt.getText()).to.equal("export const x = 1;");
+    });
+
     it("should change from global to namespace", () => {
       doTest("global {}", ModuleDeclarationKind.Namespace, "namespace global {}");
     });
@@ -277,6 +461,27 @@ describe("ModuleDeclaration", () => {
 
     it("should do nothing when specifying a new name of global for a global module", () => {
       doTest("global {\n}", { name: "global" }, "global {\n}");
+    });
+
+    it("should set dot-notation names via structure", () => {
+      doTest("namespace A.B {\n}", { name: "C" }, "namespace C {\n}");
+      doTest("namespace A {\n}", { name: "X.Y" }, "namespace X.Y {\n}");
+      doTest("namespace A.B {\n}", { name: "NewName", declarationKind: ModuleDeclarationKind.Global }, "global {\n}");
+      doTest(
+        "declare module 'a.b';",
+        { name: "A.B", statements: ["export const x = 1;"] },
+        "declare module A.B {\n    export const x = 1;\n}",
+      );
+
+      const { firstChild, sourceFile } = getInfoFromText<ModuleDeclaration>("namespace A.B {\n}");
+      firstChild.set({
+        name: "X.Y",
+        statements: ["const x = 1;"],
+        docs: ["Test"],
+        hasDeclareKeyword: true,
+        isExported: true,
+      });
+      expect(sourceFile.getFullText()).to.equal("/** Test */\nexport declare namespace X.Y {\n    const x = 1;\n}");
     });
   });
 

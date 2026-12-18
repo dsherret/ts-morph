@@ -617,6 +617,13 @@ export class CompilerFactory {
   }
 
   /**
+   * Ensures a parent node lives at least as long in the forget stack as a child node.
+   */
+  syncParentForgetPoint(parent: Node, child: Node) {
+    this.#nodeCache.syncParentForgetPoint(parent, child);
+  }
+
+  /**
    * Removes a compiler node from the cache.
    * @param compilerNode - Compiler node to remove.
    */
