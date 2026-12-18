@@ -37,6 +37,7 @@ describe("ImplementsClauseableNode", () => {
       } else {
         const result = firstChild.addImplements(implementsTextOrArray);
         expect(result).to.not.be.instanceOf(Array).and.to.be.not.undefined;
+        expect(result.getText()).to.equal(implementsTextOrArray);
       }
       expect(sourceFile.getFullText()).to.equal(expectedCode);
     }
@@ -87,6 +88,7 @@ describe("ImplementsClauseableNode", () => {
       } else {
         const result = firstChild.insertImplements(index, implementsTextOrArray);
         expect(result).to.not.be.instanceOf(Array).and.to.be.not.undefined;
+        expect(result.getText()).to.equal(implementsTextOrArray);
       }
       expect(sourceFile.getFullText()).to.equal(expectedCode);
     }
@@ -94,6 +96,10 @@ describe("ImplementsClauseableNode", () => {
     // mosts of the tests for this are already in addImplements
     it("should insert an implements at a position", () => {
       doTest("class Identifier implements Base, Base1 {}", 1, "Base2", "class Identifier implements Base, Base2, Base1 {}");
+    });
+
+    it("should insert an implements at a negative index", () => {
+      doTest("class Identifier implements Base, Base1 {}", -1, "Base2", "class Identifier implements Base, Base2, Base1 {}");
     });
 
     it("should insert multiple implements at a position", () => {
