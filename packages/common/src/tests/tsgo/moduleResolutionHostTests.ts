@@ -8,8 +8,6 @@ describe("createModuleResolutionHost", () => {
     const fileSystem = new InMemoryFileSystemHost();
     const transactionalFileSystem = new TransactionalFileSystem({
       fileSystem,
-      libFolderPath: undefined,
-      skipLoadingLibFiles: true,
     });
     const childDirsMap = new Map<StandardizedFilePath, StandardizedFilePath[]>();
     const allContainerDirs = new Set<StandardizedFilePath>();

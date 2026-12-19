@@ -219,7 +219,7 @@ describe("DocumentSpan", () => {
       );
       const iface = sourceFile.getInterfaceOrThrow("MyInterface");
       const implLocations = iface.getImplementations();
-      const renameLocations = project.getLanguageService().findRenameLocations(iface.getNameNode());
+      const renameLocations = project.getLanguageService().findRenameLocations(iface.getNameNode(), "NewName");
 
       sourceFile.insertStatements(0, "const before = 1;");
 

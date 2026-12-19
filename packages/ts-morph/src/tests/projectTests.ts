@@ -1638,21 +1638,11 @@ const test = new Test();`,
     // The batch is what the documented fast path for generating many files is, so the
     // thing to hold onto is that it stays linear where a create loop does not.
     //
-    // What makes the loop quadratic here is the seed file: an unresolved import keeps
-    // its file subscribed to the source file added event, and the handler asks the
-    // compiler to resolve the specifier again, so every single create reopens the
-    // project — which costs time proportional to how many files it already holds.
+    // A listener on the source-file-added event that asks the compiler a question
+    // makes a createSourceFile loop quadratic: every single create reopens the
+    // project, which costs time proportional to how many files it already holds.
     // The batch writes every file's text before the first event fires, so the first
     // handler's question opens the project once for the whole run.
-    //
-    // Measured on the built bundle at 100/200/400/800/1600 files, the loop costs
-    // 2.54/2.59/2.77/3.45/5.19 ms per file — rising — and the batch
-    // 0.236/0.190/0.162/0.113/0.097 — falling, because the fixed cost of standing a
-    // project up is spread over more files. So four times the files is about 0.7
-    // times the cost per file for the batch and about 1.1 for the loop, and the batch
-    // is 17x cheaper per file at 400. The thresholds leave a loaded machine room while
-    // still failing if the batch starts reopening per file, which would put it back
-    // with the loop.
     it("should cost about the same per file however many files the project holds, where a createSourceFile loop does not", function() {
       this.timeout(120_000); // enough that a regression is reported rather than timing out
       createFiles(50, true); // the first project pays for warming the compiler up
@@ -1666,9 +1656,10 @@ const test = new Test();`,
 
       function createFiles(count: number, batch: boolean) {
         const project = new Project({ useInMemoryFileSystem: true });
-        // the file that keeps every create asking the compiler a question
-        const seed = project.createSourceFile("/seed.ts", `import { value0 } from "./missing";`);
-        seed.getReferencingSourceFiles();
+        // listener that asks the compiler a question whenever a source file is added
+        project._context.compilerFactory.onSourceFileAdded(() => {
+          project.getProgram().compilerObject;
+        });
 
         const files = Array.from({ length: count }, (_, i) => ({ filePath: `/file${i}.ts`, text: `export const value${i} = ${i};` }));
 
@@ -1676,6 +1667,7 @@ const test = new Test();`,
         const created = batch ? project.createSourceFiles(files) : files.map(f => project.createSourceFile(f.filePath, f.text));
         const perFile = (performance.now() - start) / count;
         expect(created.length).to.equal(count);
+        expect(project._context.compilerFactory.documentRegistry.snapshotsOpened).to.equal(batch ? 1 : count);
         return perFile;
       }
     });
