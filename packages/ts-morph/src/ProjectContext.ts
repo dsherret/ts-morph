@@ -2,8 +2,10 @@ import {
   CompilerOptionsContainer,
   createModuleResolutionHost,
   errors,
+  FileUtils,
   getNormalizedCompilerOptions,
   Memoize,
+  ResolutionHost,
   ResolutionHostFactory,
   StandardizedFilePath,
   TransactionalFileSystem,
@@ -11,7 +13,7 @@ import {
   TsSourceFileContainer,
 } from "@ts-morph/common";
 import { CodeBlockWriter } from "./codeBlockWriter";
-import { Diagnostic, LanguageService, QuoteKind, SourceFile, TypeChecker } from "./compiler";
+import { Diagnostic, LanguageService, QuoteKind, ResolveModuleSpecifierOptions, SourceFile, TypeChecker } from "./compiler";
 import { CompilerFactory, InProjectCoordinator, StructurePrinterFactory } from "./factories";
 import { DirectoryCoordinator } from "./fileSystem";
 import { IndentationText, ManipulationSettingsContainer } from "./options";
@@ -44,6 +46,7 @@ export class ProjectContext {
   readonly #project: Project | undefined;
   readonly #hasCustomResolutionHost: boolean;
   readonly #hasProjectReferences: boolean;
+  #resolutionHost: ResolutionHost | undefined;
   #isDisposed = false;
 
   get project(): Project {
@@ -72,13 +75,15 @@ export class ProjectContext {
     this.structurePrinterFactory = new StructurePrinterFactory(() => this.manipulationSettings.getFormatCodeSettings());
     this.lazyReferenceCoordinator = new LazyReferenceCoordinator(this);
     this.directoryCoordinator = new DirectoryCoordinator(this.compilerFactory, params.fileSystemWrapper);
+    this.#resolutionHost = params.createLanguageService && params.resolutionHost != null
+      ? params.resolutionHost(this.getModuleResolutionHost(), () => getNormalizedCompilerOptions(this.compilerOptions.get(), this.fileSystemWrapper))
+      : undefined;
     this.#languageService = params.createLanguageService
       ? new LanguageService({
         context: this,
         configFileParsingDiagnostics: params.configFileParsingDiagnostics,
         projectReferences: params.projectReferences,
-        resolutionHost: params.resolutionHost
-          && params.resolutionHost(this.getModuleResolutionHost(), () => getNormalizedCompilerOptions(this.compilerOptions.get(), this.fileSystemWrapper)),
+        resolutionHost: this.#resolutionHost,
         skipLoadingLibFiles: params.skipLoadingLibFiles,
         libFolderPath: params.libFolderPath,
       })
@@ -244,6 +249,44 @@ export class ProjectContext {
   }
 
   /**
+   * Resolves a module specifier to a source file using the project's module resolution settings.
+   * @param moduleSpecifier - Module specifier to resolve.
+   * @param containingFile - Source file, file path, or directory path to resolve from.
+   * @param options - Optional resolution options.
+   */
+  resolveModuleSpecifier(
+    moduleSpecifier: string,
+    containingFile?: SourceFile | string,
+    options?: ResolveModuleSpecifierOptions,
+  ): SourceFile | undefined {
+    if (this.#isDisposed)
+      throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Project.");
+
+    const compilerOptions = getNormalizedCompilerOptions(this.compilerOptions.get(), this.fileSystemWrapper);
+    const { containingFilePath, containingSourceFile } = this.#getContainingFileInfo(containingFile, compilerOptions);
+    return this.#resolveModuleSpecifierFromPath(moduleSpecifier, containingFilePath, containingSourceFile, compilerOptions, options);
+  }
+
+  /**
+   * Resolves a module specifier relative to a directory path using the project's module resolution settings.
+   * @param moduleSpecifier - Module specifier to resolve.
+   * @param dirPath - Standardized directory path to resolve from.
+   * @param options - Optional resolution options.
+   */
+  resolveModuleSpecifierFromDirectory(
+    moduleSpecifier: string,
+    dirPath: StandardizedFilePath,
+    options?: ResolveModuleSpecifierOptions,
+  ): SourceFile | undefined {
+    if (this.#isDisposed)
+      throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Project.");
+
+    const compilerOptions = getNormalizedCompilerOptions(this.compilerOptions.get(), this.fileSystemWrapper);
+    const containingFilePath = this.#getSyntheticContainingFilePath(dirPath);
+    return this.#resolveModuleSpecifierFromPath(moduleSpecifier, containingFilePath, undefined, compilerOptions, options);
+  }
+
+  /**
    * Disposes the project context and releases its resources.
    */
   dispose() {
@@ -251,6 +294,7 @@ export class ProjectContext {
       return;
 
     this.#isDisposed = true;
+    this.#resolutionHost = undefined;
     try {
       this.#languageService?.dispose();
     } finally {
@@ -258,6 +302,116 @@ export class ProjectContext {
       this.inProjectCoordinator.clear();
       this.lazyReferenceCoordinator.dispose();
     }
+  }
+
+  #resolveModuleSpecifierFromPath(
+    moduleSpecifier: string,
+    containingFilePath: StandardizedFilePath,
+    containingSourceFile: SourceFile | undefined,
+    compilerOptions: ts.CompilerOptions,
+    options: ResolveModuleSpecifierOptions | undefined,
+  ): SourceFile | undefined {
+    const resolvedModule = this.#resolveModuleName(
+      moduleSpecifier,
+      containingFilePath,
+      containingSourceFile,
+      compilerOptions,
+      options?.resolutionMode,
+    );
+    if (resolvedModule == null || !resolvedModule.resolvedFileName)
+      return undefined;
+
+    const resolvedFilePath = this.fileSystemWrapper.getStandardizedAbsolutePath(resolvedModule.resolvedFileName);
+    if (!this.compilerFactory.containsSourceFileAtPath(resolvedFilePath) && !this.fileSystemWrapper.fileExistsSync(resolvedFilePath))
+      return undefined;
+
+    return this.compilerFactory.addOrGetSourceFileFromFilePath(resolvedFilePath, {
+      markInProject: false,
+      scriptKind: undefined,
+    });
+  }
+
+  #getContainingFileInfo(
+    containingFile: SourceFile | string | undefined,
+    compilerOptions: ts.CompilerOptions,
+  ): { containingFilePath: StandardizedFilePath; containingSourceFile: SourceFile | undefined } {
+    if (containingFile == null) {
+      return {
+        containingFilePath: this.#getSyntheticContainingFilePath(getDefaultContainingDirectory(compilerOptions, this.fileSystemWrapper)),
+        containingSourceFile: undefined,
+      };
+    }
+
+    if (typeof containingFile !== "string") {
+      const containingFilePath = containingFile.getFilePath();
+      return {
+        containingFilePath,
+        containingSourceFile: containingFile._context === this
+          ? containingFile
+          : this.compilerFactory.getSourceFileFromCacheFromFilePath(containingFilePath),
+      };
+    }
+
+    const standardizedPath = this.fileSystemWrapper.getStandardizedAbsolutePath(containingFile);
+    if (this.#isDirectoryContainingPath(containingFile, standardizedPath)) {
+      return {
+        containingFilePath: this.#getSyntheticContainingFilePath(standardizedPath),
+        containingSourceFile: undefined,
+      };
+    }
+
+    return {
+      containingFilePath: standardizedPath,
+      containingSourceFile: this.compilerFactory.getSourceFileFromCacheFromFilePath(standardizedPath),
+    };
+  }
+
+  #isDirectoryContainingPath(rawPath: string, standardizedPath: StandardizedFilePath) {
+    if (this.compilerFactory.containsSourceFileAtPath(standardizedPath))
+      return false;
+    return FileUtils.isRootDirPath(standardizedPath)
+      || /(?:^|[\\/])\.{0,2}$/.test(rawPath)
+      || this.compilerFactory.containsDirectoryAtPath(standardizedPath)
+      || this.fileSystemWrapper.directoryExistsSync(standardizedPath);
+  }
+
+  #getSyntheticContainingFilePath(dirPath: StandardizedFilePath): StandardizedFilePath {
+    return this.fileSystemWrapper.getStandardizedAbsolutePath(FileUtils.pathJoin(dirPath, "__ts_morph_module_resolution__.ts"));
+  }
+
+  #resolveModuleName(
+    moduleSpecifier: string,
+    containingFilePath: StandardizedFilePath,
+    containingSourceFile: SourceFile | undefined,
+    compilerOptions: ts.CompilerOptions,
+    resolutionMode: ts.ResolutionMode,
+  ): ts.ResolvedModule | undefined {
+    if (this.#resolutionHost?.resolveModuleNames != null) {
+      const resolvedModules = this.#resolutionHost.resolveModuleNames(
+        [moduleSpecifier],
+        containingFilePath,
+        undefined,
+        undefined,
+        compilerOptions,
+        containingSourceFile?.compilerNode,
+      );
+      return resolvedModules?.[0];
+    }
+
+    const moduleResolutionHost = this.getModuleResolutionHost();
+    const effectiveResolutionMode = resolutionMode
+      ?? ts.getImpliedNodeFormatForFile(containingFilePath, undefined, moduleResolutionHost, compilerOptions)
+      ?? containingSourceFile?.compilerNode.impliedNodeFormat;
+
+    return ts.resolveModuleName(
+      moduleSpecifier,
+      containingFilePath,
+      compilerOptions,
+      moduleResolutionHost,
+      undefined,
+      undefined,
+      effectiveResolutionMode,
+    ).resolvedModule;
   }
 
   #getToolRequiredError(name: string) {
@@ -268,4 +422,13 @@ export class ProjectContext {
         + `Please submit a bug report if you don't believe a ${name} should be required for this operation.`,
     );
   }
+}
+
+function getDefaultContainingDirectory(
+  compilerOptions: ts.CompilerOptions,
+  fileSystemWrapper: TransactionalFileSystem,
+): StandardizedFilePath {
+  if (typeof compilerOptions.configFilePath === "string" && compilerOptions.configFilePath.length > 0)
+    return FileUtils.getDirPath(fileSystemWrapper.getStandardizedAbsolutePath(FileUtils.standardizeSlashes(compilerOptions.configFilePath)));
+  return fileSystemWrapper.getCurrentDirectory();
 }
