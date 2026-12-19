@@ -887,8 +887,8 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    * Gets the emit output of this source file.
    * @param options - Emit options.
    */
-  getEmitOutput(options: { emitOnlyDtsFiles?: boolean } = {}): EmitOutput {
-    return this._context.languageService.getEmitOutput(this, options.emitOnlyDtsFiles || false);
+  getEmitOutput(options: { emitOnlyDtsFiles?: boolean; forceDtsEmit?: boolean } = {}): EmitOutput {
+    return this._context.languageService.getEmitOutput(this, options.emitOnlyDtsFiles || false, options.forceDtsEmit || false);
   }
 
   /**
