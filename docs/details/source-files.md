@@ -33,6 +33,12 @@ Check if it was discovered from an external module:
 sourceFile.isFromExternalLibrary();
 ```
 
+Check if it's a default library:
+
+```ts
+sourceFile.isFromDefaultLibrary();
+```
+
 Check if it's a descendant of a `node_modules` directory:
 
 ```ts
