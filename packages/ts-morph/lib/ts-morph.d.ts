@@ -3202,6 +3202,8 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isBooleanKeyword: (node: Node | undefined) => node is Expression;
   /** Gets if the node is a BreakStatement. */
   static readonly isBreakStatement: (node: Node | undefined) => node is BreakStatement;
+  /** Gets if the node is a Bundle. */
+  static readonly isBundle: (node: Node | undefined) => node is Node<ts.Bundle>;
   /** Gets if the node is a CallExpression. */
   static readonly isCallExpression: (node: Node | undefined) => node is CallExpression;
   /** Gets if the node is a CaseBlock. */
@@ -3374,6 +3376,8 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isJSDocVariadicType: (node: Node | undefined) => node is JSDocVariadicType;
   /** Gets if the node is a JsxAttribute. */
   static readonly isJsxAttribute: (node: Node | undefined) => node is JsxAttribute;
+  /** Gets if the node is a JsxAttributes. */
+  static readonly isJsxAttributes: (node: Node | undefined) => node is Node<ts.JsxAttributes>;
   /** Gets if the node is a JsxClosingElement. */
   static readonly isJsxClosingElement: (node: Node | undefined) => node is JsxClosingElement;
   /** Gets if the node is a JsxClosingFragment. */
@@ -3404,6 +3408,8 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isMethodDeclaration: (node: Node | undefined) => node is MethodDeclaration;
   /** Gets if the node is a MethodSignature. */
   static readonly isMethodSignature: (node: Node | undefined) => node is MethodSignature;
+  /** Gets if the node is a MissingDeclaration. */
+  static readonly isMissingDeclaration: (node: Node | undefined) => node is Node<ts.MissingDeclaration>;
   /** Gets if the node is a ModuleBlock. */
   static readonly isModuleBlock: (node: Node | undefined) => node is ModuleBlock;
   /** Gets if the node is a ModuleDeclaration. */
@@ -3416,6 +3422,8 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isNamedTupleMember: (node: Node | undefined) => node is NamedTupleMember;
   /** Gets if the node is a NamespaceExport. */
   static readonly isNamespaceExport: (node: Node | undefined) => node is NamespaceExport;
+  /** Gets if the node is a NamespaceExportDeclaration. */
+  static readonly isNamespaceExportDeclaration: (node: Node | undefined) => node is Statement<ts.NamespaceExportDeclaration>;
   /** Gets if the node is a NamespaceImport. */
   static readonly isNamespaceImport: (node: Node | undefined) => node is NamespaceImport;
   /** Gets if the node is a NeverKeyword. */
@@ -3428,6 +3436,8 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isNoSubstitutionTemplateLiteral: (node: Node | undefined) => node is NoSubstitutionTemplateLiteral;
   /** Gets if the node is a NotEmittedStatement. */
   static readonly isNotEmittedStatement: (node: Node | undefined) => node is NotEmittedStatement;
+  /** Gets if the node is a NotEmittedTypeElement. */
+  static readonly isNotEmittedTypeElement: (node: Node | undefined) => node is TypeElement<ts.NotEmittedTypeElement>;
   /** Gets if the node is a NumberKeyword. */
   static readonly isNumberKeyword: (node: Node | undefined) => node is Expression;
   /** Gets if the node is a NumericLiteral. */
@@ -3466,6 +3476,8 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isReturnStatement: (node: Node | undefined) => node is ReturnStatement;
   /** Gets if the node is a SatisfiesExpression. */
   static readonly isSatisfiesExpression: (node: Node | undefined) => node is SatisfiesExpression;
+  /** Gets if the node is a SemicolonClassElement. */
+  static readonly isSemicolonClassElement: (node: Node | undefined) => node is ClassElement<ts.SemicolonClassElement>;
   /** Gets if the node is a SemicolonToken. */
   static readonly isSemicolonToken: (node: Node | undefined) => node is Node<ts.Token<SyntaxKind.SemicolonToken>>;
   /** Gets if the node is a ShorthandPropertyAssignment. */
@@ -3486,12 +3498,16 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isSymbolKeyword: (node: Node | undefined) => node is Expression;
   /** Gets if the node is a SyntaxList. */
   static readonly isSyntaxList: (node: Node | undefined) => node is SyntaxList;
+  /** Gets if the node is a SyntheticExpression. */
+  static readonly isSyntheticExpression: (node: Node | undefined) => node is Expression<ts.SyntheticExpression>;
   /** Gets if the node is a TaggedTemplateExpression. */
   static readonly isTaggedTemplateExpression: (node: Node | undefined) => node is TaggedTemplateExpression;
   /** Gets if the node is a TemplateExpression. */
   static readonly isTemplateExpression: (node: Node | undefined) => node is TemplateExpression;
   /** Gets if the node is a TemplateHead. */
   static readonly isTemplateHead: (node: Node | undefined) => node is TemplateHead;
+  /** Gets if the node is a TemplateLiteralTypeSpan. */
+  static readonly isTemplateLiteralTypeSpan: (node: Node | undefined) => node is TypeNode<ts.TemplateLiteralTypeSpan>;
   /** Gets if the node is a TemplateMiddle. */
   static readonly isTemplateMiddle: (node: Node | undefined) => node is TemplateMiddle;
   /** Gets if the node is a TemplateSpan. */
@@ -6726,6 +6742,9 @@ export interface ImplementedKindToNodeMappings {
   [SyntaxKind.NeverKeyword]: Node<ts.Token<SyntaxKind.NeverKeyword>>;
   [SyntaxKind.UnknownKeyword]: Node<ts.Token<SyntaxKind.UnknownKeyword>>;
   [SyntaxKind.VoidKeyword]: Node<ts.Token<SyntaxKind.VoidKeyword>>;
+  [SyntaxKind.Bundle]: Node<ts.Bundle>;
+  [SyntaxKind.JsxAttributes]: Node<ts.JsxAttributes>;
+  [SyntaxKind.MissingDeclaration]: Node<ts.MissingDeclaration>;
   [SyntaxKind.AnyKeyword]: Expression;
   [SyntaxKind.BooleanKeyword]: Expression;
   [SyntaxKind.NumberKeyword]: Expression;
@@ -6733,6 +6752,7 @@ export interface ImplementedKindToNodeMappings {
   [SyntaxKind.StringKeyword]: Expression;
   [SyntaxKind.SymbolKeyword]: Expression;
   [SyntaxKind.UndefinedKeyword]: Expression;
+  [SyntaxKind.SyntheticExpression]: Expression<ts.SyntheticExpression>;
   [SyntaxKind.FalseKeyword]: FalseLiteral;
   [SyntaxKind.ImportKeyword]: ImportExpression;
   [SyntaxKind.NullKeyword]: NullLiteral;
@@ -6740,6 +6760,10 @@ export interface ImplementedKindToNodeMappings {
   [SyntaxKind.ThisKeyword]: ThisExpression;
   [SyntaxKind.TrueKeyword]: TrueLiteral;
   [SyntaxKind.VoidExpression]: VoidExpression;
+  [SyntaxKind.NamespaceExportDeclaration]: Statement<ts.NamespaceExportDeclaration>;
+  [SyntaxKind.NotEmittedTypeElement]: TypeElement<ts.NotEmittedTypeElement>;
+  [SyntaxKind.SemicolonClassElement]: ClassElement<ts.SemicolonClassElement>;
+  [SyntaxKind.TemplateLiteralTypeSpan]: TypeNode<ts.TemplateLiteralTypeSpan>;
 }
 
 export interface KindToNodeMappings extends ImplementedKindToNodeMappings {
@@ -6797,6 +6821,7 @@ export interface KindToExpressionMappings {
   [SyntaxKind.StringKeyword]: Expression;
   [SyntaxKind.SymbolKeyword]: Expression;
   [SyntaxKind.UndefinedKeyword]: Expression;
+  [SyntaxKind.SyntheticExpression]: Expression<ts.SyntheticExpression>;
   [SyntaxKind.FalseKeyword]: FalseLiteral;
   [SyntaxKind.ImportKeyword]: ImportExpression;
   [SyntaxKind.NullKeyword]: NullLiteral;
@@ -8974,7 +8999,7 @@ export declare class TemplateLiteralTypeNode extends TypeNode<ts.TemplateLiteral
   /** Gets the template head. */
   getHead(): TemplateHead;
   /** Gets the template spans. */
-  getTemplateSpans(): TypeNode<ts.TypeNode>[];
+  getTemplateSpans(): TypeNode<ts.TemplateLiteralTypeSpan>[];
   /**
    * Sets the literal value.
    *
