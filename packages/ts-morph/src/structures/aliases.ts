@@ -1,3 +1,4 @@
+import { BindingElementStructure } from "./binding";
 import {
   ClassDeclarationStructure,
   ClassStaticBlockDeclarationStructure,
@@ -77,6 +78,7 @@ export type ObjectLiteralExpressionPropertyStructures =
 export type JsxStructures = JsxAttributeStructure | JsxSpreadAttributeStructure | JsxElementStructure | JsxSelfClosingElementStructure;
 
 export type Structures =
+  | BindingElementStructure
   | ImportAttributeStructure
   | StatementStructures
   | ClassMemberStructures

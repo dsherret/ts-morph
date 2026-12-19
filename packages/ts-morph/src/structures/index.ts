@@ -1,5 +1,6 @@
 export * from "./aliases";
 export * from "./base";
+export * from "./binding";
 export * from "./class";
 export * from "./decorator";
 export * from "./doc";

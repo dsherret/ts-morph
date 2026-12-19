@@ -3,7 +3,6 @@ import { expect } from "chai";
 import { assert, IsExact } from "conditional-type-checks";
 import {
   ArrowFunction,
-  BindingElement,
   BodiedNode,
   BodyableNode,
   CallExpression,
@@ -246,7 +245,7 @@ describe("Node", () => {
 
       const exportedDecl = firstChild as ExportedDeclarations;
       if (!Node.hasStructure(exportedDecl)) {
-        assert<IsExact<typeof exportedDecl, BindingElement | Expression>>(true);
+        assert<IsExact<typeof exportedDecl, Expression>>(true);
         expect(exportedDecl.getFullText()).to.be.a("string");
       } else {
         expect(exportedDecl.getStructure().kind).to.equal(StructureKind.Class);
