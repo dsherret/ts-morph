@@ -243,6 +243,14 @@ export class TypeChecker {
   }
 
   /**
+   * Gets the widened type of a type.
+   * @param type - Type to get the widened type of.
+   */
+  getWidenedType(type: Type): Type {
+    return this.#context.compilerFactory.getType(this.compilerObject.getWidenedType(type.compilerType));
+  }
+
+  /**
    * Gets the symbols in the scope of the provided node.
    *
    * Note: This will always return the local symbols. If you want the export symbol from a local symbol, then
