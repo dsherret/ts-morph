@@ -10417,6 +10417,8 @@ export declare class Type<TType extends ts.Type = ts.Type> {
   getNumberIndexType(): Type | undefined;
   /** Gets the string index type. */
   getStringIndexType(): Type | undefined;
+  /** Gets the symbol index type. */
+  getSymbolIndexType(): Type | undefined;
   /** Gets the index infos of the type. */
   getIndexInfos(): IndexInfo[];
   /**

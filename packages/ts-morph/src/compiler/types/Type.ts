@@ -243,6 +243,15 @@ export class Type<TType extends ts.Type = ts.Type> {
   }
 
   /**
+   * Gets the symbol index type.
+   */
+  getSymbolIndexType(): Type | undefined {
+    const symbolIndexInfo = this._context.typeChecker.compilerObject.getIndexInfosOfType(this.compilerType)
+      .find(info => (info.keyType.flags & TypeFlags.ESSymbol) !== 0);
+    return symbolIndexInfo == null ? undefined : this._context.compilerFactory.getType(symbolIndexInfo.type);
+  }
+
+  /**
    * Gets the index infos of the type.
    */
   getIndexInfos(): IndexInfo[] {
