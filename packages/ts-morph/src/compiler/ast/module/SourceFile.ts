@@ -52,6 +52,17 @@ export interface SourceFileMoveOptions {
 export interface SourceFileEmitOptions extends EmitOptionsBase {
 }
 
+/**
+ * Options for resolving a module specifier.
+ */
+export interface ResolveModuleSpecifierOptions {
+  /**
+   * Resolution mode to use when resolving conditional exports (ex. under Node16, NodeNext, or Bundler module resolution).
+   * Defaults to the containing file's implied module format.
+   */
+  resolutionMode?: ts.ResolutionMode;
+}
+
 /** @internal */
 export interface SourceFileReferences {
   literalReferences: [StringLiteral, SourceFile][];
@@ -1022,6 +1033,47 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
       ? getDirectoryIndexFilePath(sourceFileDirOrFilePath)
       : sourceFileDirOrFilePath;
     return moduleSpecifier + (ModuleUtils.getModuleSpecifierExtension(targetPath, this._context.compilerOptions.get()) ?? "");
+  }
+
+  /**
+   * Resolves a module specifier relative to this source file using the project's module resolution settings.
+   * @param moduleSpecifier - Module specifier to resolve (ex. `"./foo"`, `"express"`).
+   * @param options - Optional resolution options.
+   */
+  resolveModuleSpecifier(moduleSpecifier: string, options?: ResolveModuleSpecifierOptions): SourceFile | undefined {
+    return this._context.resolveModuleSpecifier(moduleSpecifier, this, options);
+  }
+
+  /**
+   * Resolves a module specifier relative to this source file using the project's module resolution settings,
+   * or throws if it cannot be resolved.
+   * @param moduleSpecifier - Module specifier to resolve (ex. `"./foo"`, `"express"`).
+   * @param message - Optional error message.
+   */
+  resolveModuleSpecifierOrThrow(moduleSpecifier: string, message?: string | (() => string)): SourceFile;
+  /**
+   * Resolves a module specifier relative to this source file using the project's module resolution settings,
+   * or throws if it cannot be resolved.
+   * @param moduleSpecifier - Module specifier to resolve (ex. `"./foo"`, `"express"`).
+   * @param options - Optional resolution options.
+   * @param message - Optional error message.
+   */
+  resolveModuleSpecifierOrThrow(
+    moduleSpecifier: string,
+    options: ResolveModuleSpecifierOptions | undefined,
+    message?: string | (() => string),
+  ): SourceFile;
+  resolveModuleSpecifierOrThrow(
+    moduleSpecifier: string,
+    optionsOrMessage?: ResolveModuleSpecifierOptions | string | (() => string),
+    message?: string | (() => string),
+  ): SourceFile {
+    const parsed = ModuleUtils.parseResolveModuleSpecifierOrThrowArgs(optionsOrMessage, message);
+    return errors.throwIfNullOrUndefined(
+      this.resolveModuleSpecifier(moduleSpecifier, parsed.options),
+      parsed.message ?? (() => `Could not resolve module specifier '${moduleSpecifier}' from '${this.getFilePath()}'.`),
+      this,
+    );
   }
 
   /**

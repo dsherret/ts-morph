@@ -17,12 +17,13 @@ import {
   TsConfigResolver,
 } from "@ts-morph/common";
 import { CodeBlockWriter } from "./codeBlockWriter";
-import { Diagnostic, EmitOptions, EmitResult, LanguageService, Node, Program, SourceFile, TypeChecker } from "./compiler";
+import { Diagnostic, EmitOptions, EmitResult, LanguageService, Node, Program, ResolveModuleSpecifierOptions, SourceFile, TypeChecker } from "./compiler";
 import { Directory, DirectoryAddOptions } from "./fileSystem";
 import { ManipulationSettings, ManipulationSettingsContainer } from "./options";
 import { ProjectContext } from "./ProjectContext";
 import { OptionalKind, SourceFileStructure } from "./structures";
 import { WriterFunction } from "./types";
+import { ModuleUtils } from "./utils";
 import { disposeSymbol } from "./utils/disposeSymbol";
 
 /** Options for creating a project. */
@@ -71,6 +72,15 @@ export interface SourceFileCreateOptions {
    * Specifies the script kind of the source file.
    */
   scriptKind?: ScriptKind;
+}
+
+/** Options for resolving a module specifier from a project. */
+export interface ProjectResolveModuleSpecifierOptions extends ResolveModuleSpecifierOptions {
+  /**
+   * Source file, file path, or directory path to resolve the module specifier from.
+   * Defaults to a virtual file in the project's tsconfig directory, or the current directory when no tsconfig is used.
+   */
+  containingFile?: SourceFile | string;
 }
 
 /**
@@ -205,6 +215,53 @@ export class Project {
     }
 
     return Array.from(sourceFiles.values());
+  }
+
+  /**
+   * Resolves a module specifier to a source file using the project's module resolution settings.
+   * @param moduleSpecifier - Module specifier to resolve (ex. `"./foo"`, `"express"`).
+   * @param options - Optional resolution options.
+   */
+  resolveModuleSpecifier(moduleSpecifier: string, options?: ProjectResolveModuleSpecifierOptions): SourceFile | undefined {
+    return this._context.resolveModuleSpecifier(moduleSpecifier, options?.containingFile, options);
+  }
+
+  /**
+   * Resolves a module specifier to a source file using the project's module resolution settings,
+   * or throws if it cannot be resolved.
+   * @param moduleSpecifier - Module specifier to resolve (ex. `"./foo"`, `"express"`).
+   * @param message - Optional error message.
+   */
+  resolveModuleSpecifierOrThrow(moduleSpecifier: string, message?: string | (() => string)): SourceFile;
+  /**
+   * Resolves a module specifier to a source file using the project's module resolution settings,
+   * or throws if it cannot be resolved.
+   * @param moduleSpecifier - Module specifier to resolve (ex. `"./foo"`, `"express"`).
+   * @param options - Optional resolution options.
+   * @param message - Optional error message.
+   */
+  resolveModuleSpecifierOrThrow(
+    moduleSpecifier: string,
+    options: ProjectResolveModuleSpecifierOptions | undefined,
+    message?: string | (() => string),
+  ): SourceFile;
+  resolveModuleSpecifierOrThrow(
+    moduleSpecifier: string,
+    optionsOrMessage?: ProjectResolveModuleSpecifierOptions | string | (() => string),
+    message?: string | (() => string),
+  ): SourceFile {
+    const parsed = ModuleUtils.parseResolveModuleSpecifierOrThrowArgs(optionsOrMessage, message);
+    return errors.throwIfNullOrUndefined(
+      this.resolveModuleSpecifier(moduleSpecifier, parsed.options),
+      parsed.message ?? (() => {
+        if (parsed.options?.containingFile == null)
+          return `Could not resolve module specifier '${moduleSpecifier}'.`;
+        const containingFilePath = typeof parsed.options.containingFile === "string"
+          ? this._context.fileSystemWrapper.getStandardizedAbsolutePath(parsed.options.containingFile)
+          : parsed.options.containingFile.getFilePath();
+        return `Could not resolve module specifier '${moduleSpecifier}' from '${containingFilePath}'.`;
+      }),
+    );
   }
 
   /**

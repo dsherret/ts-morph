@@ -57,3 +57,20 @@ Will return the first source file that matches the provided condition:
 ```ts
 const fileWithFiveClasses = project.getSourceFile(f => f.getClasses().length === 5);
 ```
+
+### By module specifier
+
+Resolves a module specifier using the project's TypeScript module resolution settings without adding the resolved file to the project's source files:
+
+```ts
+const expressFile = project.resolveModuleSpecifier("express"); // returns: SourceFile | undefined
+const bazFile = project.resolveModuleSpecifierOrThrow("./bar/baz", { containingFile: sourceFile });
+```
+
+You can also resolve directly from a `SourceFile` or `Directory`:
+
+```ts
+const siblingFile = sourceFile.resolveModuleSpecifier("./sibling");
+const siblingFileOrThrow = sourceFile.resolveModuleSpecifierOrThrow("./sibling");
+const dirFile = directory.resolveModuleSpecifier("./bar/baz");
+```
