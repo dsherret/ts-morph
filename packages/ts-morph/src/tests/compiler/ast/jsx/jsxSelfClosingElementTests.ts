@@ -1,6 +1,6 @@
-import { nameof, SyntaxKind } from "@ts-morph/common";
+import { errors, nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
-import { JsxSelfClosingElement, Node } from "../../../../compiler";
+import { JsxElement, JsxFragment, JsxSelfClosingElement, Node } from "../../../../compiler";
 import { JsxAttributeStructure, JsxSelfClosingElementStructure, StructureKind } from "../../../../structures";
 import { MakeRequired } from "../../../../typings";
 import { getInfoFromTextWithDescendant, OptionalKindAndTrivia, OptionalTrivia } from "../../testHelpers";
@@ -305,6 +305,186 @@ describe("JsxSelfClosingElement", () => {
       expect(sourceFile.getFullText()).to.equal("<Select<number> foo={1} />");
       expect(attr.wasForgotten()).to.be.false;
       expect(attr.getText()).to.equal("foo={1}");
+    });
+  });
+
+  describe(nameof<JsxSelfClosingElement>("remove"), () => {
+    describe("inside JsxElement", () => {
+      function doTest(text: string, index: number, expected: string) {
+        const { sourceFile, descendant } = getInfoFromTextWithDescendant<JsxElement>(text, SyntaxKind.JsxElement, { isJsx: true });
+        const children = descendant.getJsxChildren().filter(Node.isJsxSelfClosingElement);
+        const target = children[index];
+        const siblings = children.filter((_, i) => i !== index);
+        target.remove();
+        expect(target.wasForgotten()).to.be.true;
+        expect(descendant.wasForgotten()).to.be.false;
+        for (const sibling of siblings)
+          expect(sibling.wasForgotten()).to.be.false;
+        expect(sourceFile.getFullText()).to.equal(expected);
+      }
+
+      it("should remove the only child on a single line", () => {
+        doTest("const v = <div><span /></div>;", 0, "const v = <div></div>;");
+      });
+
+      it("should remove first, middle, and last children on a single line", () => {
+        doTest("const v = <div><a /><b /><c /></div>;", 0, "const v = <div><b /><c /></div>;");
+        doTest("const v = <div><a /><b /><c /></div>;", 1, "const v = <div><a /><c /></div>;");
+        doTest("const v = <div><a /><b /><c /></div>;", 2, "const v = <div><a /><b /></div>;");
+      });
+
+      it("should remove space-separated children on a single line", () => {
+        doTest("const v = <div><a /> <b /> <c /></div>;", 0, "const v = <div><b /> <c /></div>;");
+        doTest("const v = <div><a /> <b /> <c /></div>;", 1, "const v = <div><a /> <c /></div>;");
+        doTest("const v = <div><a /> <b /> <c /></div>;", 2, "const v = <div><a /> <b /></div>;");
+      });
+
+      it("should preserve adjacent significant inline text", () => {
+        doTest("const v = <div>hello <Icon />!</div>;", 0, "const v = <div>hello !</div>;");
+        doTest("const v = <div>hello <Icon /> world</div>;", 0, "const v = <div>hello world</div>;");
+      });
+
+      it("should remove only, first, middle, and last children on separate lines", () => {
+        doTest("const v = <div>\n    <a />\n</div>;", 0, "const v = <div>\n</div>;");
+        doTest("const v = <div>\n    <a />\n    <b />\n    <c />\n</div>;", 0, "const v = <div>\n    <b />\n    <c />\n</div>;");
+        doTest("const v = <div>\n    <a />\n    <b />\n    <c />\n</div>;", 1, "const v = <div>\n    <a />\n    <c />\n</div>;");
+        doTest("const v = <div>\n    <a />\n    <b />\n    <c />\n</div>;", 2, "const v = <div>\n    <a />\n    <b />\n</div>;");
+      });
+
+      it("should remove a multi-line self-closing element", () => {
+        doTest(
+          "const v = <div>\n    <Input\n        type=\"text\"\n        value={v}\n    />\n    <Button />\n</div>;",
+          0,
+          "const v = <div>\n    <Button />\n</div>;",
+        );
+      });
+
+      it("should handle blank lines cleanly", () => {
+        doTest("const v = <div>\n    <a />\n\n    <b />\n</div>;", 0, "const v = <div>\n    <b />\n</div>;");
+        doTest("const v = <div>\n    <a />\n\n    <b />\n</div>;", 1, "const v = <div>\n    <a />\n</div>;");
+        doTest("const v = <div>\n    <a />\n\n    <b />\n\n    <c />\n</div>;", 1, "const v = <div>\n    <a />\n\n    <c />\n</div>;");
+      });
+
+      it("should preserve JSX comments around removed children", () => {
+        const { sourceFile, descendant } = getInfoFromTextWithDescendant<JsxElement>(
+          "const v = <div>\n    {/* comment */}\n    <a />\n    <b />\n</div>;",
+          SyntaxKind.JsxElement,
+          { isJsx: true },
+        );
+        const comment = descendant.getFirstDescendantByKindOrThrow(SyntaxKind.JsxExpression);
+        const [a, b] = descendant.getJsxChildren().filter(Node.isJsxSelfClosingElement);
+        a.remove();
+        expect(a.wasForgotten()).to.be.true;
+        expect(comment.wasForgotten()).to.be.false;
+        expect(b.wasForgotten()).to.be.false;
+        expect(sourceFile.getFullText()).to.equal("const v = <div>\n    {/* comment */}\n    <b />\n</div>;");
+      });
+
+      it("should remove all children sequentially while keeping remaining siblings valid", () => {
+        const { sourceFile, descendant } = getInfoFromTextWithDescendant<JsxElement>(
+          "const v = <div>\n    <a />\n    <b />\n</div>;",
+          SyntaxKind.JsxElement,
+          { isJsx: true },
+        );
+        const [a, b] = descendant.getJsxChildren().filter(Node.isJsxSelfClosingElement);
+        a.remove();
+        expect(b.wasForgotten()).to.be.false;
+        b.remove();
+        expect(b.wasForgotten()).to.be.true;
+        expect(sourceFile.getFullText()).to.equal("const v = <div>\n</div>;");
+      });
+    });
+
+    describe("inside JsxFragment", () => {
+      function doTest(text: string, index: number, expected: string) {
+        const { sourceFile, descendant } = getInfoFromTextWithDescendant<JsxFragment>(text, SyntaxKind.JsxFragment, { isJsx: true });
+        const children = descendant.getJsxChildren().filter(Node.isJsxSelfClosingElement);
+        const target = children[index];
+        const siblings = children.filter((_, i) => i !== index);
+        target.remove();
+        expect(target.wasForgotten()).to.be.true;
+        expect(descendant.wasForgotten()).to.be.false;
+        for (const sibling of siblings)
+          expect(sibling.wasForgotten()).to.be.false;
+        expect(sourceFile.getFullText()).to.equal(expected);
+      }
+
+      it("should remove children on a single line", () => {
+        doTest("const v = <><a /><b /></>;", 0, "const v = <><b /></>;");
+        doTest("const v = <><a /></>;", 0, "const v = <></>;");
+      });
+
+      it("should remove children on separate lines", () => {
+        doTest("const v = <>\n    <a />\n    <b />\n</>;", 0, "const v = <>\n    <b />\n</>;");
+        doTest("const v = <>\n    <a />\n    <b />\n</>;", 1, "const v = <>\n    <a />\n</>;");
+      });
+    });
+
+    describe("inside comma-separated lists", () => {
+      function doTest(text: string, index: number, expected: string) {
+        const { sourceFile } = getInfo(text);
+        const elements = sourceFile.getDescendantsOfKind(SyntaxKind.JsxSelfClosingElement);
+        const target = elements[index];
+        const siblings = elements.filter((_, i) => i !== index);
+        target.remove();
+        expect(target.wasForgotten()).to.be.true;
+        for (const sibling of siblings)
+          expect(sibling.wasForgotten()).to.be.false;
+        expect(sourceFile.getFullText()).to.equal(expected);
+      }
+
+      it("should remove from an array literal", () => {
+        doTest("const a = [<a />];", 0, "const a = [];");
+        doTest("const a = [<a />, <b />, <c />];", 0, "const a = [<b />, <c />];");
+        doTest("const a = [<a />, <b />, <c />];", 1, "const a = [<a />, <c />];");
+        doTest("const a = [<a />, <b />, <c />];", 2, "const a = [<a />, <b />];");
+        doTest("const a = [\n    <a />,\n    <b />,\n];", 0, "const a = [\n    <b />,\n];");
+      });
+
+      it("should remove from call expression and new expression arguments", () => {
+        doTest("foo(<a />);", 0, "foo();");
+        doTest("foo(<a />, <b />);", 0, "foo(<b />);");
+        doTest("foo(<a />, <b />);", 1, "foo(<a />);");
+        doTest("new Foo(<a />, <b />);", 0, "new Foo(<b />);");
+      });
+    });
+
+    describe("inside ExpressionStatement", () => {
+      it("should remove a standalone expression statement", () => {
+        const { sourceFile, descendant } = getInfo("<div />;");
+        descendant.remove();
+        expect(descendant.wasForgotten()).to.be.true;
+        expect(sourceFile.getFullText()).to.equal("");
+      });
+
+      it("should remove between other statements", () => {
+        const { sourceFile, descendant } = getInfo("const a = 1;\n<div />;\nconst b = 2;");
+        descendant.remove();
+        expect(descendant.wasForgotten()).to.be.true;
+        expect(sourceFile.getFullText()).to.equal("const a = 1;\nconst b = 2;");
+      });
+    });
+
+    describe("invalid parent contexts", () => {
+      function doThrowTest(text: string) {
+        const { sourceFile, descendant } = getInfo(text);
+        expect(() => descendant.remove()).to.throw(errors.InvalidOperationError);
+        expect(descendant.wasForgotten()).to.be.false;
+        expect(sourceFile.getFullText()).to.equal(text);
+      }
+
+      it("should throw when parent does not allow removal", () => {
+        doThrowTest("const v = <div />;");
+        doThrowTest("const v = (<div />);");
+        doThrowTest("function f() { return <div />; }");
+        doThrowTest("const v = <main prop={<div />}></main>;");
+        doThrowTest("const v = <main prop=<div />></main>;");
+        doThrowTest("const v = <main>{<div />}</main>;");
+        doThrowTest("const v = <div /> as any;");
+        doThrowTest("const v = [...<div />];");
+        doThrowTest("while (a) <div />;");
+        doThrowTest("if (a) <div />;");
+      });
     });
   });
 });

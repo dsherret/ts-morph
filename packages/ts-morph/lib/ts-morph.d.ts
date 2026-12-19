@@ -6401,6 +6401,11 @@ export declare class JsxElement extends JsxElementBase<ts.JsxElement> {
    */
   setBodyTextInline(textOrWriterFunction: string | WriterFunction): this;
   /**
+   * Removes this JSX element.
+   * @throws InvalidOperationError when the parent does not allow removing this node.
+   */
+  remove(): void;
+  /**
    * Sets the node from a structure.
    * @param structure - Structure to set the node with.
    */
@@ -6429,6 +6434,11 @@ export declare class JsxFragment extends PrimaryExpression<ts.JsxFragment> {
   getOpeningFragment(): JsxOpeningFragment;
   /** Gets the closing fragment. */
   getClosingFragment(): JsxClosingFragment;
+  /**
+   * Removes this JSX fragment.
+   * @throws InvalidOperationError when the parent does not allow removing this node.
+   */
+  remove(): void;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JsxFragment>;
   /** @inheritdoc **/
@@ -6469,6 +6479,11 @@ export declare class JsxOpeningFragment extends Expression<ts.JsxOpeningFragment
 declare const JsxSelfClosingElementBase: Constructor<TypeArgumentedNode> & Constructor<JsxAttributedNode> & Constructor<JsxTagNamedNode> & typeof PrimaryExpression;
 
 export declare class JsxSelfClosingElement extends JsxSelfClosingElementBase<ts.JsxSelfClosingElement> {
+  /**
+   * Removes this JSX self-closing element.
+   * @throws InvalidOperationError when the parent does not allow removing this node.
+   */
+  remove(): void;
   /**
    * Sets the node from a structure.
    * @param structure - Structure to set the node with.
