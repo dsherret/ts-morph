@@ -1,6 +1,7 @@
-import { IndexKind, nameof, SymbolFlags, SyntaxKind, ts, TypeFlags } from "@ts-morph/common";
+import { errors, IndexKind, nameof, SymbolFlags, SyntaxKind, ts, TypeFlags } from "@ts-morph/common";
 import { expect } from "chai";
 import { CallExpression, NamedNode, Node, SourceFile, TypeChecker } from "../../../compiler";
+import { Project } from "../../../Project";
 import { getInfoFromText, getInfoFromTextWithDescendant } from "../testHelpers";
 
 describe("TypeChecker", () => {
@@ -548,6 +549,51 @@ describe("TypeChecker", () => {
       expect(typeChecker.isTypeAssignableTo(sourceFile.getVariableDeclarationOrThrow("b").getType(), nonPrimitiveType)).to.be.true;
       expect(typeChecker.isTypeAssignableTo(typeChecker.getStringType(), nonPrimitiveType)).to.be.false;
       expect(typeChecker.isTypeAssignableTo(typeChecker.getNullType(), nonPrimitiveType)).to.be.false;
+    });
+  });
+
+  describe("allowJs error message", () => {
+    it("should throw a helpful allowJs error when type checking an excluded JS file", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const tsFile = project.createSourceFile("/a.ts", "export class A {}");
+      const sourceFile = project.createSourceFile("/foo.js", "class Foo { bar() {} }\nfunction baz(a) { return a; }\nexport default 1;\n");
+      const cls = sourceFile.getClassOrThrow("Foo");
+      const fn = sourceFile.getFunctionOrThrow("baz");
+      const exportKeyword = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ExportKeyword);
+      const tsType = tsFile.getClassOrThrow("A").getType();
+      const enumFile = project.createSourceFile("/enum.js", "enum E { A = (() => 1)() }");
+      const enumMember = enumFile.getEnumOrThrow("E").getMemberOrThrow("A");
+      const expectedFooMessage = `Could not find source file '/foo.js' in the TypeScript program because it is a JavaScript file `
+        + `and the 'allowJs' compiler option is not enabled. `
+        + `Did you mean to set \`compilerOptions: { allowJs: true }\`?`;
+      const expectedEnumMessage = `Could not find source file '/enum.js' in the TypeScript program because it is a JavaScript file `
+        + `and the 'allowJs' compiler option is not enabled. `
+        + `Did you mean to set \`compilerOptions: { allowJs: true }\`?`;
+
+      expect(() => cls.getType()).to.throw(errors.InvalidOperationError, expectedFooMessage);
+      expect(() => fn.getSignature()).to.throw(errors.InvalidOperationError, expectedFooMessage);
+      expect(() => cls.getSymbolsInScope(SymbolFlags.Value)).to.throw(errors.InvalidOperationError, expectedFooMessage);
+      expect(() => exportKeyword.getSymbol()).to.throw(errors.InvalidOperationError, expectedFooMessage);
+      expect(() => tsType.getText(cls)).to.throw(errors.InvalidOperationError, expectedFooMessage);
+      expect(() => enumMember.getValue()).to.throw(errors.InvalidOperationError, expectedEnumMessage);
+    });
+
+    it("should succeed when allowJs or checkJs is enabled", () => {
+      for (const compilerOptions of [{ allowJs: true }, { checkJs: true }]) {
+        const project = new Project({ useInMemoryFileSystem: true, compilerOptions });
+        const tsFile = project.createSourceFile("/a.ts", "export class A {}");
+        const sourceFile = project.createSourceFile("/foo.js", "class Foo { bar() {} }\nfunction baz(a) { return a; }\nexport default 1;\n");
+        const cls = sourceFile.getClassOrThrow("Foo");
+        const fn = sourceFile.getFunctionOrThrow("baz");
+        const exportKeyword = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ExportKeyword);
+        const tsType = tsFile.getClassOrThrow("A").getType();
+
+        expect(cls.getType().getText()).to.equal("Foo");
+        expect(fn.getSignature().getParameters()).to.have.lengthOf(1);
+        expect(cls.getSymbolsInScope(SymbolFlags.Value).map(s => s.getName())).to.include("Foo");
+        expect(exportKeyword.getSymbol()?.getName()).to.equal("default");
+        expect(tsType.getText(cls)).to.equal(`import("./a").A`);
+      }
     });
   });
 });

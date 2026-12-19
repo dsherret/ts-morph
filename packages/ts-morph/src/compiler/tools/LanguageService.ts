@@ -5,6 +5,7 @@ import { fillDefaultEditorSettings, fillDefaultFormatCodeSettings } from "../../
 import { disposeSymbol } from "../../utils/disposeSymbol";
 import { Node } from "../ast/common";
 import { SourceFile } from "../ast/module";
+import { getLanguageServiceError } from "./allowJsErrors";
 import { FormatCodeSettings, RenameOptions, UserPreferences } from "./inputs";
 import { Program } from "./Program";
 import {
@@ -158,8 +159,14 @@ export class LanguageService {
    * @param pos - Position.
    */
   getDefinitionsAtPosition(sourceFile: SourceFile, pos: number): DefinitionInfo[] {
-    const results = this.compilerObject.getDefinitionAtPosition(sourceFile.getFilePath(), pos) || [];
-    return results.map(info => this.#context.compilerFactory.getDefinitionInfo(info));
+    const filePath = sourceFile.getFilePath();
+    let results: ReadonlyArray<ts.DefinitionInfo> | undefined;
+    try {
+      results = this.compilerObject.getDefinitionAtPosition(filePath, pos);
+    } catch (err) {
+      throw getLanguageServiceError(this.#context, filePath, err);
+    }
+    return (results || []).map(info => this.#context.compilerFactory.getDefinitionInfo(info));
   }
 
   /**
@@ -176,8 +183,14 @@ export class LanguageService {
    * @param pos - Position.
    */
   getImplementationsAtPosition(sourceFile: SourceFile, pos: number): ImplementationLocation[] {
-    const results = this.compilerObject.getImplementationAtPosition(sourceFile.getFilePath(), pos) || [];
-    return results.map(location => new ImplementationLocation(this.#context, location));
+    const filePath = sourceFile.getFilePath();
+    let results: ReadonlyArray<ts.ImplementationLocation> | undefined;
+    try {
+      results = this.compilerObject.getImplementationAtPosition(filePath, pos);
+    } catch (err) {
+      throw getLanguageServiceError(this.#context, filePath, err);
+    }
+    return (results || []).map(location => new ImplementationLocation(this.#context, location));
   }
 
   /**
@@ -193,12 +206,19 @@ export class LanguageService {
    * @param node - Node.
    */
   findReferencesAsNodes(node: Node) {
-    const referencedSymbols = this.compilerObject.findReferences(node._sourceFile.getFilePath(), node.getStart()) || [];
+    const filePath = node._sourceFile.getFilePath();
+    const start = node.getStart();
+    let referencedSymbols: ts.ReferencedSymbol[] | undefined;
+    try {
+      referencedSymbols = this.compilerObject.findReferences(filePath, start);
+    } catch (err) {
+      throw getLanguageServiceError(this.#context, filePath, err);
+    }
     const results: Node[] = [];
     let lastFileName: string | undefined;
     let lastSourceFile: SourceFile | undefined;
 
-    for (const referencedSymbol of referencedSymbols) {
+    for (const referencedSymbol of referencedSymbols || []) {
       const isAlias = referencedSymbol.definition.kind === ts.ScriptElementKind.alias;
       const references = referencedSymbol.references;
       for (let i = 0; i < references.length; i++) {
@@ -230,8 +250,14 @@ export class LanguageService {
    * @param pos - Position to find the reference at.
    */
   findReferencesAtPosition(sourceFile: SourceFile, pos: number) {
-    const results = this.compilerObject.findReferences(sourceFile.getFilePath(), pos) || [];
-    return results.map(s => this.#context.compilerFactory.getReferencedSymbol(s));
+    const filePath = sourceFile.getFilePath();
+    let results: ts.ReferencedSymbol[] | undefined;
+    try {
+      results = this.compilerObject.findReferences(filePath, pos);
+    } catch (err) {
+      throw getLanguageServiceError(this.#context, filePath, err);
+    }
+    return (results || []).map(s => this.#context.compilerFactory.getReferencedSymbol(s));
   }
 
   /**
@@ -240,17 +266,24 @@ export class LanguageService {
    * @param options - Options for renaming.
    */
   findRenameLocations(node: Node, options: RenameOptions = {}): RenameLocation[] {
+    const filePath = node._sourceFile.getFilePath();
+    const start = node.getStart();
     const usePrefixAndSuffixText = options.usePrefixAndSuffixText == null
       ? this.#context.manipulationSettings.getUsePrefixAndSuffixTextForRename()
       : options.usePrefixAndSuffixText;
-    const renameLocations = this.compilerObject.findRenameLocations(
-      node._sourceFile.getFilePath(),
-      node.getStart(),
-      options.renameInStrings || false,
-      options.renameInComments || false,
-      usePrefixAndSuffixText,
-    ) || [];
-    return renameLocations.map(l => new RenameLocation(this.#context, l));
+    let renameLocations: ReadonlyArray<ts.RenameLocation> | undefined;
+    try {
+      renameLocations = this.compilerObject.findRenameLocations(
+        filePath,
+        start,
+        options.renameInStrings || false,
+        options.renameInComments || false,
+        usePrefixAndSuffixText,
+      );
+    } catch (err) {
+      throw getLanguageServiceError(this.#context, filePath, err);
+    }
+    return (renameLocations || []).map(l => new RenameLocation(this.#context, l));
   }
 
   /**
@@ -259,7 +292,12 @@ export class LanguageService {
    */
   getSuggestionDiagnostics(filePathOrSourceFile: SourceFile | string): DiagnosticWithLocation[] {
     const filePath = this.#getFilePathFromFilePathOrSourceFile(filePathOrSourceFile);
-    const suggestionDiagnostics = this.compilerObject.getSuggestionDiagnostics(filePath);
+    let suggestionDiagnostics: ts.DiagnosticWithLocation[];
+    try {
+      suggestionDiagnostics = this.compilerObject.getSuggestionDiagnostics(filePath);
+    } catch (err) {
+      throw getLanguageServiceError(this.#context, filePath, err);
+    }
     return suggestionDiagnostics.map(d => this.#context.compilerFactory.getDiagnosticWithLocation(d));
   }
 
@@ -392,12 +430,20 @@ export class LanguageService {
     formatSettings: FormatCodeSettings = {},
     userPreferences: UserPreferences = {},
   ): FileTextChanges[] {
+    const filePath = this.#getFilePathFromFilePathOrSourceFile(filePathOrSourceFile);
     const scope: ts.OrganizeImportsArgs = {
       type: "file",
-      fileName: this.#getFilePathFromFilePathOrSourceFile(filePathOrSourceFile),
+      fileName: filePath,
     };
-    return this.compilerObject.organizeImports(scope, this.#getFilledSettings(formatSettings), this.#getFilledUserPreferences(userPreferences))
-      .map(fileTextChanges => new FileTextChanges(this.#context, fileTextChanges));
+    const filledSettings = this.#getFilledSettings(formatSettings);
+    const filledPreferences = this.#getFilledUserPreferences(userPreferences);
+    let results: ReadonlyArray<ts.FileTextChanges>;
+    try {
+      results = this.compilerObject.organizeImports(scope, filledSettings, filledPreferences);
+    } catch (err) {
+      throw getLanguageServiceError(this.#context, filePath, err);
+    }
+    return results.map(fileTextChanges => new FileTextChanges(this.#context, fileTextChanges));
   }
 
   /**
@@ -419,14 +465,21 @@ export class LanguageService {
   ): RefactorEditInfo | undefined {
     const filePath = this.#getFilePathFromFilePathOrSourceFile(filePathOrSourceFile);
     const position = typeof positionOrRange === "number" ? positionOrRange : { pos: positionOrRange.getPos(), end: positionOrRange.getEnd() };
-    const compilerObject = this.compilerObject.getEditsForRefactor(
-      filePath,
-      this.#getFilledSettings(formatSettings),
-      position,
-      refactorName,
-      actionName,
-      this.#getFilledUserPreferences(preferences),
-    );
+    const filledSettings = this.#getFilledSettings(formatSettings);
+    const filledPreferences = this.#getFilledUserPreferences(preferences);
+    let compilerObject: ts.RefactorEditInfo | undefined;
+    try {
+      compilerObject = this.compilerObject.getEditsForRefactor(
+        filePath,
+        filledSettings,
+        position,
+        refactorName,
+        actionName,
+        filledPreferences,
+      );
+    } catch (err) {
+      throw getLanguageServiceError(this.#context, filePath, err);
+    }
 
     return compilerObject != null ? new RefactorEditInfo(this.#context, compilerObject) : undefined;
   }
@@ -439,15 +492,23 @@ export class LanguageService {
    * @param preferences - User preferences for refactoring.
    */
   getCombinedCodeFix(filePathOrSourceFile: string | SourceFile, fixId: {}, formatSettings: FormatCodeSettings = {}, preferences: UserPreferences = {}) {
-    const compilerResult = this.compilerObject.getCombinedCodeFix(
-      {
-        type: "file",
-        fileName: this.#getFilePathFromFilePathOrSourceFile(filePathOrSourceFile),
-      },
-      fixId,
-      this.#getFilledSettings(formatSettings),
-      this.#getFilledUserPreferences(preferences || {}),
-    );
+    const filePath = this.#getFilePathFromFilePathOrSourceFile(filePathOrSourceFile);
+    const filledSettings = this.#getFilledSettings(formatSettings);
+    const filledPreferences = this.#getFilledUserPreferences(preferences || {});
+    let compilerResult: ts.CombinedCodeActions;
+    try {
+      compilerResult = this.compilerObject.getCombinedCodeFix(
+        {
+          type: "file",
+          fileName: filePath,
+        },
+        fixId,
+        filledSettings,
+        filledPreferences,
+      );
+    } catch (err) {
+      throw getLanguageServiceError(this.#context, filePath, err);
+    }
 
     return new CombinedCodeActions(this.#context, compilerResult);
   }
@@ -470,14 +531,21 @@ export class LanguageService {
     preferences: UserPreferences = {},
   ): CodeFixAction[] {
     const filePath = this.#getFilePathFromFilePathOrSourceFile(filePathOrSourceFile);
-    const compilerResult = this.compilerObject.getCodeFixesAtPosition(
-      filePath,
-      start,
-      end,
-      errorCodes,
-      this.#getFilledSettings(formatOptions),
-      this.#getFilledUserPreferences(preferences || {}),
-    );
+    const filledSettings = this.#getFilledSettings(formatOptions);
+    const filledPreferences = this.#getFilledUserPreferences(preferences || {});
+    let compilerResult: ReadonlyArray<ts.CodeFixAction>;
+    try {
+      compilerResult = this.compilerObject.getCodeFixesAtPosition(
+        filePath,
+        start,
+        end,
+        errorCodes,
+        filledSettings,
+        filledPreferences,
+      );
+    } catch (err) {
+      throw getLanguageServiceError(this.#context, filePath, err);
+    }
 
     return compilerResult.map(compilerObject => new CodeFixAction(this.#context, compilerObject));
   }

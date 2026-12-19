@@ -383,6 +383,104 @@ describe("Program", () => {
       expect(() => program.getEmitModuleResolutionKind()).to.throw(errors.InvalidOperationError);
     });
   });
+
+  describe("allowJs error message", () => {
+    function expectedAllowJsMessage(filePath: string) {
+      return `Could not find source file '${filePath}' in the TypeScript program because it is a JavaScript file `
+        + `and the 'allowJs' compiler option is not enabled. `
+        + `Did you mean to set \`compilerOptions: { allowJs: true }\`?`;
+    }
+
+    it("should throw a helpful allowJs error for JS files in diagnostics and emit methods when allowJs is not enabled", async () => {
+      for (const ext of [".js", ".jsx", ".mjs", ".cjs"]) {
+        const filePath = `/foo${ext}`;
+        const project = new Project({ useInMemoryFileSystem: true });
+        const sourceFile = project.createSourceFile(filePath, "const x = 1;");
+        const program = project.getProgram();
+        const expectedMessage = expectedAllowJsMessage(filePath);
+
+        expect(() => sourceFile.getPreEmitDiagnostics()).to.throw(errors.InvalidOperationError, expectedMessage);
+        expect(() => program.getSemanticDiagnostics(sourceFile)).to.throw(errors.InvalidOperationError, expectedMessage);
+        expect(() => program.getDeclarationDiagnostics(sourceFile)).to.throw(errors.InvalidOperationError, expectedMessage);
+        expect(() => sourceFile.emitSync()).to.throw(errors.InvalidOperationError, expectedMessage);
+        expect(() => program.emitToMemory({ targetSourceFile: sourceFile })).to.throw(errors.InvalidOperationError, expectedMessage);
+
+        let asyncError: unknown;
+        try {
+          await sourceFile.emit();
+        } catch (err) {
+          asyncError = err;
+        }
+        expect(asyncError).to.be.instanceOf(errors.InvalidOperationError);
+        expect((asyncError as Error).message).to.equal(expectedMessage);
+      }
+    });
+
+    it("should succeed for JS files in diagnostics and emit methods when allowJs or checkJs is enabled", async () => {
+      for (const compilerOptions of [{ allowJs: true, outDir: "/dist" }, { checkJs: true, outDir: "/dist" }]) {
+        const project = new Project({ useInMemoryFileSystem: true, compilerOptions });
+        const sourceFile = project.createSourceFile("/src/foo.js", "export const x = 1;");
+        const program = project.getProgram();
+
+        expect(sourceFile.getPreEmitDiagnostics()).to.deep.equal([]);
+        expect(program.getSemanticDiagnostics(sourceFile)).to.deep.equal([]);
+        expect(program.getDeclarationDiagnostics(sourceFile)).to.deep.equal([]);
+        expect(program.emitToMemory({ targetSourceFile: sourceFile }).getFiles().map(f => f.filePath)).to.deep.equal(["/dist/foo.js"]);
+        expect((await sourceFile.emit()).getEmitSkipped()).to.be.false;
+      }
+    });
+
+    it("should still return TS6504 from project.getPreEmitDiagnostics() without throwing", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      project.createSourceFile("/foo.js", "const x = 1;");
+      expect(project.getPreEmitDiagnostics().map(d => d.getCode())).to.include(6504);
+    });
+
+    it("should preserve OperationCanceledException and user callback errors on JS files", () => {
+      const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { outDir: "/dist" } });
+      const sourceFile = project.createSourceFile("/src/foo.js", "1 + 2;");
+      const cancelSourceFile = project.createSourceFile("/src/bar.js", "(() => 1)();");
+      const program = project.getProgram();
+
+      expect(() => program.getSemanticDiagnostics(undefined, createCancellationToken(true))).to.throw(ts.OperationCanceledException);
+      expect(() => program.getSemanticDiagnostics(cancelSourceFile, createCancellationToken(true))).to.throw(ts.OperationCanceledException);
+      expect(() =>
+        program.emitSync({
+          targetSourceFile: sourceFile,
+          writeFile: () => {
+            throw new TypeError("custom write failure");
+          },
+        })
+      ).to.throw(TypeError, "custom write failure");
+      expect(() =>
+        program.emitSync({
+          targetSourceFile: sourceFile,
+          customTransformers: {
+            before: [
+              () => () => {
+                throw new TypeError("custom transformer failure");
+              },
+            ],
+          },
+        })
+      ).to.throw(TypeError, "custom transformer failure");
+      expect(() =>
+        program.emitSync({
+          targetSourceFile: sourceFile,
+          customTransformers: {
+            after: [
+              () => ({
+                transformSourceFile: () => {
+                  throw new TypeError("custom object transformer failure");
+                },
+                transformBundle: bundle => bundle,
+              }),
+            ],
+          },
+        })
+      ).to.throw(TypeError, "custom object transformer failure");
+    });
+  });
 });
 
 function createCancellationToken(cancelled: boolean): ts.CancellationToken {

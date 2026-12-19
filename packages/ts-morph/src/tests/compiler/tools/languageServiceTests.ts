@@ -1,6 +1,7 @@
-import { errors, nameof, ScriptTarget, ts } from "@ts-morph/common";
+import { errors, nameof, ScriptKind, ScriptTarget, SyntaxKind, ts } from "@ts-morph/common";
 import { expect } from "chai";
 import { EmitOutput, FileTextChanges, LanguageService, SourceFile, TextChange, TextSpan } from "../../../compiler";
+import { Project } from "../../../Project";
 import { getInfoFromText } from "../testHelpers";
 
 describe("LanguageService", () => {
@@ -460,6 +461,163 @@ describe("LanguageService", () => {
       languageService[Symbol.dispose]();
       expect(disposeCount).to.equal(1);
       expect(() => languageService.compilerObject).to.throw(errors.InvalidOperationError);
+    });
+  });
+
+  describe("allowJs error message", () => {
+    function expectedAllowJsMessage(filePath: string) {
+      return `Could not find source file '${filePath}' in the TypeScript program because it is a JavaScript file `
+        + `and the 'allowJs' compiler option is not enabled. `
+        + `Did you mean to set \`compilerOptions: { allowJs: true }\`?`;
+    }
+
+    for (const ext of [".js", ".jsx", ".mjs", ".cjs"]) {
+      it(`should throw a helpful allowJs error for ${ext} files when allowJs is not enabled`, () => {
+        const filePath = `/foo${ext}`;
+        const project = new Project({ useInMemoryFileSystem: true });
+        const sourceFile = project.createSourceFile(filePath, "const x = 1;\nconsole.log(x);\n");
+        const identifier = sourceFile.getVariableDeclarationOrThrow("x").getNameNode().asKindOrThrow(SyntaxKind.Identifier);
+        const languageService = project.getLanguageService();
+        const expectedMessage = expectedAllowJsMessage(filePath);
+
+        expect(() => identifier.getDefinitionNodes()).to.throw(errors.InvalidOperationError, expectedMessage);
+        expect(() => identifier.getDefinitions()).to.throw(errors.InvalidOperationError, expectedMessage);
+        expect(() => languageService.getDefinitionsAtPosition(sourceFile, identifier.getStart())).to.throw(errors.InvalidOperationError, expectedMessage);
+        expect(() => identifier.getImplementations()).to.throw(errors.InvalidOperationError, expectedMessage);
+        expect(() => languageService.getImplementationsAtPosition(sourceFile, identifier.getStart())).to.throw(errors.InvalidOperationError, expectedMessage);
+        expect(() => identifier.findReferences()).to.throw(errors.InvalidOperationError, expectedMessage);
+        expect(() => identifier.findReferencesAsNodes()).to.throw(errors.InvalidOperationError, expectedMessage);
+        expect(() => languageService.findReferencesAtPosition(sourceFile, identifier.getStart())).to.throw(errors.InvalidOperationError, expectedMessage);
+        expect(() => identifier.rename("y")).to.throw(errors.InvalidOperationError, expectedMessage);
+        expect(() => languageService.findRenameLocations(identifier)).to.throw(errors.InvalidOperationError, expectedMessage);
+        expect(() => languageService.getSuggestionDiagnostics(sourceFile)).to.throw(errors.InvalidOperationError, expectedMessage);
+        expect(() => languageService.getSuggestionDiagnostics(filePath)).to.throw(errors.InvalidOperationError, expectedMessage);
+        expect(() => sourceFile.organizeImports()).to.throw(errors.InvalidOperationError, expectedMessage);
+        expect(() => languageService.organizeImports(filePath)).to.throw(errors.InvalidOperationError, expectedMessage);
+        expect(() => languageService.getEditsForRefactor(sourceFile, {}, identifier, "Move to a new file", "Move to a new file"))
+          .to.throw(errors.InvalidOperationError, expectedMessage);
+        expect(() => sourceFile.fixMissingImports()).to.throw(errors.InvalidOperationError, expectedMessage);
+        expect(() => sourceFile.fixUnusedIdentifiers()).to.throw(errors.InvalidOperationError, expectedMessage);
+        expect(() => languageService.getCombinedCodeFix(filePath, "fixMissingImport")).to.throw(errors.InvalidOperationError, expectedMessage);
+        expect(() => languageService.getCodeFixesAtPosition(sourceFile, 0, 5, [80001])).to.throw(errors.InvalidOperationError, expectedMessage);
+      });
+
+      it(`should succeed on ${ext} files when allowJs is true`, () => {
+        const filePath = `/foo${ext}`;
+        const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { allowJs: true } });
+        const sourceFile = project.createSourceFile(filePath, "const x = 1;\nconsole.log(x);\n");
+        const identifier = sourceFile.getVariableDeclarationOrThrow("x").getNameNode().asKindOrThrow(SyntaxKind.Identifier);
+        const languageService = project.getLanguageService();
+
+        expect(identifier.getDefinitionNodes()).to.have.lengthOf(1);
+        expect(identifier.findReferences()).to.have.lengthOf(1);
+        expect(identifier.findReferencesAsNodes()).to.have.lengthOf(1);
+        expect(identifier.getImplementations()).to.be.an("array");
+        expect(languageService.getSuggestionDiagnostics(sourceFile)).to.be.an("array");
+        expect(languageService.organizeImports(sourceFile)).to.be.an("array");
+        expect(languageService.getCombinedCodeFix(sourceFile, "fixMissingImport").getChanges()).to.be.an("array");
+        expect(languageService.getCodeFixesAtPosition(sourceFile, 0, 5, [80001])).to.be.an("array");
+        identifier.rename("y");
+        expect(sourceFile.getFullText()).to.equal("const y = 1;\nconsole.log(y);\n");
+      });
+    }
+
+    it("should succeed on JS files when checkJs is true", () => {
+      const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { checkJs: true } });
+      const sourceFile = project.createSourceFile("/foo.js", "const x = 1;\nconsole.log(x);\n");
+      const identifier = sourceFile.getVariableDeclarationOrThrow("x").getNameNode().asKindOrThrow(SyntaxKind.Identifier);
+
+      expect(identifier.getDefinitionNodes()).to.have.lengthOf(1);
+      expect(identifier.findReferencesAsNodes()).to.have.lengthOf(1);
+      expect(project.getLanguageService().organizeImports(sourceFile)).to.be.an("array");
+    });
+
+    it("should throw the allowJs error when checkJs is true and allowJs is explicitly false", () => {
+      const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { checkJs: true, allowJs: false } });
+      const sourceFile = project.createSourceFile("/foo.js", "const x = 1;");
+      const identifier = sourceFile.getVariableDeclarationOrThrow("x").getNameNode().asKindOrThrow(SyntaxKind.Identifier);
+
+      expect(() => identifier.getDefinitionNodes()).to.throw(errors.InvalidOperationError, expectedAllowJsMessage("/foo.js"));
+    });
+
+    it("should succeed on JS files when allowNonTsExtensions is true", () => {
+      const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { allowNonTsExtensions: true } });
+      const sourceFile = project.createSourceFile("/foo.js", "const x = 1;");
+      const identifier = sourceFile.getVariableDeclarationOrThrow("x").getNameNode().asKindOrThrow(SyntaxKind.Identifier);
+
+      expect(identifier.getDefinitionNodes()).to.have.lengthOf(1);
+    });
+
+    it("should skip emit output for JS files without allowJs and emit when allowJs and outDir are configured", () => {
+      const projectWithoutAllowJs = new Project({ useInMemoryFileSystem: true, compilerOptions: { outDir: "/dist" } });
+      const jsFileWithoutAllowJs = projectWithoutAllowJs.createSourceFile("/src/foo.js", "export const x = 1;");
+      const skippedOutput = jsFileWithoutAllowJs.getEmitOutput();
+      expect(skippedOutput.getEmitSkipped()).to.be.true;
+      expect(skippedOutput.getOutputFiles()).to.have.lengthOf(0);
+
+      const projectWithAllowJs = new Project({ useInMemoryFileSystem: true, compilerOptions: { allowJs: true, outDir: "/dist" } });
+      const jsFileWithAllowJs = projectWithAllowJs.createSourceFile("/src/foo.js", "export const x = 1;");
+      const emitOutput = jsFileWithAllowJs.getEmitOutput();
+      expect(emitOutput.getEmitSkipped()).to.be.false;
+      expect(emitOutput.getOutputFiles().map(f => f.getFilePath())).to.deep.equal(["/dist/foo.js"]);
+    });
+
+    it("should preserve FileNotFoundError when a JS or TS file path does not exist in the project", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const languageService = project.getLanguageService();
+
+      expect(() => languageService.organizeImports("/nonExistent.js")).to.throw(errors.FileNotFoundError);
+      expect(() => languageService.getSuggestionDiagnostics("/nonExistent.js")).to.throw(errors.FileNotFoundError);
+      expect(() => languageService.getCombinedCodeFix("/nonExistent.js", "fixMissingImport")).to.throw(errors.FileNotFoundError);
+      expect(() => languageService.organizeImports("/nonExistent.ts")).to.throw(errors.FileNotFoundError);
+    });
+
+    it("should preserve normal errors for forgotten nodes, non-JS files, uppercase .JS, and files from another project", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const languageService = project.getLanguageService();
+
+      const removedJs = project.createSourceFile("/removed.js", "const x = 1;");
+      const removedIdent = removedJs.getVariableDeclarationOrThrow("x").getNameNode().asKindOrThrow(SyntaxKind.Identifier);
+      project.removeSourceFile(removedJs);
+      expect(() => removedIdent.getDefinitionNodes()).to.throw(errors.InvalidOperationError, /was removed or forgotten/);
+
+      const removedTs = project.createSourceFile("/removed.ts", "const x = 1;");
+      const removedTsIdent = removedTs.getVariableDeclarationOrThrow("x").getNameNode().asKindOrThrow(SyntaxKind.Identifier);
+      project.removeSourceFile(removedTs);
+      expect(() => removedTsIdent.getDefinitionNodes()).to.throw(errors.InvalidOperationError, /was removed or forgotten/);
+
+      const mdFile = project.createSourceFile("/readme.md", "const x = 1;");
+      expect(() => languageService.organizeImports(mdFile)).to.throw(Error, "Could not find source file: '/readme.md'.");
+      expect(() => languageService.organizeImports(mdFile)).to.not.throw(/allowJs/);
+
+      const upperJsFile = project.createSourceFile("/upper.JS", "const x = 1;");
+      expect(() => languageService.organizeImports(upperJsFile)).to.throw(Error, "Could not find source file: '/upper.JS'.");
+      expect(() => languageService.organizeImports(upperJsFile)).to.not.throw(/allowJs/);
+
+      const otherProject = new Project({ useInMemoryFileSystem: true });
+      const otherJsFile = otherProject.createSourceFile("/other.js", "const x = 1;");
+      expect(() => languageService.getDefinitionsAtPosition(otherJsFile, 6)).to.throw(Error, "Could not find source file: '/other.js'.");
+      expect(() => languageService.getDefinitionsAtPosition(otherJsFile, 6)).to.not.throw(/allowJs/);
+    });
+
+    it("should base allowJs error detection on file extension matching TypeScript behavior", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const tsWithJsKind = project.createSourceFile("/foo.ts", "const x = 1;", { scriptKind: ScriptKind.JS });
+      expect(tsWithJsKind.getVariableDeclarationOrThrow("x").getNameNode().asKindOrThrow(SyntaxKind.Identifier).getDefinitionNodes()).to.have.lengthOf(1);
+
+      const jsWithTsKind = project.createSourceFile("/bar.js", "const x = 1;", { scriptKind: ScriptKind.TS });
+      expect(() => jsWithTsKind.getVariableDeclarationOrThrow("x").getNameNode().asKindOrThrow(SyntaxKind.Identifier).getDefinitionNodes())
+        .to.throw(errors.InvalidOperationError, expectedAllowJsMessage("/bar.js"));
+    });
+
+    it("should preserve disposed LanguageService error on JS files", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const sourceFile = project.createSourceFile("/foo.js", "const x = 1;");
+      const languageService = project.getLanguageService();
+      languageService.dispose();
+
+      expect(() => languageService.getDefinitionsAtPosition(sourceFile, 6))
+        .to.throw(errors.InvalidOperationError, "Cannot perform this operation on a disposed LanguageService.");
     });
   });
 });

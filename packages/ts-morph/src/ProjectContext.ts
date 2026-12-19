@@ -14,6 +14,7 @@ import {
 } from "@ts-morph/common";
 import { CodeBlockWriter } from "./codeBlockWriter";
 import { Diagnostic, LanguageService, QuoteKind, ResolveModuleSpecifierOptions, SourceFile, TreeOrder, TypeChecker } from "./compiler";
+import { getProgramSourceFileError } from "./compiler/tools/allowJsErrors";
 import { CompilerFactory, InProjectCoordinator, StructurePrinterFactory } from "./factories";
 import { DirectoryCoordinator } from "./fileSystem";
 import { IndentationText, ManipulationSettingsContainer } from "./options";
@@ -207,7 +208,12 @@ export class ProjectContext {
    * @param cancellationToken - Optional cancellation token.
    */
   getPreEmitDiagnostics(sourceFile?: SourceFile, cancellationToken?: ts.CancellationToken): Diagnostic[] {
-    const compilerDiagnostics = ts.getPreEmitDiagnostics(this.program.compilerObject, sourceFile?.compilerNode, cancellationToken);
+    let compilerDiagnostics: ReadonlyArray<ts.Diagnostic>;
+    try {
+      compilerDiagnostics = ts.getPreEmitDiagnostics(this.program.compilerObject, sourceFile?.compilerNode, cancellationToken);
+    } catch (err) {
+      throw getProgramSourceFileError(this, sourceFile, err);
+    }
     return compilerDiagnostics.map(d => this.compilerFactory.getDiagnostic(d));
   }
 

@@ -7,6 +7,7 @@ import { Expression } from "../ast/expression";
 import { ExportSpecifier } from "../ast/module";
 import { Signature, Symbol } from "../symbols";
 import { IndexInfo, Type } from "../types";
+import { getProgramSourceFileError } from "./allowJsErrors";
 
 /**
  * Wrapper around the TypeChecker.
@@ -66,7 +67,11 @@ export class TypeChecker {
    * @param node - Node to get the constant value from.
    */
   getConstantValue(node: EnumMember) {
-    return this.compilerObject.getConstantValue(node.compilerNode);
+    try {
+      return this.compilerObject.getConstantValue(node.compilerNode);
+    } catch (err) {
+      throw getProgramSourceFileError(this.#context, node, err);
+    }
   }
 
   /**
@@ -82,7 +87,11 @@ export class TypeChecker {
    * @param node - Node to get the type for.
    */
   getTypeAtLocation(node: Node): Type {
-    return this.#context.compilerFactory.getType(this.compilerObject.getTypeAtLocation(node.compilerNode));
+    try {
+      return this.#context.compilerFactory.getType(this.compilerObject.getTypeAtLocation(node.compilerNode));
+    } catch (err) {
+      throw getProgramSourceFileError(this.#context, node, err);
+    }
   }
 
   /**
@@ -90,8 +99,12 @@ export class TypeChecker {
    * @param expression - Expression.
    */
   getContextualType(expression: Expression): Type | undefined {
-    const contextualType = this.compilerObject.getContextualType(expression.compilerNode);
-    return contextualType == null ? undefined : this.#context.compilerFactory.getType(contextualType);
+    try {
+      const contextualType = this.compilerObject.getContextualType(expression.compilerNode);
+      return contextualType == null ? undefined : this.#context.compilerFactory.getType(contextualType);
+    } catch (err) {
+      throw getProgramSourceFileError(this.#context, expression, err);
+    }
   }
 
   /**
@@ -100,7 +113,11 @@ export class TypeChecker {
    * @param node - Location to get the type for.
    */
   getTypeOfSymbolAtLocation(symbol: Symbol, node: Node): Type {
-    return this.#context.compilerFactory.getType(this.compilerObject.getTypeOfSymbolAtLocation(symbol.compilerSymbol, node.compilerNode));
+    try {
+      return this.#context.compilerFactory.getType(this.compilerObject.getTypeOfSymbolAtLocation(symbol.compilerSymbol, node.compilerNode));
+    } catch (err) {
+      throw getProgramSourceFileError(this.#context, node, err);
+    }
   }
 
   /**
@@ -116,8 +133,12 @@ export class TypeChecker {
    * @param node - Node to get the symbol for.
    */
   getSymbolAtLocation(node: Node): Symbol | undefined {
-    const compilerSymbol = this.compilerObject.getSymbolAtLocation(node.compilerNode);
-    return compilerSymbol == null ? undefined : this.#context.compilerFactory.getSymbol(compilerSymbol);
+    try {
+      const compilerSymbol = this.compilerObject.getSymbolAtLocation(node.compilerNode);
+      return compilerSymbol == null ? undefined : this.#context.compilerFactory.getSymbol(compilerSymbol);
+    } catch (err) {
+      throw getProgramSourceFileError(this.#context, node, err);
+    }
   }
 
   /**
@@ -217,7 +238,11 @@ export class TypeChecker {
     if (typeFormatFlags == null)
       typeFormatFlags = this.#getDefaultTypeFormatFlags(enclosingNode);
 
-    return this.compilerObject.typeToString(type.compilerType, enclosingNode?.compilerNode, typeFormatFlags);
+    try {
+      return this.compilerObject.typeToString(type.compilerType, enclosingNode?.compilerNode, typeFormatFlags);
+    } catch (err) {
+      throw getProgramSourceFileError(this.#context, enclosingNode, err);
+    }
   }
 
   /**
@@ -233,8 +258,12 @@ export class TypeChecker {
    * @param node - Node to get the signature from.
    */
   getSignatureFromNode(node: Node<ts.SignatureDeclaration>): Signature | undefined {
-    const signature = this.compilerObject.getSignatureFromDeclaration(node.compilerNode);
-    return signature == null ? undefined : this.#context.compilerFactory.getSignature(signature);
+    try {
+      const signature = this.compilerObject.getSignatureFromDeclaration(node.compilerNode);
+      return signature == null ? undefined : this.#context.compilerFactory.getSignature(signature);
+    } catch (err) {
+      throw getProgramSourceFileError(this.#context, node, err);
+    }
   }
 
   /**
@@ -251,8 +280,12 @@ export class TypeChecker {
    * @param exportSpecifier - Export specifier.
    */
   getExportSpecifierLocalTargetSymbol(exportSpecifier: ExportSpecifier) {
-    const symbol = this.compilerObject.getExportSpecifierLocalTargetSymbol(exportSpecifier.compilerNode);
-    return symbol == null ? undefined : this.#context.compilerFactory.getSymbol(symbol);
+    try {
+      const symbol = this.compilerObject.getExportSpecifierLocalTargetSymbol(exportSpecifier.compilerNode);
+      return symbol == null ? undefined : this.#context.compilerFactory.getSymbol(symbol);
+    } catch (err) {
+      throw getProgramSourceFileError(this.#context, exportSpecifier, err);
+    }
   }
 
   /**
@@ -260,10 +293,14 @@ export class TypeChecker {
    * @param node - Node to get the signature from.
    */
   getResolvedSignature(node: CallLikeExpression) {
-    const resolvedSignature = this.compilerObject.getResolvedSignature(node.compilerNode);
-    if (!resolvedSignature || !resolvedSignature.declaration)
-      return undefined;
-    return this.#context.compilerFactory.getSignature(resolvedSignature);
+    try {
+      const resolvedSignature = this.compilerObject.getResolvedSignature(node.compilerNode);
+      if (!resolvedSignature || !resolvedSignature.declaration)
+        return undefined;
+      return this.#context.compilerFactory.getSignature(resolvedSignature);
+    } catch (err) {
+      throw getProgramSourceFileError(this.#context, node, err);
+    }
   }
 
   /**
@@ -301,8 +338,12 @@ export class TypeChecker {
    * @param meaning - Meaning of symbol to filter by.
    */
   getSymbolsInScope(node: Node, meaning: SymbolFlags) {
-    return this.compilerObject.getSymbolsInScope(node.compilerNode, meaning)
-      .map(s => this.#context.compilerFactory.getSymbol(s));
+    try {
+      return this.compilerObject.getSymbolsInScope(node.compilerNode, meaning)
+        .map(s => this.#context.compilerFactory.getSymbol(s));
+    } catch (err) {
+      throw getProgramSourceFileError(this.#context, node, err);
+    }
   }
 
   /**
@@ -481,13 +522,21 @@ export class TypeChecker {
    * Gets the shorthand assignment value symbol of the provided node.
    */
   getShorthandAssignmentValueSymbol(node: Node) {
-    const symbol = this.compilerObject.getShorthandAssignmentValueSymbol(node.compilerNode);
-    return symbol ? this.#context.compilerFactory.getSymbol(symbol) : undefined;
+    try {
+      const symbol = this.compilerObject.getShorthandAssignmentValueSymbol(node.compilerNode);
+      return symbol ? this.#context.compilerFactory.getSymbol(symbol) : undefined;
+    } catch (err) {
+      throw getProgramSourceFileError(this.#context, node, err);
+    }
   }
 
   resolveName(name: string, location: Node | undefined, meaning: SymbolFlags, excludeGlobals: boolean) {
-    const symbol = this.compilerObject.resolveName(name, location?.compilerNode, meaning, excludeGlobals);
-    return symbol ? this.#context.compilerFactory.getSymbol(symbol) : undefined;
+    try {
+      const symbol = this.compilerObject.resolveName(name, location?.compilerNode, meaning, excludeGlobals);
+      return symbol ? this.#context.compilerFactory.getSymbol(symbol) : undefined;
+    } catch (err) {
+      throw getProgramSourceFileError(this.#context, location, err);
+    }
   }
 }
 

@@ -1,6 +1,7 @@
 import { errors, getEmitModuleResolutionKind, getNormalizedCompilerOptions, ModuleResolutionKind, nameof, ts } from "@ts-morph/common";
 import { ProjectContext } from "../../ProjectContext";
 import { SourceFile } from "../ast/module";
+import { getProgramSourceFileError, hasJsFileExtension } from "./allowJsErrors";
 import { Diagnostic, DiagnosticWithLocation, EmitResult, MemoryEmitResult, MemoryEmitResultFile } from "./results";
 import { TypeChecker } from "./TypeChecker";
 
@@ -222,7 +223,30 @@ export class Program {
   #emit(options: ProgramEmitOptions = {}) {
     const targetSourceFile = options.targetSourceFile != null ? options.targetSourceFile.compilerNode : undefined;
     const { emitOnlyDtsFiles, customTransformers, writeFile, cancellationToken } = options;
-    return this.compilerObject.emit(targetSourceFile, writeFile, cancellationToken, emitOnlyDtsFiles, customTransformers);
+    const shouldGuardJsEmit = targetSourceFile != null && hasJsFileExtension(targetSourceFile.fileName);
+    let isUserCallbackError = false;
+    const wrappedWriteFile: ts.WriteFileCallback | undefined = shouldGuardJsEmit && writeFile != null
+      ? (...args) => {
+        try {
+          return writeFile(...args);
+        } catch (err) {
+          isUserCallbackError = true;
+          throw err;
+        }
+      }
+      : writeFile;
+    const wrappedCustomTransformers = shouldGuardJsEmit && customTransformers != null
+      ? wrapCustomTransformers(customTransformers, () => {
+        isUserCallbackError = true;
+      })
+      : customTransformers;
+    try {
+      return this.compilerObject.emit(targetSourceFile, wrappedWriteFile, cancellationToken, emitOnlyDtsFiles, wrappedCustomTransformers);
+    } catch (err) {
+      if (isUserCallbackError)
+        throw err;
+      throw getProgramSourceFileError(this.#context, options.targetSourceFile, err);
+    }
   }
 
   /**
@@ -241,7 +265,12 @@ export class Program {
    * @param cancellationToken - Optional cancellation token.
    */
   getSemanticDiagnostics(sourceFile?: SourceFile, cancellationToken?: ts.CancellationToken): Diagnostic[] {
-    const compilerDiagnostics = this.compilerObject.getSemanticDiagnostics(sourceFile?.compilerNode, cancellationToken);
+    let compilerDiagnostics: ReadonlyArray<ts.Diagnostic>;
+    try {
+      compilerDiagnostics = this.compilerObject.getSemanticDiagnostics(sourceFile?.compilerNode, cancellationToken);
+    } catch (err) {
+      throw getProgramSourceFileError(this.#context, sourceFile, err);
+    }
     return compilerDiagnostics.map(d => this.#context.compilerFactory.getDiagnostic(d));
   }
 
@@ -251,7 +280,12 @@ export class Program {
    * @param cancellationToken - Optional cancellation token.
    */
   getDeclarationDiagnostics(sourceFile?: SourceFile, cancellationToken?: ts.CancellationToken): DiagnosticWithLocation[] {
-    const compilerDiagnostics = this.compilerObject.getDeclarationDiagnostics(sourceFile?.compilerNode, cancellationToken);
+    let compilerDiagnostics: ReadonlyArray<ts.DiagnosticWithLocation>;
+    try {
+      compilerDiagnostics = this.compilerObject.getDeclarationDiagnostics(sourceFile?.compilerNode, cancellationToken);
+    } catch (err) {
+      throw getProgramSourceFileError(this.#context, sourceFile, err);
+    }
     return compilerDiagnostics.map(d => this.#context.compilerFactory.getDiagnosticWithLocation(d));
   }
 
@@ -333,4 +367,59 @@ function getCompilerOptionsForProgram(
     value: parsedCommandLine.options.configFile,
   });
   return compilerOptions;
+}
+
+function wrapCustomTransformers(
+  customTransformers: ts.CustomTransformers,
+  onUserCallbackError: () => void,
+): ts.CustomTransformers {
+  return {
+    before: customTransformers.before?.map(wrapFactory),
+    after: customTransformers.after?.map(wrapFactory),
+    afterDeclarations: customTransformers.afterDeclarations?.map(wrapFactory),
+  };
+
+  function wrapFactory<T extends ts.Bundle | ts.SourceFile>(
+    factory: ts.TransformerFactory<T> | ts.CustomTransformerFactory,
+  ): ts.TransformerFactory<T> | ts.CustomTransformerFactory {
+    return ((context: ts.TransformationContext) => {
+      let transformer: ts.Transformer<T> | ts.CustomTransformer;
+      try {
+        transformer = factory(context);
+      } catch (err) {
+        onUserCallbackError();
+        throw err;
+      }
+
+      if (typeof transformer === "function") {
+        return (node: T) => {
+          try {
+            return transformer(node);
+          } catch (err) {
+            onUserCallbackError();
+            throw err;
+          }
+        };
+      }
+
+      return {
+        transformSourceFile: (node: ts.SourceFile) => {
+          try {
+            return transformer.transformSourceFile(node);
+          } catch (err) {
+            onUserCallbackError();
+            throw err;
+          }
+        },
+        transformBundle: (node: ts.Bundle) => {
+          try {
+            return transformer.transformBundle(node);
+          } catch (err) {
+            onUserCallbackError();
+            throw err;
+          }
+        },
+      };
+    }) as ts.TransformerFactory<T> | ts.CustomTransformerFactory;
+  }
 }
