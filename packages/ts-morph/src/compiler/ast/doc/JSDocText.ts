@@ -5,5 +5,10 @@ import { Node } from "../common";
  * JS doc text node.
  */
 export class JSDocText extends Node<ts.JSDocText> {
-  // todo: helper methods
+  /**
+   * Gets the text of the JS doc text node.
+   */
+  getCommentText() {
+    return this.compilerNode.text;
+  }
 }
