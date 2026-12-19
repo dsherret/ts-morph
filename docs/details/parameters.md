@@ -62,3 +62,21 @@ A parameter can be optional if it is marked so with a question mark, is a rest p
 ```ts
 const isOptional = parameter.isOptional(); // returns: boolean
 ```
+
+### Type
+
+Get the resolved semantic type or the explicit type annotation node:
+
+```ts
+const type = parameter.getType(); // semantic Type (includes inferred types)
+const typeNode = parameter.getTypeNode(); // explicit TypeNode | undefined
+```
+
+Set or remove the type annotation:
+
+```ts
+parameter.setType("string");
+parameter.removeType();
+```
+
+See [getType() vs getTypeNode()](types#gettype-vs-gettypenode) for details on the difference between `.getType()` and `.getTypeNode()`.
