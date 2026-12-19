@@ -25,6 +25,7 @@ import { ImportAttributeStructure, ExportAssignmentStructure, ExportDeclarationS
 import { VariableDeclarationStructure, StatementedNodeStructure, VariableStatementStructure } from "./statement";
 import { TypeAliasDeclarationStructure, TypeParameterDeclarationStructure } from "./type";
 import { StructureKind } from "./StructureKind";
+import { BindingElementStructure } from "./binding";
 
 export interface Structure {
     /** Leading comments or whitespace. */
@@ -47,6 +48,35 @@ export const Structure = {
     hasName<T extends Structure>(structure: T): structure is T & { name: string; } {
         return typeof (structure as any).name === "string";
     },
+  /** Gets if the provided structure is a BindingElementStructure. */
+  isBindingElement(structure: unknown): structure is BindingElementStructure {
+    return (structure as any)?.kind === StructureKind.BindingElement;
+  },
+  /** Gets if the provided structure is a BindingNamedNodeStructure. */
+  isBindingNamed<T>(structure: T): structure is T & BindingNamedNodeStructure {
+    switch ((structure as any)?.kind) {
+      case StructureKind.BindingElement:
+      case StructureKind.Parameter:
+      case StructureKind.VariableDeclaration:
+        return true;
+      default:
+        return false;
+    }
+  },
+  /** Gets if the provided structure is a InitializerExpressionableNodeStructure. */
+  isInitializerExpressionable<T>(structure: T): structure is T & InitializerExpressionableNodeStructure {
+    switch ((structure as any)?.kind) {
+      case StructureKind.BindingElement:
+      case StructureKind.EnumMember:
+      case StructureKind.Parameter:
+      case StructureKind.Property:
+      case StructureKind.PropertySignature:
+      case StructureKind.VariableDeclaration:
+        return true;
+      default:
+        return false;
+    }
+  },
   /** Gets if the provided structure is a CallSignatureDeclarationStructure. */
   isCallSignature(structure: unknown): structure is CallSignatureDeclarationStructure {
     return (structure as any)?.kind === StructureKind.CallSignature;
@@ -354,19 +384,6 @@ export const Structure = {
         return false;
     }
   },
-  /** Gets if the provided structure is a InitializerExpressionableNodeStructure. */
-  isInitializerExpressionable<T>(structure: T): structure is T & InitializerExpressionableNodeStructure {
-    switch ((structure as any)?.kind) {
-      case StructureKind.EnumMember:
-      case StructureKind.Parameter:
-      case StructureKind.Property:
-      case StructureKind.PropertySignature:
-      case StructureKind.VariableDeclaration:
-        return true;
-      default:
-        return false;
-    }
-  },
   /** Gets if the provided structure is a ExportAssignmentStructure. */
   isExportAssignment(structure: unknown): structure is ExportAssignmentStructure {
     return (structure as any)?.kind === StructureKind.ExportAssignment;
@@ -554,16 +571,6 @@ export const Structure = {
   /** Gets if the provided structure is a ParameterDeclarationStructure. */
   isParameter(structure: unknown): structure is ParameterDeclarationStructure {
     return (structure as any)?.kind === StructureKind.Parameter;
-  },
-  /** Gets if the provided structure is a BindingNamedNodeStructure. */
-  isBindingNamed<T>(structure: T): structure is T & BindingNamedNodeStructure {
-    switch ((structure as any)?.kind) {
-      case StructureKind.Parameter:
-      case StructureKind.VariableDeclaration:
-        return true;
-      default:
-        return false;
-    }
   },
   /** Gets if the provided structure is a TypedNodeStructure. */
   isTyped<T>(structure: T): structure is T & TypedNodeStructure {

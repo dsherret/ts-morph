@@ -41,4 +41,5 @@ export enum StructureKind {
   TypeParameter,
   VariableDeclaration,
   VariableStatement,
+  BindingElement,
 }

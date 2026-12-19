@@ -105,6 +105,20 @@ describe("printStructure", () => {
     expect(result).to.equal("[k: string | number]: boolean;");
   });
 
+  it("should print a binding element", () => {
+    expect(printStructure({
+      kind: StructureKind.BindingElement,
+      propertyName: "prop",
+      name: "alias",
+      initializer: "1",
+    })).to.equal("prop: alias = 1");
+    expect(printStructure({
+      kind: StructureKind.BindingElement,
+      name: "rest",
+      isRest: true,
+    })).to.equal("...rest");
+  });
+
   it("should respect indentation options", () => {
     const result = printStructure({
       kind: StructureKind.Class,

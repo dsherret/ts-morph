@@ -1,4 +1,5 @@
 export * from "./base";
+export * from "./binding";
 export * from "./class";
 export * from "./common";
 export * from "./decorator";
