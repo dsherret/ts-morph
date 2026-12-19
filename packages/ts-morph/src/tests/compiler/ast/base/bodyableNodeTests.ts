@@ -120,6 +120,11 @@ describe("BodyableNode", () => {
     it("should get without indentation", () => {
       doTest("function test() {\n    export class Test {\n        prop: string;\n    }\n}\n}", "export class Test {\n    prop: string;\n}");
     });
+
+    it("should preserve comments inside the body", () => {
+      doTest("function test() {\n    // only comment\n}", "// only comment");
+      doTest("function test() {\n    // leading\n    return 1;\n    // trailing\n}", "// leading\nreturn 1;\n// trailing");
+    });
   });
 
   describe(nameof<BodyableNode>("hasBody"), () => {
