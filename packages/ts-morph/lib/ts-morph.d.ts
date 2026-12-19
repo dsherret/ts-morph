@@ -861,6 +861,8 @@ export interface PrintNodeOptions {
    * Defaults to TSX.
    */
   scriptKind?: ScriptKind;
+  /** Print handlers to pass to the compiler's printer. */
+  handlers?: ts.PrintHandlers;
 }
 
 export type SourceFileReferencingNodes = ImportDeclaration | ExportDeclaration | ImportEqualsDeclaration | CallExpression;

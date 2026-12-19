@@ -32,6 +32,10 @@ export interface PrintNodeOptions {
    * Defaults to TSX.
    */
   scriptKind?: ScriptKind;
+  /**
+   * Print handlers to pass to the compiler's printer.
+   */
+  handlers?: ts.PrintHandlers;
 }
 
 /**
@@ -57,7 +61,7 @@ export function printNode(node: ts.Node, sourceFileOrOptions?: PrintNodeOptions 
   const printer = ts.createPrinter({
     newLine: options.newLineKind ?? NewLineKind.LineFeed,
     removeComments: options.removeComments || false,
-  });
+  }, options.handlers);
 
   if (sourceFile == null)
     return printer.printFile(node as ts.SourceFile);

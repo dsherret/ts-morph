@@ -238,13 +238,14 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * @param options - Options.
    */
   print(options: PrintNodeOptions = {}): string {
-    if (options.newLineKind == null)
-      options.newLineKind = this._context.manipulationSettings.getNewLineKind();
+    const printOptions: PrintNodeOptions = options.newLineKind == null
+      ? { ...options, newLineKind: this._context.manipulationSettings.getNewLineKind() }
+      : options;
 
     if (this.getKind() === SyntaxKind.SourceFile)
-      return printNode(this.compilerNode, options);
+      return printNode(this.compilerNode, printOptions);
     else
-      return printNode(this.compilerNode, this._sourceFile.compilerNode, options);
+      return printNode(this.compilerNode, this._sourceFile.compilerNode, printOptions);
   }
 
   /**
