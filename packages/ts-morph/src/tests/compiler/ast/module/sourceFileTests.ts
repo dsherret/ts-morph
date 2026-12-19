@@ -8,6 +8,7 @@ import {
   ModuleResolutionKind,
   nameof,
   NewLineKind,
+  ResolutionHosts,
   ScriptTarget,
   SyntaxKind,
   ts,
@@ -4719,6 +4720,144 @@ export class C {
 }
 export type T<V> = V extends string ? never : any
                         `.trim());
+    });
+  });
+
+  describe(nameof<SourceFile>("resolveModuleSpecifier"), () => {
+    it("should resolve relative, index, paths, and node_modules specifiers", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync("/node_modules/@types/express/index.d.ts", "export interface Application {}");
+      const project = new Project({
+        fileSystem,
+        skipLoadingLibFiles: true,
+        compilerOptions: {
+          moduleResolution: ModuleResolutionKind.Node10,
+          baseUrl: "/",
+          paths: {
+            "@components/*": ["./src/components/*"],
+          },
+        },
+      });
+      const indexFile = project.createSourceFile("/src/index.ts", "");
+      const sibling = project.createSourceFile("/src/foo.ts", "export const foo = 1;");
+      const nestedIndex = project.createSourceFile("/src/bar/index.ts", "export const bar = 1;");
+      const parentFile = project.createSourceFile("/root.ts", "export const root = 1;");
+      const component = project.createSourceFile("/src/components/Button.ts", "export class Button {}");
+
+      expect(indexFile.resolveModuleSpecifier("./foo")).to.equal(sibling);
+      expect(indexFile.resolveModuleSpecifier("./bar")).to.equal(nestedIndex);
+      expect(indexFile.resolveModuleSpecifier("../root")).to.equal(parentFile);
+      expect(indexFile.resolveModuleSpecifier("@components/Button")).to.equal(component);
+      expect(indexFile.resolveModuleSpecifier("express")?.getFilePath()).to.equal("/node_modules/@types/express/index.d.ts");
+      expect(indexFile.resolveModuleSpecifier("./missing")).to.be.undefined;
+      expect(project.getSourceFiles().map(f => f.getFilePath())).to.not.include("/node_modules/@types/express/index.d.ts");
+    });
+
+    it("should respect NodeNext implied module format and resolutionMode override", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync(
+        "/node_modules/dual-pkg/package.json",
+        JSON.stringify({
+          name: "dual-pkg",
+          exports: {
+            ".": {
+              import: { types: "./esm.d.mts" },
+              require: { types: "./cjs.d.cts" },
+            },
+          },
+        }),
+      );
+      fileSystem.writeFileSync("/node_modules/dual-pkg/esm.d.mts", `export const mode = "esm";`);
+      fileSystem.writeFileSync("/node_modules/dual-pkg/cjs.d.cts", `export const mode = "cjs";`);
+
+      const project = new Project({
+        fileSystem,
+        skipLoadingLibFiles: true,
+        compilerOptions: {
+          module: ModuleKind.NodeNext,
+          moduleResolution: ModuleResolutionKind.NodeNext,
+        },
+      });
+      const esmFile = project.createSourceFile("/src/esm.mts", "");
+      const cjsFile = project.createSourceFile("/src/cjs.cts", "");
+      const helper = project.createSourceFile("/src/helper.ts", "export const helper = 1;");
+
+      expect(esmFile.resolveModuleSpecifier("./helper.js")).to.equal(helper);
+      expect(esmFile.resolveModuleSpecifier("dual-pkg")?.getFilePath()).to.equal("/node_modules/dual-pkg/esm.d.mts");
+      expect(cjsFile.resolveModuleSpecifier("dual-pkg")?.getFilePath()).to.equal("/node_modules/dual-pkg/cjs.d.cts");
+      expect(esmFile.resolveModuleSpecifier("dual-pkg", { resolutionMode: ModuleKind.CommonJS })?.getFilePath())
+        .to.equal("/node_modules/dual-pkg/cjs.d.cts");
+      expect(cjsFile.resolveModuleSpecifier("dual-pkg", { resolutionMode: ModuleKind.ESNext })?.getFilePath())
+        .to.equal("/node_modules/dual-pkg/esm.d.mts");
+    });
+
+    it("should respect custom resolutionHost and preserve Type identity", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        skipLoadingLibFiles: true,
+        resolutionHost: ResolutionHosts.deno,
+      });
+      const dep = project.createSourceFile("/dep.ts", "export interface Dep { x: number; }");
+      const main = project.createSourceFile("/main.ts", `import type { Dep } from "./dep.ts";\nexport const d: Dep = { x: 1 };`);
+
+      const dType = main.getVariableDeclarationOrThrow("d").getType();
+      const resolved = main.resolveModuleSpecifier("./dep.ts");
+      expect(resolved).to.equal(dep);
+      expect(resolved!.getInterfaceOrThrow("Dep").getType()).to.equal(dType);
+    });
+
+    it("should throw when called on a forgotten SourceFile", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const main = project.createSourceFile("/main.ts", "");
+      project.createSourceFile("/dep.ts", "export const x = 1;");
+      main.forget();
+
+      expect(() => main.resolveModuleSpecifier("./dep")).to.throw(errors.InvalidOperationError);
+      expect(() => main.resolveModuleSpecifierOrThrow("./dep")).to.throw(errors.InvalidOperationError);
+    });
+  });
+
+  describe(nameof<SourceFile>("resolveModuleSpecifierOrThrow"), () => {
+    it("should return the resolved source file or throw with default or custom message", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync(
+        "/node_modules/dual-pkg/package.json",
+        JSON.stringify({
+          name: "dual-pkg",
+          exports: {
+            ".": {
+              import: { types: "./esm.d.mts" },
+              require: { types: "./cjs.d.cts" },
+            },
+          },
+        }),
+      );
+      fileSystem.writeFileSync("/node_modules/dual-pkg/esm.d.mts", `export const mode = "esm";`);
+      fileSystem.writeFileSync("/node_modules/dual-pkg/cjs.d.cts", `export const mode = "cjs";`);
+
+      const project = new Project({
+        fileSystem,
+        skipLoadingLibFiles: true,
+        compilerOptions: {
+          module: ModuleKind.NodeNext,
+          moduleResolution: ModuleResolutionKind.NodeNext,
+        },
+      });
+      const esmFile = project.createSourceFile("/src/esm.mts", "");
+      const target = project.createSourceFile("/src/target.ts", "export const t = 1;");
+
+      expect(esmFile.resolveModuleSpecifierOrThrow("./target.js")).to.equal(target);
+      expect(esmFile.resolveModuleSpecifierOrThrow("dual-pkg", { resolutionMode: ModuleKind.CommonJS }).getFilePath())
+        .to.equal("/node_modules/dual-pkg/cjs.d.cts");
+
+      expect(() => esmFile.resolveModuleSpecifierOrThrow("./missing.js"))
+        .to.throw(errors.InvalidOperationError, "Could not resolve module specifier './missing.js' from '/src/esm.mts'.");
+      expect(() => esmFile.resolveModuleSpecifierOrThrow("./missing.js", "Custom message"))
+        .to.throw(errors.InvalidOperationError, "Custom message");
+      expect(() => esmFile.resolveModuleSpecifierOrThrow("./missing.js", () => "Custom lazy message"))
+        .to.throw(errors.InvalidOperationError, "Custom lazy message");
+      expect(() => esmFile.resolveModuleSpecifierOrThrow("./missing.js", { resolutionMode: ModuleKind.CommonJS }, "Custom with options"))
+        .to.throw(errors.InvalidOperationError, "Custom with options");
     });
   });
 });

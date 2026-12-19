@@ -1,4 +1,16 @@
-import { CompilerOptions, errors, FileSystemHost, FileUtils, ModuleKind, ModuleResolutionKind, nameof, ScriptKind, ScriptTarget, ts } from "@ts-morph/common";
+import {
+  CompilerOptions,
+  errors,
+  FileSystemHost,
+  FileUtils,
+  InMemoryFileSystemHost,
+  ModuleKind,
+  ModuleResolutionKind,
+  nameof,
+  ScriptKind,
+  ScriptTarget,
+  ts,
+} from "@ts-morph/common";
 import { expect } from "chai";
 import { Program, SourceFile } from "../../compiler";
 import { Directory, DirectoryCopyOptions, DirectoryEmitResult, DirectoryMoveOptions } from "../../fileSystem";
@@ -2578,6 +2590,112 @@ describe("Directory", () => {
 
     it("should get the module specifier to the same directory", () => {
       doDirectoryTest("/dir", "/dir", "./index");
+    });
+  });
+
+  describe(nameof<Directory>("resolveModuleSpecifier"), () => {
+    it("should resolve relative and package module specifiers from the directory", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync("/node_modules/@types/express/index.d.ts", "export interface Application {}");
+      const project = new Project({
+        fileSystem,
+        skipLoadingLibFiles: true,
+        compilerOptions: { moduleResolution: ModuleResolutionKind.Node10 },
+      });
+      const srcDir = project.createDirectory("/src");
+      const baz = project.createSourceFile("/src/bar/baz.ts", "export class Baz {}");
+      const rootFile = project.createSourceFile("/root.ts", "export const r = 1;");
+
+      expect(srcDir.resolveModuleSpecifier("./bar/baz")).to.equal(baz);
+      expect(srcDir.resolveModuleSpecifier("../root")).to.equal(rootFile);
+      expect(srcDir.resolveModuleSpecifier("express")?.getFilePath()).to.equal("/node_modules/@types/express/index.d.ts");
+      expect(srcDir.resolveModuleSpecifier("./missing")).to.be.undefined;
+      expect(project.getSourceFiles().map(f => f.getFilePath())).to.not.include("/node_modules/@types/express/index.d.ts");
+    });
+
+    it("should respect package.json type and resolutionMode option under NodeNext", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync("/app/package.json", JSON.stringify({ name: "app", type: "module" }));
+      fileSystem.writeFileSync(
+        "/app/node_modules/dual-pkg/package.json",
+        JSON.stringify({
+          name: "dual-pkg",
+          exports: {
+            ".": {
+              import: { types: "./esm.d.mts" },
+              require: { types: "./cjs.d.cts" },
+            },
+          },
+        }),
+      );
+      fileSystem.writeFileSync("/app/node_modules/dual-pkg/esm.d.mts", `export const mode = "esm";`);
+      fileSystem.writeFileSync("/app/node_modules/dual-pkg/cjs.d.cts", `export const mode = "cjs";`);
+
+      const project = new Project({
+        fileSystem,
+        skipLoadingLibFiles: true,
+        compilerOptions: {
+          module: ModuleKind.NodeNext,
+          moduleResolution: ModuleResolutionKind.NodeNext,
+        },
+      });
+      const srcDir = project.createDirectory("/app/src");
+
+      expect(srcDir.resolveModuleSpecifier("dual-pkg")?.getFilePath()).to.equal("/app/node_modules/dual-pkg/esm.d.mts");
+      expect(srcDir.resolveModuleSpecifier("dual-pkg", { resolutionMode: ModuleKind.CommonJS })?.getFilePath())
+        .to.equal("/app/node_modules/dual-pkg/cjs.d.cts");
+    });
+
+    it("should throw when called on a forgotten directory", () => {
+      const project = getProject([{ filePath: "/dir/a.ts", text: "" }]);
+      const dir = project.getDirectoryOrThrow("/dir");
+      dir.forget();
+
+      expect(() => dir.resolveModuleSpecifier("./a")).to.throw(errors.InvalidOperationError);
+    });
+  });
+
+  describe(nameof<Directory>("resolveModuleSpecifierOrThrow"), () => {
+    it("should return the resolved source file or throw with default or custom message", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync(
+        "/node_modules/dual-pkg/package.json",
+        JSON.stringify({
+          name: "dual-pkg",
+          exports: {
+            ".": {
+              import: { types: "./esm.d.mts" },
+              require: { types: "./cjs.d.cts" },
+            },
+          },
+        }),
+      );
+      fileSystem.writeFileSync("/node_modules/dual-pkg/esm.d.mts", `export const mode = "esm";`);
+      fileSystem.writeFileSync("/node_modules/dual-pkg/cjs.d.cts", `export const mode = "cjs";`);
+
+      const project = new Project({
+        fileSystem,
+        skipLoadingLibFiles: true,
+        compilerOptions: {
+          module: ModuleKind.NodeNext,
+          moduleResolution: ModuleResolutionKind.NodeNext,
+        },
+      });
+      const srcDir = project.createDirectory("/src");
+      const target = project.createSourceFile("/src/target.ts", "export const t = 1;");
+
+      expect(srcDir.resolveModuleSpecifierOrThrow("./target.js")).to.equal(target);
+      expect(srcDir.resolveModuleSpecifierOrThrow("dual-pkg", { resolutionMode: ModuleKind.ESNext }).getFilePath())
+        .to.equal("/node_modules/dual-pkg/esm.d.mts");
+
+      expect(() => srcDir.resolveModuleSpecifierOrThrow("./missing.js"))
+        .to.throw(errors.InvalidOperationError, "Could not resolve module specifier './missing.js' from '/src'.");
+      expect(() => srcDir.resolveModuleSpecifierOrThrow("./missing.js", "Custom message"))
+        .to.throw(errors.InvalidOperationError, "Custom message");
+      expect(() => srcDir.resolveModuleSpecifierOrThrow("./missing.js", () => "Custom lazy message"))
+        .to.throw(errors.InvalidOperationError, "Custom lazy message");
+      expect(() => srcDir.resolveModuleSpecifierOrThrow("./missing.js", { resolutionMode: ModuleKind.ESNext }, "Custom with options"))
+        .to.throw(errors.InvalidOperationError, "Custom with options");
     });
   });
 });
