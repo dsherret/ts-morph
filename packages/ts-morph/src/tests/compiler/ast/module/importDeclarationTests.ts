@@ -778,7 +778,7 @@ describe("ImportDeclaration", () => {
     it("should add", () => {
       doTest(
         `import {} from "./test";`,
-        [{ name: "type", value: "value" }],
+        [{ name: "type", value: `"value"` }],
         `import {} from "./test" with {\n    type: "value"\n};`,
       );
     });
@@ -786,7 +786,7 @@ describe("ImportDeclaration", () => {
     it("should add when no semi-colon", () => {
       doTest(
         `import {} from "./test"`,
-        [{ name: "type", value: "value" }],
+        [{ name: "type", value: `"value"` }],
         `import {} from "./test" with {\n    type: "value"\n}`,
       );
     });
@@ -802,7 +802,7 @@ describe("ImportDeclaration", () => {
     it("should set", () => {
       doTest(
         `import {} from "./test" with { something: "asdf" };`,
-        [{ name: "type", value: "value" }, { name: "other", value: "test" }],
+        [{ name: "type", value: `"value"` }, { name: "other", value: `"test"` }],
         `import {} from "./test" with {\n    type: "value",\n    other: "test"\n};`,
       );
     });
@@ -905,7 +905,7 @@ describe("ImportDeclaration", () => {
         namespaceImport: "test",
         attributes: [{
           name: "type",
-          value: "asdf",
+          value: `"asdf"`,
         }],
       };
       doTest(
