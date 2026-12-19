@@ -33,6 +33,11 @@ export class StructurePrinterFactory {
   }
 
   @Memoize
+  forBindingElement(): structurePrinters.BindingElementStructurePrinter {
+    return new structurePrinters.BindingElementStructurePrinter(this);
+  }
+
+  @Memoize
   forClassDeclaration(options: { isAmbient: boolean }): structurePrinters.ClassDeclarationStructurePrinter {
     return new structurePrinters.ClassDeclarationStructurePrinter(this, options);
   }

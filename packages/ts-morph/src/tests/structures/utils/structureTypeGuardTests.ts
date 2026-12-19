@@ -1,7 +1,7 @@
 import { nameof } from "@ts-morph/common";
 import { expect } from "chai";
 import { assert, IsExact } from "conditional-type-checks";
-import { AbstractableNodeStructure, ClassDeclarationStructure, Structure, StructureKind } from "../../../structures";
+import { AbstractableNodeStructure, BindingElementStructure, ClassDeclarationStructure, Structure, StructureKind } from "../../../structures";
 
 // most of this code is not worth testing because it's auto generated
 
@@ -35,6 +35,13 @@ describe("Structure", () => {
       if (Structure.isClass(structure))
         assert<IsExact<typeof structure, ClassDeclarationStructure>>(true);
       expect(Structure.isClass(structure)).to.be.true;
+    });
+
+    it("should identify binding element structures", () => {
+      const structure: Structure & { kind: StructureKind } = { kind: StructureKind.BindingElement };
+      if (Structure.isBindingElement(structure))
+        assert<IsExact<typeof structure, BindingElementStructure>>(true);
+      expect(Structure.isBindingElement(structure)).to.be.true;
     });
   });
 });
