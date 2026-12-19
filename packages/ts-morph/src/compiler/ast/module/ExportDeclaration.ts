@@ -9,7 +9,7 @@ import {
   StructureKind,
 } from "../../../structures";
 import { WriterFunction } from "../../../types";
-import { ModuleUtils } from "../../../utils";
+import { getNodeByNameOrFindFunction, getNotFoundErrorMessageForNameOrFindFunction, ModuleUtils } from "../../../utils";
 import { JSDocableNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
@@ -292,6 +292,45 @@ export class ExportDeclaration extends ExportDeclarationBase<ts.ExportDeclaratio
 
     const newNamedExports = this.getNamedExports();
     return getNodesToReturn(originalNamedExports, newNamedExports, index, false);
+  }
+
+  /**
+   * Gets a named export by name or returns undefined if it doesn't exist.
+   * @param name - Name of the named export.
+   */
+  getNamedExport(name: string): ExportSpecifier | undefined;
+  /**
+   * Gets a named export by a find function or returns undefined if it doesn't exist.
+   * @param findFunction - Function to use to find the named export.
+   */
+  getNamedExport(findFunction: (exportSpecifier: ExportSpecifier) => boolean): ExportSpecifier | undefined;
+  /** @internal */
+  getNamedExport(nameOrFindFunction: string | ((exportSpecifier: ExportSpecifier) => boolean)): ExportSpecifier | undefined;
+  getNamedExport(nameOrFindFunction: string | ((exportSpecifier: ExportSpecifier) => boolean)): ExportSpecifier | undefined {
+    return getNodeByNameOrFindFunction(this.getNamedExports(), nameOrFindFunction);
+  }
+
+  /**
+   * Gets a named export by name or throws if it doesn't exist.
+   * @param name - Name of the named export.
+   * @param message - Optional error message.
+   */
+  getNamedExportOrThrow(name: string, message?: string | (() => string)): ExportSpecifier;
+  /**
+   * Gets a named export by a find function or throws if it doesn't exist.
+   * @param findFunction - Function to use to find the named export.
+   * @param message - Optional error message.
+   */
+  getNamedExportOrThrow(findFunction: (exportSpecifier: ExportSpecifier) => boolean, message?: string | (() => string)): ExportSpecifier;
+  getNamedExportOrThrow(
+    nameOrFindFunction: string | ((exportSpecifier: ExportSpecifier) => boolean),
+    message?: string | (() => string),
+  ): ExportSpecifier {
+    return errors.throwIfNullOrUndefined(
+      this.getNamedExport(nameOrFindFunction),
+      message ?? (() => getNotFoundErrorMessageForNameOrFindFunction("export specifier", nameOrFindFunction)),
+      this,
+    );
   }
 
   /**

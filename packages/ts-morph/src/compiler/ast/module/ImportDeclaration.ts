@@ -9,7 +9,7 @@ import {
   StructureKind,
 } from "../../../structures";
 import { WriterFunction } from "../../../types";
-import { ModuleUtils } from "../../../utils";
+import { getNodeByNameOrFindFunction, getNotFoundErrorMessageForNameOrFindFunction, ModuleUtils } from "../../../utils";
 import { JSDocableNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
@@ -425,6 +425,45 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
 
     const newNamedImports = this.getNamedImports();
     return getNodesToReturn(originalNamedImports, newNamedImports, index, false);
+  }
+
+  /**
+   * Gets a named import by name or returns undefined if it doesn't exist.
+   * @param name - Name of the named import.
+   */
+  getNamedImport(name: string): ImportSpecifier | undefined;
+  /**
+   * Gets a named import by a find function or returns undefined if it doesn't exist.
+   * @param findFunction - Function to use to find the named import.
+   */
+  getNamedImport(findFunction: (importSpecifier: ImportSpecifier) => boolean): ImportSpecifier | undefined;
+  /** @internal */
+  getNamedImport(nameOrFindFunction: string | ((importSpecifier: ImportSpecifier) => boolean)): ImportSpecifier | undefined;
+  getNamedImport(nameOrFindFunction: string | ((importSpecifier: ImportSpecifier) => boolean)): ImportSpecifier | undefined {
+    return getNodeByNameOrFindFunction(this.getNamedImports(), nameOrFindFunction);
+  }
+
+  /**
+   * Gets a named import by name or throws if it doesn't exist.
+   * @param name - Name of the named import.
+   * @param message - Optional error message.
+   */
+  getNamedImportOrThrow(name: string, message?: string | (() => string)): ImportSpecifier;
+  /**
+   * Gets a named import by a find function or throws if it doesn't exist.
+   * @param findFunction - Function to use to find the named import.
+   * @param message - Optional error message.
+   */
+  getNamedImportOrThrow(findFunction: (importSpecifier: ImportSpecifier) => boolean, message?: string | (() => string)): ImportSpecifier;
+  getNamedImportOrThrow(
+    nameOrFindFunction: string | ((importSpecifier: ImportSpecifier) => boolean),
+    message?: string | (() => string),
+  ): ImportSpecifier {
+    return errors.throwIfNullOrUndefined(
+      this.getNamedImport(nameOrFindFunction),
+      message ?? (() => getNotFoundErrorMessageForNameOrFindFunction("import specifier", nameOrFindFunction)),
+      this,
+    );
   }
 
   /**
