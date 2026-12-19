@@ -630,7 +630,7 @@ describe("ExportDeclaration", () => {
         namedExports: [{ name: "test" }, { name: "test2", alias: "alias" }],
         namespaceExport: undefined,
         moduleSpecifier: "asdf",
-        attributes: [{ name: "type", value: "test" }],
+        attributes: [{ name: "type", value: `"test"` }],
       };
       doTest(
         "export * from 'test';",
@@ -663,7 +663,7 @@ describe("ExportDeclaration", () => {
     it("should add", () => {
       doTest(
         `export {} from "./test";`,
-        [{ name: "type", value: "value" }],
+        [{ name: "type", value: `"value"` }],
         `export {} from "./test" with {\n    type: "value"\n};`,
       );
     });
@@ -671,7 +671,7 @@ describe("ExportDeclaration", () => {
     it("should add when no semi-colon", () => {
       doTest(
         `export {} from "./test"`,
-        [{ name: "type", value: "value" }],
+        [{ name: "type", value: `"value"` }],
         `export {} from "./test" with {\n    type: "value"\n}`,
       );
     });
@@ -687,7 +687,7 @@ describe("ExportDeclaration", () => {
     it("should set", () => {
       doTest(
         `export {} from "./test" with { something: "asdf" };`,
-        [{ name: "type", value: "value" }, { name: "other", value: "test" }],
+        [{ name: "type", value: `"value"` }, { name: "other", value: `"test"` }],
         `export {} from "./test" with {\n    type: "value",\n    other: "test"\n};`,
       );
     });

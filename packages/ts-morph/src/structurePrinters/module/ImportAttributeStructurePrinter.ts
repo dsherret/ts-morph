@@ -23,6 +23,6 @@ export class ImportAttributeStructurePrinter extends NodePrinter<OptionalKind<Im
   protected printTextInternal(writer: CodeBlockWriter, structure: OptionalKind<ImportAttributeStructure>) {
     writer.write(structure.name);
     writer.write(": ");
-    writer.quote(structure.value);
+    writer.write(structure.value);
   }
 }

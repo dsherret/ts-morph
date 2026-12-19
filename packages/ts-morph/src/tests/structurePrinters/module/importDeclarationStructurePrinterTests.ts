@@ -49,8 +49,15 @@ describe("ImportDeclarationStructurePrinter", () => {
   describe("asserts clause", () => {
     it("should write", () => {
       doTest(
-        { namedImports: ["test"], attributes: [{ name: "type", value: "test" }], moduleSpecifier: "test" },
+        { namedImports: ["test"], attributes: [{ name: "type", value: `"test"` }], moduleSpecifier: "test" },
         "import { test } from \"test\" with {\n    type: \"test\"\n};",
+      );
+    });
+
+    it("should write the value as provided", () => {
+      doTest(
+        { namedImports: ["test"], attributes: [{ name: "type", value: "'test'" }], moduleSpecifier: "test" },
+        "import { test } from \"test\" with {\n    type: 'test'\n};",
       );
     });
   });
