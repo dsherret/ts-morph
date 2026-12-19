@@ -10466,6 +10466,12 @@ export declare class Type<TType extends ts.Type = ts.Type> {
   /** Gets the individual element types of the tuple. */
   getTupleElements(): Type[];
   /**
+   * Gets the flags for each element of the tuple (ex. required, optional, rest, or variadic).
+   *
+   * Returns an empty array if this is not a tuple type.
+   */
+  getTupleElementFlags(): ElementFlags[];
+  /**
    * Gets the tuple element labels, with `undefined` for unlabeled elements.
    *
    * Returns an empty array if this is not a tuple type.
@@ -10563,6 +10569,10 @@ export declare class Type<TType extends ts.Type = ts.Type> {
   isTypeParameter(): this is TypeParameter;
   /** Gets if this is a tuple type. */
   isTuple(): this is Type<ts.TupleType>;
+  /** Gets if this is a readonly tuple type. */
+  isReadonlyTuple(): boolean;
+  /** Gets if this is a tuple type with any rest (`...T[]`) or variadic (`...T`) elements. */
+  hasTupleRestElement(): boolean;
   /** Gets if this is a union type. */
   isUnion(): this is Type<ts.UnionType>;
   /** Gets if this is an intersection type. */
@@ -11419,8 +11429,8 @@ export declare function forEachStructureChild<TStructure>(structures: ReadonlyAr
  * @param callback - Callback to do on each child of the provided structure. Returning a truthy value will return that value in the main function call.
  */
 export declare function forEachStructureChild<TStructure>(structure: Structures, callback: (child: Structures) => TStructure | void): TStructure | undefined;
-import { CompilerOptions, DiagnosticCategory, EditorSettings, EmitHint, ImportPhaseModifierSyntaxKind, IndexKind, LanguageVariant, ModuleKind, ModuleResolutionKind, NewLineKind, NodeFlags, ObjectFlags, ScriptKind, ScriptTarget, SymbolFlags, SyntaxKind, TypeFlags, TypeFormatFlags } from "@ts-morph/common";
-export { ts, CompilerOptions, DiagnosticCategory, EditorSettings, EmitHint, ImportPhaseModifierSyntaxKind, IndexKind, LanguageVariant, ModuleKind, ModuleResolutionKind, NewLineKind, NodeFlags, ObjectFlags, ScriptKind, ScriptTarget, SymbolFlags, SyntaxKind, TypeFlags, TypeFormatFlags };
+import { CompilerOptions, DiagnosticCategory, EditorSettings, ElementFlags, EmitHint, ImportPhaseModifierSyntaxKind, IndexKind, LanguageVariant, ModuleKind, ModuleResolutionKind, NewLineKind, NodeFlags, ObjectFlags, ScriptKind, ScriptTarget, SymbolFlags, SyntaxKind, TypeFlags, TypeFormatFlags } from "@ts-morph/common";
+export { ts, CompilerOptions, DiagnosticCategory, EditorSettings, ElementFlags, EmitHint, ImportPhaseModifierSyntaxKind, IndexKind, LanguageVariant, ModuleKind, ModuleResolutionKind, NewLineKind, NodeFlags, ObjectFlags, ScriptKind, ScriptTarget, SymbolFlags, SyntaxKind, TypeFlags, TypeFormatFlags };
 
 /** Code writer that assists with formatting and visualizing blocks of JavaScript or TypeScript code. */
 export declare class CodeBlockWriter {
