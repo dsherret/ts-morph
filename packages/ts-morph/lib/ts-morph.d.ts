@@ -10239,6 +10239,73 @@ export declare class TypeChecker {
    * @param cb - Callback to execute with this type checker.
    */
   runWithCancellationToken<T>(token: ts.CancellationToken, cb: (checker: TypeChecker) => T): T;
+  /**
+   * Gets the intrinsic `any` type.
+   *
+   * There are multiple types that act as `any` used internally in the compiler,
+   * so the type returned by this function should not be used in equality checks to determine if another type
+   * is `any`. Instead, use `type.isAny()`.
+   */
+  getAnyType(): Type;
+  /** Gets the intrinsic `string` type. */
+  getStringType(): Type;
+  /**
+   * Gets the string literal type for the specified value.
+   * @param value - String literal value.
+   */
+  getStringLiteralType(value: string): Type<ts.StringLiteralType>;
+  /** Gets the intrinsic `number` type. */
+  getNumberType(): Type;
+  /**
+   * Gets the number literal type for the specified value.
+   * @param value - Number literal value.
+   */
+  getNumberLiteralType(value: number): Type<ts.NumberLiteralType>;
+  /** Gets the intrinsic `bigint` type. */
+  getBigIntType(): Type;
+  /**
+   * Gets the bigint literal type for the specified value.
+   * @param value - BigInt literal value.
+   */
+  getBigIntLiteralType(value: bigint | ts.PseudoBigInt): Type<ts.BigIntLiteralType>;
+  /** Gets the intrinsic `boolean` type. */
+  getBooleanType(): Type;
+  /** Gets the intrinsic `unknown` type. */
+  getUnknownType(): Type;
+  /** Gets the intrinsic `false` type. */
+  getFalseType(): Type;
+  /** Gets the intrinsic `true` type. */
+  getTrueType(): Type;
+  /** Gets the intrinsic `void` type. */
+  getVoidType(): Type;
+  /**
+   * Gets the intrinsic `undefined` type.
+   *
+   * There are multiple types that act as `undefined` used internally in the compiler
+   * depending on compiler options, so the type returned by this function should not be used in equality checks to determine
+   * if another type is `undefined`. Instead, use `type.isUndefined()`.
+   */
+  getUndefinedType(): Type;
+  /**
+   * Gets the intrinsic `null` type.
+   *
+   * There are multiple types that act as `null` used internally in the compiler,
+   * so the type returned by this function should not be used in equality checks to determine if another type
+   * is `null`. Instead, use `type.isNull()`.
+   */
+  getNullType(): Type;
+  /** Gets the intrinsic `symbol` type. */
+  getESSymbolType(): Type;
+  /**
+   * Gets the intrinsic `never` type.
+   *
+   * There are multiple types that act as `never` used internally in the compiler,
+   * so the type returned by this function should not be used in equality checks to determine if another type
+   * is `never`. Instead, use `type.isNever()`.
+   */
+  getNeverType(): Type;
+  /** Gets the intrinsic `object` type. */
+  getNonPrimitiveType(): Type;
   /** Gets the shorthand assignment value symbol of the provided node. */
   getShorthandAssignmentValueSymbol(node: Node): Symbol | undefined;
   resolveName(name: string, location: Node | undefined, meaning: SymbolFlags, excludeGlobals: boolean): Symbol | undefined;
