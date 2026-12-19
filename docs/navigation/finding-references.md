@@ -51,3 +51,10 @@ Or just get the nodes:
 ```ts
 const nodes = identifier.getDefinitionNodes();
 ```
+
+Or get the first definition node matching a specific syntax kind:
+
+```ts
+const classDec = identifier.getDefinitionNodeByKind(SyntaxKind.ClassDeclaration);
+const classDecOrThrow = identifier.getDefinitionNodeByKindOrThrow(SyntaxKind.ClassDeclaration);
+```

@@ -1,6 +1,7 @@
-import { nameof, SyntaxKind } from "@ts-morph/common";
+import { errors, nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
-import { ClassDeclaration, PrivateIdentifier } from "../../../../compiler";
+import { assert, IsExact } from "conditional-type-checks";
+import { ClassDeclaration, MethodDeclaration, PrivateIdentifier, PropertyDeclaration } from "../../../../compiler";
 import { getInfoFromText } from "../../testHelpers";
 
 function getInfoFromTextWithFirstProperty(text: string) {
@@ -64,6 +65,58 @@ describe("PrivateIdentifier", () => {
       expect(identifier.getDefinitionNodes().map(n => ({ kind: n.getKind(), text: n.getText() }))).to.deep.equal([
         { kind: SyntaxKind.MethodDeclaration, text: "#method() {}" },
       ]);
+    });
+  });
+
+  describe(nameof<PrivateIdentifier>("getDefinitionNodeByKind"), () => {
+    it("should get the matching property declaration", () => {
+      const { sourceFile } = getInfoFromText("class C { #test = 1; method() { return this.#test; } }");
+      const identifier = sourceFile.getDescendantsOfKind(SyntaxKind.PrivateIdentifier)[1];
+      const result = identifier.getDefinitionNodeByKind(SyntaxKind.PropertyDeclaration);
+      assert<IsExact<typeof result, PropertyDeclaration | undefined>>(true);
+      expect(result).to.equal(sourceFile.getClassOrThrow("C").getPropertyOrThrow("#test"));
+    });
+
+    it("should get the matching method declaration", () => {
+      const { sourceFile } = getInfoFromText("class C { #method() {} run() { this.#method(); } }");
+      const identifier = sourceFile.getDescendantsOfKind(SyntaxKind.PrivateIdentifier)[1];
+      const result = identifier.getDefinitionNodeByKind(SyntaxKind.MethodDeclaration);
+      assert<IsExact<typeof result, MethodDeclaration | undefined>>(true);
+      expect(result).to.equal(sourceFile.getClassOrThrow("C").getMethodOrThrow("#method"));
+    });
+
+    it("should return undefined when no definition node matches the specified syntax kind", () => {
+      const { sourceFile } = getInfoFromText("class C { #test = 1; method() { return this.#test; } }");
+      const identifier = sourceFile.getDescendantsOfKind(SyntaxKind.PrivateIdentifier)[1];
+      const result = identifier.getDefinitionNodeByKind(SyntaxKind.MethodDeclaration);
+      assert<IsExact<typeof result, MethodDeclaration | undefined>>(true);
+      expect(result).to.be.undefined;
+    });
+  });
+
+  describe(nameof<PrivateIdentifier>("getDefinitionNodeByKindOrThrow"), () => {
+    it("should get the matching property declaration", () => {
+      const { sourceFile } = getInfoFromText("class C { #test = 1; method() { return this.#test; } }");
+      const identifier = sourceFile.getDescendantsOfKind(SyntaxKind.PrivateIdentifier)[1];
+      const result = identifier.getDefinitionNodeByKindOrThrow(SyntaxKind.PropertyDeclaration);
+      assert<IsExact<typeof result, PropertyDeclaration>>(true);
+      expect(result).to.equal(sourceFile.getClassOrThrow("C").getPropertyOrThrow("#test"));
+    });
+
+    it("should throw with the default message when no definition node matches the specified syntax kind", () => {
+      const { sourceFile } = getInfoFromText("class C { #test = 1; method() { return this.#test; } }");
+      const identifier = sourceFile.getDescendantsOfKind(SyntaxKind.PrivateIdentifier)[1];
+      expect(() => identifier.getDefinitionNodeByKindOrThrow(SyntaxKind.MethodDeclaration))
+        .to.throw(errors.InvalidOperationError, /Expected to find a definition node with syntax kind MethodDeclaration\./);
+    });
+
+    it("should throw with a custom string or function message when provided", () => {
+      const { sourceFile } = getInfoFromText("class C { #test = 1; method() { return this.#test; } }");
+      const identifier = sourceFile.getDescendantsOfKind(SyntaxKind.PrivateIdentifier)[1];
+      expect(() => identifier.getDefinitionNodeByKindOrThrow(SyntaxKind.MethodDeclaration, "Custom message"))
+        .to.throw(errors.InvalidOperationError, /Custom message/);
+      expect(() => identifier.getDefinitionNodeByKindOrThrow(SyntaxKind.MethodDeclaration, () => "Custom lazy message"))
+        .to.throw(errors.InvalidOperationError, /Custom lazy message/);
     });
   });
 });
