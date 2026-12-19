@@ -3171,6 +3171,34 @@ export declare class CompilerCommentObjectLiteralElement extends CompilerComment
 export declare class CompilerCommentEnumMember extends CompilerCommentNode implements ts.Node {
 }
 
+export interface ForEachDescendantTraversalControl {
+  /** Stops traversal. */
+  stop(): void;
+  /** Skips traversal of the current node's descendants. */
+  skip(): void;
+  /** Skips traversal of the current node, siblings, and all their descendants. */
+  up(): void;
+}
+
+/** Sentinel returned by `TransformTraversalControl#remove()` to remove the current node during `Node#transform()`. */
+export interface TransformRemoveResult {
+  readonly _transformRemoveResultBrand: undefined;
+}
+
+export interface TransformTraversalControl {
+  /** Factory to create nodes with. */
+  factory: ts.NodeFactory;
+  /**
+   * The node currently being transformed.
+   * @remarks Use the result of `.visitChildren()` instead before transforming if visiting the children.
+   */
+  currentNode: ts.Node;
+  /** Visits the children of the current node and returns a new node for the current node. */
+  visitChildren(): ts.Node;
+  /** Returns a sentinel indicating that the current node should be removed. */
+  remove(): TransformRemoveResult;
+}
+
 export type NodePropertyToWrappedType<NodeType extends ts.Node, KeyName extends keyof NodeType, NonNullableNodeType = NonNullable<NodeType[KeyName]>> = NodeType[KeyName] extends ts.NodeArray<infer ArrayNodeTypeForNullable> | undefined ? CompilerNodeToWrappedType<ArrayNodeTypeForNullable>[] | undefined : NodeType[KeyName] extends ts.NodeArray<infer ArrayNodeType> ? CompilerNodeToWrappedType<ArrayNodeType>[] : NodeType[KeyName] extends ts.Node ? CompilerNodeToWrappedType<NodeType[KeyName]> : NonNullableNodeType extends ts.Node ? CompilerNodeToWrappedType<NonNullableNodeType> | undefined : NodeType[KeyName];
 export type NodeParentType<NodeType extends ts.Node> = NodeType extends ts.SourceFile ? undefined : ts.Node extends NodeType ? CompilerNodeToWrappedType<NodeType["parent"]> | undefined : CompilerNodeToWrappedType<NodeType["parent"]>;
 
@@ -3964,6 +3992,9 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
    * Transforms the node using the compiler api nodes and functions and returns
    * the node that was transformed (experimental).
    *
+   * Return a `ts.Node` to replace the node, an array of `ts.Node` to splice multiple nodes,
+   * or `traversal.remove()` to remove the node.
+   *
    * WARNING: This will forget descendants of transformed nodes and potentially this node.
    * @example Increments all the numeric literals in a source file.
    * ```ts
@@ -3982,8 +4013,17 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
    *   return ts.updateClassDeclaration(node, undefined, undefined, ts.createIdentifier("MyUpdatedClass"), undefined, undefined, []);
    * });
    * ```
+   * @example Removes all debugger statements from a source file.
+   * ```ts
+   * sourceFile.transform(traversal => {
+   *   const node = traversal.visitChildren();
+   *   if (ts.isDebuggerStatement(node))
+   *     return traversal.remove();
+   *   return node;
+   * });
+   * ```
    */
-  transform(visitNode: (traversal: TransformTraversalControl) => ts.VisitResult<ts.Node | undefined>): Node;
+  transform(visitNode: (traversal: TransformTraversalControl) => ts.Node | readonly ts.Node[] | TransformRemoveResult): Node;
   /** Gets the leading comment ranges of the current node. */
   getLeadingCommentRanges(): CommentRange[];
   /** Gets the trailing comment ranges of the current node. */
@@ -4472,27 +4512,6 @@ export declare class TextRange<TRange extends ts.TextRange = ts.TextRange> {
    * This will be true after any manipulations have occured to the source file this text range was generated from.
    */
   wasForgotten(): boolean;
-}
-
-export interface ForEachDescendantTraversalControl {
-  /** Stops traversal. */
-  stop(): void;
-  /** Skips traversal of the current node's descendants. */
-  skip(): void;
-  /** Skips traversal of the current node, siblings, and all their descendants. */
-  up(): void;
-}
-
-export interface TransformTraversalControl {
-  /** Factory to create nodes with. */
-  factory: ts.NodeFactory;
-  /**
-   * The node currently being transformed.
-   * @remarks Use the result of `.visitChildren()` instead before transforming if visiting the children.
-   */
-  currentNode: ts.Node;
-  /** Visits the children of the current node and returns a new node for the current node. */
-  visitChildren(): ts.Node;
 }
 
 export type CompilerNodeToWrappedType<T extends ts.Node> = T extends ts.ObjectDestructuringAssignment ? ObjectDestructuringAssignment : T extends ts.ArrayDestructuringAssignment ? ArrayDestructuringAssignment : T extends ts.SuperElementAccessExpression ? SuperElementAccessExpression : T extends ts.SuperPropertyAccessExpression ? SuperPropertyAccessExpression : T extends ts.AssignmentExpression<infer U> ? AssignmentExpression<ts.AssignmentExpression<U>> : T["kind"] extends keyof ImplementedKindToNodeMappings ? ImplementedKindToNodeMappings[T["kind"]] : T extends ts.SyntaxList ? SyntaxList : T extends ts.JSDocTypeExpression ? JSDocTypeExpression : T extends ts.JSDocType ? JSDocType : T extends ts.NodeWithTypeArguments ? NodeWithTypeArguments : T extends ts.TypeNode ? TypeNode : T extends ts.JSDocTag ? JSDocTag : T extends ts.LiteralExpression ? LiteralExpression : T extends ts.PrimaryExpression ? PrimaryExpression : T extends ts.MemberExpression ? MemberExpression : T extends ts.LeftHandSideExpression ? LeftHandSideExpression : T extends ts.UpdateExpression ? UpdateExpression : T extends ts.UnaryExpression ? UnaryExpression : T extends ts.Expression ? Expression : T extends ts.IterationStatement ? IterationStatement : T extends CompilerCommentStatement ? CommentStatement : T extends CompilerCommentClassElement ? CommentClassElement : T extends CompilerCommentTypeElement ? CommentTypeElement : T extends CompilerCommentObjectLiteralElement ? CommentObjectLiteralElement : T extends CompilerCommentEnumMember ? CommentEnumMember : T extends ts.TypeElement ? TypeElement : T extends ts.Statement ? Statement : T extends ts.ClassElement ? ClassElement : T extends ts.ObjectLiteralElement ? ObjectLiteralElement : Node<T>;

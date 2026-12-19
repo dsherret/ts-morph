@@ -28,6 +28,8 @@ import {
   Statement,
   StringLiteral,
   TemplateLiteralTypeNode,
+  TransformRemoveResult,
+  TransformTraversalControl,
   TypeElement,
   TypeNode,
   TypeParameterDeclaration,
@@ -2409,7 +2411,7 @@ class MyClass {
     function doTest(
       text: string,
       selectNode: (sourceFile: SourceFile) => Node,
-      visitNode: (traversal: { factory: ts.NodeFactory; visitChildren(): ts.Node; currentNode: ts.Node }) => ts.VisitResult<ts.Node | undefined>,
+      visitNode: (traversal: TransformTraversalControl) => ts.Node | readonly ts.Node[] | TransformRemoveResult,
       expectedText: string,
       additionalChecks?: (sourceFile: SourceFile) => void,
       opts?: { isJsx?: boolean },
@@ -2761,7 +2763,7 @@ class MyClass {
       );
     });
 
-    it("should remove statements in a source file by returning undefined", () => {
+    it("should remove statements in a source file by returning traversal.remove()", () => {
       let removedStmt: Node;
       doTest(
         "const a = 1;\nconst b = 2;\nconst c = 3;",
@@ -2773,7 +2775,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "b")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "const a = 1;\nconst c = 3;",
@@ -2791,7 +2793,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "a")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "const b = 2;\nconst c = 3;",
@@ -2804,7 +2806,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "c")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "const a = 1;\nconst b = 2;",
@@ -2817,7 +2819,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "b")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "const a = 1;\n",
@@ -2830,7 +2832,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isDebuggerStatement(node))
-            return;
+            return traversal.remove();
           return node;
         },
         "",
@@ -2843,7 +2845,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "b")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "const a = 1;\r\nconst c = 3;",
@@ -2860,7 +2862,7 @@ class MyClass {
             && ts.isStringLiteral(traversal.currentNode.moduleSpecifier)
             && traversal.currentNode.moduleSpecifier.text === "./debug"
           ) {
-            return undefined;
+            return traversal.remove();
           }
           if (
             ts.isExpressionStatement(traversal.currentNode)
@@ -2868,7 +2870,7 @@ class MyClass {
             && ts.isIdentifier(traversal.currentNode.expression.expression)
             && traversal.currentNode.expression.expression.text === "debug"
           ) {
-            return undefined;
+            return traversal.remove();
           }
           return traversal.visitChildren();
         },
@@ -2884,7 +2886,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() !== "a")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "const a = 1;",
@@ -2897,7 +2899,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() !== "c")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "const c = 3;",
@@ -2910,7 +2912,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "b")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "const a = 1;\n\nconst c = 3;",
@@ -2923,7 +2925,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isVariableStatement(node))
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "",
@@ -2936,7 +2938,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isExpressionStatement(node) && ts.isNumericLiteral(node.expression) && node.expression.text === "2")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "1; 3;",
@@ -2948,7 +2950,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isExpressionStatement(node) && ts.isNumericLiteral(node.expression) && node.expression.text !== "1")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "1;",
@@ -2961,7 +2963,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() !== "c")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "const c = 3;",
@@ -2976,7 +2978,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() !== "c")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "// keep\nconst c = 3;",
@@ -2989,7 +2991,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "a")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "// trailing\nconst b = 2;",
@@ -3002,7 +3004,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isVariableStatement(node))
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "// middle",
@@ -3018,7 +3020,7 @@ class MyClass {
           if (ts.isNumericLiteral(node))
             return traversal.factory.createNumericLiteral((parseInt(node.text, 10) * 10).toString());
           if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "b")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "const a = 10;\nconst c = 30;",
@@ -3035,7 +3037,7 @@ class MyClass {
             if (name === "a")
               return traversal.factory.createExpressionStatement(traversal.factory.createNumericLiteral("10"));
             if (name === "b")
-              return undefined;
+              return traversal.remove();
           }
           return node;
         },
@@ -3049,7 +3051,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "b")
-            return undefined;
+            return traversal.remove();
           if (ts.isSourceFile(node)) {
             return traversal.factory.updateSourceFile(node, [
               ...node.statements,
@@ -3078,7 +3080,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isDebuggerStatement(node))
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "function keep() {\n  return 1;\n}\n\nclass A {\n  foo() {\n    const a = 1;\n    return a;\n  }\n}",
@@ -3096,7 +3098,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "b")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "function f() { const a = 1; }",
@@ -3108,7 +3110,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isVariableStatement(node))
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "function f() {}",
@@ -3124,7 +3126,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isPropertyDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "b")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "class C {\n  a = 1;\n  c() {\n    return 3;\n  }\n}",
@@ -3140,7 +3142,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "a")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "namespace N {\n  const b = 2;\n}",
@@ -3153,7 +3155,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isExpressionStatement(node) && node.getText() === "b();")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "switch (x) {\n  case 1:\n    a();\n  case 2:\n    c();\n}",
@@ -3166,7 +3168,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "b")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "function f() {\n  const a = 1;\n}",
@@ -3179,7 +3181,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "a")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "function f() {\n  const b = 2;\n}",
@@ -3191,7 +3193,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "b")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "function f() {\n  const a = 1;\n}",
@@ -3203,7 +3205,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isVariableStatement(node))
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "function f() {\n}",
@@ -3219,7 +3221,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isCaseClause(node) && ts.isNumericLiteral(node.expression) && node.expression.text === "1")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "switch (x) {\n  case 2:\n    b();\n}",
@@ -3238,7 +3240,7 @@ class MyClass {
           const node = traversal.visitChildren();
           if (ts.isNumericLiteral(node)) {
             if (node.text === "2")
-              return undefined;
+              return traversal.remove();
             if (node.text === "1")
               return traversal.factory.createNumericLiteral("10");
           }
@@ -3257,7 +3259,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && node.name.text === "a")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "const obj = { b: 2 };",
@@ -3273,7 +3275,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isParameter(node) && ts.isIdentifier(node.name) && node.name.text === "b")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "function foo(a: number, c: boolean) { return a; }",
@@ -3285,7 +3287,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isParameter(node) && ts.isIdentifier(node.name) && node.name.text === "b")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "function foo(a: number) { return a; }",
@@ -3301,7 +3303,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (node.kind === ts.SyntaxKind.NumberKeyword)
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "const x = 1;\nconst y: string = 'a';",
@@ -3317,7 +3319,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isBlock(node) && node.statements.length === 1 && node.getText().includes("b()"))
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "if (cond) {\n    a();\n}",
@@ -3333,9 +3335,9 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (node.kind === ts.SyntaxKind.ExportKeyword)
-            return undefined;
+            return traversal.remove();
           if (ts.isPropertyDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "a")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "class C {\n    b = 2;\n}",
@@ -3351,7 +3353,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isImportSpecifier(node) && node.name.text === "b")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         `import { a, c } from "mod";`,
@@ -3369,7 +3371,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (node.kind === ts.SyntaxKind.NumberKeyword)
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "type T = string;",
@@ -3384,7 +3386,7 @@ class MyClass {
         const result = directUnion.transform(traversal => {
           const node = traversal.visitChildren();
           if (node.kind === ts.SyntaxKind.NumberKeyword)
-            return undefined;
+            return traversal.remove();
           return node;
         });
         expect(sourceFile.getFullText()).to.equal("type T = string;");
@@ -3402,9 +3404,9 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isJsxAttribute(node) && ts.isIdentifier(node.name) && node.name.text === "a")
-            return undefined;
+            return traversal.remove();
           if (ts.isJsxSelfClosingElement(node) && ts.isIdentifier(node.tagName) && node.tagName.text === "A")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "const el = <Foo b={2}><B /></Foo>;",
@@ -3529,7 +3531,7 @@ class MyClass {
       const firstNum = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.NumericLiteral);
 
       expect(() => {
-        sourceFile.transform(() => undefined);
+        sourceFile.transform(traversal => traversal.remove());
       }).to.throw(errors.InvalidOperationError);
       expect(sourceFile.getFullText()).to.equal("const a = 1;\nconst b = 2;");
       expect(firstStmt.wasForgotten()).to.be.false;
@@ -3540,7 +3542,7 @@ class MyClass {
           if (ts.isNumericLiteral(node))
             return traversal.factory.createStringLiteral(node.text);
           if (ts.isSourceFile(node))
-            return undefined;
+            return traversal.remove();
           return node;
         });
       }).to.throw(errors.InvalidOperationError);
@@ -3556,7 +3558,7 @@ class MyClass {
       }).to.throw(errors.InvalidOperationError);
 
       expect(() => {
-        firstStmt.transform(() => undefined);
+        firstStmt.transform(traversal => traversal.remove());
       }).to.throw(errors.InvalidOperationError);
       expect(firstStmt.wasForgotten()).to.be.false;
 
@@ -3569,6 +3571,115 @@ class MyClass {
       expect(firstStmt.wasForgotten()).to.be.false;
     });
 
+    it("should enforce transform callback return types and reject nullish or invalid return values at runtime", () => {
+      type VisitNodeReturnType = ReturnType<Parameters<Node["transform"]>[0]>;
+      assert<IsExact<VisitNodeReturnType, ts.Node | readonly ts.Node[] | TransformRemoveResult>>(true);
+      assert<IsExact<ReturnType<TransformTraversalControl["remove"]>, TransformRemoveResult>>(true);
+      assert<IsNullable<VisitNodeReturnType>>(false);
+      assert<undefined extends VisitNodeReturnType ? true : false>(false);
+      assert<void extends VisitNodeReturnType ? true : false>(false);
+      assert<ts.Node extends VisitNodeReturnType ? true : false>(true);
+      assert<readonly ts.Node[] extends VisitNodeReturnType ? true : false>(true);
+      assert<TransformRemoveResult extends VisitNodeReturnType ? true : false>(true);
+
+      const { sourceFile } = getInfoFromText("const a = 1;\nconst b = 2;");
+      sourceFile.getDescendants();
+      const firstStmt = sourceFile.getStatements()[0];
+      const firstNum = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.NumericLiteral);
+
+      expect(() => {
+        sourceFile.transform(() => undefined as any);
+      }).to.throw(
+        errors.InvalidOperationError,
+        "Expected the transform callback to return a node, an array of nodes, or traversal.remove().",
+      );
+      expect(sourceFile.getFullText()).to.equal("const a = 1;\nconst b = 2;");
+      expect(firstStmt.wasForgotten()).to.be.false;
+
+      expect(() => {
+        sourceFile.transform(traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isNumericLiteral(node) && node.text === "1")
+            return traversal.factory.createStringLiteral("changed");
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "b")
+            return undefined as any;
+          return node;
+        });
+      }).to.throw(
+        errors.InvalidOperationError,
+        "Expected the transform callback to return a node, an array of nodes, or traversal.remove().",
+      );
+      expect(sourceFile.getFullText()).to.equal("const a = 1;\nconst b = 2;");
+      expect(firstStmt.wasForgotten()).to.be.false;
+      expect(firstNum.wasForgotten()).to.be.false;
+
+      expect(() => {
+        sourceFile.transform(() => null as any);
+      }).to.throw(
+        errors.InvalidOperationError,
+        "Expected the transform callback to return a node, an array of nodes, or traversal.remove().",
+      );
+      expect(sourceFile.getFullText()).to.equal("const a = 1;\nconst b = 2;");
+      expect(firstStmt.wasForgotten()).to.be.false;
+
+      expect(() => {
+        sourceFile.transform(traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "b")
+            return [traversal.remove() as any];
+          return node;
+        });
+      }).to.throw(errors.InvalidOperationError, "Expected the transform callback array to only contain nodes.");
+      expect(sourceFile.getFullText()).to.equal("const a = 1;\nconst b = 2;");
+      expect(firstStmt.wasForgotten()).to.be.false;
+
+      expect(() => {
+        sourceFile.transform(traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "b")
+            return [node, undefined as any];
+          return node;
+        });
+      }).to.throw(errors.InvalidOperationError, "Expected the transform callback array to only contain nodes.");
+      expect(sourceFile.getFullText()).to.equal("const a = 1;\nconst b = 2;");
+      expect(firstStmt.wasForgotten()).to.be.false;
+    });
+
+    it("should not remove a node when traversal.remove() is called without returning its result", () => {
+      let secondStmt: Node;
+      doTest(
+        "const a = 1;\nconst b = 2;",
+        sourceFile => {
+          sourceFile.getDescendants();
+          secondStmt = sourceFile.getStatements()[1];
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          traversal.remove();
+          return node;
+        },
+        "const a = 1;\nconst b = 2;",
+        () => {
+          expect(secondStmt!.wasForgotten()).to.be.false;
+        },
+      );
+
+      // destructured remove works without binding to traversal
+      doTest(
+        "const a = 1;\nconst b = 2;",
+        sourceFile => sourceFile,
+        traversal => {
+          const { remove } = traversal;
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "b")
+            return remove();
+          return node;
+        },
+        "const a = 1;",
+      );
+    });
+
     it("should not forget wrapped nodes when transform throws on removing a required child", () => {
       const { sourceFile } = getInfoFromText("const a = 1;\nconst b = 1 + 2;");
       const firstNum = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.NumericLiteral);
@@ -3578,7 +3689,7 @@ class MyClass {
           const node = traversal.visitChildren();
           if (ts.isNumericLiteral(node) && node.text === "1") {
             if (ts.isBinaryExpression(node.parent))
-              return undefined;
+              return traversal.remove();
             return traversal.factory.createNumericLiteral("99");
           }
           return node;
@@ -3602,7 +3713,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isParameter(node) && ts.isIdentifier(node.name) && node.name.text === "b")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "// comment on func\nfunction foo(a: number) {\n    return a;\n}",
@@ -3621,7 +3732,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isParameter(node) && ts.isIdentifier(node.name) && node.name.text === "b")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "function foo(a: number) { return a; } // trail\nconst x = 1;",
@@ -3637,7 +3748,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (node.kind === ts.SyntaxKind.ExportKeyword)
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "// comment\nconst x = 1;",
@@ -3653,7 +3764,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isPropertySignature(node) && ts.isIdentifier(node.name) && node.name.text === "b")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "// comment\ninterface Foo {\n    a: number;\n}",
@@ -3668,7 +3779,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isEnumMember(node) && ts.isIdentifier(node.name) && node.name.text === "B")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "// comment\nenum E {\n    A\n}",
@@ -3683,9 +3794,9 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (node.kind === ts.SyntaxKind.ExportKeyword)
-            return undefined;
+            return traversal.remove();
           if (ts.isPropertyDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "a")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "// class comment\nclass C {\n    b = 2;\n}",
@@ -3701,7 +3812,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (node.kind === ts.SyntaxKind.NumberKeyword)
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "type T = /* lead */ string;",
@@ -3717,7 +3828,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (node.kind === ts.SyntaxKind.ExportKeyword)
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "// regular\n/** Testing */\nclass C {\n} // trail",
@@ -3730,7 +3841,7 @@ class MyClass {
         const returned = fn.transform(traversal => {
           const node = traversal.visitChildren();
           if (ts.isParameter(node) && ts.isIdentifier(node.name) && node.name.text === "b")
-            return undefined;
+            return traversal.remove();
           return node;
         });
         expect(sourceFile.getFullText()).to.equal("// comment\nfunction foo(a: number) { return a; }");
@@ -3825,9 +3936,9 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isExpressionStatement(node) && node.getText() === "a();")
-            return undefined;
+            return traversal.remove();
           if (ts.isCaseClause(node) && ts.isNumericLiteral(node.expression) && node.expression.text === "2")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "switch (x) {\n  case 1:\n  case 3:\n    c();\n}",
@@ -3843,7 +3954,7 @@ class MyClass {
           if (ts.isVariableStatement(node)) {
             const name = node.declarationList.declarations[0].name.getText();
             if (name === "b" || name === "c")
-              return undefined;
+              return traversal.remove();
           }
           return node;
         },
@@ -3856,7 +3967,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isExpressionStatement(node) && (node.getText() === "a();" || node.getText() === "b();"))
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "function f() {\n  c(); }",
@@ -3868,7 +3979,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isExpressionStatement(node) && (node.getText() === "b()" || node.getText() === "c();"))
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "class C {}\nd()",
@@ -3882,7 +3993,7 @@ class MyClass {
           if (ts.isVariableStatement(node)) {
             const name = node.declarationList.declarations[0].name.getText();
             if (name === "a" || name === "b")
-              return undefined;
+              return traversal.remove();
           }
           return node;
         },
@@ -3901,7 +4012,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isPropertySignature(node) && ts.isIdentifier(node.name) && node.name.text === "b")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "type T = {\n    a: number;\n    c: boolean;\n};",
@@ -3917,9 +4028,9 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isPropertySignature(node) && ts.isIdentifier(node.name) && node.name.text === "a")
-            return undefined;
+            return traversal.remove();
           if (ts.isEnumMember(node) && ts.isIdentifier(node.name) && node.name.text === "B")
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "interface I {\n    b: number;\n}\nenum E {\n    A,\n    C\n}",
@@ -3937,7 +4048,7 @@ class MyClass {
           if (ts.isVariableStatement(node)) {
             const name = node.declarationList.declarations[0].name.getText();
             if (name === "a")
-              return undefined;
+              return traversal.remove();
             if (name === "b") {
               return [
                 traversal.factory.createExpressionStatement(traversal.factory.createIdentifier("s1")),
@@ -3945,7 +4056,7 @@ class MyClass {
               ];
             }
             if (name === "c")
-              return undefined;
+              return traversal.remove();
           }
           return node;
         },
@@ -3970,7 +4081,7 @@ class MyClass {
         traversal => {
           const node = traversal.visitChildren();
           if (ts.isDebuggerStatement(node) || node.kind === ts.SyntaxKind.NumberKeyword)
-            return undefined;
+            return traversal.remove();
           return node;
         },
         "const before = 1;\nfunction f() {\n  const inner = 2;\n}\ntype U = string;\nconst after = 3;",
