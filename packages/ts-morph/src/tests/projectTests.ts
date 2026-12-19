@@ -4,7 +4,10 @@ import {
   FileUtils,
   getLibFiles,
   InMemoryFileSystemHost,
+  ModuleKind,
+  ModuleResolutionKind,
   nameof,
+  ResolutionHosts,
   ScriptKind,
   ScriptTarget,
   StandardizedFilePath,
@@ -2745,6 +2748,449 @@ describe("Project", () => {
 
       expect(() => capturedProject.getLanguageService().compilerObject).to.throw(errors.InvalidOperationError);
       expect(() => capturedProject.getProgram().compilerObject).to.throw(errors.InvalidOperationError);
+    });
+  });
+
+  describe(nameof<Project>("resolveModuleSpecifier"), () => {
+    it("should resolve relative specifiers using an explicit containingFile as a SourceFile, file path, or directory path", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        skipLoadingLibFiles: true,
+        compilerOptions: { moduleResolution: ModuleResolutionKind.Node10 },
+      });
+      const indexFile = project.createSourceFile("/src/index.ts", "export const a = 1;");
+      const bazFile = project.createSourceFile("/src/bar/baz.ts", "export class Baz {}");
+      const utilFile = project.createSourceFile("/util/helper.ts", "export const h = 1;");
+
+      expect(project.resolveModuleSpecifier("./bar/baz", { containingFile: indexFile })).to.equal(bazFile);
+      expect(project.resolveModuleSpecifier("./bar/baz", { containingFile: "/src/index.ts" })).to.equal(bazFile);
+      expect(project.resolveModuleSpecifier("./bar/baz", { containingFile: "/src/nonexistent.ts" })).to.equal(bazFile);
+      expect(project.resolveModuleSpecifier("./bar/baz", { containingFile: "/src" })).to.equal(bazFile);
+      expect(project.resolveModuleSpecifier("./bar/baz", { containingFile: "/src/" })).to.equal(bazFile);
+      expect(project.resolveModuleSpecifier("../util/helper", { containingFile: indexFile })).to.equal(utilFile);
+      expect(project.resolveModuleSpecifier("./src/bar/baz", { containingFile: "." })).to.equal(bazFile);
+    });
+
+    it("should default containingFile to the tsconfig directory or current directory when omitted", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.getCurrentDirectory = () => "/other";
+      fileSystem.writeFileSync(
+        "/app/tsconfig.json",
+        JSON.stringify({
+          compilerOptions: {
+            moduleResolution: "node",
+          },
+          include: ["src/**/*.ts"],
+        }),
+      );
+      fileSystem.writeFileSync("/app/src/bar/baz.ts", "export class Baz {}");
+      fileSystem.writeFileSync("/app/node_modules/@types/express/index.d.ts", "export interface Application { use(): void; }");
+
+      const tsConfigProject = new Project({ fileSystem, tsConfigFilePath: "/app/tsconfig.json", skipLoadingLibFiles: true });
+      expect(tsConfigProject.resolveModuleSpecifier("./src/bar/baz")?.getFilePath()).to.equal("/app/src/bar/baz.ts");
+      const expressFile = tsConfigProject.resolveModuleSpecifier("express");
+      expect(expressFile?.getFilePath()).to.equal("/app/node_modules/@types/express/index.d.ts");
+      expect(tsConfigProject.getSourceFiles().map(f => f.getFilePath())).to.deep.equal(["/app/src/bar/baz.ts"]);
+
+      const cwdProject = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const rootBaz = cwdProject.createSourceFile("/bar/baz.ts", "export const baz = 1;");
+      expect(cwdProject.resolveModuleSpecifier("./bar/baz")).to.equal(rootBaz);
+    });
+
+    it("should resolve node_modules packages and @types without adding them to project source files", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync(
+        "/node_modules/my-pkg/package.json",
+        JSON.stringify({ name: "my-pkg", types: "dist/index.d.ts" }),
+      );
+      fileSystem.writeFileSync("/node_modules/my-pkg/dist/index.d.ts", "export type PkgValue = string;");
+      fileSystem.writeFileSync("/node_modules/@types/express/index.d.ts", "export interface Application {}");
+
+      const project = new Project({
+        fileSystem,
+        skipLoadingLibFiles: true,
+        compilerOptions: { moduleResolution: ModuleResolutionKind.Node10 },
+      });
+      const main = project.createSourceFile("/src/index.ts", "export const x = 1;");
+
+      const myPkgFile = project.resolveModuleSpecifier("my-pkg", { containingFile: main });
+      expect(myPkgFile?.getFilePath()).to.equal("/node_modules/my-pkg/dist/index.d.ts");
+      expect(myPkgFile?.getTypeAliasOrThrow("PkgValue").getText()).to.equal("export type PkgValue = string;");
+
+      const expressFile = project.resolveModuleSpecifier("express", { containingFile: main });
+      expect(expressFile?.getFilePath()).to.equal("/node_modules/@types/express/index.d.ts");
+      expect(expressFile?.getInterfaceOrThrow("Application").getText()).to.equal("export interface Application {}");
+
+      expect(project.getSourceFiles()).to.deep.equal([main]);
+    });
+
+    it("should resolve tsconfig paths and reflect compilerOptions updates", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync(
+        "/repo/tsconfig.json",
+        JSON.stringify({
+          compilerOptions: {
+            baseUrl: ".",
+            paths: {
+              "@components/*": ["./src/components/*"],
+            },
+          },
+          include: ["src/**/*.ts"],
+        }),
+      );
+      fileSystem.writeFileSync("/repo/src/components/Foo.ts", "export class Foo {}");
+      fileSystem.writeFileSync("/repo/src/utils/bar.ts", "export const bar = 1;");
+
+      const project = new Project({ fileSystem, tsConfigFilePath: "/repo/tsconfig.json", skipLoadingLibFiles: true });
+      const fooFile = project.resolveModuleSpecifier("@components/Foo");
+      expect(fooFile?.getFilePath()).to.equal("/repo/src/components/Foo.ts");
+      expect(project.resolveModuleSpecifier("@utils/bar")).to.be.undefined;
+
+      project.compilerOptions.set({
+        paths: {
+          "@components/*": ["./src/components/*"],
+          "@utils/*": ["./src/utils/*"],
+        },
+      });
+      expect(project.resolveModuleSpecifier("@utils/bar")?.getFilePath()).to.equal("/repo/src/utils/bar.ts");
+    });
+
+    it("should resolve NodeNext .js specifiers and conditional exports using implied format and explicit resolutionMode", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync("/app/package.json", JSON.stringify({ name: "app", type: "module" }));
+      fileSystem.writeFileSync(
+        "/app/tsconfig.json",
+        JSON.stringify({
+          compilerOptions: {
+            module: "nodenext",
+            moduleResolution: "nodenext",
+          },
+          include: ["src/**/*"],
+        }),
+      );
+      fileSystem.writeFileSync("/app/src/foo.ts", "export const foo = 1;");
+      fileSystem.writeFileSync("/app/src/index.ts", "export const main = 1;");
+      fileSystem.writeFileSync("/app/src/cjs.cts", "export const cjs = 1;");
+      fileSystem.writeFileSync(
+        "/app/node_modules/dual-pkg/package.json",
+        JSON.stringify({
+          name: "dual-pkg",
+          exports: {
+            ".": {
+              import: { types: "./esm.d.mts", default: "./esm.mjs" },
+              require: { types: "./cjs.d.cts", default: "./cjs.cjs" },
+            },
+          },
+        }),
+      );
+      fileSystem.writeFileSync("/app/node_modules/dual-pkg/esm.d.mts", `export type Mode = "esm";`);
+      fileSystem.writeFileSync("/app/node_modules/dual-pkg/cjs.d.cts", `export type Mode = "cjs";`);
+
+      const project = new Project({ fileSystem, tsConfigFilePath: "/app/tsconfig.json", skipLoadingLibFiles: true });
+      const indexFile = project.getSourceFileOrThrow("/app/src/index.ts");
+      const cjsFile = project.getSourceFileOrThrow("/app/src/cjs.cts");
+
+      expect(project.resolveModuleSpecifier("./foo.js", { containingFile: indexFile })?.getFilePath()).to.equal("/app/src/foo.ts");
+      expect(project.resolveModuleSpecifier("dual-pkg")?.getFilePath()).to.equal("/app/node_modules/dual-pkg/esm.d.mts");
+      expect(project.resolveModuleSpecifier("dual-pkg", { containingFile: indexFile })?.getFilePath()).to.equal("/app/node_modules/dual-pkg/esm.d.mts");
+      expect(project.resolveModuleSpecifier("dual-pkg", { containingFile: cjsFile })?.getFilePath()).to.equal("/app/node_modules/dual-pkg/cjs.d.cts");
+
+      expect(project.resolveModuleSpecifier("dual-pkg", { containingFile: indexFile, resolutionMode: ModuleKind.CommonJS })?.getFilePath())
+        .to.equal("/app/node_modules/dual-pkg/cjs.d.cts");
+      expect(project.resolveModuleSpecifier("dual-pkg", { containingFile: cjsFile, resolutionMode: ModuleKind.ESNext })?.getFilePath())
+        .to.equal("/app/node_modules/dual-pkg/esm.d.mts");
+    });
+
+    it("should use a custom resolutionHost when provided", () => {
+      let receivedContainingSourceFile: ts.SourceFile | undefined;
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        skipLoadingLibFiles: true,
+        resolutionHost: (moduleResolutionHost, getCompilerOptions) => {
+          const denoHost = ResolutionHosts.deno(moduleResolutionHost, getCompilerOptions);
+          return {
+            resolveModuleNames: (moduleNames, containingFile, reusedNames, redirectedReference, options, containingSourceFile) => {
+              receivedContainingSourceFile = containingSourceFile;
+              return denoHost.resolveModuleNames!(moduleNames, containingFile, reusedNames, redirectedReference, options, containingSourceFile);
+            },
+          };
+        },
+      });
+      const target = project.createSourceFile("/Test.ts", "export class Test {}");
+      const main = project.createSourceFile("/main.ts", "export const x = 1;");
+
+      const resolved = project.resolveModuleSpecifier("./Test.ts", { containingFile: main });
+      expect(resolved).to.equal(target);
+      expect(receivedContainingSourceFile).to.equal(main.compilerNode);
+    });
+
+    it("should fall back to standard module resolution when a custom resolutionHost omits resolveModuleNames", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        skipLoadingLibFiles: true,
+        resolutionHost: () => ({
+          resolveTypeReferenceDirectives: () => [],
+        }),
+      });
+      const target = project.createSourceFile("/bar.ts", "export const bar = 1;");
+      const main = project.createSourceFile("/main.ts", "");
+
+      expect(project.resolveModuleSpecifier("./bar", { containingFile: main })).to.equal(target);
+    });
+
+    it("should preserve Type referential identity without resetting the compiler program", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync(
+        "/node_modules/example-module/package.json",
+        JSON.stringify({ name: "example-module", types: "dist/index.d.ts" }),
+      );
+      fileSystem.writeFileSync(
+        "/node_modules/example-module/dist/index.d.ts",
+        "export interface ExamplePayload { id: number; }\nexport type ExampleType = ExamplePayload;\n",
+      );
+      fileSystem.writeFileSync("/node_modules/other-module/package.json", JSON.stringify({ name: "other-module", types: "index.d.ts" }));
+      fileSystem.writeFileSync("/node_modules/other-module/index.d.ts", "export interface Other { ok: boolean; }\n");
+
+      const project = new Project({
+        fileSystem,
+        skipLoadingLibFiles: true,
+        compilerOptions: { moduleResolution: ModuleResolutionKind.Node10 },
+      });
+      const main = project.createSourceFile(
+        "/src/index.ts",
+        `import type { ExampleType } from "example-module";\nexport const value: ExampleType = { id: 1 };\n`,
+      );
+
+      const programBefore = project.getProgram().compilerObject;
+      const valueType = main.getVariableDeclarationOrThrow("value").getType();
+
+      const exampleFile1 = project.resolveModuleSpecifier("example-module", { containingFile: main })!;
+      const exampleType1 = exampleFile1.getExportedDeclarations().get("ExampleType")![0].getType();
+
+      // resolve an unrelated dependency that is not imported by the project
+      const otherFile = project.resolveModuleSpecifier("other-module", { containingFile: main })!;
+      expect(otherFile.getFilePath()).to.equal("/node_modules/other-module/index.d.ts");
+
+      const exampleFile2 = project.resolveModuleSpecifier("example-module", { containingFile: main })!;
+      const exampleType2 = exampleFile2.getExportedDeclarations().get("ExampleType")![0].getType();
+
+      expect(project.getProgram().compilerObject).to.equal(programBefore);
+      expect(exampleFile1).to.equal(exampleFile2);
+      expect(exampleType1).to.equal(valueType);
+      expect(exampleType2).to.equal(valueType);
+      expect(project.getSourceFiles()).to.deep.equal([main]);
+    });
+
+    it("should return undefined when a module specifier cannot be resolved or only exists as an ambient module", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const main = project.createSourceFile("/src/main.ts", "");
+      project.createSourceFile("/src/ambient.d.ts", `declare module "ambient-only" { export const x: number; }`);
+      const temp = project.createSourceFile("/src/temp.ts", "export const t = 1;");
+      temp.delete();
+
+      expect(project.resolveModuleSpecifier("./does-not-exist", { containingFile: main })).to.be.undefined;
+      expect(project.resolveModuleSpecifier("nonexistent-pkg")).to.be.undefined;
+      expect(project.resolveModuleSpecifier("ambient-only", { containingFile: main })).to.be.undefined;
+      expect(project.resolveModuleSpecifier("./temp", { containingFile: main })).to.be.undefined;
+    });
+
+    it("should throw when called on a disposed project", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      project.createSourceFile("/a.ts", "export const a = 1;");
+      project.dispose();
+
+      expect(() => project.resolveModuleSpecifier("./a")).to.throw(errors.InvalidOperationError);
+    });
+
+    it("should treat non-existent directory-denoting containingFile paths as directories", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.getCurrentDirectory = () => "/parent/nonexistent";
+      const project = new Project({ fileSystem, skipLoadingLibFiles: true });
+      const sibling = project.createSourceFile("/parent/sibling.ts", "export const sibling = 1;");
+
+      for (const containingFile of ["", ".", "/parent/nonexistent/.", "/parent/nonexistent/sub/..", "/parent/nonexistent\\.", "/parent/nonexistent\\sub\\.."]) {
+        expect(project.resolveModuleSpecifier("../sibling", { containingFile }), `../sibling from '${containingFile}'`).to.equal(sibling);
+        expect(project.resolveModuleSpecifier("./sibling", { containingFile }), `./sibling from '${containingFile}'`).to.be.undefined;
+      }
+
+      fileSystem.getCurrentDirectory = () => "/parent/nonexistent/deep";
+      expect(project.resolveModuleSpecifier("../sibling", { containingFile: ".." })).to.equal(sibling);
+      expect(project.resolveModuleSpecifier("./sibling", { containingFile: ".." })).to.be.undefined;
+    });
+
+    it("should return undefined without reading a directory when a custom resolutionHost returns invalid results", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.mkdirSync("/existing-dir");
+      const readPaths: string[] = [];
+      const originalReadFileSync = fileSystem.readFileSync.bind(fileSystem);
+      fileSystem.readFileSync = (filePath, encoding) => {
+        readPaths.push(filePath);
+        return originalReadFileSync(filePath, encoding);
+      };
+
+      const project = new Project({
+        fileSystem,
+        skipLoadingLibFiles: true,
+        resolutionHost: () => ({
+          resolveModuleNames: moduleNames => {
+            switch (moduleNames[0]) {
+              case "missing":
+                return [{ resolvedFileName: "/does-not-exist.ts" }];
+              case "empty":
+                return [{ resolvedFileName: "" }];
+              case "dir":
+                return [{ resolvedFileName: "/existing-dir" }];
+              case "undef-array":
+                return undefined as unknown as (ts.ResolvedModule | undefined)[];
+              default:
+                return [undefined];
+            }
+          },
+        }),
+      });
+
+      expect(project.resolveModuleSpecifier("missing")).to.be.undefined;
+      expect(project.resolveModuleSpecifier("empty")).to.be.undefined;
+      expect(project.resolveModuleSpecifier("dir")).to.be.undefined;
+      expect(project.resolveModuleSpecifier("undef-array")).to.be.undefined;
+      expect(readPaths).to.not.include("/existing-dir");
+    });
+
+    it("should resolve tsconfig paths without baseUrl and paths inherited via extends", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync(
+        "/repo/tsconfig.base.json",
+        JSON.stringify({
+          compilerOptions: {
+            paths: {
+              "@shared/*": ["./shared/*"],
+            },
+          },
+        }),
+      );
+      fileSystem.writeFileSync(
+        "/repo/app/tsconfig.json",
+        JSON.stringify({
+          extends: "../tsconfig.base.json",
+          include: ["src/**/*.ts"],
+        }),
+      );
+      fileSystem.writeFileSync("/repo/shared/util.ts", "export const util = 1;");
+      fileSystem.writeFileSync("/repo/app/src/index.ts", "export const x = 1;");
+
+      const extendedProject = new Project({ fileSystem, tsConfigFilePath: "/repo/app/tsconfig.json", skipLoadingLibFiles: true });
+      const extendedIndex = extendedProject.getSourceFileOrThrow("/repo/app/src/index.ts");
+      expect(extendedProject.resolveModuleSpecifier("@shared/util", { containingFile: extendedIndex })?.getFilePath())
+        .to.equal("/repo/shared/util.ts");
+
+      fileSystem.writeFileSync(
+        "/repo/standalone/tsconfig.json",
+        JSON.stringify({
+          compilerOptions: {
+            paths: {
+              "@local/*": ["./src/local/*"],
+            },
+          },
+          include: ["src/**/*.ts"],
+        }),
+      );
+      fileSystem.writeFileSync("/repo/standalone/src/local/item.ts", "export const item = 1;");
+
+      const noBaseUrlProject = new Project({ fileSystem, tsConfigFilePath: "/repo/standalone/tsconfig.json", skipLoadingLibFiles: true });
+      expect(noBaseUrlProject.resolveModuleSpecifier("@local/item")?.getFilePath())
+        .to.equal("/repo/standalone/src/local/item.ts");
+    });
+
+    it("should resolve json modules when resolveJsonModule is enabled", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync("/src/data.json", `{"hello": "world"}`);
+      const project = new Project({
+        fileSystem,
+        skipLoadingLibFiles: true,
+        compilerOptions: {
+          moduleResolution: ModuleResolutionKind.Node10,
+          resolveJsonModule: true,
+        },
+      });
+      const main = project.createSourceFile("/src/main.ts", "");
+
+      const jsonFile = project.resolveModuleSpecifier("./data.json", { containingFile: main });
+      expect(jsonFile?.getFilePath()).to.equal("/src/data.json");
+      expect(jsonFile?.getScriptKind()).to.equal(ScriptKind.JSON);
+      expect(project.getSourceFiles()).to.deep.equal([main]);
+    });
+
+    it("should infer NodeNext resolution mode from non-existent .mts and .cts containingFile paths", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync(
+        "/app/node_modules/dual-pkg/package.json",
+        JSON.stringify({
+          name: "dual-pkg",
+          exports: {
+            ".": {
+              import: { types: "./esm.d.mts" },
+              require: { types: "./cjs.d.cts" },
+            },
+          },
+        }),
+      );
+      fileSystem.writeFileSync("/app/node_modules/dual-pkg/esm.d.mts", `export const mode = "esm";`);
+      fileSystem.writeFileSync("/app/node_modules/dual-pkg/cjs.d.cts", `export const mode = "cjs";`);
+
+      const project = new Project({
+        fileSystem,
+        skipLoadingLibFiles: true,
+        compilerOptions: {
+          module: ModuleKind.NodeNext,
+          moduleResolution: ModuleResolutionKind.NodeNext,
+        },
+      });
+
+      expect(project.resolveModuleSpecifier("dual-pkg", { containingFile: "/app/virtual.mts" })?.getFilePath())
+        .to.equal("/app/node_modules/dual-pkg/esm.d.mts");
+      expect(project.resolveModuleSpecifier("dual-pkg", { containingFile: "/app/virtual.cts" })?.getFilePath())
+        .to.equal("/app/node_modules/dual-pkg/cjs.d.cts");
+    });
+
+    it("should throw when containingFile is a forgotten SourceFile", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const main = project.createSourceFile("/main.ts", "");
+      project.createSourceFile("/foo.ts", "export const foo = 1;");
+      main.forget();
+
+      expect(() => project.resolveModuleSpecifier("./foo", { containingFile: main })).to.throw(errors.InvalidOperationError);
+      expect(() => project.resolveModuleSpecifierOrThrow("./foo", { containingFile: main })).to.throw(errors.InvalidOperationError);
+    });
+  });
+
+  describe(nameof<Project>("resolveModuleSpecifierOrThrow"), () => {
+    it("should return the resolved source file when found", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const foo = project.createSourceFile("/foo.ts", "export const foo = 1;");
+      const main = project.createSourceFile("/main.ts", "");
+
+      expect(project.resolveModuleSpecifierOrThrow("./foo")).to.equal(foo);
+      expect(project.resolveModuleSpecifierOrThrow("./foo", { containingFile: main })).to.equal(foo);
+    });
+
+    it("should throw with default and custom messages when resolution fails", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const main = project.createSourceFile("/src/main.ts", "");
+
+      expect(() => project.resolveModuleSpecifierOrThrow("./missing"))
+        .to.throw(errors.InvalidOperationError, "Could not resolve module specifier './missing'.");
+      expect(() => project.resolveModuleSpecifierOrThrow("./missing", { containingFile: main }))
+        .to.throw(errors.InvalidOperationError, "Could not resolve module specifier './missing' from '/src/main.ts'.");
+      expect(() => project.resolveModuleSpecifierOrThrow("./missing", { containingFile: "/src/other.ts" }))
+        .to.throw(errors.InvalidOperationError, "Could not resolve module specifier './missing' from '/src/other.ts'.");
+      expect(() => project.resolveModuleSpecifierOrThrow("./missing", "Custom error message"))
+        .to.throw(errors.InvalidOperationError, "Custom error message");
+      expect(() => project.resolveModuleSpecifierOrThrow("./missing", () => "Custom lazy message"))
+        .to.throw(errors.InvalidOperationError, "Custom lazy message");
+      expect(() => project.resolveModuleSpecifierOrThrow("./missing", { containingFile: main }, "Custom with options"))
+        .to.throw(errors.InvalidOperationError, "Custom with options");
+      expect(() => project.resolveModuleSpecifierOrThrow("./missing", undefined, () => "Custom with undefined options"))
+        .to.throw(errors.InvalidOperationError, "Custom with undefined options");
     });
   });
 });

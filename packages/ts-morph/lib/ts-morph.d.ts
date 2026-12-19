@@ -469,6 +469,27 @@ export declare class Directory {
    * @param directory - Directory.
    */
   getRelativePathAsModuleSpecifierTo(directory: Directory): string;
+  /**
+   * Resolves a module specifier relative to this directory using the project's module resolution settings.
+   * @param moduleSpecifier - Module specifier to resolve (ex. `"./foo"`, `"express"`).
+   * @param options - Optional resolution options.
+   */
+  resolveModuleSpecifier(moduleSpecifier: string, options?: ResolveModuleSpecifierOptions): SourceFile | undefined;
+  /**
+   * Resolves a module specifier relative to this directory using the project's module resolution settings,
+   * or throws if it cannot be resolved.
+   * @param moduleSpecifier - Module specifier to resolve (ex. `"./foo"`, `"express"`).
+   * @param message - Optional error message.
+   */
+  resolveModuleSpecifierOrThrow(moduleSpecifier: string, message?: string | (() => string)): SourceFile;
+  /**
+   * Resolves a module specifier relative to this directory using the project's module resolution settings,
+   * or throws if it cannot be resolved.
+   * @param moduleSpecifier - Module specifier to resolve (ex. `"./foo"`, `"express"`).
+   * @param options - Optional resolution options.
+   * @param message - Optional error message.
+   */
+  resolveModuleSpecifierOrThrow(moduleSpecifier: string, options: ResolveModuleSpecifierOptions | undefined, message?: string | (() => string)): SourceFile;
   /** Gets the project. */
   getProject(): Project;
   /** Gets if the directory was forgotten. */
@@ -532,6 +553,27 @@ export declare class Project {
    * not specifying to not add the source files.
    */
   resolveSourceFileDependencies(): SourceFile[];
+  /**
+   * Resolves a module specifier to a source file using the project's module resolution settings.
+   * @param moduleSpecifier - Module specifier to resolve (ex. `"./foo"`, `"express"`).
+   * @param options - Optional resolution options.
+   */
+  resolveModuleSpecifier(moduleSpecifier: string, options?: ProjectResolveModuleSpecifierOptions): SourceFile | undefined;
+  /**
+   * Resolves a module specifier to a source file using the project's module resolution settings,
+   * or throws if it cannot be resolved.
+   * @param moduleSpecifier - Module specifier to resolve (ex. `"./foo"`, `"express"`).
+   * @param message - Optional error message.
+   */
+  resolveModuleSpecifierOrThrow(moduleSpecifier: string, message?: string | (() => string)): SourceFile;
+  /**
+   * Resolves a module specifier to a source file using the project's module resolution settings,
+   * or throws if it cannot be resolved.
+   * @param moduleSpecifier - Module specifier to resolve (ex. `"./foo"`, `"express"`).
+   * @param options - Optional resolution options.
+   * @param message - Optional error message.
+   */
+  resolveModuleSpecifierOrThrow(moduleSpecifier: string, options: ProjectResolveModuleSpecifierOptions | undefined, message?: string | (() => string)): SourceFile;
   /**
    * Adds an existing directory from the path or returns undefined if it doesn't exist.
    *
@@ -785,6 +827,15 @@ export interface ProjectOptions {
   fileSystem?: FileSystemHost;
   /** Creates a resolution host for specifying custom module and/or type reference directive resolution. */
   resolutionHost?: ResolutionHostFactory;
+}
+
+/** Options for resolving a module specifier from a project. */
+export interface ProjectResolveModuleSpecifierOptions extends ResolveModuleSpecifierOptions {
+  /**
+   * Source file, file path, or directory path to resolve the module specifier from.
+   * Defaults to a virtual file in the project's tsconfig directory, or the current directory when no tsconfig is used.
+   */
+  containingFile?: SourceFile | string;
 }
 
 /** Options for creating a source file. */
@@ -7726,6 +7777,15 @@ export interface SourceFileMoveOptions {
 export interface SourceFileEmitOptions extends EmitOptionsBase {
 }
 
+/** Options for resolving a module specifier. */
+export interface ResolveModuleSpecifierOptions {
+  /**
+   * Resolution mode to use when resolving conditional exports (ex. under Node16, NodeNext, or Bundler module resolution).
+   * Defaults to the containing file's implied module format.
+   */
+  resolutionMode?: ts.ResolutionMode;
+}
+
 declare const SourceFileBase: Constructor<ModuledNode> & Constructor<StatementedNode> & Constructor<TextInsertableNode> & typeof Node;
 
 export declare class SourceFile extends SourceFileBase<ts.SourceFile> {
@@ -7975,6 +8035,27 @@ export declare class SourceFile extends SourceFileBase<ts.SourceFile> {
    * @param directory - Directory.
    */
   getRelativePathAsModuleSpecifierTo(directory: Directory): string;
+  /**
+   * Resolves a module specifier relative to this source file using the project's module resolution settings.
+   * @param moduleSpecifier - Module specifier to resolve (ex. `"./foo"`, `"express"`).
+   * @param options - Optional resolution options.
+   */
+  resolveModuleSpecifier(moduleSpecifier: string, options?: ResolveModuleSpecifierOptions): SourceFile | undefined;
+  /**
+   * Resolves a module specifier relative to this source file using the project's module resolution settings,
+   * or throws if it cannot be resolved.
+   * @param moduleSpecifier - Module specifier to resolve (ex. `"./foo"`, `"express"`).
+   * @param message - Optional error message.
+   */
+  resolveModuleSpecifierOrThrow(moduleSpecifier: string, message?: string | (() => string)): SourceFile;
+  /**
+   * Resolves a module specifier relative to this source file using the project's module resolution settings,
+   * or throws if it cannot be resolved.
+   * @param moduleSpecifier - Module specifier to resolve (ex. `"./foo"`, `"express"`).
+   * @param options - Optional resolution options.
+   * @param message - Optional error message.
+   */
+  resolveModuleSpecifierOrThrow(moduleSpecifier: string, options: ResolveModuleSpecifierOptions | undefined, message?: string | (() => string)): SourceFile;
   /**
    * Subscribe to when the source file is modified.
    * @param subscription - Subscription.
