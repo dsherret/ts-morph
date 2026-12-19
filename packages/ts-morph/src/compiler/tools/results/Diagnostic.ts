@@ -74,11 +74,20 @@ export class Diagnostic<TCompilerObject extends ts.Diagnostic = ts.Diagnostic> {
    * Gets the line number.
    */
   getLineNumber() {
-    const sourceFile = this.getSourceFile();
     const start = this.getStart();
-    if (sourceFile == null || start == null)
+    if (start == null)
       return undefined;
-    return StringUtils.getLineNumberAtPos(sourceFile.getFullText(), start);
+    const sourceFile = this.getSourceFile();
+    if (sourceFile != null)
+      return StringUtils.getLineNumberAtPos(sourceFile.getFullText(), start);
+    const fileName = this.compilerObject.fileName;
+    if (fileName == null || this._context == null)
+      return undefined;
+    const fileText = this._context.fileSystemWrapper.readFileIfExistsSync(
+      this._context.fileSystemWrapper.getStandardizedAbsolutePath(fileName),
+      this._context.getEncoding(),
+    );
+    return fileText == null ? undefined : StringUtils.getLineNumberAtPos(fileText, start);
   }
 
   /**

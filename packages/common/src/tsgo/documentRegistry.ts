@@ -25,7 +25,7 @@ import { ModuleKind } from "../../../../submodules/typescript-go/packages/typesc
 import { ScriptKind } from "../../../../submodules/typescript-go/packages/typescript/enums/scriptKind.js";
 import { createVirtualFileSystem, type FileSystem } from "./fileSystemAdapter";
 import type { ModuleNameResolver } from "./resolutionHost";
-import { type CompilerFormatCodeSettings, type CompilerOptions, getDefaultEmitContext } from "./ts";
+import { type CompilerFormatCodeSettings, type CompilerOptions, getDefaultEmitContext, type ProjectReference } from "./ts";
 import { createWasmAPI } from "./wasmModule";
 
 /**
@@ -49,6 +49,8 @@ export interface DocumentRegistryOptions {
   resolveModuleName?: ModuleNameResolver;
   /** Compiler options for the registry's project. */
   compilerOptions?: CompilerOptions;
+  /** Project references from the project's tsconfig.json. */
+  projectReferences?: ReadonlyArray<ProjectReference>;
   /** Files to seed the registry with, as path → contents. */
   files?: Record<string, string>;
   /**
@@ -95,6 +97,7 @@ export class DocumentRegistry {
   readonly #baseFs: FileSystem | undefined;
   readonly #api: API;
   readonly #resolveModuleName: ModuleNameResolver | undefined;
+  readonly #projectReferences: ReadonlyArray<ProjectReference> | undefined;
   readonly #versions = new Map<string, number>();
   readonly #rootFiles = new Set<string>();
   readonly #retiredSnapshots: { snapshot: Snapshot; retiredAtGeneration: number }[] = [];
@@ -139,6 +142,9 @@ export class DocumentRegistry {
   constructor(options: DocumentRegistryOptions = {}) {
     this.#compilerOptions = options.compilerOptions ?? {};
     this.#resolveModuleName = options.resolveModuleName;
+    this.#projectReferences = options.projectReferences != null && options.projectReferences.length > 0
+      ? options.projectReferences
+      : undefined;
     for (const fileName of Object.keys(options.files ?? {})) {
       this.#versions.set(fileName, 0);
       this.#rootFiles.add(fileName);
@@ -149,9 +155,16 @@ export class DocumentRegistry {
       useCaseSensitiveFileNames: options.useCaseSensitiveFileNames,
     });
     this.#baseFs = options.fs;
+    const baseFs = options.fs != null && this.#projectReferences != null
+      ? withSelfConfigCycleGuard(
+        options.fs,
+        () => this.#compilerOptions,
+        options.useCaseSensitiveFileNames ?? true,
+      )
+      : options.fs;
     this.#api = createWasmAPI({
       cwd: "/",
-      fs: options.fs == null ? this.#fs : overlay(this.#fs, options.fs),
+      fs: baseFs == null ? this.#fs : overlay(this.#fs, baseFs),
       defaultLibraryPath: options.libFolderPath,
       useCaseSensitiveFileNames: options.useCaseSensitiveFileNames,
       initialHeapSize: options.initialHeapSize,
@@ -517,7 +530,7 @@ export class DocumentRegistry {
   }
 
   #rawCompilerOptions(): RawCompilerOptions {
-    return toRawCompilerOptions(this.#compilerOptions, commonDirectoryOf(this.#commonDirectoryParts));
+    return toRawCompilerOptions(this.#compilerOptions, commonDirectoryOf(this.#commonDirectoryParts), this.#projectReferences != null);
   }
 
   #ensureModuleResolver(compilerOptions: RawCompilerOptions): ModuleResolver | undefined {
@@ -639,14 +652,16 @@ export class DocumentRegistry {
     this.#snapshotsOpened++;
 
     let snapshot: Snapshot;
-    if (previous == null || this.#projectId == null) {
+    // tsgo's invalidateAll does not reload extended base configs cached in the config registry
+    if (previous == null || this.#projectId == null || (fileNotifications?.invalidateAll && this.#projectReferences != null)) {
       const compilerOptions = this.#rawCompilerOptions();
       const moduleResolver = this.#ensureModuleResolver(compilerOptions);
+      const programOptions = this.#programOptions(moduleResolver);
       const created = this.#api.createSnapshot({
         createPrograms: [{
           rootFiles: [...this.#rootFiles],
           compilerOptions,
-          ...moduleResolver != null ? { options: { moduleResolver } } : {},
+          ...programOptions != null ? { options: programOptions } : {},
         }],
         ensurePrograms: true,
       });
@@ -657,11 +672,12 @@ export class DocumentRegistry {
       if (needsReconfigure) {
         const compilerOptions = this.#rawCompilerOptions();
         const moduleResolver = this.#ensureModuleResolver(compilerOptions);
+        const programOptions = this.#programOptions(moduleResolver);
         reconfigurePrograms = [{
           id: this.#projectId,
           rootFiles: [...this.#rootFiles],
           compilerOptions,
-          ...moduleResolver != null ? { options: { moduleResolver } } : {},
+          ...programOptions != null ? { options: programOptions } : {},
         }];
       }
       snapshot = previous.update({
@@ -678,6 +694,15 @@ export class DocumentRegistry {
     if (project == null)
       throw new Error(`Could not open synthetic project ${this.#projectId}`);
     this.#project = project;
+  }
+
+  #programOptions(moduleResolver: ModuleResolver | undefined) {
+    if (moduleResolver == null && this.#projectReferences == null)
+      return undefined;
+    return {
+      ...moduleResolver != null ? { moduleResolver } : {},
+      ...this.#projectReferences != null ? { projectReferences: this.#projectReferences } : {},
+    };
   }
 
   #retire(snapshot: Snapshot, handedOutObjects: boolean, retiredAtGeneration: number): void {
@@ -719,6 +744,35 @@ function withDefaultEmitContext(options: PrintNodeOptions | undefined): PrintNod
 }
 
 /**
+ * Prevents circular project references from mapping this synthetic program's own
+ * root files to unbuilt `.d.ts` outputs when a referenced project points back to
+ * this project's `configFilePath`.
+ */
+function withSelfConfigCycleGuard(
+  base: FileSystem,
+  getCompilerOptions: () => CompilerOptions,
+  useCaseSensitiveFileNames: boolean,
+): FileSystem {
+  return {
+    ...base,
+    readFile: path => {
+      const compilerOptions = getCompilerOptions();
+      const selfConfigPath = typeof compilerOptions.configFilePath === "string" ? compilerOptions.configFilePath : undefined;
+      if (selfConfigPath != null && isSameFilePath(path, selfConfigPath, useCaseSensitiveFileNames) && base.fileExists?.(path)) {
+        return compilerOptions.composite === true
+          ? `{"compilerOptions":{"composite":true},"files":[]}`
+          : `{"compilerOptions":{},"files":[]}`;
+      }
+      return base.readFile?.(path);
+    },
+  };
+}
+
+function isSameFilePath(a: string, b: string, useCaseSensitiveFileNames: boolean): boolean {
+  return useCaseSensitiveFileNames ? a === b : a.toLowerCase() === b.toLowerCase();
+}
+
+/**
  * Layers the registry's own files over a wider file system.
  *
  * The registry holds the text of every file ts-morph has given it, which for an
@@ -752,7 +806,11 @@ function overlay(registry: FileSystem, base: FileSystem): FileSystem {
  * Normalizes ts-morph compiler options into the {@link RawCompilerOptions}
  * expected by `createPrograms` and `reconfigurePrograms`.
  */
-function toRawCompilerOptions(compilerOptions: CompilerOptions, commonDirectory: string | undefined): RawCompilerOptions {
+function toRawCompilerOptions(
+  compilerOptions: CompilerOptions,
+  commonDirectory: string | undefined,
+  hasProjectReferences: boolean,
+): RawCompilerOptions {
   const result: Record<string, unknown> = { allowJs: true, allowNonTsExtensions: true };
   let configFilePath: string | undefined;
   for (const [name, value] of Object.entries(compilerOptions)) {
@@ -762,6 +820,10 @@ function toRawCompilerOptions(compilerOptions: CompilerOptions, commonDirectory:
       configFilePath = value;
     result[name] = value;
   }
+
+  // synthetic programs redirect project references to source files unless disabled
+  if (hasProjectReferences && result.disableSourceOfProjectReferenceRedirect == null)
+    result.disableSourceOfProjectReferenceRedirect = true;
 
   // incremental without a tsBuildInfoFile requires a configFilePath for the compiler to locate build info
   if (result.incremental === true && result.tsBuildInfoFile == null && configFilePath == null)

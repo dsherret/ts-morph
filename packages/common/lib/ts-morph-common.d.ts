@@ -5,6 +5,7 @@ type PrintNodeOptions = ts.PrintNodeOptions;
 type Node = ts.Node;
 type SourceFile = ts.SourceFile;
 import printNode = ts.printNode;
+import ProjectReference = ts.ProjectReference;
 type Diagnostic = ts.Diagnostic;
 import ModuleResolutionHost = ts.ModuleResolutionHost;
 type Program = ts.Program;
@@ -35,6 +36,7 @@ export declare class TsConfigResolver {
     getCompilerOptions(): ts.CompilerOptions;
     /** Gets the diagnostics from parsing the tsconfig. */
     getErrors(): ts.Diagnostic[];
+    getProjectReferences(): ReadonlyArray<ts.ProjectReference> | undefined;
     getPaths(compilerOptions?: ts.CompilerOptions): {
         filePaths: StandardizedFilePath[];
         directoryPaths: StandardizedFilePath[];
@@ -915,6 +917,8 @@ export interface DocumentRegistryOptions {
     resolveModuleName?: ModuleNameResolver;
     /** Compiler options for the registry's project. */
     compilerOptions?: CompilerOptions;
+    /** Project references from the project's tsconfig.json. */
+    projectReferences?: ReadonlyArray<ProjectReference>;
     /** Files to seed the registry with, as path → contents. */
     files?: Record<string, string>;
     /**

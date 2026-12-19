@@ -23,6 +23,7 @@ export interface ProjectContextCreationParams {
   fileSystemWrapper: TransactionalFileSystem;
   compilerOptionsContainer: CompilerOptionsContainer;
   configFileParsingDiagnostics: ts.Diagnostic[];
+  projectReferences?: ReadonlyArray<ts.ProjectReference>;
   createLanguageService: boolean;
   typeChecker?: ts.TypeChecker;
   skipLoadingLibFiles: boolean | undefined;
@@ -42,6 +43,7 @@ export class ProjectContext {
   readonly #project: Project | undefined;
   #moduleResolutionHost: ts.ModuleResolutionHost | undefined;
   readonly #hasCustomResolutionHost: boolean;
+  readonly #hasProjectReferences: boolean;
   #isDisposed = false;
 
   get project(): Project {
@@ -64,6 +66,8 @@ export class ProjectContext {
   readonly libFolderPath: string | undefined;
   /** Bytes of linear memory reserved for the compiler's heap before it starts. */
   readonly initialHeapSize: number | undefined;
+  /** Project references from the project's tsconfig.json. */
+  readonly projectReferences: ReadonlyArray<ts.ProjectReference> | undefined;
   /**
    * Resolves module specifiers in place of the compiler, or undefined when the
    * project did not ask to. Built here rather than per call so a host that
@@ -74,11 +78,13 @@ export class ProjectContext {
   constructor(params: ProjectContextCreationParams) {
     this.#project = params.project;
     this.#hasCustomResolutionHost = params.resolutionHost != null;
+    this.#hasProjectReferences = params.projectReferences != null && params.projectReferences.length > 0;
     this.fileSystemWrapper = params.fileSystemWrapper;
     this.#compilerOptions = params.compilerOptionsContainer;
     this.skipLoadingLibFiles = params.skipLoadingLibFiles;
     this.libFolderPath = params.libFolderPath;
     this.initialHeapSize = params.initialHeapSize;
+    this.projectReferences = params.projectReferences;
     this.resolutionHost = params.resolutionHost?.(() => getNormalizedCompilerOptions(this.#compilerOptions.get(), this.fileSystemWrapper));
     this.compilerFactory = new CompilerFactory(this);
     this.inProjectCoordinator = new InProjectCoordinator(this.compilerFactory);
@@ -146,6 +152,13 @@ export class ProjectContext {
    */
   hasCustomResolutionHost() {
     return this.#hasCustomResolutionHost;
+  }
+
+  /**
+   * Gets if project references were provided.
+   */
+  hasProjectReferences() {
+    return this.#hasProjectReferences;
   }
 
   /**

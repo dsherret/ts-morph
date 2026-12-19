@@ -20,6 +20,8 @@ export interface SourceFileCacheOptions {
   libFolderPath?: string;
   /** Resolves module specifiers in place of the compiler. */
   resolutionHost?: ResolutionHost;
+  /** Project references from the project's tsconfig.json. */
+  projectReferences?: ReadonlyArray<ts.ProjectReference>;
   /** Bytes of linear memory reserved for the compiler's heap before it starts. */
   initialHeapSize?: number;
 }
@@ -58,6 +60,7 @@ export class SourceFileCache {
       libFolderPath: getLibFolderPath(options),
       useCaseSensitiveFileNames: fileSystemWrapper.getFileSystem().isCaseSensitive(),
       resolveModuleName: toModuleNameResolver(options.resolutionHost),
+      projectReferences: options.projectReferences,
       initialHeapSize: options.initialHeapSize,
     });
 

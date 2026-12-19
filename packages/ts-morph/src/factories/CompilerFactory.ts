@@ -100,6 +100,7 @@ export class CompilerFactory {
       // the compiler asks this before resolving a specifier itself; absent when
       // the project named no resolution host, which is when it costs nothing
       resolveModuleName: toModuleNameResolver(context.resolutionHost),
+      projectReferences: context.projectReferences,
       // undefined unless the project named a folder, which leaves the compiler
       // reading the lib files it carries inside the wasm module
       libFolderPath: getLibFolderPath(context),
@@ -865,8 +866,13 @@ export class CompilerFactory {
    */
   getDiagnostic(diagnostic: ts.Diagnostic): Diagnostic {
     return this.#diagnosticCache.getOrCreate(diagnostic, () => {
-      if (diagnostic.fileName != null)
+      if (
+        diagnostic.fileName != null
+        && diagnostic.pos >= 0
+        && this.containsSourceFileAtPath(this.#context.fileSystemWrapper.getStandardizedAbsolutePath(diagnostic.fileName))
+      ) {
         return new DiagnosticWithLocation(this.#context, diagnostic as ts.DiagnosticWithLocation);
+      }
       return new Diagnostic(this.#context, diagnostic);
     });
   }

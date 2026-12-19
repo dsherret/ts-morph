@@ -191,6 +191,7 @@ export class Project {
       libFolderPath: options.libFolderPath,
       skipLoadingLibFiles: options.skipLoadingLibFiles,
       resolutionHost: options.resolutionHost?.(() => getNormalizedCompilerOptions(this.compilerOptions.get(), this.#fileSystemWrapper)),
+      projectReferences: tsConfigResolver?.getProjectReferences(),
       initialHeapSize: options.initialHeapSize,
     });
     this.fileSystem = createInvalidatingFileSystemProxy(

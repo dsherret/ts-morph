@@ -137,6 +137,7 @@ export class Project {
       fileSystemWrapper,
       createLanguageService: true,
       configFileParsingDiagnostics: tsConfigResolver?.getErrors() ?? [],
+      projectReferences: tsConfigResolver?.getProjectReferences(),
       skipLoadingLibFiles: options.skipLoadingLibFiles,
       libFolderPath: options.libFolderPath,
       resolutionHost: options.resolutionHost,
