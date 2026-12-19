@@ -6244,9 +6244,9 @@ export declare class IndexSignatureDeclaration extends IndexSignatureDeclaration
   getKeyType(): Type;
   /**
    * Sets the key type.
-   * @param type - Type.
+   * @param type - Text or writer function to set the key type with.
    */
-  setKeyType(type: string): this;
+  setKeyType(type: string | WriterFunction): this;
   /** Gets the key type node. */
   getKeyTypeNode(): TypeNode;
   /** Removes the index signature. */
@@ -11018,7 +11018,7 @@ export interface IndexSignatureDeclarationStructure extends Structure, IndexSign
 
 interface IndexSignatureDeclarationSpecificStructure extends KindedStructure<StructureKind.IndexSignature> {
   keyName?: string;
-  keyType?: string;
+  keyType?: string | WriterFunction;
 }
 
 export interface InterfaceDeclarationStructure extends Structure, NamedNodeStructure, InterfaceDeclarationSpecificStructure, ExtendsClauseableNodeStructure, TypeParameteredNodeStructure, JSDocableNodeStructure, AmbientableNodeStructure, ExportableNodeStructure, TypeElementMemberedNodeStructure {

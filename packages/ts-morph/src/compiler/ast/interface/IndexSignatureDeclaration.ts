@@ -1,6 +1,8 @@
 import { errors, ts } from "@ts-morph/common";
 import { removeClassMember } from "../../../manipulation";
 import { IndexSignatureDeclarationSpecificStructure, IndexSignatureDeclarationStructure, StructureKind } from "../../../structures";
+import { WriterFunction } from "../../../types";
+import { getTextFromStringOrWriter } from "../../../utils";
 import { Type } from "../../types";
 import { BindingName } from "../aliases";
 import { ChildOrderableNode, JSDocableNode, ModifierableNode, ReadonlyableNode, ReturnTypedNode, StaticableNode } from "../base";
@@ -52,15 +54,16 @@ export class IndexSignatureDeclaration extends IndexSignatureDeclarationBase<ts.
 
   /**
    * Sets the key type.
-   * @param type - Type.
+   * @param type - Text or writer function to set the key type with.
    */
-  setKeyType(type: string) {
-    errors.throwIfWhitespaceOrNotString(type, "type");
+  setKeyType(type: string | WriterFunction) {
+    const text = getTextFromStringOrWriter(this._getWriterWithQueuedChildIndentation(), type);
+    errors.throwIfWhitespaceOrNotString(text, "type");
     const keyTypeNode = this.getKeyTypeNode();
-    if (keyTypeNode.getText() === type)
+    if (keyTypeNode.getText() === text)
       return this;
 
-    keyTypeNode.replaceWithText(type, this._getWriterWithQueuedChildIndentation());
+    keyTypeNode.replaceWithText(text, this._getWriter());
 
     return this;
   }
@@ -109,7 +112,7 @@ export class IndexSignatureDeclaration extends IndexSignatureDeclarationBase<ts.
     return callBaseGetStructure<IndexSignatureDeclarationSpecificStructure>(IndexSignatureDeclarationBase.prototype, this, {
       kind: StructureKind.IndexSignature,
       keyName: this.getKeyName(),
-      keyType: keyTypeNode.getText(),
+      keyType: keyTypeNode.getText({ trimLeadingIndentation: true }),
     });
   }
 }
