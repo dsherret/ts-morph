@@ -7987,6 +7987,17 @@ interface CommonIdentifierBase {
    */
   getDefinitionNodes(): Node[];
   /**
+   * Gets the first definition node of the identifier that matches the provided syntax kind or returns undefined if it doesn't exist.
+   * @param kind - Syntax kind to find the definition node by.
+   */
+  getDefinitionNodeByKind<TKind extends SyntaxKind>(kind: TKind): KindToNodeMappings[TKind] | undefined;
+  /**
+   * Gets the first definition node of the identifier that matches the provided syntax kind or throws if it doesn't exist.
+   * @param kind - Syntax kind to find the definition node by.
+   * @param message - Optional custom error message.
+   */
+  getDefinitionNodeByKindOrThrow<TKind extends SyntaxKind>(kind: TKind, message?: string | (() => string)): KindToNodeMappings[TKind];
+  /**
    * Gets the definitions of the identifier.
    * @remarks This is similar to "go to definition." Use `.getDefinitionNodes()` if you only care about the nodes.
    */

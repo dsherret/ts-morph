@@ -62,6 +62,13 @@ Or just get the nodes:
 const nodes = identifier.getDefinitionNodes();
 ```
 
+Or get the first definition node matching a specific syntax kind:
+
+```ts
+const classDec = identifier.getDefinitionNodeByKind(SyntaxKind.ClassDeclaration);
+const classDecOrThrow = identifier.getDefinitionNodeByKindOrThrow(SyntaxKind.ClassDeclaration);
+```
+
 ### Get Implementations
 
 Gets the implementations of the identifier. This is similar to "go to implementation" functionality that exists with TypeScript in most IDEs.
