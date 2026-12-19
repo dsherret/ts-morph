@@ -1,4 +1,4 @@
-import { IndexKind, nameof, SymbolFlags, SyntaxKind, ts } from "@ts-morph/common";
+import { IndexKind, nameof, SymbolFlags, SyntaxKind, ts, TypeFlags } from "@ts-morph/common";
 import { expect } from "chai";
 import { CallExpression, NamedNode, Node, SourceFile, TypeChecker } from "../../../compiler";
 import { getInfoFromText, getInfoFromTextWithDescendant } from "../testHelpers";
@@ -217,6 +217,285 @@ describe("TypeChecker", () => {
           return checker.getTypeAtLocation(sourceFile.getVariableDeclarationOrThrow("x")).getText();
         });
       }).to.throw(ts.OperationCanceledException);
+    });
+  });
+
+  describe(nameof<TypeChecker>("getAnyType"), () => {
+    it("should get the intrinsic any type", () => {
+      const { project } = getInfoFromText("");
+      const typeChecker = project.getTypeChecker();
+      const anyType = typeChecker.getAnyType();
+      const stringType = typeChecker.getStringType();
+
+      expect(anyType.isAny()).to.be.true;
+      expect(anyType.getText()).to.equal("any");
+      expect(typeChecker.isTypeAssignableTo(stringType, anyType)).to.be.true;
+      expect(typeChecker.isTypeAssignableTo(anyType, stringType)).to.be.true;
+    });
+  });
+
+  describe(nameof<TypeChecker>("getStringType"), () => {
+    it("should get the intrinsic string type", () => {
+      const { sourceFile, project } = getInfoFromText("declare const a: string; const b = 'hello';");
+      const typeChecker = project.getTypeChecker();
+      const stringType = typeChecker.getStringType();
+
+      expect(stringType.isString()).to.be.true;
+      expect(stringType.getText()).to.equal("string");
+      expect(stringType).to.equal(sourceFile.getVariableDeclarationOrThrow("a").getType());
+      expect(typeChecker.isTypeAssignableTo(sourceFile.getVariableDeclarationOrThrow("b").getType(), stringType)).to.be.true;
+      expect(typeChecker.isTypeAssignableTo(stringType, sourceFile.getVariableDeclarationOrThrow("b").getType())).to.be.false;
+      expect(typeChecker.isTypeAssignableTo(typeChecker.getNumberType(), stringType)).to.be.false;
+    });
+  });
+
+  describe(nameof<TypeChecker>("getStringLiteralType"), () => {
+    it("should get string literal types", () => {
+      const { sourceFile, project } = getInfoFromText("const a = 'hello';");
+      const typeChecker = project.getTypeChecker();
+      const helloType = typeChecker.getStringLiteralType("hello");
+      const worldType = typeChecker.getStringLiteralType("world");
+      const emptyType = typeChecker.getStringLiteralType("");
+
+      expect(helloType.isStringLiteral()).to.be.true;
+      expect(helloType.getText()).to.equal(`"hello"`);
+      expect(helloType.getLiteralValue()).to.equal("hello");
+      expect(helloType.compilerType.value).to.equal("hello");
+      expect(emptyType.getText()).to.equal(`""`);
+      expect(emptyType.getLiteralValue()).to.equal("");
+      expect(typeChecker.isTypeAssignableTo(helloType, typeChecker.getStringType())).to.be.true;
+      expect(typeChecker.isTypeAssignableTo(helloType, worldType)).to.be.false;
+      expect(typeChecker.isTypeAssignableTo(sourceFile.getVariableDeclarationOrThrow("a").getType(), helloType)).to.be.true;
+    });
+  });
+
+  describe(nameof<TypeChecker>("getNumberType"), () => {
+    it("should get the intrinsic number type", () => {
+      const { sourceFile, project } = getInfoFromText("declare const a: number; const b = 42;");
+      const typeChecker = project.getTypeChecker();
+      const numberType = typeChecker.getNumberType();
+
+      expect(numberType.isNumber()).to.be.true;
+      expect(numberType.getText()).to.equal("number");
+      expect(numberType).to.equal(sourceFile.getVariableDeclarationOrThrow("a").getType());
+      expect(typeChecker.isTypeAssignableTo(sourceFile.getVariableDeclarationOrThrow("b").getType(), numberType)).to.be.true;
+      expect(typeChecker.isTypeAssignableTo(typeChecker.getStringType(), numberType)).to.be.false;
+    });
+  });
+
+  describe(nameof<TypeChecker>("getNumberLiteralType"), () => {
+    it("should get number literal types", () => {
+      const { sourceFile, project } = getInfoFromText("const a = 42;");
+      const typeChecker = project.getTypeChecker();
+      const fortyTwoType = typeChecker.getNumberLiteralType(42);
+      const negativeType = typeChecker.getNumberLiteralType(-3.5);
+      const zeroType = typeChecker.getNumberLiteralType(0);
+
+      expect(fortyTwoType.isNumberLiteral()).to.be.true;
+      expect(fortyTwoType.getText()).to.equal("42");
+      expect(fortyTwoType.getLiteralValue()).to.equal(42);
+      expect(fortyTwoType.compilerType.value).to.equal(42);
+      expect(negativeType.getText()).to.equal("-3.5");
+      expect(negativeType.getLiteralValue()).to.equal(-3.5);
+      expect(zeroType.getText()).to.equal("0");
+      expect(typeChecker.isTypeAssignableTo(fortyTwoType, typeChecker.getNumberType())).to.be.true;
+      expect(typeChecker.isTypeAssignableTo(fortyTwoType, negativeType)).to.be.false;
+      expect(typeChecker.isTypeAssignableTo(sourceFile.getVariableDeclarationOrThrow("a").getType(), fortyTwoType)).to.be.true;
+    });
+  });
+
+  describe(nameof<TypeChecker>("getBigIntType"), () => {
+    it("should get the intrinsic bigint type", () => {
+      const { sourceFile, project } = getInfoFromText("declare const a: bigint; const b = 42n;");
+      const typeChecker = project.getTypeChecker();
+      const bigIntType = typeChecker.getBigIntType();
+
+      expect(bigIntType.isBigInt()).to.be.true;
+      expect(bigIntType.getText()).to.equal("bigint");
+      expect(bigIntType).to.equal(sourceFile.getVariableDeclarationOrThrow("a").getType());
+      expect(typeChecker.isTypeAssignableTo(sourceFile.getVariableDeclarationOrThrow("b").getType(), bigIntType)).to.be.true;
+      expect(typeChecker.isTypeAssignableTo(typeChecker.getNumberType(), bigIntType)).to.be.false;
+    });
+  });
+
+  describe(nameof<TypeChecker>("getBigIntLiteralType"), () => {
+    it("should get bigint literal types from bigint values", () => {
+      const { sourceFile, project } = getInfoFromText("const a = 42n;");
+      const typeChecker = project.getTypeChecker();
+      const positiveType = typeChecker.getBigIntLiteralType(42n);
+      const negativeType = typeChecker.getBigIntLiteralType(-42n);
+      const zeroType = typeChecker.getBigIntLiteralType(0n);
+      const negZeroType = typeChecker.getBigIntLiteralType(-0n);
+      const largeType = typeChecker.getBigIntLiteralType(9007199254740993123456789n);
+
+      expect(positiveType.isBigIntLiteral()).to.be.true;
+      expect(positiveType.getText()).to.equal("42n");
+      expect(positiveType.getLiteralValue()).to.deep.equal({ negative: false, base10Value: "42" });
+      expect(positiveType.compilerType.value).to.deep.equal({ negative: false, base10Value: "42" });
+      expect(negativeType.isBigIntLiteral()).to.be.true;
+      expect(negativeType.getText()).to.equal("-42n");
+      expect(negativeType.getLiteralValue()).to.deep.equal({ negative: true, base10Value: "42" });
+      expect(zeroType.getText()).to.equal("0n");
+      expect(negZeroType).to.equal(zeroType);
+      expect(largeType.getText()).to.equal("9007199254740993123456789n");
+      expect(typeChecker.isTypeAssignableTo(positiveType, typeChecker.getBigIntType())).to.be.true;
+      expect(typeChecker.isTypeAssignableTo(positiveType, negativeType)).to.be.false;
+      expect(typeChecker.isTypeAssignableTo(sourceFile.getVariableDeclarationOrThrow("a").getType(), positiveType)).to.be.true;
+    });
+
+    it("should get bigint literal types from PseudoBigInt values", () => {
+      const { project } = getInfoFromText("");
+      const typeChecker = project.getTypeChecker();
+      const positiveType = typeChecker.getBigIntLiteralType({ negative: false, base10Value: "42" });
+      const negativeType = typeChecker.getBigIntLiteralType({ negative: true, base10Value: "42" });
+
+      expect(positiveType).to.equal(typeChecker.getBigIntLiteralType(42n));
+      expect(negativeType).to.equal(typeChecker.getBigIntLiteralType(-42n));
+      expect(positiveType.getText()).to.equal("42n");
+      expect(negativeType.getText()).to.equal("-42n");
+    });
+  });
+
+  describe(nameof<TypeChecker>("getBooleanType"), () => {
+    it("should get the intrinsic boolean type", () => {
+      const { sourceFile, project } = getInfoFromText("declare const a: boolean;");
+      const typeChecker = project.getTypeChecker();
+      const booleanType = typeChecker.getBooleanType();
+
+      expect(booleanType.isBoolean()).to.be.true;
+      expect(booleanType.getText()).to.equal("boolean");
+      expect(booleanType).to.equal(sourceFile.getVariableDeclarationOrThrow("a").getType());
+      expect(typeChecker.isTypeAssignableTo(typeChecker.getTrueType(), booleanType)).to.be.true;
+      expect(typeChecker.isTypeAssignableTo(typeChecker.getFalseType(), booleanType)).to.be.true;
+      expect(typeChecker.isTypeAssignableTo(typeChecker.getStringType(), booleanType)).to.be.false;
+    });
+  });
+
+  describe(nameof<TypeChecker>("getUnknownType"), () => {
+    it("should get the intrinsic unknown type", () => {
+      const { project } = getInfoFromText("");
+      const typeChecker = project.getTypeChecker();
+      const unknownType = typeChecker.getUnknownType();
+      const stringType = typeChecker.getStringType();
+
+      expect(unknownType.isUnknown()).to.be.true;
+      expect(unknownType.getText()).to.equal("unknown");
+      expect(typeChecker.isTypeAssignableTo(stringType, unknownType)).to.be.true;
+      expect(typeChecker.isTypeAssignableTo(unknownType, stringType)).to.be.false;
+    });
+  });
+
+  describe(nameof<TypeChecker>("getFalseType"), () => {
+    it("should get the intrinsic false type", () => {
+      const { sourceFile, project } = getInfoFromText("const a = false;");
+      const typeChecker = project.getTypeChecker();
+      const falseType = typeChecker.getFalseType();
+
+      expect(falseType.isBooleanLiteral()).to.be.true;
+      expect(falseType.getText()).to.equal("false");
+      expect(typeChecker.isTypeAssignableTo(falseType, typeChecker.getBooleanType())).to.be.true;
+      expect(typeChecker.isTypeAssignableTo(falseType, typeChecker.getTrueType())).to.be.false;
+      expect(typeChecker.isTypeAssignableTo(sourceFile.getVariableDeclarationOrThrow("a").getType(), falseType)).to.be.true;
+      expect(typeChecker.isTypeAssignableTo(falseType, sourceFile.getVariableDeclarationOrThrow("a").getType())).to.be.true;
+    });
+  });
+
+  describe(nameof<TypeChecker>("getTrueType"), () => {
+    it("should get the intrinsic true type", () => {
+      const { sourceFile, project } = getInfoFromText("const a = true;");
+      const typeChecker = project.getTypeChecker();
+      const trueType = typeChecker.getTrueType();
+
+      expect(trueType.isBooleanLiteral()).to.be.true;
+      expect(trueType.getText()).to.equal("true");
+      expect(typeChecker.isTypeAssignableTo(trueType, typeChecker.getBooleanType())).to.be.true;
+      expect(typeChecker.isTypeAssignableTo(trueType, typeChecker.getFalseType())).to.be.false;
+      expect(typeChecker.isTypeAssignableTo(sourceFile.getVariableDeclarationOrThrow("a").getType(), trueType)).to.be.true;
+      expect(typeChecker.isTypeAssignableTo(trueType, sourceFile.getVariableDeclarationOrThrow("a").getType())).to.be.true;
+    });
+  });
+
+  describe(nameof<TypeChecker>("getVoidType"), () => {
+    it("should get the intrinsic void type", () => {
+      const { project } = getInfoFromText("", { compilerOptions: { strictNullChecks: true } });
+      const typeChecker = project.getTypeChecker();
+      const voidType = typeChecker.getVoidType();
+
+      expect(voidType.isVoid()).to.be.true;
+      expect(voidType.getText()).to.equal("void");
+      expect(typeChecker.isTypeAssignableTo(typeChecker.getUndefinedType(), voidType)).to.be.true;
+      expect(typeChecker.isTypeAssignableTo(voidType, typeChecker.getUndefinedType())).to.be.false;
+    });
+  });
+
+  describe(nameof<TypeChecker>("getUndefinedType"), () => {
+    it("should get the intrinsic undefined type", () => {
+      const { project } = getInfoFromText("", { compilerOptions: { strictNullChecks: true } });
+      const typeChecker = project.getTypeChecker();
+      const undefinedType = typeChecker.getUndefinedType();
+
+      expect(undefinedType.isUndefined()).to.be.true;
+      expect(undefinedType.getText()).to.equal("undefined");
+      expect(typeChecker.isTypeAssignableTo(undefinedType, typeChecker.getStringType())).to.be.false;
+      expect(typeChecker.isTypeAssignableTo(undefinedType, typeChecker.getNullType())).to.be.false;
+    });
+  });
+
+  describe(nameof<TypeChecker>("getNullType"), () => {
+    it("should get the intrinsic null type", () => {
+      const { project } = getInfoFromText("", { compilerOptions: { strictNullChecks: true } });
+      const typeChecker = project.getTypeChecker();
+      const nullType = typeChecker.getNullType();
+
+      expect(nullType.isNull()).to.be.true;
+      expect(nullType.getText()).to.equal("null");
+      expect(typeChecker.isTypeAssignableTo(nullType, typeChecker.getStringType())).to.be.false;
+      expect(typeChecker.isTypeAssignableTo(nullType, typeChecker.getUndefinedType())).to.be.false;
+    });
+  });
+
+  describe(nameof<TypeChecker>("getESSymbolType"), () => {
+    it("should get the intrinsic symbol type", () => {
+      const { sourceFile, project } = getInfoFromText("declare const a: symbol; declare const b: unique symbol;");
+      const typeChecker = project.getTypeChecker();
+      const symbolType = typeChecker.getESSymbolType();
+
+      expect((symbolType.getFlags() & TypeFlags.ESSymbol) !== 0).to.be.true;
+      expect(symbolType.getText()).to.equal("symbol");
+      expect(symbolType).to.equal(sourceFile.getVariableDeclarationOrThrow("a").getType());
+      expect(typeChecker.isTypeAssignableTo(sourceFile.getVariableDeclarationOrThrow("b").getType(), symbolType)).to.be.true;
+      expect(typeChecker.isTypeAssignableTo(typeChecker.getStringType(), symbolType)).to.be.false;
+    });
+  });
+
+  describe(nameof<TypeChecker>("getNeverType"), () => {
+    it("should get the intrinsic never type", () => {
+      const { project } = getInfoFromText("");
+      const typeChecker = project.getTypeChecker();
+      const neverType = typeChecker.getNeverType();
+      const stringType = typeChecker.getStringType();
+
+      expect(neverType.isNever()).to.be.true;
+      expect(neverType.getText()).to.equal("never");
+      expect(typeChecker.isTypeAssignableTo(neverType, stringType)).to.be.true;
+      expect(typeChecker.isTypeAssignableTo(stringType, neverType)).to.be.false;
+    });
+  });
+
+  describe(nameof<TypeChecker>("getNonPrimitiveType"), () => {
+    it("should get the intrinsic object type", () => {
+      const { sourceFile, project } = getInfoFromText("declare const a: object; const b = { x: 1 };", {
+        compilerOptions: { strictNullChecks: true },
+      });
+      const typeChecker = project.getTypeChecker();
+      const nonPrimitiveType = typeChecker.getNonPrimitiveType();
+
+      expect((nonPrimitiveType.getFlags() & TypeFlags.NonPrimitive) !== 0).to.be.true;
+      expect(nonPrimitiveType.getText()).to.equal("object");
+      expect(nonPrimitiveType).to.equal(sourceFile.getVariableDeclarationOrThrow("a").getType());
+      expect(typeChecker.isTypeAssignableTo(sourceFile.getVariableDeclarationOrThrow("b").getType(), nonPrimitiveType)).to.be.true;
+      expect(typeChecker.isTypeAssignableTo(typeChecker.getStringType(), nonPrimitiveType)).to.be.false;
+      expect(typeChecker.isTypeAssignableTo(typeChecker.getNullType(), nonPrimitiveType)).to.be.false;
     });
   });
 });
