@@ -8101,6 +8101,13 @@ export declare class QualifiedName extends Node<ts.QualifiedName> {
 declare const BlockBase: Constructor<JSDocableNode> & Constructor<TextInsertableNode> & Constructor<StatementedNode> & typeof Statement;
 
 export declare class Block extends BlockBase<ts.Block> {
+  /** Gets the body text without leading whitespace, leading indentation, or trailing whitespace. */
+  getBodyText(): string;
+  /**
+   * Sets the body text.
+   * @param textOrWriterFunction - Text or writer function to set as the body.
+   */
+  setBodyText(textOrWriterFunction: string | WriterFunction): this;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.Block>;
   /** @inheritdoc **/
