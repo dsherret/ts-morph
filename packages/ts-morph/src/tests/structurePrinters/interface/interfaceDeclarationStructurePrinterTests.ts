@@ -32,5 +32,57 @@ describe("InterfaceDeclarationStructurePrinter", () => {
         doTest({ name: "I", extends: _ => {} }, `interface I {\n}`);
       });
     });
+
+    describe("props and methods", () => {
+      it("should quote invalid property and method names while preserving valid ones", () => {
+        doTest(
+          {
+            name: "I",
+            properties: [
+              { name: "prop", type: "string" },
+              { name: "prop-1", type: "string" },
+              { name: "default", type: "number" },
+              { name: "0", type: "boolean" },
+              { name: "'quoted'", type: "string" },
+              { name: "[Symbol.toStringTag]", type: "string" },
+              { name: "#fff", type: "string" },
+            ],
+            methods: [
+              { name: "method" },
+              { name: "method-1" },
+              { name: "[Symbol.iterator]" },
+              { name: "#m" },
+            ],
+            getAccessors: [
+              { name: "get-1", returnType: "string" },
+              { name: "#get", returnType: "string" },
+              { name: "[key]", returnType: "string" },
+            ],
+            setAccessors: [
+              { name: "set-1", parameters: [{ name: "v", type: "string" }] },
+              { name: "#set", parameters: [{ name: "v", type: "string" }] },
+            ],
+          },
+          `interface I {
+    get "get-1"(): string;
+    get "#get"(): string;
+    get [key](): string;
+    set "set-1"(v: string);
+    set "#set"(v: string);
+    prop: string;
+    "prop-1": string;
+    default: number;
+    0: boolean;
+    'quoted': string;
+    [Symbol.toStringTag]: string;
+    "#fff": string;
+    method();
+    "method-1"();
+    [Symbol.iterator]();
+    "#m"();
+}`,
+        );
+      });
+    });
   });
 });

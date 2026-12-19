@@ -169,5 +169,79 @@ describe("ClassDeclarationStructurePrinter", () => {
         );
       });
     });
+
+    describe("property name quoting", () => {
+      it("should quote invalid member names while preserving computed names, private identifiers, keywords, numeric literals, and quoted names", () => {
+        doTest(
+          {
+            name: "C",
+            properties: [
+              { name: "p-1", type: "string" },
+              { name: "#secret", initializer: "1" },
+              { name: "#invalid-private", type: "number" },
+              { name: "[Symbol.toStringTag]", initializer: "'C'" },
+              { name: "default", type: "boolean" },
+              { name: "0", type: "string" },
+              { name: "'already-quoted'", type: "string" },
+            ],
+            getAccessors: [
+              { name: "g-1" },
+              { name: "#val" },
+              { name: "[key]" },
+            ],
+            setAccessors: [
+              { name: "s-1" },
+              { name: "#val" },
+              { name: "[key]" },
+            ],
+            methods: [
+              { name: "m-1" },
+              { name: "#compute" },
+              { name: "[Symbol.iterator]", isGenerator: true },
+              { name: "delete" },
+            ],
+          },
+          `class C {
+    "p-1": string;
+    #secret = 1;
+    "#invalid-private": number;
+    [Symbol.toStringTag] = 'C';
+    default: boolean;
+    0: string;
+    'already-quoted': string;
+
+    get "g-1"() {
+    }
+
+    get #val() {
+    }
+
+    set #val() {
+    }
+
+    get [key]() {
+    }
+
+    set [key]() {
+    }
+
+    set "s-1"() {
+    }
+
+    "m-1"() {
+    }
+
+    #compute() {
+    }
+
+    *[Symbol.iterator]() {
+    }
+
+    delete() {
+    }
+}`,
+        );
+      });
+    });
   });
 });

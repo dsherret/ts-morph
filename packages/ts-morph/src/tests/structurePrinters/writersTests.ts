@@ -44,6 +44,87 @@ describe("Writers", () => {
     it("should write an object without keys on the same line", () => {
       doTest({}, `{}`);
     });
+
+    it("should quote keys that are not valid unquoted property names", () => {
+      doTest(
+        {
+          "quote-key": 2,
+          "foo bar": "'hello'",
+          "a.b": "myVar",
+          "123abc": "1 + 2",
+          "-1": "() => 5",
+          "": "null",
+          "#fff": "'white'",
+          "'a' + 'b'": 1,
+          "[a] + [b]": 2,
+          "[invalid": 3,
+          "[object Object]": 4,
+        },
+        `{
+    "quote-key": 2,
+    "foo bar": 'hello',
+    "a.b": myVar,
+    "123abc": 1 + 2,
+    "-1": () => 5,
+    "": null,
+    "#fff": 'white',
+    "'a' + 'b'": 1,
+    "[a] + [b]": 2,
+    "[invalid": 3,
+    "[object Object]": 4
+}`,
+      );
+    });
+
+    it("should preserve valid identifiers, keywords, numeric literals, already-quoted strings, and computed property names", () => {
+      doTest(
+        {
+          foo: 1,
+          default: 2,
+          class: 3,
+          0: 4,
+          1.5: 5,
+          "0x10": 6,
+          "\"already-quoted\"": 7,
+          "'single-quoted'": 8,
+          "[Symbol.iterator]": "() => {}",
+          "[a + b]": "value",
+        },
+        `{
+    0: 4,
+    foo: 1,
+    default: 2,
+    class: 3,
+    1.5: 5,
+    0x10: 6,
+    "already-quoted": 7,
+    'single-quoted': 8,
+    [Symbol.iterator]: () => {},
+    [a + b]: value
+}`,
+      );
+    });
+
+    it("should respect single quote writer setting when quoting keys", () => {
+      const writer = new CodeBlockWriter({ useSingleQuote: true });
+      Writers.object({ "quote-key": 2, "a'b": 3 })(writer);
+      expect(writer.toString()).to.equal(`{\n    'quote-key': 2,\n    'a\\'b': 3\n}`);
+    });
+
+    it("should write raw keys without quoting when value is undefined", () => {
+      doTest(
+        {
+          "...other": undefined,
+          shorthand: undefined,
+          "quote-key": 2,
+        },
+        `{
+    ...other,
+    shorthand,
+    "quote-key": 2
+}`,
+      );
+    });
   });
 
   describe(nameof(Writers, "objectType"), () => {
@@ -133,6 +214,51 @@ describe("Writers", () => {
 
     it("should write an object without keys on the same line", () => {
       doTest({}, `{}`);
+    });
+
+    it("should quote invalid member names while preserving valid ones", () => {
+      doTest(
+        {
+          properties: [
+            { name: "prop", type: "string" },
+            { name: "quote-key", type: "number" },
+            { name: "default", type: "boolean" },
+            { name: "0", type: "string" },
+            { name: "'already-quoted'", type: "string" },
+            { name: "[Symbol.toStringTag]", type: "string" },
+            { name: "#fff", type: "string" },
+          ],
+          methods: [
+            { name: "method-1", returnType: "void" },
+            { name: "[Symbol.iterator]", returnType: "Iterator<string>" },
+          ],
+          getAccessors: [
+            { name: "get-1", returnType: "string" },
+            { name: "#get", returnType: "string" },
+            { name: "[key]", returnType: "string" },
+          ],
+          setAccessors: [
+            { name: "set-1", parameters: [{ name: "v", type: "string" }] },
+            { name: "#set", parameters: [{ name: "v", type: "string" }] },
+          ],
+        },
+        `{
+    get "get-1"(): string;
+    get "#get"(): string;
+    get [key](): string;
+    set "set-1"(v: string);
+    set "#set"(v: string);
+    prop: string;
+    "quote-key": number;
+    default: boolean;
+    0: string;
+    'already-quoted': string;
+    [Symbol.toStringTag]: string;
+    "#fff": string;
+    "method-1"(): void;
+    [Symbol.iterator](): Iterator<string>;
+}`,
+      );
     });
   });
 

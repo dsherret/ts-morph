@@ -58,12 +58,12 @@ export class StructurePrinterFactory {
   }
 
   @Memoize
-  forGetAccessorDeclaration(options: { isAmbient: boolean }): structurePrinters.GetAccessorDeclarationStructurePrinter {
+  forGetAccessorDeclaration(options: { isAmbient: boolean; allowPrivateIdentifier?: boolean }): structurePrinters.GetAccessorDeclarationStructurePrinter {
     return new structurePrinters.GetAccessorDeclarationStructurePrinter(this, options);
   }
 
   @Memoize
-  forMethodDeclaration(options: { isAmbient: boolean }): structurePrinters.MethodDeclarationStructurePrinter {
+  forMethodDeclaration(options: { isAmbient: boolean; allowPrivateIdentifier?: boolean }): structurePrinters.MethodDeclarationStructurePrinter {
     return new structurePrinters.MethodDeclarationStructurePrinter(this, options);
   }
 
@@ -73,7 +73,7 @@ export class StructurePrinterFactory {
   }
 
   @Memoize
-  forSetAccessorDeclaration(options: { isAmbient: boolean }): structurePrinters.SetAccessorDeclarationStructurePrinter {
+  forSetAccessorDeclaration(options: { isAmbient: boolean; allowPrivateIdentifier?: boolean }): structurePrinters.SetAccessorDeclarationStructurePrinter {
     return new structurePrinters.SetAccessorDeclarationStructurePrinter(this, options);
   }
 

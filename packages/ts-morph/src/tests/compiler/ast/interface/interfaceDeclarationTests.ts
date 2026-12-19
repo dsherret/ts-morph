@@ -195,4 +195,28 @@ export default interface Test<T> extends Test2 {
       });
     });
   });
+
+  describe("property name quoting", () => {
+    it("should quote invalid member names and disallow unquoted private identifiers on interfaces", () => {
+      const { firstChild, sourceFile, project } = getInfoFromText<InterfaceDeclaration>("interface I {\n}\n");
+      firstChild.addProperty({ name: "quote-key", type: "string" });
+      firstChild.addProperty({ name: "#fff", type: "string" });
+      firstChild.addProperty({ name: "[Symbol.toStringTag]", type: "string" });
+      firstChild.addMethod({ name: "method-1", returnType: "void" });
+      firstChild.addGetAccessor({ name: "#get", returnType: "string" });
+      firstChild.addSetAccessor({ name: "#set", parameters: [{ name: "value", type: "string" }] });
+
+      expect(sourceFile.getFullText()).to.equal(
+        `interface I {\n`
+          + `    "quote-key": string;\n`
+          + `    "#fff": string;\n`
+          + `    [Symbol.toStringTag]: string;\n`
+          + `    "method-1"(): void;\n`
+          + `    get "#get"(): string;\n`
+          + `    set "#set"(value: string);\n`
+          + `}\n`,
+      );
+      expect(project.getLanguageService().compilerObject.getSyntacticDiagnostics(sourceFile.getFilePath())).to.deep.equal([]);
+    });
+  });
 });

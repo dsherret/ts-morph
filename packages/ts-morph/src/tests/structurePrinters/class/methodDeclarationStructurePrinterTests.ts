@@ -102,5 +102,31 @@ describe("MethodDeclarationStructurePrinter", () => {
         ].join("\n"),
       );
     });
+
+    it("should quote invalid method names consistently across overloads and implementation", () => {
+      doTest(
+        {
+          name: "method-1",
+          overloads: [
+            { parameters: [{ name: "a", type: "string" }] },
+            { parameters: [{ name: "a", type: "number" }] },
+          ],
+          parameters: [{ name: "a", type: "string | number" }],
+        },
+        `"method-1"(a: string);\n"method-1"(a: number);\n"method-1"(a: string | number) {\n}`,
+      );
+    });
+
+    it("should preserve computed property names on methods and overloads", () => {
+      doTest(
+        {
+          name: "[Symbol.iterator]",
+          isGenerator: true,
+          overloads: [{ returnType: "IterableIterator<string>" }],
+          returnType: "IterableIterator<string>",
+        },
+        `[Symbol.iterator](): IterableIterator<string>;\n*[Symbol.iterator](): IterableIterator<string> {\n}`,
+      );
+    });
   });
 });

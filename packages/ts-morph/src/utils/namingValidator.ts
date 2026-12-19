@@ -28,7 +28,9 @@ export function isValidVariableName(variableName: string): boolean {
   return reg.test(variableName); // slow path
 }
 
-function isAsciiIdentifier(variableName: string): boolean {
+export function isAsciiIdentifier(variableName: string): boolean {
+  if (variableName.length === 0)
+    return false;
   const first = variableName.charCodeAt(0);
   if (
     !(first >= 65 && first <= 90) // Not A-Z

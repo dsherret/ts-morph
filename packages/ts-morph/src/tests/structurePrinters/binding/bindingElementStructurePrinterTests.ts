@@ -19,6 +19,15 @@ describe("BindingElementStructurePrinter", () => {
       doTest({ propertyName: "prop", name: "alias" }, "prop: alias");
     });
 
+    it("should quote invalid propertyName values while preserving valid ones", () => {
+      doTest({ propertyName: "quote-key", name: "quoteKey" }, `"quote-key": quoteKey`);
+      doTest({ propertyName: "#foo", name: "foo" }, `"#foo": foo`);
+      doTest({ propertyName: "\"foo-bar\"", name: "fooBar" }, `"foo-bar": fooBar`);
+      doTest({ propertyName: "[key]", name: "val" }, `[key]: val`);
+      doTest({ propertyName: "0", name: "first" }, `0: first`);
+      doTest({ propertyName: "default", name: "defaultVal" }, `default: defaultVal`);
+    });
+
     it("should ignore empty or whitespace propertyName", () => {
       doTest({ propertyName: "", name: "a" }, "a");
       doTest({ propertyName: "   ", name: "a" }, "a");
