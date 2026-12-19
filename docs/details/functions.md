@@ -60,7 +60,7 @@ functionDeclaration.setReturnType("string");
 functionDeclaration.removeReturnType();
 ```
 
-See [getReturnType() vs getReturnTypeNode()](types#getreturntype-vs-getreturntypenode) for details on the difference between `.getReturnType()` and `.getReturnTypeNode()`.
+See [getType() vs getTypeNode()](types#gettype-vs-gettypenode) for details on the difference between `.getReturnType()` and `.getReturnTypeNode()`.
 
 ### Overloads
 
