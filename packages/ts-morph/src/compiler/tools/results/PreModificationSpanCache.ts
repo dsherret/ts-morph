@@ -97,7 +97,7 @@ export function findDocumentSpanNode(sourceFile: SourceFile, start: number, widt
   // more relaxed getDescendantAtStartWithWidth because the position may be within a string literal
   let bestNode: Node | undefined;
 
-  sourceFile._context.compilerFactory.forgetNodesCreatedInBlock(remember => {
+  sourceFile._context.compilerFactory.forgetNodesCreatedInBlockInternal(remember => {
     let foundNode: Node | undefined;
     let nextNode: Node | undefined = sourceFile;
 

@@ -76,22 +76,24 @@ export class FileTextChanges {
       );
     }
 
-    let file: SourceFile | undefined;
-    if (this.isNewFile())
-      file = this.#context.project.createSourceFile(this.getFilePath(), "", { overwrite: options.overwrite });
-    else
-      file = this.getSourceFile();
+    this.#context.compilerFactory.batchNodesForgotten(() => {
+      let file: SourceFile | undefined;
+      if (this.isNewFile())
+        file = this.#context.project.createSourceFile(this.getFilePath(), "", { overwrite: options.overwrite });
+      else
+        file = this.getSourceFile();
 
-    if (file == null) {
-      throw new errors.InvalidOperationError(
-        `Cannot apply file text change to modify existing file `
-          + `that doesn't exist at path: ${this.getFilePath()}`,
-      );
-    }
+      if (file == null) {
+        throw new errors.InvalidOperationError(
+          `Cannot apply file text change to modify existing file `
+            + `that doesn't exist at path: ${this.getFilePath()}`,
+        );
+      }
 
-    file.applyTextChanges(this.getTextChanges());
-    file._markAsInProject();
-    this.#isApplied = true;
+      file.applyTextChanges(this.getTextChanges());
+      file._markAsInProject();
+      this.#isApplied = true;
+    });
 
     return this;
   }

@@ -1029,6 +1029,10 @@ export type EventContainerSubscription<EventArgType> = (arg: EventArgType) => vo
 export declare class EventContainer<EventArgType = undefined> {
     #private;
     /**
+     * Gets if there are any subscriptions.
+     */
+    hasSubscriptions(): boolean;
+    /**
      * Subscribe to an event being fired.
      * @param subscription - Subscription.
      */

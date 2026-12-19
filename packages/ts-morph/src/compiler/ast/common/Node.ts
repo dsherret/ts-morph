@@ -122,16 +122,30 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     if (this.wasForgotten())
       return;
 
-    this.forgetDescendants();
-    this._forgetOnlyThis();
+    const compilerFactory = this._context.compilerFactory;
+    if (!compilerFactory.hasNodesForgottenSubscriptions()) {
+      this.#forgetInternal();
+      return;
+    }
+
+    compilerFactory.batchNodesForgotten(() => {
+      this.#forgetInternal();
+    });
   }
 
   /**
    * Forgets the descendants of this node.
    */
   forgetDescendants() {
-    for (const child of this._getChildrenInCacheIterator())
-      child.forget();
+    const compilerFactory = this._context.compilerFactory;
+    if (!compilerFactory.hasNodesForgottenSubscriptions()) {
+      this.#forgetDescendantsInternal();
+      return;
+    }
+
+    compilerFactory.batchNodesForgotten(() => {
+      this.#forgetDescendantsInternal();
+    });
   }
 
   /**
@@ -142,13 +156,15 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     if (this.wasForgotten())
       return;
 
-    const parent = this.getParent();
+    const compilerParent = this.compilerNode.parent;
+    const parent = compilerParent == null ? undefined : this._context.compilerFactory.getExistingNodeFromCompilerNode(compilerParent);
     if (parent != null)
       parent._wrappedChildCount--;
 
     this.#storeTextForForgetting();
     this._context.compilerFactory.removeNodeFromCache(this);
     this._clearInternals();
+    this._context.compilerFactory.recordForgottenNode(this);
   }
 
   /**
@@ -188,6 +204,21 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       this.#storeTextForForgetting();
     this._clearInternals();
     this.#compilerNode = compilerNode;
+  }
+
+  /** @internal */
+  #forgetInternal() {
+    if (this.wasForgotten())
+      return;
+
+    this.#forgetDescendantsInternal();
+    this._forgetOnlyThis();
+  }
+
+  /** @internal */
+  #forgetDescendantsInternal() {
+    for (const child of this._getChildrenInCacheIterator())
+      child.#forgetInternal();
   }
 
   /** @internal */
@@ -615,13 +646,19 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * @internal
    */
   *_getChildrenInCacheIterator(): IterableIterator<Node> {
-    const children = this._getCompilerChildrenFast();
-    for (const child of children) {
-      if (this._context.compilerFactory.hasCompilerNode(child))
-        yield this._context.compilerFactory.getExistingNodeFromCompilerNode(child)!;
-      else if (child.kind === SyntaxKind.SyntaxList) {
-        // always return syntax lists because their children could be in the cache
-        yield this._getNodeFromCompilerNode(child);
+    const compilerFactory = this._context.compilerFactory;
+    const sourceFile = this._sourceFile.compilerNode;
+
+    yield* getChildrenInCache(this.compilerNode);
+
+    function* getChildrenInCache(compilerNode: ts.Node): IterableIterator<Node> {
+      const children = ExtendedParser.getCompilerChildrenFast(compilerNode, sourceFile);
+      for (const child of children) {
+        const existingNode = compilerFactory.getExistingNodeFromCompilerNode(child);
+        if (existingNode != null)
+          yield existingNode;
+        else if (child.kind === SyntaxKind.SyntaxList)
+          yield* getChildrenInCache(child);
       }
     }
   }
@@ -1066,7 +1103,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   getDescendantAtStartWithWidth(start: number, width: number): Node | undefined {
     let foundNode: Node | undefined;
 
-    this._context.compilerFactory.forgetNodesCreatedInBlock(remember => {
+    this._context.compilerFactory.forgetNodesCreatedInBlockInternal(remember => {
       let nextNode: Node | undefined = this.getSourceFile();
 
       do {
@@ -1122,7 +1159,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * Gets the first source file text position that is not whitespace taking into account comment nodes and a previous node's trailing trivia.
    */
   getNonWhitespaceStart(): number {
-    return this._context.compilerFactory.forgetNodesCreatedInBlock(() => {
+    return this._context.compilerFactory.forgetNodesCreatedInBlockInternal(() => {
       const parent = this.getParent() as Node | undefined;
       const pos = this.getPos();
       const parentTakesPrecedence = parent != null
@@ -4805,11 +4842,14 @@ function transformWithFactories<NodeType extends ts.Node>(
       return targetNode;
   }
 
+  const compilerFactory = targetNode._context.compilerFactory;
   if (isSourceFile) {
-    targetNode.forgetDescendants();
-    replaceSourceFileTextStraight({
-      sourceFile: targetNode._sourceFile,
-      newText,
+    compilerFactory.batchNodesForgotten(() => {
+      targetNode.forgetDescendants();
+      replaceSourceFileTextStraight({
+        sourceFile: targetNode._sourceFile,
+        newText,
+      });
     });
     return targetNode;
   } else {
@@ -4820,18 +4860,20 @@ function transformWithFactories<NodeType extends ts.Node>(
     const childIndex = targetNode.getChildIndex();
     const wasCommentNode = Node.isCommentNode(targetNode);
 
-    if (shouldForgetTransformedNode(compilerNode, effectiveRootNode))
-      targetNode.forget();
-    else
-      targetNode.forgetDescendants();
+    compilerFactory.batchNodesForgotten(() => {
+      if (shouldForgetTransformedNode(compilerNode, effectiveRootNode))
+        targetNode.forget();
+      else
+        targetNode.forgetDescendants();
 
-    insertIntoParentTextRange({
-      parent,
-      insertPos: rangeStart,
-      newText,
-      replacing: {
-        textLength: rangeEnd - rangeStart,
-      },
+      insertIntoParentTextRange({
+        parent,
+        insertPos: rangeStart,
+        newText,
+        replacing: {
+          textLength: rangeEnd - rangeStart,
+        },
+      });
     });
 
     return getTransformedChildNode(parent, childIndex, rangeStart, rangeStart + newText.length, wasCommentNode);
@@ -4888,11 +4930,13 @@ function transformWithCallback(
   }
 
   if (isSourceFile) {
-    applyForgetTargets();
+    compilerFactory.batchNodesForgotten(() => {
+      applyForgetTargets();
 
-    replaceSourceFileTextStraight({
-      sourceFile: targetNode._sourceFile,
-      newText,
+      replaceSourceFileTextStraight({
+        sourceFile: targetNode._sourceFile,
+        newText,
+      });
     });
 
     return targetNode;
@@ -4901,15 +4945,17 @@ function transformWithCallback(
     const childIndex = targetNode.getChildIndex();
     const wasCommentNode = Node.isCommentNode(targetNode);
 
-    applyForgetTargets();
+    compilerFactory.batchNodesForgotten(() => {
+      applyForgetTargets();
 
-    insertIntoParentTextRange({
-      parent,
-      insertPos: rangeStart,
-      newText,
-      replacing: {
-        textLength: rangeEnd - rangeStart,
-      },
+      insertIntoParentTextRange({
+        parent,
+        insertPos: rangeStart,
+        newText,
+        replacing: {
+          textLength: rangeEnd - rangeStart,
+        },
+      });
     });
 
     return getTransformedChildNode(parent, childIndex, rangeStart, rangeStart + newText.length, wasCommentNode);

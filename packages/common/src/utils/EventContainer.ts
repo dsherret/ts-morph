@@ -10,6 +10,13 @@ export class EventContainer<EventArgType = undefined> {
   readonly #subscriptions = new Set<EventContainerSubscription<EventArgType>>();
 
   /**
+   * Gets if there are any subscriptions.
+   */
+  hasSubscriptions() {
+    return this.#subscriptions.size > 0;
+  }
+
+  /**
    * Subscribe to an event being fired.
    * @param subscription - Subscription.
    */

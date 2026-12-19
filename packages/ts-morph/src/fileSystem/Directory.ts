@@ -608,19 +608,21 @@ export class Directory {
       references: this.#getReferencesForCopy(sourceFile),
     }));
 
-    // copy directories
-    for (const { newDirPath } of copyingDirectories)
-      this._context.compilerFactory.createDirectoryOrAddIfExists(newDirPath, { markInProject: this._isInProject() });
+    return compilerFactory.batchNodesForgotten(() => {
+      // copy directories
+      for (const { newDirPath } of copyingDirectories)
+        this._context.compilerFactory.createDirectoryOrAddIfExists(newDirPath, { markInProject: this._isInProject() });
 
-    // copy source files
-    for (const { sourceFile, newFilePath } of copyingSourceFiles)
-      sourceFile._copyInternal(newFilePath, options);
+      // copy source files
+      for (const { sourceFile, newFilePath } of copyingSourceFiles)
+        sourceFile._copyInternal(newFilePath, options);
 
-    // update the references
-    for (const { references, newFilePath } of copyingSourceFiles)
-      this.getSourceFileOrThrow(newFilePath)._updateReferencesForCopyInternal(references);
+      // update the references
+      for (const { references, newFilePath } of copyingSourceFiles)
+        this.getSourceFileOrThrow(newFilePath)._updateReferencesForCopyInternal(references);
 
-    return compilerFactory.getDirectoryFromCache(newPath)!;
+      return compilerFactory.getDirectoryFromCache(newPath)!;
+    });
   }
 
   /**
@@ -779,27 +781,29 @@ export class Directory {
       compilerFactory.addDirectoryToCache(directory);
     }
 
-    // update source files
-    for (const { sourceFile, newFilePath } of movingSourceFiles)
-      sourceFile._moveInternal(newFilePath, options);
+    compilerFactory.batchNodesForgotten(() => {
+      // update source files
+      for (const { sourceFile, newFilePath } of movingSourceFiles)
+        sourceFile._moveInternal(newFilePath, options);
 
-    // update the references
-    SourceFile._updateReferencesForBatchMoveInternal(movingSourceFiles);
-    if (isMergingIntoNonEmptyDir) {
-      const lazyReferenceCoordinator = this._context.lazyReferenceCoordinator;
-      for (const { sourceFile } of movingSourceFiles)
-        lazyReferenceCoordinator.addDirtySourceFile(sourceFile);
-      for (const existingFile of existingMergeDestFiles) {
-        if (!existingFile.wasForgotten())
-          lazyReferenceCoordinator.addDirtySourceFile(existingFile);
+      // update the references
+      SourceFile._updateReferencesForBatchMoveInternal(movingSourceFiles);
+      if (isMergingIntoNonEmptyDir) {
+        const lazyReferenceCoordinator = this._context.lazyReferenceCoordinator;
+        for (const { sourceFile } of movingSourceFiles)
+          lazyReferenceCoordinator.addDirtySourceFile(sourceFile);
+        for (const existingFile of existingMergeDestFiles) {
+          if (!existingFile.wasForgotten())
+            lazyReferenceCoordinator.addDirtySourceFile(existingFile);
+        }
+      } else {
+        this._context.lazyReferenceCoordinator.finalizeMovedSourceFiles(movingSourceFiles);
       }
-    } else {
-      this._context.lazyReferenceCoordinator.finalizeMovedSourceFiles(movingSourceFiles);
-    }
 
-    // mark as in the project last to ensure the previous ancestor dirs aren't marked in the project as well
-    if (markInProject)
-      this._markAsInProject();
+      // mark as in the project last to ensure the previous ancestor dirs aren't marked in the project as well
+      if (markInProject)
+        this._markAsInProject();
+    });
 
     return this;
   }
@@ -842,17 +846,21 @@ export class Directory {
    */
   delete() {
     const path = this.getPath();
-    this.#deleteDescendants();
-    this._context.fileSystemWrapper.queueDirectoryDelete(path);
-    this.forget();
+    this._context.compilerFactory.batchNodesForgotten(() => {
+      this.#deleteDescendants();
+      this._context.fileSystemWrapper.queueDirectoryDelete(path);
+      this.forget();
+    });
   }
 
   /** @internal */
   #deleteDescendants() {
-    for (const sourceFile of this.getSourceFiles())
-      sourceFile.delete();
-    for (const dir of this.getDirectories())
-      dir.delete();
+    this._context.compilerFactory.batchNodesForgotten(() => {
+      for (const sourceFile of this.getSourceFiles())
+        sourceFile.delete();
+      for (const dir of this.getDirectories())
+        dir.delete();
+    });
   }
 
   /**
@@ -884,13 +892,15 @@ export class Directory {
     if (this.wasForgotten())
       return;
 
-    for (const sourceFile of this.getSourceFiles())
-      sourceFile.forget();
+    this._context.compilerFactory.batchNodesForgotten(() => {
+      for (const sourceFile of this.getSourceFiles())
+        sourceFile.forget();
 
-    for (const dir of this.getDirectories())
-      dir.forget();
+      for (const dir of this.getDirectories())
+        dir.forget();
 
-    this._forgetOnlyThis();
+      this._forgetOnlyThis();
+    });
   }
 
   /** @internal */

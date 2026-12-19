@@ -767,6 +767,18 @@ export class Project {
   }
 
   /**
+   * Subscribe to when nodes are forgotten in the project.
+   *
+   * Fired once per operation with all nodes forgotten by that operation, after any AST tree replacement has completed.
+   * @param subscription - Subscription.
+   * @param subscribe - Optional and defaults to true. Use an explicit false to unsubscribe.
+   */
+  onNodesForgotten(subscription: (nodes: Node[]) => void, subscribe = true) {
+    this._context.compilerFactory.onNodesForgotten(subscription, subscribe);
+    return this;
+  }
+
+  /**
    * Formats an array of diagnostics with their color and context into a string.
    * @param diagnostics - Diagnostics to get a string of.
    * @param options - Collection of options. For example, the new line character to use (defaults to the OS' new line character).

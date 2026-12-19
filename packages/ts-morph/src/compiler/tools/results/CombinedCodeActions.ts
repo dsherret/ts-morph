@@ -37,8 +37,10 @@ export class CombinedCodeActions {
    * @options - Options used when applying the changes.
    */
   applyChanges(options?: ApplyFileTextChangesOptions) {
-    for (const change of this.getChanges())
-      change.applyChanges(options);
+    this.#context.compilerFactory.batchNodesForgotten(() => {
+      for (const change of this.getChanges())
+        change.applyChanges(options);
+    });
 
     return this;
   }

@@ -220,3 +220,23 @@ await project.forgetNodesCreatedInBlock(async remember => {
   // do stuff
 });
 ```
+
+#### Listening for Forgotten Nodes
+
+You can subscribe to `project.onNodesForgotten` to be notified whenever nodes are forgotten in the project. The listener fires once per operation with an array of all forgotten nodes after any AST tree replacement has completed:
+
+```ts
+import { Node, Project } from "ts-morph";
+
+const project = new Project();
+const subscription = (nodes: Node[]) => {
+  for (const node of nodes) {
+    // node.wasForgotten() is true
+  }
+};
+
+project.onNodesForgotten(subscription);
+
+// unsubscribe when no longer needed
+project.onNodesForgotten(subscription, false);
+```

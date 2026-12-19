@@ -31,6 +31,7 @@ import {
   SyntaxList,
   VariableDeclaration,
 } from "../compiler";
+import { ManipulationError } from "../manipulation";
 import { IndentationText } from "../options";
 import { Project, ProjectOptions } from "../Project";
 import { SourceFileStructure, StructureKind } from "../structures";
@@ -3294,6 +3295,735 @@ describe("Project", () => {
       const currentClass = sourceFile.getClassOrThrow("Baz").compilerNode;
       project.dispose();
       expect(() => project.getNodeFromCompilerNode(currentClass)).to.throw(errors.InvalidOperationError);
+    });
+  });
+
+  describe(nameof<Project>("onNodesForgotten"), () => {
+    it("should subscribe, return this, and stop notifying after unsubscribing", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const sourceFile = project.createSourceFile("file.ts", "class A {} class B {}");
+      const classA = sourceFile.getClassOrThrow("A");
+      const classB = sourceFile.getClassOrThrow("B");
+      const events: Node[][] = [];
+      const subscription = (nodes: Node[]) => events.push(nodes);
+
+      expect(project.onNodesForgotten(subscription)).to.equal(project);
+      classA.forget();
+      expect(events.length).to.equal(1);
+      expect(events[0]).to.include(classA);
+
+      expect(project.onNodesForgotten(subscription, false)).to.equal(project);
+      classB.forget();
+      expect(events.length).to.equal(1);
+    });
+
+    it("should fire once with all forgotten nodes on node.forget()", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const sourceFile = project.createSourceFile("file.ts", "class A { prop: string; method() {} }");
+      const classA = sourceFile.getClassOrThrow("A");
+      const prop = classA.getPropertyOrThrow("prop");
+      const method = classA.getMethodOrThrow("method");
+      const events: Node[][] = [];
+
+      project.onNodesForgotten(nodes => {
+        expect(nodes.every(n => n.wasForgotten())).to.be.true;
+        events.push(nodes);
+      });
+
+      classA.forget();
+      expect(events.length).to.equal(1);
+      expect(events[0]).to.include(classA);
+      expect(events[0]).to.include(prop);
+      expect(events[0]).to.include(method);
+      expect(new Set(events[0]).size).to.equal(events[0].length);
+
+      // forgetting an already-forgotten node should not fire again
+      classA.forget();
+      expect(events.length).to.equal(1);
+    });
+
+    it("should fire once with all forgotten descendants on node.forgetDescendants() and not fire when empty", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const sourceFile = project.createSourceFile("file.ts", "class A { prop: string; }");
+      const classA = sourceFile.getClassOrThrow("A");
+      const prop = classA.getPropertyOrThrow("prop");
+      const eofToken = sourceFile.getFirstChildByKindOrThrow(SyntaxKind.EndOfFileToken);
+      const events: Node[][] = [];
+
+      project.onNodesForgotten(nodes => {
+        expect(nodes.every(n => n.wasForgotten())).to.be.true;
+        events.push(nodes);
+      });
+
+      sourceFile.forgetDescendants();
+      expect(events.length).to.equal(1);
+      expect(events[0]).to.include(classA);
+      expect(events[0]).to.include(prop);
+      expect(events[0]).to.include(eofToken);
+      expect(events[0]).to.not.include(sourceFile);
+      expect(sourceFile.wasForgotten()).to.be.false;
+
+      // calling forgetDescendants again when nothing is cached should not fire
+      sourceFile.forgetDescendants();
+      expect(events.length).to.equal(1);
+    });
+
+    it("should fire once after tree replacement on node.remove()", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const sourceFile = project.createSourceFile("file.ts", "class A { prop: string; }\nclass B {}");
+      const classA = sourceFile.getClassOrThrow("A");
+      const prop = classA.getPropertyOrThrow("prop");
+      const classB = sourceFile.getClassOrThrow("B");
+      const events: { nodes: Node[]; fileText: string; classBText: string; classCount: number }[] = [];
+
+      project.onNodesForgotten(nodes => {
+        expect(nodes.every(n => n.wasForgotten())).to.be.true;
+        events.push({
+          nodes,
+          fileText: sourceFile.getFullText(),
+          classBText: classB.getText(),
+          classCount: sourceFile.getClasses().length,
+        });
+      });
+
+      classA.remove();
+      expect(events.length).to.equal(1);
+      expect(events[0].nodes).to.include(classA);
+      expect(events[0].nodes).to.include(prop);
+      expect(events[0].nodes).to.not.include(classB);
+      expect(events[0].fileText).to.equal("class B {}");
+      expect(events[0].classBText).to.equal("class B {}");
+      expect(events[0].classCount).to.equal(1);
+    });
+
+    it("should fire once after tree replacement on node.replaceWithText()", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const sourceFile = project.createSourceFile("file.ts", "class A { prop: string; }\nclass B {}");
+      const classA = sourceFile.getClassOrThrow("A");
+      const prop = classA.getPropertyOrThrow("prop");
+      const classB = sourceFile.getClassOrThrow("B");
+      const events: { nodes: Node[]; fileText: string; classBText: string; hasInterface: boolean }[] = [];
+
+      project.onNodesForgotten(nodes => {
+        expect(nodes.every(n => n.wasForgotten())).to.be.true;
+        events.push({
+          nodes,
+          fileText: sourceFile.getFullText(),
+          classBText: classB.getText(),
+          hasInterface: sourceFile.getInterface("A") != null,
+        });
+      });
+
+      classA.replaceWithText("interface A {}");
+      expect(events.length).to.equal(1);
+      expect(events[0].nodes).to.include(classA);
+      expect(events[0].nodes).to.include(prop);
+      expect(events[0].nodes).to.not.include(classB);
+      expect(events[0].fileText).to.equal("interface A {}\nclass B {}");
+      expect(events[0].classBText).to.equal("class B {}");
+      expect(events[0].hasInterface).to.be.true;
+    });
+
+    it("should fire once after tree replacement on sourceFile.replaceWithText() and applyTextChanges()", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const sourceFile = project.createSourceFile("file.ts", "class A { prop: string; }");
+      const classA = sourceFile.getClassOrThrow("A");
+      const prop = classA.getPropertyOrThrow("prop");
+      const events: { nodes: Node[]; fileText: string }[] = [];
+
+      project.onNodesForgotten(nodes => {
+        expect(nodes.every(n => n.wasForgotten())).to.be.true;
+        events.push({ nodes, fileText: sourceFile.getFullText() });
+      });
+
+      sourceFile.replaceWithText("const x = 1;");
+      expect(events.length).to.equal(1);
+      expect(events[0].nodes).to.include(classA);
+      expect(events[0].nodes).to.include(prop);
+      expect(events[0].fileText).to.equal("const x = 1;");
+
+      const varStmt = sourceFile.getVariableStatements()[0];
+      sourceFile.applyTextChanges([{ span: { start: 0, length: sourceFile.getFullWidth() }, newText: "const y = 2;" }]);
+      expect(events.length).to.equal(2);
+      expect(events[1].nodes).to.include(varStmt);
+      expect(events[1].fileText).to.equal("const y = 2;");
+    });
+
+    it("should fire once after tree replacement on node.rename()", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        skipLoadingLibFiles: true,
+        manipulationSettings: {
+          usePrefixAndSuffixTextForRename: true,
+        },
+      });
+      const sourceFile = project.createSourceFile("file.ts", "const a = 1; const obj = { a };");
+      const varDecl = sourceFile.getVariableDeclarationOrThrow("a");
+      const shorthandProp = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ShorthandPropertyAssignment);
+      const events: { nodes: Node[]; fileText: string; varName: string }[] = [];
+
+      project.onNodesForgotten(nodes => {
+        expect(nodes.every(n => n.wasForgotten())).to.be.true;
+        events.push({
+          nodes,
+          fileText: sourceFile.getFullText(),
+          varName: varDecl.getName(),
+        });
+      });
+
+      varDecl.rename("b");
+      expect(events.length).to.equal(1);
+      expect(events[0].nodes).to.include(shorthandProp);
+      expect(events[0].nodes).to.not.include(varDecl);
+      expect(events[0].fileText).to.equal("const b = 1; const obj = { a: b };");
+      expect(events[0].varName).to.equal("b");
+
+      // a subsequent rename that forgets no nodes should not fire
+      varDecl.rename("c");
+      expect(events.length).to.equal(1);
+      expect(sourceFile.getFullText()).to.equal("const c = 1; const obj = { a: c };");
+    });
+
+    it("should fire once after tree replacement on node.transform()", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const sourceFile = project.createSourceFile("file.ts", "const a = 1;\nconst b = 2;");
+      const num1 = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.NumericLiteral);
+      const varB = sourceFile.getVariableDeclarationOrThrow("b");
+      const events: { nodes: Node[]; fileText: string; varBText: string }[] = [];
+
+      project.onNodesForgotten(nodes => {
+        expect(nodes.every(n => n.wasForgotten())).to.be.true;
+        events.push({
+          nodes,
+          fileText: sourceFile.getFullText(),
+          varBText: varB.getText(),
+        });
+      });
+
+      sourceFile.transform(traversal => {
+        const node = traversal.visitChildren();
+        if (ts.isNumericLiteral(node) && node.text === "1")
+          return traversal.factory.createStringLiteral("one");
+        return node;
+      });
+
+      expect(events.length).to.equal(1);
+      expect(events[0].nodes).to.include(num1);
+      expect(events[0].fileText).to.equal(`const a = "one";\nconst b = 2;`);
+      expect(events[0].varBText).to.equal("b = 2");
+    });
+
+    it("should fire once after overwriting a source file", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const sourceFile = project.createSourceFile("file.ts", "class A {}");
+      const classA = sourceFile.getClassOrThrow("A");
+      const events: { nodes: Node[]; fileText: string }[] = [];
+
+      project.onNodesForgotten(nodes => {
+        expect(nodes.every(n => n.wasForgotten())).to.be.true;
+        events.push({ nodes, fileText: sourceFile.getFullText() });
+      });
+
+      project.createSourceFile("file.ts", "class B {}", { overwrite: true });
+      expect(events.length).to.equal(1);
+      expect(events[0].nodes).to.include(classA);
+      expect(events[0].fileText).to.equal("class B {}");
+    });
+
+    it("should fire once for forgetNodesCreatedInBlock (sync and async)", async () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const sourceFile = project.createSourceFile("file.ts", "class A {} class B {} class C {}");
+      const events: Node[][] = [];
+
+      project.onNodesForgotten(nodes => {
+        expect(nodes.every(n => n.wasForgotten())).to.be.true;
+        events.push(nodes);
+      });
+
+      let classA!: ClassDeclaration;
+      let classB!: ClassDeclaration;
+      project.forgetNodesCreatedInBlock(remember => {
+        classA = sourceFile.getClassOrThrow("A");
+        classB = sourceFile.getClassOrThrow("B");
+        remember(classB);
+      });
+
+      expect(events.length).to.equal(1);
+      expect(events[0]).to.include(classA);
+      expect(events[0]).to.not.include(classB);
+
+      // empty forget block should not fire
+      project.forgetNodesCreatedInBlock(() => {});
+      expect(events.length).to.equal(1);
+
+      let classC!: ClassDeclaration;
+      await project.forgetNodesCreatedInBlock(async () => {
+        await Promise.resolve();
+        classC = sourceFile.getClassOrThrow("C");
+      });
+
+      expect(events.length).to.equal(2);
+      expect(events[1]).to.include(classC);
+
+      // sync throw still forgets created nodes and fires once
+      let classA2!: ClassDeclaration;
+      expect(() =>
+        project.forgetNodesCreatedInBlock(() => {
+          classA2 = sourceFile.getClassOrThrow("A");
+          throw new Error("sync boom");
+        })
+      ).to.throw("sync boom");
+      expect(events.length).to.equal(3);
+      expect(events[2]).to.include(classA2);
+
+      // async rejection still forgets created nodes and fires once
+      let classC2!: ClassDeclaration;
+      let caughtErr: unknown;
+      try {
+        await project.forgetNodesCreatedInBlock(async () => {
+          await Promise.resolve();
+          classC2 = sourceFile.getClassOrThrow("C");
+          throw new Error("async boom");
+        });
+      } catch (err) {
+        caughtErr = err;
+      }
+      expect((caughtErr as Error).message).to.equal("async boom");
+      expect(events.length).to.equal(4);
+      expect(events[3]).to.include(classC2);
+    });
+
+    it("should fire once for sourceFile.forget(), project.removeSourceFile(), sourceFile.delete(), and directory.forget()", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const file1 = project.createSourceFile("/dir/file1.ts", "class A {}");
+      const classA = file1.getClassOrThrow("A");
+      const file2 = project.createSourceFile("/dir/file2.ts", "class B {}");
+      const classB = file2.getClassOrThrow("B");
+      const file3 = project.createSourceFile("/dir/sub/file3.ts", "class C {}");
+      const classC = file3.getClassOrThrow("C");
+      const file4 = project.createSourceFile("/other/file4.ts", "class D {}");
+      const classD = file4.getClassOrThrow("D");
+      const events: { nodes: Node[]; remainingFiles: number }[] = [];
+
+      project.onNodesForgotten(nodes => {
+        expect(nodes.every(n => n.wasForgotten())).to.be.true;
+        events.push({ nodes, remainingFiles: project.getSourceFiles().length });
+      });
+
+      project.removeSourceFile(file1);
+      expect(events.length).to.equal(1);
+      expect(events[0].nodes).to.include(classA);
+      expect(events[0].nodes).to.include(file1);
+      expect(events[0].remainingFiles).to.equal(3);
+
+      file4.delete();
+      expect(events.length).to.equal(2);
+      expect(events[1].nodes).to.include(classD);
+      expect(events[1].nodes).to.include(file4);
+      expect(events[1].remainingFiles).to.equal(2);
+
+      project.getDirectoryOrThrow("/dir").forget();
+      expect(events.length).to.equal(3);
+      expect(events[2].nodes).to.include(classB);
+      expect(events[2].nodes).to.include(file2);
+      expect(events[2].nodes).to.include(classC);
+      expect(events[2].nodes).to.include(file3);
+      expect(events[2].remainingFiles).to.equal(0);
+    });
+
+    it("should not fire when no nodes are forgotten during a manipulation or read-only query", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const depFile = project.createSourceFile("/dep.ts", "export const x = 1;");
+      const sourceFile = project.createSourceFile("/file.ts", `import { x } from "./dep";\nclass A {}`);
+      const classA = sourceFile.getClassOrThrow("A");
+      const events: Node[][] = [];
+      project.onNodesForgotten(nodes => events.push(nodes));
+
+      sourceFile.addClass({ name: "B" });
+      classA.getNonWhitespaceStart();
+      sourceFile.getDescendantAtStartWithWidth(0, 6);
+      expect(sourceFile.getReferencedSourceFiles()).to.deep.equal([depFile]);
+      expect(events.length).to.equal(0);
+    });
+
+    it("should support multiple subscribers and re-entrant forgetting inside a subscriber", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const sourceFile = project.createSourceFile("file.ts", "class A {} class B {} class C {}");
+      const classA = sourceFile.getClassOrThrow("A");
+      const classB = sourceFile.getClassOrThrow("B");
+      const classC = sourceFile.getClassOrThrow("C");
+      const events1: Node[][] = [];
+      const events2: Node[][] = [];
+
+      project.onNodesForgotten(nodes => {
+        events1.push(nodes);
+        if (nodes.includes(classA) && !classB.wasForgotten())
+          classB.forget();
+        else if (nodes.includes(classB) && !classC.wasForgotten())
+          classC.remove();
+      });
+      project.onNodesForgotten(nodes => {
+        events2.push(nodes);
+      });
+
+      classA.forget();
+
+      expect(events1.length).to.equal(3);
+      expect(events1[0]).to.include(classA);
+      expect(events1[1]).to.include(classB);
+      expect(events1[2]).to.include(classC);
+      expect(events2.length).to.equal(3);
+      expect(sourceFile.getFullText()).to.equal("class A {} class B {}");
+    });
+
+    it("should reset batch state cleanly on errors and notify subscribers for nodes already forgotten before a throw", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const sourceFile = project.createSourceFile("file.ts", "class A {}\nclass B {}\nclass C {}");
+      const classA = sourceFile.getClassOrThrow("A");
+      const classB = sourceFile.getClassOrThrow("B");
+      const classC = sourceFile.getClassOrThrow("C");
+      const events: Node[][] = [];
+      let shouldThrowInListener = false;
+
+      project.onNodesForgotten(nodes => {
+        expect(nodes.every(n => n.wasForgotten())).to.be.true;
+        events.push(nodes);
+        if (shouldThrowInListener)
+          throw new Error("listener failure");
+      });
+
+      // a failing manipulation that forgets nothing should not fire and should leave batching clean
+      expect(() => classA.addMethod({ name: "m", returnType: "string {" })).to.throw(ManipulationError);
+      expect(events.length).to.equal(0);
+
+      // subsequent forgetting should still work normally
+      classB.forget();
+      expect(events.length).to.equal(1);
+      expect(events[0]).to.include(classB);
+
+      // a throw after nodes were already forgotten should still notify subscribers
+      const onModifiedThrow = () => {
+        throw new Error("onModified failure");
+      };
+      sourceFile.onModified(onModifiedThrow);
+      expect(() => classA.remove()).to.throw(ManipulationError, "onModified failure");
+      sourceFile.onModified(onModifiedThrow, false);
+      expect(classA.wasForgotten()).to.be.true;
+      expect(events.length).to.equal(2);
+      expect(events[1]).to.include(classA);
+
+      // a listener error after a successful manipulation should propagate directly, not as ManipulationError
+      shouldThrowInListener = true;
+      let listenerError: unknown;
+      try {
+        classC.remove();
+      } catch (err) {
+        listenerError = err;
+      }
+      shouldThrowInListener = false;
+      expect(listenerError).to.be.instanceOf(Error);
+      expect(listenerError).to.not.be.instanceOf(ManipulationError);
+      expect((listenerError as Error).message).to.equal("listener failure");
+      expect(sourceFile.getClass("C")).to.be.undefined;
+
+      // batching remains clean after a listener throws
+      const nextClass = sourceFile.addClass({ name: "D" });
+      nextClass.forget();
+      expect(events.length).to.equal(4);
+      expect(events[3]).to.include(nextClass);
+    });
+
+    it("should allow legitimate forgets during forgetNodesCreatedInBlockInternal while suppressing ephemeral internal nodes", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const fileA = project.createSourceFile("a.ts", "class A {}");
+      const fileB = project.createSourceFile("b.ts", "class B { prop: string; }");
+      const classA = fileA.getClassOrThrow("A");
+      const events: Node[][] = [];
+
+      project.onNodesForgotten(nodes => {
+        expect(nodes.every(n => n.wasForgotten())).to.be.true;
+        events.push(nodes);
+      });
+
+      let ephemeralB!: ClassDeclaration;
+      fileA._context.compilerFactory.forgetNodesCreatedInBlockInternal(() => {
+        classA.forget();
+        ephemeralB = fileB.getClassOrThrow("B");
+      });
+
+      expect(classA.wasForgotten()).to.be.true;
+      expect(ephemeralB.wasForgotten()).to.be.true;
+      expect(events.length).to.equal(1);
+      expect(events[0]).to.include(classA);
+      expect(events[0]).to.not.include(ephemeralB);
+    });
+
+    it("should fire once for directory.delete() and sourceFile.move() with references and overwrite", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const file1 = project.createSourceFile("/dir/file1.ts", "class A {}");
+      const classA = file1.getClassOrThrow("A");
+      const file2 = project.createSourceFile("/dir/file2.ts", "class B {}");
+      const classB = file2.getClassOrThrow("B");
+      const file3 = project.createSourceFile("/move/source.ts", "export class C {}");
+      const file4 = project.createSourceFile("/move/dest/target.ts", "export class D {}");
+      const classD = file4.getClassOrThrow("D");
+      const consumer = project.createSourceFile("/consumer.ts", `import { C } from "./move/source";`);
+      const events: { nodes: Node[]; sourcePath?: string; consumerText: string }[] = [];
+
+      project.onNodesForgotten(nodes => {
+        expect(nodes.every(n => n.wasForgotten())).to.be.true;
+        events.push({
+          nodes,
+          sourcePath: file3.wasForgotten() ? undefined : file3.getFilePath(),
+          consumerText: consumer.getFullText(),
+        });
+      });
+
+      project.getDirectoryOrThrow("/dir").delete();
+      expect(events.length).to.equal(1);
+      expect(events[0].nodes).to.include(classA);
+      expect(events[0].nodes).to.include(file1);
+      expect(events[0].nodes).to.include(classB);
+      expect(events[0].nodes).to.include(file2);
+
+      file3.move("/move/dest/target.ts", { overwrite: true });
+      expect(events.length).to.equal(2);
+      expect(events[1].nodes).to.include(classD);
+      expect(events[1].nodes).to.include(file4);
+      expect(events[1].sourcePath).to.equal("/move/dest/target.ts");
+      expect(events[1].consumerText).to.equal(`import { C } from "./move/dest/target";`);
+    });
+
+    it("should fire once after references are updated on sourceFile.copy() and directory.copy() with overwrite", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      project.createSourceFile("/dep.ts", "export const dep = 1;");
+      const srcDir = project.createDirectory("/src");
+      const srcA = srcDir.createSourceFile("a.ts", `import { dep } from "../dep";\nexport const a = dep;`);
+      srcDir.createSourceFile("b.ts", "export const b = 2;");
+
+      const singleTarget = project.createSourceFile("/nested/single/a.ts", "export class OldSingle {}");
+      const oldSingle = singleTarget.getClassOrThrow("OldSingle");
+
+      const destDir = project.createDirectory("/nested/dest");
+      const existingA = destDir.createSourceFile("a.ts", "export class OldA {}");
+      const oldA = existingA.getClassOrThrow("OldA");
+      const existingB = destDir.createSourceFile("b.ts", "export class OldB {}");
+      const oldB = existingB.getClassOrThrow("OldB");
+      const events: { nodes: Node[]; singleText: string; copiedAText: string; copiedBText: string }[] = [];
+
+      project.onNodesForgotten(nodes => {
+        expect(nodes.every(n => n.wasForgotten())).to.be.true;
+        events.push({
+          nodes,
+          singleText: singleTarget.getFullText(),
+          copiedAText: existingA.getFullText(),
+          copiedBText: existingB.getFullText(),
+        });
+      });
+
+      srcA.copy("/nested/single/a.ts", { overwrite: true });
+      expect(events.length).to.equal(1);
+      expect(events[0].nodes).to.include(oldSingle);
+      expect(events[0].singleText).to.equal(`import { dep } from "../../dep";\nexport const a = dep;`);
+
+      srcDir.copy("/nested/dest", { overwrite: true });
+      expect(events.length).to.equal(2);
+      expect(events[1].nodes).to.include(oldA);
+      expect(events[1].nodes).to.include(oldB);
+      expect(events[1].copiedAText).to.equal(`import { dep } from "../../dep";\nexport const a = dep;`);
+      expect(events[1].copiedBText).to.equal("export const b = 2;");
+    });
+
+    it("should fire once after deletion and impliedNodeFormat refresh on sourceFile.deleteImmediatelySync()", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        skipLoadingLibFiles: true,
+        compilerOptions: {
+          module: ModuleKind.NodeNext,
+          moduleResolution: ModuleResolutionKind.NodeNext,
+        },
+      });
+      const pkg = project.createSourceFile("/pkg/package.json", JSON.stringify({ type: "module" }));
+      const fileA = project.createSourceFile("/pkg/a.ts", "export const a = 1;");
+      const fileB = project.createSourceFile("/pkg/b.ts", "export const b = 2;");
+      project.saveSync();
+      expect(fileA.compilerNode.impliedNodeFormat).to.equal(ModuleKind.ESNext);
+      expect(fileB.compilerNode.impliedNodeFormat).to.equal(ModuleKind.ESNext);
+
+      const events: { nodes: Node[]; pkgExistsOnDisk: boolean; formatA: unknown; formatB: unknown }[] = [];
+      project.onNodesForgotten(nodes => {
+        expect(nodes.every(n => n.wasForgotten())).to.be.true;
+        events.push({
+          nodes,
+          pkgExistsOnDisk: project.getFileSystem().fileExistsSync("/pkg/package.json"),
+          formatA: fileA.compilerNode.impliedNodeFormat,
+          formatB: fileB.compilerNode.impliedNodeFormat,
+        });
+      });
+
+      pkg.deleteImmediatelySync();
+      expect(events.length).to.equal(1);
+      expect(events[0].nodes).to.include(pkg);
+      expect(events[0].pkgExistsOnDisk).to.be.false;
+      expect(events[0].formatA).to.equal(ModuleKind.CommonJS);
+      expect(events[0].formatB).to.equal(ModuleKind.CommonJS);
+    });
+
+    it("should batch across all files on compilerOptions.set() and package.json updates", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        skipLoadingLibFiles: true,
+        compilerOptions: {
+          target: ScriptTarget.ES2020,
+          module: ModuleKind.NodeNext,
+          moduleResolution: ModuleResolutionKind.NodeNext,
+        },
+      });
+      const fileA = project.createSourceFile("/pkg/a.ts", "export class A {}");
+      const fileB = project.createSourceFile("/pkg/b.ts", "export class B {}");
+      const classA = fileA.getClassOrThrow("A");
+      const classB = fileB.getClassOrThrow("B");
+
+      fileA.onModified(() => {
+        if (!classA.wasForgotten())
+          classA.forget();
+      });
+      fileB.onModified(() => {
+        if (!classB.wasForgotten())
+          classB.forget();
+      });
+
+      const events: { nodes: Node[]; targetA: ScriptTarget; targetB: ScriptTarget }[] = [];
+      project.onNodesForgotten(nodes => {
+        expect(nodes.every(n => n.wasForgotten())).to.be.true;
+        events.push({
+          nodes,
+          targetA: fileA.compilerNode.languageVersion,
+          targetB: fileB.compilerNode.languageVersion,
+        });
+      });
+
+      project.compilerOptions.set({ target: ScriptTarget.ESNext });
+      expect(events.length).to.equal(1);
+      expect(events[0].nodes).to.include(classA);
+      expect(events[0].nodes).to.include(classB);
+      expect(events[0].targetA).to.equal(ScriptTarget.ESNext);
+      expect(events[0].targetB).to.equal(ScriptTarget.ESNext);
+
+      const pkg = project.createSourceFile("/pkg/package.json", JSON.stringify({ type: "commonjs" }));
+      const pkgProp = pkg.getFirstDescendantByKindOrThrow(SyntaxKind.PropertyAssignment);
+      const pkgEvents: { nodes: Node[]; formatA: unknown; formatB: unknown }[] = [];
+      project.onNodesForgotten(nodes => {
+        pkgEvents.push({
+          nodes,
+          formatA: fileA.compilerNode.impliedNodeFormat,
+          formatB: fileB.compilerNode.impliedNodeFormat,
+        });
+      });
+
+      pkg.replaceWithText(JSON.stringify({ type: "module" }));
+      expect(pkgEvents.length).to.equal(1);
+      expect(pkgEvents[0].nodes).to.include(pkgProp);
+      expect(pkgEvents[0].formatA).to.equal(ModuleKind.ESNext);
+      expect(pkgEvents[0].formatB).to.equal(ModuleKind.ESNext);
+    });
+
+    it("should fire once for fixUnusedIdentifiers() across combined code fixes", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      project.createSourceFile("/dep.ts", "export const used = 1; export const unused = 2;");
+      const sourceFile = project.createSourceFile(
+        "/main.ts",
+        `import { used, unused } from "./dep";\nconst localUnused = 1;\nexport const value = used;`,
+      );
+      const importDecl = sourceFile.getImportDeclarations()[0];
+      const localUnused = sourceFile.getVariableStatementOrThrow("localUnused");
+      const events: { nodes: Node[]; text: string }[] = [];
+
+      project.onNodesForgotten(nodes => {
+        expect(nodes.every(n => n.wasForgotten())).to.be.true;
+        events.push({ nodes, text: sourceFile.getFullText() });
+      });
+
+      sourceFile.fixUnusedIdentifiers();
+      expect(events.length).to.equal(1);
+      expect(events[0].nodes).to.include(importDecl);
+      expect(events[0].nodes).to.include(localUnused);
+      expect(events[0].text).to.not.include("localUnused");
+      expect(events[0].text).to.not.include("unused");
+    });
+
+    it("should fire after sourceFile.onModified during a manipulation and handle unwrap()", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const sourceFile = project.createSourceFile("file.ts", "namespace N {\n  class A {}\n}");
+      const namespaceDec = sourceFile.getModuleOrThrow("N");
+      const classA = namespaceDec.getClassOrThrow("A");
+      const order: string[] = [];
+      let forgottenNodes: Node[] = [];
+
+      sourceFile.onModified(() => {
+        order.push("modified:" + sourceFile.getFullText());
+      });
+      project.onNodesForgotten(nodes => {
+        order.push("forgotten:" + sourceFile.getFullText());
+        expect(nodes.every(n => n.wasForgotten())).to.be.true;
+        expect(classA.wasForgotten()).to.be.false;
+        expect(classA.getText()).to.equal("class A {}");
+        forgottenNodes = nodes;
+      });
+
+      namespaceDec.unwrap();
+      expect(order).to.deep.equal([
+        "modified:class A {}",
+        "forgotten:class A {}",
+      ]);
+      expect(forgottenNodes).to.include(namespaceDec);
+      expect(forgottenNodes).to.not.include(classA);
+    });
+
+    it("should allow a subscriber to unsubscribe another subscriber or dispose the project during fire", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const sourceFile = project.createSourceFile("file.ts", "class A {} class B {}");
+      const classA = sourceFile.getClassOrThrow("A");
+      const classB = sourceFile.getClassOrThrow("B");
+      const called: string[] = [];
+
+      const second = () => {
+        called.push("second");
+      };
+      const first = () => {
+        called.push("first");
+        project.onNodesForgotten(second, false);
+      };
+
+      project.onNodesForgotten(first);
+      project.onNodesForgotten(second);
+      classA.forget();
+      expect(called).to.deep.equal(["first"]);
+
+      const fourth = () => {
+        called.push("fourth");
+      };
+      const third = () => {
+        called.push("third");
+        project.dispose();
+      };
+      project.onNodesForgotten(first, false);
+      project.onNodesForgotten(third);
+      project.onNodesForgotten(fourth);
+      expect(() => classB.forget()).to.not.throw();
+      expect(called).to.deep.equal(["first", "third"]);
+    });
+
+    it("should clear subscriptions and not fire when project.dispose() is called", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const sourceFile = project.createSourceFile("file.ts", "class A {}");
+      sourceFile.getClassOrThrow("A");
+      const events: Node[][] = [];
+
+      project.onNodesForgotten(nodes => events.push(nodes));
+      project.dispose();
+
+      expect(events.length).to.equal(0);
     });
   });
 });

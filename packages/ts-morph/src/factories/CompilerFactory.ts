@@ -77,6 +77,11 @@ export class CompilerFactory {
   readonly #sourceFileAddedEventContainer = new EventContainer<SourceFile>();
   readonly #sourceFileRemovedEventContainer = new EventContainer<SourceFile>();
   readonly #sourceFileMovedEventContainer = new EventContainer<SourceFile>();
+  readonly #nodesForgottenEventContainer = new EventContainer<Node[]>();
+  #forgottenNodesBatchDepth = 0;
+  #suppressNodesForgottenDepth = 0;
+  #nextForgetPointSuppressed = false;
+  #forgottenNodesBatch: Node[] | undefined;
   readonly #onCompilerOptionsModified: () => void;
   #isReplacingForMetadataUpdate = false;
 
@@ -92,12 +97,14 @@ export class CompilerFactory {
 
     // prevent memory leaks when the document registry key changes by just resetting it
     this.#onCompilerOptionsModified = () => {
-      // repopulate the cache
-      const currentSourceFiles = Array.from(this.#sourceFileCacheByFilePath.values()); // store this to prevent modifying while iterating
-      for (const sourceFile of currentSourceFiles) {
-        // re-parse the source files in the new document registry, then populate the cache with the new nodes
-        replaceSourceFileForCacheUpdate(sourceFile);
-      }
+      this.batchNodesForgotten(() => {
+        // repopulate the cache
+        const currentSourceFiles = Array.from(this.#sourceFileCacheByFilePath.values()); // store this to prevent modifying while iterating
+        for (const sourceFile of currentSourceFiles) {
+          // re-parse the source files in the new document registry, then populate the cache with the new nodes
+          replaceSourceFileForCacheUpdate(sourceFile);
+        }
+      });
     };
     context.compilerOptions.onModified(this.#onCompilerOptionsModified);
     this.#context = context;
@@ -182,6 +189,66 @@ export class CompilerFactory {
   }
 
   /**
+   * Occurs when nodes are forgotten.
+   * @param subscription - Subscription.
+   * @param subscribe - Whether to subscribe or unsubscribe (default to true).
+   */
+  onNodesForgotten(subscription: (nodes: Node[]) => void, subscribe = true) {
+    if (subscribe)
+      this.#nodesForgottenEventContainer.subscribe(subscription);
+    else
+      this.#nodesForgottenEventContainer.unsubscribe(subscription);
+  }
+
+  /**
+   * Gets if there are any subscriptions to the nodes forgotten event.
+   */
+  hasNodesForgottenSubscriptions() {
+    return this.#nodesForgottenEventContainer.hasSubscriptions();
+  }
+
+  /**
+   * Records that a node was forgotten.
+   * @param node - Forgotten node.
+   */
+  recordForgottenNode(node: Node) {
+    if (this.#suppressNodesForgottenDepth > 0 || !this.#nodesForgottenEventContainer.hasSubscriptions())
+      return;
+
+    if (this.#forgottenNodesBatchDepth > 0) {
+      if (this.#forgottenNodesBatch == null)
+        this.#forgottenNodesBatch = [node];
+      else
+        this.#forgottenNodesBatch.push(node);
+    } else {
+      this.#nodesForgottenEventContainer.fire([node]);
+    }
+  }
+
+  /**
+   * Batches node forgotten events during an action and fires once after completion.
+   * @param action - Action to execute.
+   */
+  batchNodesForgotten<T>(action: () => T): T {
+    if (!this.#nodesForgottenEventContainer.hasSubscriptions())
+      return action();
+
+    this.#forgottenNodesBatchDepth++;
+    try {
+      return action();
+    } finally {
+      if (this.#forgottenNodesBatchDepth > 0)
+        this.#forgottenNodesBatchDepth--;
+      if (this.#forgottenNodesBatchDepth === 0) {
+        const forgottenNodes = this.#forgottenNodesBatch;
+        this.#forgottenNodesBatch = undefined;
+        if (forgottenNodes != null && forgottenNodes.length > 0)
+          this.#nodesForgottenEventContainer.fire(forgottenNodes);
+      }
+    }
+  }
+
+  /**
    * Adds a source file by structure or text.
    * @param filePath - File path.
    * @param structureOrText - Structure or text.
@@ -241,8 +308,10 @@ export class CompilerFactory {
     filePath = this.#context.fileSystemWrapper.getStandardizedAbsolutePath(filePath);
     const existingSourceFile = this.addOrGetSourceFileFromFilePath(filePath, options);
     if (existingSourceFile != null) {
-      existingSourceFile.getChildren().forEach(c => c.forget());
-      this.replaceCompilerNode(existingSourceFile, this.createCompilerSourceFileFromText(filePath, sourceText, options.scriptKind));
+      this.batchNodesForgotten(() => {
+        existingSourceFile.forgetDescendants();
+        this.replaceCompilerNode(existingSourceFile, this.createCompilerSourceFileFromText(filePath, sourceText, options.scriptKind));
+      });
       return existingSourceFile;
     }
 
@@ -776,6 +845,102 @@ export class CompilerFactory {
    */
   forgetNodesCreatedInBlock<T = void>(block: (remember: (...node: Node[]) => void) => Promise<T>): Promise<T>;
   forgetNodesCreatedInBlock<T = void>(block: (remember: (...node: Node[]) => void) => T | Promise<T>): Promise<T> | T {
+    const suppressEvents = this.#nextForgetPointSuppressed;
+    this.#nextForgetPointSuppressed = false;
+    return this.#forgetNodesCreatedInBlock(block, suppressEvents);
+  }
+
+  /**
+   * Forgets temporary nodes created in an internal block without firing the nodes forgotten event.
+   * @param block - Block of code to run.
+   */
+  forgetNodesCreatedInBlockInternal<T = void>(block: (remember: (...node: Node[]) => void) => T): T {
+    // route through forgetNodesCreatedInBlock while suppressing only this block's forget point
+    this.#nextForgetPointSuppressed = true;
+    try {
+      return this.forgetNodesCreatedInBlock(block);
+    } finally {
+      this.#nextForgetPointSuppressed = false;
+    }
+  }
+
+  /**
+   * Refreshes cached source files under a package.json directory when their impliedNodeFormat changes.
+   */
+  refreshImpliedNodeFormatsIfPackageJson(filePath: StandardizedFilePath) {
+    const isCaseSensitive = this.#context.fileSystemWrapper.getFileSystem().isCaseSensitive?.() ?? true;
+    if (!isPackageJsonFilePath(filePath, isCaseSensitive))
+      return;
+
+    const dirPath = FileUtils.getDirPath(filePath);
+    const compilerOptions = this.#context.compilerOptions.get();
+    this.batchNodesForgotten(() => {
+      for (const [sfPath, sourceFile] of Array.from(this.#sourceFileCacheByFilePath.entries())) {
+        if (sfPath === filePath || !FileUtils.pathStartsWith(sfPath, dirPath))
+          continue;
+        const impliedNodeFormat = this.documentRegistry.getImpliedNodeFormat(sfPath, compilerOptions);
+        if (sourceFile.compilerNode.impliedNodeFormat !== impliedNodeFormat)
+          this.#refreshSourceFileImpliedNodeFormat(sourceFile, impliedNodeFormat, { resetProgram: true });
+      }
+    });
+  }
+
+  /**
+   * Disposes all cached nodes, source files, directories, and event listeners.
+   */
+  dispose() {
+    this.#context.compilerOptions.onModified(this.#onCompilerOptionsModified, false);
+    this.#sourceFileAddedEventContainer.clear();
+    this.#sourceFileRemovedEventContainer.clear();
+    this.#sourceFileMovedEventContainer.clear();
+    this.#nodesForgottenEventContainer.clear();
+    this.#forgottenNodesBatchDepth = 0;
+    this.#suppressNodesForgottenDepth = 0;
+    this.#nextForgetPointSuppressed = false;
+    this.#forgottenNodesBatch = undefined;
+    for (const node of this.#nodeCache.getValues())
+      node._dispose();
+    this.#nodeCache.clear();
+    this.#sourceFileCacheByFilePath.clear();
+    this.#directoryCache.clear();
+    this.documentRegistry.clear();
+  }
+
+  #refreshSourceFileImpliedNodeFormat(sourceFile: SourceFile, impliedNodeFormat: ts.ResolutionMode, options: { resetProgram: boolean }) {
+    const replacementSourceFile = this.createCompilerSourceFileFromText(
+      sourceFile.getFilePath(),
+      sourceFile.getFullText(),
+      sourceFile.getScriptKind(),
+      {
+        languageVersion: sourceFile.compilerNode.languageVersion,
+        impliedNodeFormat,
+      },
+    );
+    this.batchNodesForgotten(() => {
+      const previousReplacing = this.#isReplacingForMetadataUpdate;
+      this.#isReplacingForMetadataUpdate = true;
+      try {
+        new ForgetChangedNodeHandler(this).handleNode(sourceFile, replacementSourceFile, replacementSourceFile);
+      } finally {
+        this.#isReplacingForMetadataUpdate = previousReplacing;
+      }
+
+      if (options.resetProgram)
+        this.#context.lazyReferenceCoordinator.addDirtySourceFile(sourceFile);
+
+      if (this.#context.hasLanguageService()) {
+        if (options.resetProgram)
+          this.#context.resetProgram();
+        else
+          this.#context.languageService._incrementProjectVersion();
+      }
+    });
+  }
+
+  #forgetNodesCreatedInBlock<T = void>(
+    block: (remember: (...node: Node[]) => void) => T | Promise<T>,
+    suppressEvents: boolean,
+  ): Promise<T> | T {
     // can't use the async keyword here because exceptions that happen when doing this synchronously need to be thrown
     this.#nodeCache.setForgetPoint();
     let wasPromise = false;
@@ -796,17 +961,17 @@ export class CompilerFactory {
             if (Node.isNode(value))
               this.#nodeCache.rememberNode(value);
           } finally {
-            this.#nodeCache.forgetLastPoint();
+            this.#forgetLastPoint(suppressEvents);
           }
           return value;
         }, err => {
-          this.#nodeCache.forgetLastPoint();
+          this.#forgetLastPoint(suppressEvents);
           throw err;
         });
       }
     } finally {
       if (!wasPromise)
-        this.#nodeCache.forgetLastPoint();
+        this.#forgetLastPoint(suppressEvents);
     }
     return result;
 
@@ -815,68 +980,31 @@ export class CompilerFactory {
     }
   }
 
-  /**
-   * Refreshes cached source files under a package.json directory when their impliedNodeFormat changes.
-   */
-  refreshImpliedNodeFormatsIfPackageJson(filePath: StandardizedFilePath) {
-    const isCaseSensitive = this.#context.fileSystemWrapper.getFileSystem().isCaseSensitive?.() ?? true;
-    if (!isPackageJsonFilePath(filePath, isCaseSensitive))
+  #forgetLastPoint(suppressEvents: boolean) {
+    if (!this.hasNodesForgottenSubscriptions()) {
+      this.#nodeCache.forgetLastPoint();
       return;
-
-    const dirPath = FileUtils.getDirPath(filePath);
-    const compilerOptions = this.#context.compilerOptions.get();
-    for (const [sfPath, sourceFile] of Array.from(this.#sourceFileCacheByFilePath.entries())) {
-      if (sfPath === filePath || !FileUtils.pathStartsWith(sfPath, dirPath))
-        continue;
-      const impliedNodeFormat = this.documentRegistry.getImpliedNodeFormat(sfPath, compilerOptions);
-      if (sourceFile.compilerNode.impliedNodeFormat !== impliedNodeFormat)
-        this.#refreshSourceFileImpliedNodeFormat(sourceFile, impliedNodeFormat, { resetProgram: true });
-    }
-  }
-
-  /**
-   * Disposes all cached nodes, source files, directories, and event listeners.
-   */
-  dispose() {
-    this.#context.compilerOptions.onModified(this.#onCompilerOptionsModified, false);
-    this.#sourceFileAddedEventContainer.clear();
-    this.#sourceFileRemovedEventContainer.clear();
-    this.#sourceFileMovedEventContainer.clear();
-    for (const node of this.#nodeCache.getValues())
-      node._dispose();
-    this.#nodeCache.clear();
-    this.#sourceFileCacheByFilePath.clear();
-    this.#directoryCache.clear();
-    this.documentRegistry.clear();
-  }
-
-  #refreshSourceFileImpliedNodeFormat(sourceFile: SourceFile, impliedNodeFormat: ts.ResolutionMode, options: { resetProgram: boolean }) {
-    const replacementSourceFile = this.createCompilerSourceFileFromText(
-      sourceFile.getFilePath(),
-      sourceFile.getFullText(),
-      sourceFile.getScriptKind(),
-      {
-        languageVersion: sourceFile.compilerNode.languageVersion,
-        impliedNodeFormat,
-      },
-    );
-    const previousReplacing = this.#isReplacingForMetadataUpdate;
-    this.#isReplacingForMetadataUpdate = true;
-    try {
-      new ForgetChangedNodeHandler(this).handleNode(sourceFile, replacementSourceFile, replacementSourceFile);
-    } finally {
-      this.#isReplacingForMetadataUpdate = previousReplacing;
     }
 
-    if (options.resetProgram)
-      this.#context.lazyReferenceCoordinator.addDirtySourceFile(sourceFile);
-
-    if (this.#context.hasLanguageService()) {
-      if (options.resetProgram)
-        this.#context.resetProgram();
-      else
-        this.#context.languageService._incrementProjectVersion();
+    if (suppressEvents) {
+      this.#suppressNodesForgottenDepth++;
+      try {
+        this.#nodeCache.forgetLastPoint();
+      } finally {
+        if (this.#suppressNodesForgottenDepth > 0)
+          this.#suppressNodesForgottenDepth--;
+      }
+      return;
     }
+
+    if (this.#suppressNodesForgottenDepth > 0) {
+      this.#nodeCache.forgetLastPoint();
+      return;
+    }
+
+    this.batchNodesForgotten(() => {
+      this.#nodeCache.forgetLastPoint();
+    });
   }
 
   #isUnaddedTsConfigSourceFile(file: ts.SourceFile | undefined) {

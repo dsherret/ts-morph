@@ -266,16 +266,18 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    */
   copy(filePath: string, options: SourceFileCopyOptions = {}): SourceFile {
     this._throwIfIsInMemoryLibFile();
-    const result = this._copyInternal(filePath, options);
-    if (result === false)
-      return this;
+    return this._context.compilerFactory.batchNodesForgotten(() => {
+      const result = this._copyInternal(filePath, options);
+      if (result === false)
+        return this;
 
-    const copiedSourceFile = result;
+      const copiedSourceFile = result;
 
-    if (copiedSourceFile.getDirectoryPath() !== this.getDirectoryPath())
-      copiedSourceFile._updateReferencesForCopyInternal(this._getReferencesForCopyInternal());
+      if (copiedSourceFile.getDirectoryPath() !== this.getDirectoryPath())
+        copiedSourceFile._updateReferencesForCopyInternal(this._getReferencesForCopyInternal());
 
-    return copiedSourceFile;
+      return copiedSourceFile;
+    });
   }
 
   /** @internal */
@@ -380,26 +382,28 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
     const oldImpliedNodeFormat = this.compilerNode.impliedNodeFormat;
     const oldPackageJsonScope = (this.compilerNode as { packageJsonScope?: unknown }).packageJsonScope;
 
-    if (!this._moveInternal(standardizedNewFilePath, options))
-      return this;
+    this._context.compilerFactory.batchNodesForgotten(() => {
+      if (!this._moveInternal(standardizedNewFilePath, options))
+        return;
 
-    this._context.fileSystemWrapper.queueFileDelete(oldFilePath);
-    this._context.compilerFactory.refreshImpliedNodeFormatsIfPackageJson(oldFilePath);
-    SourceFile._updateReferencesForBatchMoveInternal([{
-      sourceFile: this,
-      oldFilePath,
-      oldDirPath,
-      oldExt,
-      oldImpliedNodeFormat,
-      oldPackageJsonScope,
-      references: sourceFileReferences,
-    }]);
-    this._context.lazyReferenceCoordinator.finalizeMovedSourceFile({
-      sourceFile: this,
-      oldFilePath,
-      oldDirPath,
-      oldExt,
-      oldImpliedNodeFormat,
+      this._context.fileSystemWrapper.queueFileDelete(oldFilePath);
+      this._context.compilerFactory.refreshImpliedNodeFormatsIfPackageJson(oldFilePath);
+      SourceFile._updateReferencesForBatchMoveInternal([{
+        sourceFile: this,
+        oldFilePath,
+        oldDirPath,
+        oldExt,
+        oldImpliedNodeFormat,
+        oldPackageJsonScope,
+        references: sourceFileReferences,
+      }]);
+      this._context.lazyReferenceCoordinator.finalizeMovedSourceFile({
+        sourceFile: this,
+        oldFilePath,
+        oldDirPath,
+        oldExt,
+        oldImpliedNodeFormat,
+      });
     });
 
     return this;
@@ -413,31 +417,33 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
     if (filePath === this.getFilePath())
       return false;
 
-    let markAsInProject = false;
-    if (overwrite) {
-      // remove the past file if it exists
-      const existingSourceFile = this._context.compilerFactory.getSourceFileFromCacheFromFilePath(filePath);
-      if (existingSourceFile != null) {
-        markAsInProject = existingSourceFile._isInProject();
-        existingSourceFile.forget();
+    return this._context.compilerFactory.batchNodesForgotten(() => {
+      let markAsInProject = false;
+      if (overwrite) {
+        // remove the past file if it exists
+        const existingSourceFile = this._context.compilerFactory.getSourceFileFromCacheFromFilePath(filePath);
+        if (existingSourceFile != null) {
+          markAsInProject = existingSourceFile._isInProject();
+          existingSourceFile.forget();
+        }
+      } else {
+        this._context.compilerFactory.throwIfFileExists(filePath, "Did you mean to provide the overwrite option?");
       }
-    } else {
-      this._context.compilerFactory.throwIfFileExists(filePath, "Did you mean to provide the overwrite option?");
-    }
 
-    this._context.lazyReferenceCoordinator.runSuppressingMoveModification(this, () => {
-      replaceSourceFileForFilePathMove({
-        newFilePath: filePath,
-        sourceFile: this,
+      this._context.lazyReferenceCoordinator.runSuppressingMoveModification(this, () => {
+        replaceSourceFileForFilePathMove({
+          newFilePath: filePath,
+          sourceFile: this,
+        });
       });
+
+      if (markAsInProject)
+        this._markAsInProject();
+      if (this._isInProject())
+        this.getDirectory()._markAsInProject();
+
+      return true;
     });
-
-    if (markAsInProject)
-      this._markAsInProject();
-    if (this._isInProject())
-      this.getDirectory()._markAsInProject();
-
-    return true;
   }
 
   /** @internal */
@@ -604,9 +610,11 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
   delete() {
     this._throwIfIsInMemoryLibFile();
     const filePath = this.getFilePath();
-    this.forget();
-    this._context.fileSystemWrapper.queueFileDelete(filePath);
-    this._context.compilerFactory.refreshImpliedNodeFormatsIfPackageJson(filePath);
+    this._context.compilerFactory.batchNodesForgotten(() => {
+      this.forget();
+      this._context.fileSystemWrapper.queueFileDelete(filePath);
+      this._context.compilerFactory.refreshImpliedNodeFormatsIfPackageJson(filePath);
+    });
   }
 
   /**
@@ -626,9 +634,11 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
   deleteImmediatelySync() {
     this._throwIfIsInMemoryLibFile();
     const filePath = this.getFilePath();
-    this.forget();
-    this._context.fileSystemWrapper.deleteFileImmediatelySync(filePath);
-    this._context.compilerFactory.refreshImpliedNodeFormatsIfPackageJson(filePath);
+    this._context.compilerFactory.batchNodesForgotten(() => {
+      this.forget();
+      this._context.fileSystemWrapper.deleteFileImmediatelySync(filePath);
+      this._context.compilerFactory.refreshImpliedNodeFormatsIfPackageJson(filePath);
+    });
   }
 
   /**
@@ -1137,7 +1147,9 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    * @param userPreferences - User preferences for refactoring.
    */
   organizeImports(formatSettings: FormatCodeSettings = {}, userPreferences: UserPreferences = {}) {
-    this._context.languageService.organizeImports(this, formatSettings, userPreferences).forEach(fileTextChanges => fileTextChanges.applyChanges());
+    this._context.compilerFactory.batchNodesForgotten(() => {
+      this._context.languageService.organizeImports(this, formatSettings, userPreferences).forEach(fileTextChanges => fileTextChanges.applyChanges());
+    });
     return this;
   }
 
@@ -1153,8 +1165,10 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    * @param userPreferences - User preferences for refactoring.
    */
   fixUnusedIdentifiers(formatSettings: FormatCodeSettings = {}, userPreferences: UserPreferences = {}) {
-    this._context.languageService.getCombinedCodeFix(this, "unusedIdentifier_delete", formatSettings, userPreferences).applyChanges();
-    this._context.languageService.getCombinedCodeFix(this, "unusedIdentifier_deleteImports", formatSettings, userPreferences).applyChanges();
+    this._context.compilerFactory.batchNodesForgotten(() => {
+      this._context.languageService.getCombinedCodeFix(this, "unusedIdentifier_delete", formatSettings, userPreferences).applyChanges();
+      this._context.languageService.getCombinedCodeFix(this, "unusedIdentifier_deleteImports", formatSettings, userPreferences).applyChanges();
+    });
     return this;
   }
 
@@ -1167,11 +1181,13 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
     const combinedCodeFix = this._context.languageService.getCombinedCodeFix(this, "fixMissingImport", formatSettings, userPreferences);
     const sourceFile = this;
 
-    for (const fileTextChanges of combinedCodeFix.getChanges()) {
-      const changes = fileTextChanges.getTextChanges();
-      removeUnnecessaryDoubleBlankLines(changes);
-      applyTextChanges(changes);
-    }
+    this._context.compilerFactory.batchNodesForgotten(() => {
+      for (const fileTextChanges of combinedCodeFix.getChanges()) {
+        const changes = fileTextChanges.getTextChanges();
+        removeUnnecessaryDoubleBlankLines(changes);
+        applyTextChanges(changes);
+      }
+    });
 
     return this;
 
@@ -1269,12 +1285,15 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
     if (textChanges.length === 0)
       return this;
 
-    this.forgetDescendants();
-    replaceNodeText({
-      sourceFile: this._sourceFile,
-      start: 0,
-      replacingLength: this.getFullWidth(),
-      newText: getTextFromTextChanges(this, textChanges),
+    const newText = getTextFromTextChanges(this, textChanges);
+    this._context.compilerFactory.batchNodesForgotten(() => {
+      this.forgetDescendants();
+      replaceNodeText({
+        sourceFile: this._sourceFile,
+        start: 0,
+        replacingLength: this.getFullWidth(),
+        newText,
+      });
     });
     return this;
   }

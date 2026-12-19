@@ -18,11 +18,13 @@ export function renameNode(node: Node, newName: string, options?: RenameOptions)
     locations.push(renameLocation);
   }
 
-  for (const [sourceFile, locations] of renameLocationsBySourceFile.getEntries()) {
-    replaceSourceFileTextForRename({
-      sourceFile,
-      renameLocations: locations,
-      newName,
-    });
-  }
+  node._context.compilerFactory.batchNodesForgotten(() => {
+    for (const [sourceFile, locations] of renameLocationsBySourceFile.getEntries()) {
+      replaceSourceFileTextForRename({
+        sourceFile,
+        renameLocations: locations,
+        newName,
+      });
+    }
+  });
 }

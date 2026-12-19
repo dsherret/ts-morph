@@ -2,6 +2,27 @@ import { expect } from "chai";
 import { EventContainer } from "../../utils";
 
 describe("EventContainer", () => {
+  it("should report whether it has subscriptions", () => {
+    const container = new EventContainer();
+    const first = () => {};
+    const second = () => {};
+    expect(container.hasSubscriptions()).to.be.false;
+
+    container.subscribe(first);
+    expect(container.hasSubscriptions()).to.be.true;
+
+    container.subscribe(second);
+    container.unsubscribe(first);
+    expect(container.hasSubscriptions()).to.be.true;
+
+    container.unsubscribe(second);
+    expect(container.hasSubscriptions()).to.be.false;
+
+    container.subscribe(first);
+    container.clear();
+    expect(container.hasSubscriptions()).to.be.false;
+  });
+
   it("should support subscribing", () => {
     let firedCount = 0;
     const container = new EventContainer();

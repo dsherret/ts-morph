@@ -149,7 +149,7 @@ export class SourceFileReferenceContainer {
   }
 
   #populateReferences() {
-    this.#sourceFile._context.compilerFactory.forgetNodesCreatedInBlock(remember => {
+    this.#sourceFile._context.compilerFactory.forgetNodesCreatedInBlockInternal(remember => {
       for (const literal of this.#sourceFile.getImportStringLiterals()) {
         const sourceFile = this.#getSourceFileForLiteral(literal);
         remember(literal);
