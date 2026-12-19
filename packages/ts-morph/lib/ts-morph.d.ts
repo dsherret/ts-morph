@@ -7172,6 +7172,28 @@ export declare class ExportDeclaration extends ExportDeclarationBase<ts.ExportDe
    * @param namedExports - Structures, names, or writer funciton to write the named exports.
    */
   insertNamedExports(index: number, namedExports: ReadonlyArray<OptionalKind<ExportSpecifierStructure> | string | WriterFunction> | WriterFunction): ExportSpecifier[];
+  /**
+   * Gets a named export by name or returns undefined if it doesn't exist.
+   * @param name - Name of the named export.
+   */
+  getNamedExport(name: string): ExportSpecifier | undefined;
+  /**
+   * Gets a named export by a find function or returns undefined if it doesn't exist.
+   * @param findFunction - Function to use to find the named export.
+   */
+  getNamedExport(findFunction: (exportSpecifier: ExportSpecifier) => boolean): ExportSpecifier | undefined;
+  /**
+   * Gets a named export by name or throws if it doesn't exist.
+   * @param name - Name of the named export.
+   * @param message - Optional error message.
+   */
+  getNamedExportOrThrow(name: string, message?: string | (() => string)): ExportSpecifier;
+  /**
+   * Gets a named export by a find function or throws if it doesn't exist.
+   * @param findFunction - Function to use to find the named export.
+   * @param message - Optional error message.
+   */
+  getNamedExportOrThrow(findFunction: (exportSpecifier: ExportSpecifier) => boolean, message?: string | (() => string)): ExportSpecifier;
   /** Gets the named exports. */
   getNamedExports(): ExportSpecifier[];
   /** Changes the export declaration to namespace export. Removes all the named exports. */
@@ -7416,6 +7438,28 @@ export declare class ImportDeclaration extends ImportDeclarationBase<ts.ImportDe
    * @param namedImports - Structures, names, or writer function to write the named import with.
    */
   insertNamedImports(index: number, namedImports: ReadonlyArray<OptionalKind<ImportSpecifierStructure> | string | WriterFunction> | WriterFunction): ImportSpecifier[];
+  /**
+   * Gets a named import by name or returns undefined if it doesn't exist.
+   * @param name - Name of the named import.
+   */
+  getNamedImport(name: string): ImportSpecifier | undefined;
+  /**
+   * Gets a named import by a find function or returns undefined if it doesn't exist.
+   * @param findFunction - Function to use to find the named import.
+   */
+  getNamedImport(findFunction: (importSpecifier: ImportSpecifier) => boolean): ImportSpecifier | undefined;
+  /**
+   * Gets a named import by name or throws if it doesn't exist.
+   * @param name - Name of the named import.
+   * @param message - Optional error message.
+   */
+  getNamedImportOrThrow(name: string, message?: string | (() => string)): ImportSpecifier;
+  /**
+   * Gets a named import by a find function or throws if it doesn't exist.
+   * @param findFunction - Function to use to find the named import.
+   * @param message - Optional error message.
+   */
+  getNamedImportOrThrow(findFunction: (importSpecifier: ImportSpecifier) => boolean, message?: string | (() => string)): ImportSpecifier;
   /** Gets the named imports. */
   getNamedImports(): ImportSpecifier[];
   /**

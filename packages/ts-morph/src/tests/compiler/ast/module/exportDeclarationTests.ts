@@ -370,6 +370,82 @@ describe("ExportDeclaration", () => {
     });
   });
 
+  describe(nameof<ExportDeclaration>("getNamedExport"), () => {
+    it("should get a named export by name", () => {
+      const { firstChild } = getInfoFromText<ExportDeclaration>(`export { name, name2, name3 as name4 } from "./test";`);
+      expect(firstChild.getNamedExport("name2")?.getText()).to.equal("name2");
+
+      const { firstChild: localExport } = getInfoFromText<ExportDeclaration>(`export { name, name2 };`);
+      expect(localExport.getNamedExport("name")?.getText()).to.equal("name");
+    });
+
+    it("should get an aliased named export by its name and not its alias", () => {
+      const { firstChild } = getInfoFromText<ExportDeclaration>(`export { a as b } from "./test";`);
+      expect(firstChild.getNamedExport("a")?.getText()).to.equal("a as b");
+      expect(firstChild.getNamedExport("b")).to.be.undefined;
+    });
+
+    it("should get type-only named exports by name", () => {
+      const { firstChild: inlineTypeExport } = getInfoFromText<ExportDeclaration>(`export { type Foo, Bar } from "./test";`);
+      expect(inlineTypeExport.getNamedExport("Foo")?.getText()).to.equal("type Foo");
+
+      const { firstChild: typeOnlyExport } = getInfoFromText<ExportDeclaration>(`export type { Baz } from "./test";`);
+      expect(typeOnlyExport.getNamedExport("Baz")?.getText()).to.equal("Baz");
+    });
+
+    it("should get a named export with a string literal name", () => {
+      const { firstChild } = getInfoFromText<ExportDeclaration>(`export { "a-b" as c } from "./test";`);
+      expect(firstChild.getNamedExport("a-b")?.getText()).to.equal(`"a-b" as c`);
+    });
+
+    it("should get a named export using a find function", () => {
+      const { firstChild } = getInfoFromText<ExportDeclaration>(`export { name, type Foo, a as b } from "./test";`);
+      expect(firstChild.getNamedExport(n => n.getAliasNode()?.getText() === "b")?.getText()).to.equal("a as b");
+      expect(firstChild.getNamedExport(n => n.isTypeOnly())?.getText()).to.equal("type Foo");
+      expect(firstChild.getNamedExport(n => n.getName() === "missing")).to.be.undefined;
+    });
+
+    it("should return undefined when the named export does not exist", () => {
+      expect(getInfoFromText<ExportDeclaration>(`export { name } from "./test";`).firstChild.getNamedExport("other")).to.be.undefined;
+      expect(getInfoFromText<ExportDeclaration>(`export {} from "./test";`).firstChild.getNamedExport("name")).to.be.undefined;
+      expect(getInfoFromText<ExportDeclaration>(`export * from "./test";`).firstChild.getNamedExport("name")).to.be.undefined;
+      expect(getInfoFromText<ExportDeclaration>(`export * as ns from "./test";`).firstChild.getNamedExport("ns")).to.be.undefined;
+    });
+  });
+
+  describe(nameof<ExportDeclaration>("getNamedExportOrThrow"), () => {
+    it("should get a named export by name", () => {
+      const { firstChild } = getInfoFromText<ExportDeclaration>(`export { name, a as b } from "./test";`);
+      expect(firstChild.getNamedExportOrThrow("name").getText()).to.equal("name");
+      expect(firstChild.getNamedExportOrThrow("a").getText()).to.equal("a as b");
+    });
+
+    it("should get a named export using a find function", () => {
+      const { firstChild } = getInfoFromText<ExportDeclaration>(`export { name, a as b } from "./test";`);
+      expect(firstChild.getNamedExportOrThrow(n => n.getAliasNode()?.getText() === "b").getText()).to.equal("a as b");
+    });
+
+    it("should throw with the default error message when not found", () => {
+      const { firstChild } = getInfoFromText<ExportDeclaration>(`export { name } from "./test";`);
+      expect(() => firstChild.getNamedExportOrThrow("missing"))
+        .to.throw(errors.InvalidOperationError, "Expected to find export specifier named 'missing'.");
+      expect(() => firstChild.getNamedExportOrThrow(n => n.getName() === "missing"))
+        .to.throw(errors.InvalidOperationError, "Expected to find export specifier that matched the provided condition.");
+    });
+
+    it("should throw with a custom error message when provided", () => {
+      const { firstChild } = getInfoFromText<ExportDeclaration>(`export { name } from "./test";`);
+      expect(() => firstChild.getNamedExportOrThrow("missing", "Custom message"))
+        .to.throw(errors.InvalidOperationError, "Custom message");
+      expect(() => firstChild.getNamedExportOrThrow("missing", () => "Custom lazy message"))
+        .to.throw(errors.InvalidOperationError, "Custom lazy message");
+      expect(() => firstChild.getNamedExportOrThrow(n => n.getName() === "missing", "Custom predicate message"))
+        .to.throw(errors.InvalidOperationError, "Custom predicate message");
+      expect(() => firstChild.getNamedExportOrThrow(n => n.getName() === "missing", () => "Custom lazy predicate message"))
+        .to.throw(errors.InvalidOperationError, "Custom lazy predicate message");
+    });
+  });
+
   describe(nameof<ExportDeclaration>("getNamedExports"), () => {
     function doTest(text: string, expected: { name: string; alias?: string }[]) {
       const { firstChild } = getInfoFromText<ExportDeclaration>(text);
