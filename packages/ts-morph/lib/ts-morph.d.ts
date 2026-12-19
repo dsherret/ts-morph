@@ -767,6 +767,13 @@ export declare class Project {
    */
   forgetNodesCreatedInBlock<T = void>(block: (remember: (...node: Node[]) => void) => Promise<T>): Promise<T>;
   /**
+   * Gets a wrapped node from a compiler node belonging to this project.
+   *
+   * Throws an error if the compiler node is out of date, synthesized, or does not belong to this project.
+   * @param compilerNode - Compiler node to get the wrapped node for.
+   */
+  getNodeFromCompilerNode<NodeType extends ts.Node = ts.Node>(compilerNode: NodeType): CompilerNodeToWrappedType<NodeType>;
+  /**
    * Formats an array of diagnostics with their color and context into a string.
    * @param diagnostics - Diagnostics to get a string of.
    * @param options - Collection of options. For example, the new line character to use (defaults to the OS' new line character).
@@ -4050,6 +4057,13 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   getSourceFile(): SourceFile;
   /** Gets the project. */
   getProject(): Project;
+  /**
+   * Gets a wrapped node from a compiler node belonging to this project.
+   *
+   * Throws an error if the compiler node is out of date, synthesized, or does not belong to this project.
+   * @param compilerNode - Compiler node to get the wrapped node for.
+   */
+  getNodeFromCompilerNode<LocalCompilerNodeType extends ts.Node = ts.Node>(compilerNode: LocalCompilerNodeType): CompilerNodeToWrappedType<LocalCompilerNodeType>;
   /**
    * Gets a compiler node property wrapped in a Node.
    * @param propertyName - Property name.

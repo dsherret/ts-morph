@@ -1265,6 +1265,20 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   }
 
   /**
+   * Gets a wrapped node from a compiler node belonging to this project.
+   *
+   * Throws an error if the compiler node is out of date, synthesized, or does not belong to this project.
+   * @param compilerNode - Compiler node to get the wrapped node for.
+   */
+  getNodeFromCompilerNode<LocalCompilerNodeType extends ts.Node = ts.Node>(
+    compilerNode: LocalCompilerNodeType,
+  ): CompilerNodeToWrappedType<LocalCompilerNodeType> {
+    // access compilerNode to throw if this node was forgotten
+    this.compilerNode;
+    return this._context.compilerFactory.getValidatedNodeFromCompilerNode(compilerNode);
+  }
+
+  /**
    * Gets a compiler node property wrapped in a Node.
    * @param propertyName - Property name.
    */

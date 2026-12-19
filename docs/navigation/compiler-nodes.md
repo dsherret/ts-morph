@@ -29,6 +29,21 @@ const typeParameters = classDeclaration.getNodeProperty("typeParameters"); // re
 
 ...and then please open an issue so that I can implement something I forgot to implement.
 
+## Getting a Wrapped Node Within a Project
+
+If you have a `ts.Node` that belongs to a `SourceFile` in an existing `Project` (for example, returned from `project.getTypeChecker().compilerObject` or `project.getProgram().compilerObject`), use `getNodeFromCompilerNode` on the `Project`, a `SourceFile`, or any `Node` in that project:
+
+```ts
+const compilerClassNode = classDeclaration.compilerNode;
+
+// from a project
+const wrappedFromProject = project.getNodeFromCompilerNode(compilerClassNode);
+// or from any node or source file in the project
+const wrappedFromNode = sourceFile.getNodeFromCompilerNode(compilerClassNode);
+```
+
+Unlike `createWrappedNode`, the returned node shares the project's context and supports the type checker, language service, and AST manipulations. An error is thrown if the compiler node is out of date (for example, after a manipulation), synthesized, or does not belong to the project.
+
 ## Navigating Existing Compiler Nodes
 
 Sometimes you might want to easily navigate an existing compiler node.

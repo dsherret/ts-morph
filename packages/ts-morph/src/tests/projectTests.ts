@@ -18,7 +18,19 @@ import { expect } from "chai";
 import { assert, IsExact } from "conditional-type-checks";
 import { EOL } from "node:os";
 import * as path from "node:path";
-import { ClassDeclaration, EmitResult, Identifier, InterfaceDeclaration, MemoryEmitResult, ModuleDeclaration, Node, SourceFile } from "../compiler";
+import {
+  ClassDeclaration,
+  EmitResult,
+  FunctionDeclaration,
+  Identifier,
+  InterfaceDeclaration,
+  MemoryEmitResult,
+  ModuleDeclaration,
+  Node,
+  SourceFile,
+  SyntaxList,
+  VariableDeclaration,
+} from "../compiler";
 import { IndentationText } from "../options";
 import { Project, ProjectOptions } from "../Project";
 import { SourceFileStructure, StructureKind } from "../structures";
@@ -3191,6 +3203,100 @@ describe("Project", () => {
         .to.throw(errors.InvalidOperationError, "Custom with options");
       expect(() => project.resolveModuleSpecifierOrThrow("./missing", undefined, () => "Custom with undefined options"))
         .to.throw(errors.InvalidOperationError, "Custom with undefined options");
+    });
+  });
+
+  describe(nameof<Project>("getNodeFromCompilerNode"), () => {
+    it("should wrap valid compiler nodes across project files, node_modules, and lib files", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      project.getFileSystem().writeFileSync("/node_modules/my-pkg/index.d.ts", "export interface MyPkg { value: string; }");
+      const fileA = project.createSourceFile("/a.ts", "export function helper() { return 42; }");
+      const fileB = project.createSourceFile(
+        "/b.ts",
+        "import { helper } from './a';\nimport { MyPkg } from 'my-pkg';\nexport const val = helper();\nconst pkg: MyPkg = { value: 'a' };\nconst arr: Array<string> = [];\n",
+      );
+
+      const checker = project.getTypeChecker().compilerObject;
+      const program = project.getProgram().compilerObject;
+
+      const tsSourceFileA = program.getSourceFile("/a.ts")!;
+      const tsHelperFunc = tsSourceFileA.statements[0] as ts.FunctionDeclaration;
+      const tsValDecl = (fileB.compilerNode.statements[2] as ts.VariableStatement).declarationList.declarations[0];
+      const tsSyntaxList = fileB.compilerNode.getChildren(fileB.compilerNode)[0] as ts.SyntaxList;
+      const tsPkgDecl = checker.getTypeAtLocation(fileB.getVariableDeclarationOrThrow("pkg").compilerNode).symbol!.declarations![0];
+      const tsLibDecl = checker.getTypeAtLocation(fileB.getVariableDeclarationOrThrow("arr").compilerNode).symbol!.declarations![0];
+
+      const wrappedSourceFileA = project.getNodeFromCompilerNode(tsSourceFileA);
+      const wrappedHelper = project.getNodeFromCompilerNode(tsHelperFunc);
+      const wrappedValDecl = project.getNodeFromCompilerNode(tsValDecl);
+      const wrappedSyntaxList = project.getNodeFromCompilerNode(tsSyntaxList);
+      const wrappedPkgDecl = project.getNodeFromCompilerNode(tsPkgDecl);
+      const wrappedLibDecl = project.getNodeFromCompilerNode(tsLibDecl);
+
+      assert<IsExact<typeof wrappedSourceFileA, SourceFile>>(true);
+      assert<IsExact<typeof wrappedHelper, FunctionDeclaration>>(true);
+      assert<IsExact<typeof wrappedValDecl, VariableDeclaration>>(true);
+      assert<IsExact<typeof wrappedSyntaxList, SyntaxList>>(true);
+
+      expect(wrappedSourceFileA).to.equal(fileA);
+      expect(wrappedHelper).to.equal(fileA.getFunctionOrThrow("helper"));
+      expect(wrappedValDecl.getType().getText()).to.equal("number");
+      expect(wrappedValDecl.getSourceFile()).to.equal(fileB);
+      expect(wrappedSyntaxList.getKind()).to.equal(SyntaxKind.SyntaxList);
+      expect(wrappedPkgDecl.getSourceFile().getFilePath()).to.equal("/node_modules/my-pkg/index.d.ts");
+      expect(wrappedPkgDecl.getSourceFile().isFromExternalLibrary()).to.be.true;
+      expect(wrappedLibDecl.getSourceFile().isFromDefaultLibrary()).to.be.true;
+      expect(project.getSourceFiles()).to.deep.equal([fileA, fileB]);
+    });
+
+    it("should respect forgetNodesCreatedInBlock", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const sourceFile = project.createSourceFile("/index.ts", "class A {}\nclass B {}");
+      const tsClassA = sourceFile.compilerNode.statements[0] as ts.ClassDeclaration;
+      const tsClassB = sourceFile.compilerNode.statements[1] as ts.ClassDeclaration;
+
+      let forgottenClass!: ClassDeclaration;
+      const rememberedClass = project.forgetNodesCreatedInBlock(() => {
+        forgottenClass = project.getNodeFromCompilerNode(tsClassA);
+        return project.getNodeFromCompilerNode(tsClassB);
+      });
+
+      expect(forgottenClass.wasForgotten()).to.be.true;
+      expect(rememberedClass.wasForgotten()).to.be.false;
+      expect(rememberedClass.getName()).to.equal("B");
+    });
+
+    it("should throw for stale, external-project, synthesized, removed, invalid, or disposed cases", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const otherProject = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const sourceFile = project.createSourceFile("/index.ts", "class Foo {}");
+      const otherSf = otherProject.createSourceFile("/index.ts", "class Foo {}");
+
+      const oldClass = sourceFile.getClassOrThrow("Foo").compilerNode;
+      sourceFile.addClass({ name: "Bar" });
+
+      expect(() => project.getNodeFromCompilerNode(oldClass)).to.throw(errors.InvalidOperationError, "/index.ts");
+
+      const barBeforeOverwrite = sourceFile.getClassOrThrow("Bar").compilerNode;
+      project.createSourceFile("/index.ts", "class Baz {}", { overwrite: true });
+      expect(() => project.getNodeFromCompilerNode(barBeforeOverwrite)).to.throw(errors.InvalidOperationError, "/index.ts");
+
+      expect(() => project.getNodeFromCompilerNode(otherSf.getClassOrThrow("Foo").compilerNode)).to.throw(errors.InvalidOperationError);
+      expect(() => project.getNodeFromCompilerNode(ts.factory.createIdentifier("x"))).to.throw(errors.InvalidOperationError);
+      expect(() => project.getNodeFromCompilerNode(null as any)).to.throw(errors.InvalidOperationError);
+      expect(() => project.getNodeFromCompilerNode(undefined as any)).to.throw(errors.InvalidOperationError);
+
+      const removedSf = project.createSourceFile("/removed.ts", "const x = 1;");
+      const removedNode = removedSf.getVariableStatementOrThrow("x").compilerNode;
+      project.removeSourceFile(removedSf);
+      expect(() => project.getNodeFromCompilerNode(removedNode)).to.throw(errors.InvalidOperationError);
+
+      const currentClass = sourceFile.getClassOrThrow("Baz").compilerNode;
+      project.dispose();
+      expect(() => project.getNodeFromCompilerNode(currentClass)).to.throw(
+        errors.InvalidOperationError,
+        "Cannot perform this operation on a disposed Project.",
+      );
     });
   });
 });

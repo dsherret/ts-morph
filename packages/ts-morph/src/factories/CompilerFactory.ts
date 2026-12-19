@@ -38,7 +38,7 @@ import {
   Type,
   TypeParameter,
 } from "../compiler";
-import { CommentNodeParser } from "../compiler/ast/utils";
+import { CommentNodeParser, ExtendedParser } from "../compiler/ast/utils";
 import { Directory } from "../fileSystem";
 import { ForgetChangedNodeHandler, replaceSourceFileForCacheUpdate } from "../manipulation";
 import { SourceFileCreateOptions } from "../Project";
@@ -342,6 +342,44 @@ export class CompilerFactory {
   }
 
   /**
+   * Validates that a compiler node belongs to a current source file in this factory and returns its wrapped node.
+   * @param compilerNode - Compiler node to validate and wrap.
+   */
+  getValidatedNodeFromCompilerNode<NodeType extends ts.Node>(compilerNode: NodeType): CompilerNodeToWrappedType<NodeType> {
+    if (compilerNode == null)
+      throw new errors.InvalidOperationError("The provided compiler node cannot be null or undefined.");
+    if (
+      typeof compilerNode !== "object"
+      || typeof compilerNode.kind !== "number"
+      || typeof compilerNode.pos !== "number"
+      || typeof compilerNode.end !== "number"
+    ) {
+      throw new errors.InvalidOperationError("The provided value is not a valid compiler node.");
+    }
+    if ((compilerNode.flags & ts.NodeFlags.Synthesized) !== 0 || !(compilerNode.pos >= 0) || !(compilerNode.end >= compilerNode.pos))
+      throw new errors.InvalidOperationError("Cannot get a wrapped node from a synthesized compiler node.");
+
+    const { rootSourceFile, chainToRoot } = getRootSourceFileAndChain(compilerNode);
+    const wrappedSourceFile = this.#getValidatedSourceFile(rootSourceFile);
+
+    if ((compilerNode as ts.Node) === rootSourceFile)
+      return wrappedSourceFile as Node as CompilerNodeToWrappedType<NodeType>;
+
+    const existingNode = this.#nodeCache.get(compilerNode);
+    if (
+      existingNode != null
+      && !existingNode.wasForgotten()
+      && existingNode._sourceFile === wrappedSourceFile
+      && existingNode.compilerNode === compilerNode
+    ) {
+      return existingNode as CompilerNodeToWrappedType<NodeType>;
+    }
+
+    this.#verifyNodeInSourceFileAst(chainToRoot, rootSourceFile, wrappedSourceFile);
+    return this.getNodeFromCompilerNode(compilerNode, wrappedSourceFile);
+  }
+
+  /**
    * Gets a wrapped compiler type based on the node's kind.
    * @param node - Node to get the wrapped object from.
    */
@@ -373,10 +411,6 @@ export class CompilerFactory {
 
       const ctor = kindToWrapperMappings[compilerNode.kind] || Node as any;
       return new ctor(this.#context, compilerNode, sourceFile) as Node<NodeType>;
-    }
-
-    function isCommentNode(node: ts.Node): node is CompilerCommentNode {
-      return (node as CompilerCommentNode)._commentKind != null;
     }
 
     function initializeNode(this: CompilerFactory, node: Node<NodeType>) {
@@ -843,11 +877,123 @@ export class CompilerFactory {
     }
   }
 
+  #getValidatedSourceFile(rootSourceFile: ts.SourceFile): SourceFile {
+    const cachedNode = this.#nodeCache.get(rootSourceFile);
+    if (cachedNode != null && !cachedNode.wasForgotten() && cachedNode.getKind() === SyntaxKind.SourceFile && cachedNode.compilerNode === rootSourceFile)
+      return cachedNode as SourceFile;
+
+    const existingAtPath = typeof rootSourceFile.fileName === "string" && rootSourceFile.fileName.length > 0
+      ? this.#sourceFileCacheByFilePath.get(rootSourceFile.fileName as StandardizedFilePath)
+        ?? this.getSourceFileFromCacheFromFilePath(rootSourceFile.fileName as StandardizedFilePath)
+      : undefined;
+    if (existingAtPath != null) {
+      throw new errors.InvalidOperationError(
+        `The provided compiler node is out of date or does not belong to this project's current source file: ${existingAtPath.getFilePath()}`,
+      );
+    }
+
+    throw new errors.InvalidOperationError(
+      "The provided compiler node does not belong to a source file in this project or is out of date.",
+    );
+  }
+
+  #verifyNodeInSourceFileAst(chainToRoot: ts.Node[], rootSourceFile: ts.SourceFile, wrappedSourceFile: SourceFile) {
+    // cached ancestors for this source file are already verified in the AST, so only check links below the closest one
+    let startIndex = chainToRoot.length - 1;
+    for (let i = 1; i < chainToRoot.length; i++) {
+      const ancestor = chainToRoot[i];
+      const cachedAncestor = this.#nodeCache.get(ancestor);
+      if (
+        cachedAncestor != null
+        && !cachedAncestor.wasForgotten()
+        && cachedAncestor._sourceFile === wrappedSourceFile
+        && cachedAncestor.compilerNode === ancestor
+      ) {
+        startIndex = i - 1;
+        break;
+      }
+    }
+
+    for (let i = startIndex; i >= 0; i--) {
+      const child = chainToRoot[i];
+      const parent = i === chainToRoot.length - 1 ? rootSourceFile : chainToRoot[i + 1];
+      if (!isValidChildOfParent(parent, child, rootSourceFile))
+        throw new errors.InvalidOperationError("The provided compiler node is not part of the current source file's AST.");
+    }
+  }
+
   #isUnaddedTsConfigSourceFile(file: ts.SourceFile | undefined) {
     return file != null
       && "configFileSpecs" in file
       && !this.containsSourceFileAtPath(file.fileName as StandardizedFilePath);
   }
+}
+
+function getRootSourceFileAndChain(compilerNode: ts.Node) {
+  const chainToRoot: ts.Node[] = [];
+  const visited = new Set<ts.Node>();
+  let current: ts.Node = compilerNode;
+
+  while (current.kind !== SyntaxKind.SourceFile) {
+    if (visited.has(current))
+      throw new errors.InvalidOperationError("The provided compiler node has a circular parent reference.");
+    visited.add(current);
+    chainToRoot.push(current);
+
+    const parent = current.parent;
+    if (parent == null || typeof parent !== "object" || typeof parent.kind !== "number")
+      throw new errors.InvalidOperationError("The provided compiler node is not attached to a source file.");
+    current = parent;
+  }
+
+  return {
+    rootSourceFile: current as ts.SourceFile,
+    chainToRoot,
+  };
+}
+
+function isValidChildOfParent(parent: ts.Node, child: ts.Node, sourceFile: ts.SourceFile): boolean {
+  if (isCommentNode(child)) {
+    return CommentNodeParser.shouldParseChildren(parent)
+      && CommentNodeParser.hasParsedChildren(parent)
+      && CommentNodeParser.getOrParseChildren(parent, sourceFile).includes(child);
+  }
+
+  let found = false;
+  parent.forEachChild(c => {
+    if (c === child) {
+      found = true;
+      return true;
+    }
+    return undefined;
+  });
+  if (found)
+    return true;
+
+  if (!(child.pos >= parent.pos && child.end <= parent.end))
+    return false;
+
+  // use ExtendedParser so token and JSDoc parsing stays tracked for subsequent manipulations and forget()
+  const children = ExtendedParser.getCompilerChildren(parent, sourceFile);
+  if (children.includes(child))
+    return true;
+
+  for (const directChild of children) {
+    if (
+      directChild.kind === SyntaxKind.SyntaxList
+      && child.pos >= directChild.pos
+      && child.end <= directChild.end
+      && ExtendedParser.getCompilerChildren(directChild, sourceFile).includes(child)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function isCommentNode(node: ts.Node): node is CompilerCommentNode {
+  return (node as CompilerCommentNode)._commentKind != null;
 }
 
 function getImpliedNodeFormatOption(

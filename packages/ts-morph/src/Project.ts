@@ -17,7 +17,18 @@ import {
   TsConfigResolver,
 } from "@ts-morph/common";
 import { CodeBlockWriter } from "./codeBlockWriter";
-import { Diagnostic, EmitOptions, EmitResult, LanguageService, Node, Program, ResolveModuleSpecifierOptions, SourceFile, TypeChecker } from "./compiler";
+import {
+  CompilerNodeToWrappedType,
+  Diagnostic,
+  EmitOptions,
+  EmitResult,
+  LanguageService,
+  Node,
+  Program,
+  ResolveModuleSpecifierOptions,
+  SourceFile,
+  TypeChecker,
+} from "./compiler";
 import { Directory, DirectoryAddOptions } from "./fileSystem";
 import { ManipulationSettings, ManipulationSettingsContainer } from "./options";
 import { ProjectContext } from "./ProjectContext";
@@ -743,6 +754,18 @@ export class Project {
   forgetNodesCreatedInBlock<T = void>(block: (remember: (...node: Node[]) => void) => Promise<T>): Promise<T>;
   forgetNodesCreatedInBlock(block: (remember: (...node: Node[]) => void) => void | Promise<void>) {
     return this._context.compilerFactory.forgetNodesCreatedInBlock(block);
+  }
+
+  /**
+   * Gets a wrapped node from a compiler node belonging to this project.
+   *
+   * Throws an error if the compiler node is out of date, synthesized, or does not belong to this project.
+   * @param compilerNode - Compiler node to get the wrapped node for.
+   */
+  getNodeFromCompilerNode<NodeType extends ts.Node = ts.Node>(compilerNode: NodeType): CompilerNodeToWrappedType<NodeType> {
+    if (this._context.isDisposed())
+      throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Project.");
+    return this._context.compilerFactory.getValidatedNodeFromCompilerNode(compilerNode);
   }
 
   /**
