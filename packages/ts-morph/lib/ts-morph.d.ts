@@ -671,8 +671,11 @@ export declare class Project {
    * @param enabled - Enabled.
    */
   enableLogging(enabled?: boolean): void;
-  /** Gets the pre-emit diagnostics. */
-  getPreEmitDiagnostics(): Diagnostic[];
+  /**
+   * Gets the pre-emit diagnostics.
+   * @param cancellationToken - Optional cancellation token.
+   */
+  getPreEmitDiagnostics(cancellationToken?: ts.CancellationToken): Diagnostic[];
   /** Gets the language service. */
   getLanguageService(): LanguageService;
   /** Gets the program. */
@@ -7831,8 +7834,11 @@ export declare class SourceFile extends SourceFileBase<ts.SourceFile> {
   isInNodeModules(): boolean;
   /** Gets if this source file has been saved or if the latest changes have been saved. */
   isSaved(): boolean;
-  /** Gets the pre-emit diagnostics of the specified source file. */
-  getPreEmitDiagnostics(): Diagnostic[];
+  /**
+   * Gets the pre-emit diagnostics of the specified source file.
+   * @param cancellationToken - Optional cancellation token.
+   */
+  getPreEmitDiagnostics(cancellationToken?: ts.CancellationToken): Diagnostic[];
   /**
    * Deindents the line at the specified position.
    * @param pos - Position.
@@ -9604,6 +9610,8 @@ export interface EmitOptionsBase {
   emitOnlyDtsFiles?: boolean;
   /** Transformers to act on the files when emitting. */
   customTransformers?: ts.CustomTransformers;
+  /** Optional cancellation token. */
+  cancellationToken?: ts.CancellationToken;
 }
 
 /** Wrapper around Program. */
@@ -9633,20 +9641,31 @@ export declare class Program {
   /**
    * Gets the syntactic diagnostics.
    * @param sourceFile - Optional source file to filter by.
+   * @param cancellationToken - Optional cancellation token.
    */
-  getSyntacticDiagnostics(sourceFile?: SourceFile): DiagnosticWithLocation[];
+  getSyntacticDiagnostics(sourceFile?: SourceFile, cancellationToken?: ts.CancellationToken): DiagnosticWithLocation[];
   /**
    * Gets the semantic diagnostics.
    * @param sourceFile - Optional source file to filter by.
+   * @param cancellationToken - Optional cancellation token.
    */
-  getSemanticDiagnostics(sourceFile?: SourceFile): Diagnostic[];
+  getSemanticDiagnostics(sourceFile?: SourceFile, cancellationToken?: ts.CancellationToken): Diagnostic[];
   /**
    * Gets the declaration diagnostics.
    * @param sourceFile - Optional source file to filter by.
+   * @param cancellationToken - Optional cancellation token.
    */
-  getDeclarationDiagnostics(sourceFile?: SourceFile): DiagnosticWithLocation[];
-  /** Gets the global diagnostics. */
-  getGlobalDiagnostics(): Diagnostic[];
+  getDeclarationDiagnostics(sourceFile?: SourceFile, cancellationToken?: ts.CancellationToken): DiagnosticWithLocation[];
+  /**
+   * Gets the global diagnostics.
+   * @param cancellationToken - Optional cancellation token.
+   */
+  getGlobalDiagnostics(cancellationToken?: ts.CancellationToken): Diagnostic[];
+  /**
+   * Gets the options diagnostics.
+   * @param cancellationToken - Optional cancellation token.
+   */
+  getOptionsDiagnostics(cancellationToken?: ts.CancellationToken): Diagnostic[];
   /** Gets the diagnostics found when parsing the tsconfig.json file. */
   getConfigFileParsingDiagnostics(): Diagnostic[];
   /** Gets the emit module resolution kind. */
@@ -10159,6 +10178,12 @@ export declare class TypeChecker {
   getTypeArguments(typeReference: Type): Type<ts.Type>[];
   /** Checks if a type is assignable to another type. */
   isTypeAssignableTo(sourceType: Type, targetType: Type): boolean;
+  /**
+   * Runs the provided callback with the specified cancellation token.
+   * @param token - Cancellation token.
+   * @param cb - Callback to execute with this type checker.
+   */
+  runWithCancellationToken<T>(token: ts.CancellationToken, cb: (checker: TypeChecker) => T): T;
   /** Gets the shorthand assignment value symbol of the provided node. */
   getShorthandAssignmentValueSymbol(node: Node): Symbol | undefined;
   resolveName(name: string, location: Node | undefined, meaning: SymbolFlags, excludeGlobals: boolean): Symbol | undefined;

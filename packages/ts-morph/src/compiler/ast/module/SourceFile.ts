@@ -803,9 +803,10 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
 
   /**
    * Gets the pre-emit diagnostics of the specified source file.
+   * @param cancellationToken - Optional cancellation token.
    */
-  getPreEmitDiagnostics(): Diagnostic[] {
-    return this._context.getPreEmitDiagnostics(this);
+  getPreEmitDiagnostics(cancellationToken?: ts.CancellationToken): Diagnostic[] {
+    return this._context.getPreEmitDiagnostics(this, cancellationToken);
   }
 
   /**

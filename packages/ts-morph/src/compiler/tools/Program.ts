@@ -30,6 +30,10 @@ export interface EmitOptionsBase {
    * Transformers to act on the files when emitting.
    */
   customTransformers?: ts.CustomTransformers;
+  /**
+   * Optional cancellation token.
+   */
+  cancellationToken?: ts.CancellationToken;
 }
 
 /** @internal */
@@ -168,13 +172,19 @@ export class Program {
 
     const { fileSystemWrapper } = this.#context;
     const promises: Promise<void>[] = [];
-    const emitResult = this.#emit({
-      writeFile: (filePath, text, writeByteOrderMark) => {
-        promises
-          .push(fileSystemWrapper.writeFile(fileSystemWrapper.getStandardizedAbsolutePath(filePath), writeByteOrderMark ? "\uFEFF" + text : text));
-      },
-      ...options,
-    });
+    let emitResult: ts.EmitResult;
+    try {
+      emitResult = this.#emit({
+        writeFile: (filePath, text, writeByteOrderMark) => {
+          promises
+            .push(fileSystemWrapper.writeFile(fileSystemWrapper.getStandardizedAbsolutePath(filePath), writeByteOrderMark ? "\uFEFF" + text : text));
+        },
+        ...options,
+      });
+    } catch (err) {
+      await Promise.allSettled(promises);
+      throw err;
+    }
     await Promise.all(promises);
     return new EmitResult(this.#context, emitResult);
   }
@@ -211,43 +221,55 @@ export class Program {
   /** @internal */
   #emit(options: ProgramEmitOptions = {}) {
     const targetSourceFile = options.targetSourceFile != null ? options.targetSourceFile.compilerNode : undefined;
-    const { emitOnlyDtsFiles, customTransformers, writeFile } = options;
-    const cancellationToken = undefined; // todo: expose this
+    const { emitOnlyDtsFiles, customTransformers, writeFile, cancellationToken } = options;
     return this.compilerObject.emit(targetSourceFile, writeFile, cancellationToken, emitOnlyDtsFiles, customTransformers);
   }
 
   /**
    * Gets the syntactic diagnostics.
    * @param sourceFile - Optional source file to filter by.
+   * @param cancellationToken - Optional cancellation token.
    */
-  getSyntacticDiagnostics(sourceFile?: SourceFile): DiagnosticWithLocation[] {
-    const compilerDiagnostics = this.compilerObject.getSyntacticDiagnostics(sourceFile == null ? undefined : sourceFile.compilerNode);
+  getSyntacticDiagnostics(sourceFile?: SourceFile, cancellationToken?: ts.CancellationToken): DiagnosticWithLocation[] {
+    const compilerDiagnostics = this.compilerObject.getSyntacticDiagnostics(sourceFile?.compilerNode, cancellationToken);
     return compilerDiagnostics.map(d => this.#context.compilerFactory.getDiagnosticWithLocation(d));
   }
 
   /**
    * Gets the semantic diagnostics.
    * @param sourceFile - Optional source file to filter by.
+   * @param cancellationToken - Optional cancellation token.
    */
-  getSemanticDiagnostics(sourceFile?: SourceFile): Diagnostic[] {
-    const compilerDiagnostics = this.compilerObject.getSemanticDiagnostics(sourceFile?.compilerNode);
+  getSemanticDiagnostics(sourceFile?: SourceFile, cancellationToken?: ts.CancellationToken): Diagnostic[] {
+    const compilerDiagnostics = this.compilerObject.getSemanticDiagnostics(sourceFile?.compilerNode, cancellationToken);
     return compilerDiagnostics.map(d => this.#context.compilerFactory.getDiagnostic(d));
   }
 
   /**
    * Gets the declaration diagnostics.
    * @param sourceFile - Optional source file to filter by.
+   * @param cancellationToken - Optional cancellation token.
    */
-  getDeclarationDiagnostics(sourceFile?: SourceFile): DiagnosticWithLocation[] {
-    const compilerDiagnostics = this.compilerObject.getDeclarationDiagnostics(sourceFile?.compilerNode);
+  getDeclarationDiagnostics(sourceFile?: SourceFile, cancellationToken?: ts.CancellationToken): DiagnosticWithLocation[] {
+    const compilerDiagnostics = this.compilerObject.getDeclarationDiagnostics(sourceFile?.compilerNode, cancellationToken);
     return compilerDiagnostics.map(d => this.#context.compilerFactory.getDiagnosticWithLocation(d));
   }
 
   /**
    * Gets the global diagnostics.
+   * @param cancellationToken - Optional cancellation token.
    */
-  getGlobalDiagnostics(): Diagnostic[] {
-    const compilerDiagnostics = this.compilerObject.getGlobalDiagnostics();
+  getGlobalDiagnostics(cancellationToken?: ts.CancellationToken): Diagnostic[] {
+    const compilerDiagnostics = this.compilerObject.getGlobalDiagnostics(cancellationToken);
+    return compilerDiagnostics.map(d => this.#context.compilerFactory.getDiagnostic(d));
+  }
+
+  /**
+   * Gets the options diagnostics.
+   * @param cancellationToken - Optional cancellation token.
+   */
+  getOptionsDiagnostics(cancellationToken?: ts.CancellationToken): Diagnostic[] {
+    const compilerDiagnostics = this.compilerObject.getOptionsDiagnostics(cancellationToken);
     return compilerDiagnostics.map(d => this.#context.compilerFactory.getDiagnostic(d));
   }
 
