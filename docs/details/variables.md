@@ -108,3 +108,21 @@ Call `.remove()`:
 ```ts
 variableDeclaration.remove();
 ```
+
+### Type
+
+Get the resolved semantic type or the explicit type annotation node:
+
+```ts
+const type = variableDeclaration.getType(); // semantic Type (includes inferred types)
+const typeNode = variableDeclaration.getTypeNode(); // explicit TypeNode | undefined
+```
+
+Set or remove the type annotation:
+
+```ts
+variableDeclaration.setType("string");
+variableDeclaration.removeType();
+```
+
+See [getType() vs getTypeNode()](types#gettype-vs-gettypenode) for details on the difference between `.getType()` and `.getTypeNode()`.

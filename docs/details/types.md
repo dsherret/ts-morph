@@ -4,7 +4,7 @@ title: Types
 
 ## Types
 
-Types are accessed by calling `.getType()` on nodes that are typed. For example:
+Semantic types are accessed by calling `.getType()` on a node. For example:
 
 ```ts
 const type = parameter.getType();
@@ -15,6 +15,110 @@ There are other ways for accessing a type. For example:
 ```ts
 const returnType = functionDeclaration.getReturnType();
 ```
+
+### getType() vs getTypeNode()
+
+A common point of confusion is the difference between `.getType()` and `.getTypeNode()`.
+
+- **`.getTypeNode()` (AST / syntactic)** — Returns the explicit `TypeNode` syntax written in the source code (for example, `MyType` or `string | number`), or `undefined` when no type annotation is written (such as when a type is inferred). It is available on nodes that carry a type annotation (such as variable declarations, parameters, and properties), alongside `.getTypeNodeOrThrow()`, `.setType(...)`, and `.removeType()` (on nodes with optional annotations). Because it only reads the AST without invoking TypeScript's type checker, it is fast and lets you inspect or manipulate the written annotation directly.
+- **`.getType()` (TypeChecker / semantic)** — Asks TypeScript's [Type Checker](../navigation/type-checker) for the resolved semantic `Type` of any node, whether explicitly annotated or inferred. It resolves type inference, type aliases, generics, and contextual typing, and the returned `Type` exposes semantic information such as properties, call signatures, unions and intersections, and assignability.
+
+#### Examples
+
+Given the following source file:
+
+```ts
+const x: string = "hello";
+const y = 5;
+
+type MyType = { a: number };
+const z: MyType = { a: 1 };
+```
+
+Comparing `.getTypeNode()` and `.getType()` on each declaration:
+
+```ts
+// explicitly annotated variable
+const x = sourceFile.getVariableDeclarationOrThrow("x");
+x.getTypeNode()?.getText(); // "string" (TypeNode with SyntaxKind.StringKeyword)
+x.getType().getText(); // "string" (Type)
+
+// inferred variable (no explicit type annotation)
+const y = sourceFile.getVariableDeclarationOrThrow("y");
+y.getTypeNode(); // undefined
+y.getType().getText(); // "5" (inferred literal type)
+
+// type alias
+const z = sourceFile.getVariableDeclarationOrThrow("z");
+z.getTypeNode()?.getText(); // "MyType" (TypeReferenceNode AST node)
+z.getType().getProperties().map(p => p.getName()); // ["a"] (resolved properties)
+```
+
+Because `TypeNode` extends `Node`, you can narrow it, traverse its child and descendant AST nodes (for example, `typeNode.getDescendantsOfKind(SyntaxKind.TypeReference)` for compound annotations such as `Promise<Array<MyType>>`), or call `.getType()` on it to resolve its semantic `Type`:
+
+```ts
+const typeNode = sourceFile.getVariableDeclarationOrThrow("z").getTypeNodeOrThrow();
+const typeRef = typeNode.asKindOrThrow(SyntaxKind.TypeReference);
+typeRef.getTypeName().getText(); // "MyType"
+
+// resolve a TypeNode to its semantic Type
+const resolvedType = typeNode.getType();
+resolvedType.getProperties().map(p => p.getName()); // ["a"]
+```
+
+To add, change, or remove an explicit type annotation in source code, use `.setType(...)` or `.removeType()`:
+
+```ts
+const y = sourceFile.getVariableDeclarationOrThrow("y");
+y.setType("number"); // const y: number = 5;
+
+const x = sourceFile.getVariableDeclarationOrThrow("x");
+x.removeType(); // const x = "hello";
+```
+
+#### getReturnType() vs getReturnTypeNode()
+
+The same distinction applies to return types on functions, methods, arrow functions, and other signature declarations:
+
+- **`.getReturnTypeNode()`** — Returns the explicit return type `TypeNode` written in the source code, or `undefined` if no return type annotation is written. Use `.getReturnTypeNodeOrThrow()`, `.setReturnType(...)`, and `.removeReturnType()` to inspect or modify the written annotation.
+- **`.getReturnType()`** — Asks the type checker for the resolved return `Type`, whether explicitly annotated or inferred from the implementation.
+
+Given the following source file:
+
+```ts
+function add(a: number, b: number) {
+  return a + b;
+}
+
+function greet(name: string): string {
+  return "Hello " + name;
+}
+```
+
+Comparing `.getReturnTypeNode()` and `.getReturnType()`:
+
+```ts
+// inferred return type (no explicit return type annotation)
+const add = sourceFile.getFunctionOrThrow("add");
+add.getReturnTypeNode(); // undefined
+add.getReturnType().getText(); // "number"
+
+// explicitly annotated return type
+const greet = sourceFile.getFunctionOrThrow("greet");
+greet.getReturnTypeNode()?.getText(); // "string"
+greet.getReturnType().getText(); // "string"
+```
+
+#### When to use which
+
+- Use **`.getTypeNode()` / `.getReturnTypeNode()`** when you care about what is explicitly written in the source code:
+  - Checking whether an explicit type annotation exists (for example, to add missing annotations).
+  - Reading or modifying the exact written annotation text (`.setType(...)`, `.removeType()`, `.setReturnType(...)`, `.removeReturnType()`, or manipulating `TypeNode` descendants).
+  - Avoiding type checker overhead, or working with AST nodes created without a type checker (such as `createWrappedNode` without a `typeChecker` option).
+- Use **`.getType()` / `.getReturnType()`** when you need semantic type information:
+  - Resolving inferred or contextually typed values where no explicit annotation exists.
+  - Expanding type aliases and generic instantiations to inspect properties, call signatures, union members, or assignability.
+  - Inspecting the type of arbitrary expressions and nodes that do not carry type annotations.
 
 ### Checking type is assignable to another type
 

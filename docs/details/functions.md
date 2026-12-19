@@ -44,6 +44,24 @@ Call `.remove()`:
 functionDeclaration.remove();
 ```
 
+### Return type
+
+Get the resolved return type or the explicit return type annotation node:
+
+```ts
+const returnType = functionDeclaration.getReturnType(); // semantic Type (includes inferred return types)
+const returnTypeNode = functionDeclaration.getReturnTypeNode(); // explicit TypeNode | undefined
+```
+
+Set or remove the return type annotation:
+
+```ts
+functionDeclaration.setReturnType("string");
+functionDeclaration.removeReturnType();
+```
+
+See [getReturnType() vs getReturnTypeNode()](types#getreturntype-vs-getreturntypenode) for details on the difference between `.getReturnType()` and `.getReturnTypeNode()`.
+
 ### Overloads
 
 By default, in ambient contexts or for ambient nodes, all overloads will be returned. In non-ambient contexts, only the implementation will be returned.
