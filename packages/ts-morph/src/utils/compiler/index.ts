@@ -1,3 +1,4 @@
+export * from "./emitUtils";
 export * from "./getNodeByNameOrFindFunction";
 export * from "./getParentSyntaxList";
 export * from "./getSymbolByNameOrFindFunction";

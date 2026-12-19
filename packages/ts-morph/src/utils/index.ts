@@ -1,4 +1,5 @@
 export * from "./AdvancedIterator";
+export * from "./base64";
 export * from "./CharCodes";
 export * from "./compiler";
 export * from "./fillDefaultEditorSettings";

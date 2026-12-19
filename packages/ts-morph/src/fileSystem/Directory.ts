@@ -4,7 +4,17 @@ import { Project, SourceFileCreateOptions } from "../Project";
 import { ProjectContext } from "../ProjectContext";
 import { OptionalKind, SourceFileStructure } from "../structures";
 import { WriterFunction } from "../types";
-import { ModuleUtils, setValueIfUndefined } from "../utils";
+import {
+  isDtsMapOutputFile,
+  isDtsOutputFile,
+  isJsMapOutputFile,
+  isJsonOutputFile,
+  isJsOutputFile,
+  ModuleUtils,
+  setValueIfUndefined,
+  updateInlineSourceMapSources,
+  updateSourceMapSources,
+} from "../utils";
 import { DirectoryEmitResult } from "./DirectoryEmitResult";
 
 export interface DirectoryAddOptions {
@@ -432,9 +442,7 @@ export class Directory {
 
   #emitInternal(options: { emitOnlyDtsFiles?: boolean; outDir?: string; declarationDir?: string } = {}) {
     const { emitOnlyDtsFiles = false } = options;
-    const isJsFile = options.outDir == null ? undefined : /\.js$/i;
-    const isMapFile = options.outDir == null ? undefined : /\.js\.map$/i;
-    const isDtsFile = options.declarationDir == null && options.outDir == null ? undefined : /\.d\.ts$/i;
+    const compilerOptions = this._context.compilerOptions.get();
     const getStandardizedPath = (path: string | undefined) =>
       path == null
         ? undefined
@@ -443,7 +451,9 @@ export class Directory {
       path == null
         ? undefined
         : FileUtils.pathJoin(path, dir.getBaseName());
-    const hasDeclarationDir = this._context.compilerOptions.get().declarationDir != null || options.declarationDir != null;
+    const hasDeclarationDir = compilerOptions.declarationDir != null || options.declarationDir != null;
+    const hasMapRoot = Boolean(compilerOptions.mapRoot);
+    const hasInlineSourceMap = Boolean(compilerOptions.inlineSourceMap);
 
     return emitDirectory(this, getStandardizedPath(options.outDir), getStandardizedPath(options.declarationDir));
 
@@ -461,17 +471,33 @@ export class Directory {
         }
 
         for (const outputFile of output.getOutputFiles()) {
-          let filePath = outputFile.getFilePath();
-          // the compiler strips the byte order mark and reports it separately, so
-          // every consumer that writes a file has to put it back
-          const fileText = outputFile.getWriteByteOrderMark()
-            ? FileUtils.getTextWithByteOrderMark(outputFile.getText())
-            : outputFile.getText();
+          const originalFilePath = outputFile.getFilePath();
+          let filePath = originalFilePath;
+          let fileText = outputFile.getText();
+          const isJsFile = isJsOutputFile(originalFilePath);
+          const isJsMapFile = isJsMapOutputFile(originalFilePath);
+          const isDtsMapFile = isDtsMapOutputFile(originalFilePath);
+          const isDeclarationOutputFile = isDtsMapFile || isDtsOutputFile(originalFilePath);
 
-          if (outDir != null && (isJsFile!.test(filePath) || isMapFile!.test(filePath) || (!hasDeclarationDir && isDtsFile!.test(filePath))))
-            filePath = FileUtils.pathJoin(outDir, FileUtils.getBaseName(filePath));
-          else if (declarationDir != null && isDtsFile!.test(filePath))
-            filePath = FileUtils.pathJoin(declarationDir, FileUtils.getBaseName(filePath));
+          if (
+            outDir != null
+            && (isJsFile || isJsMapFile || isJsonOutputFile(originalFilePath) || (!hasDeclarationDir && isDeclarationOutputFile))
+          ) {
+            filePath = FileUtils.pathJoin(outDir, FileUtils.getBaseName(originalFilePath));
+          } else if (declarationDir != null && isDeclarationOutputFile) {
+            filePath = FileUtils.pathJoin(declarationDir, FileUtils.getBaseName(originalFilePath));
+          }
+
+          // when mapRoot is set, source map paths are relative to mapRoot rather than the emitted file location
+          if (filePath !== originalFilePath && !hasMapRoot) {
+            if (isJsMapFile || isDtsMapFile)
+              fileText = updateSourceMapSources(fileText, originalFilePath, filePath);
+            else if (isJsFile && hasInlineSourceMap)
+              fileText = updateInlineSourceMapSources(fileText, originalFilePath, filePath);
+          }
+
+          if (outputFile.getWriteByteOrderMark())
+            fileText = FileUtils.getTextWithByteOrderMark(fileText);
 
           yield { filePath, fileText };
         }
