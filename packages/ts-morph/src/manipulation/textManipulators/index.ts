@@ -1,4 +1,5 @@
 export * from "./ChangingChildOrderTextManipulator";
+export * from "./ChangingCommaSeparatedChildOrderTextManipulator";
 export * from "./FullReplacementTextManipulator";
 export * from "./getSpacingBetweenNodes";
 export * from "./getTextForError";

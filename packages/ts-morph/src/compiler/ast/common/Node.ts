@@ -2767,6 +2767,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   /** Gets if the node is a ChildOrderableNode. */
   static isChildOrderable<T extends compiler.Node>(node: T | undefined): node is compiler.ChildOrderableNode & compiler.ChildOrderableNodeExtensionType & T {
     switch (node?.getKind()) {
+      case SyntaxKind.BindingElement:
       case SyntaxKind.Block:
       case SyntaxKind.BreakStatement:
       case SyntaxKind.CallSignature:
@@ -2779,17 +2780,22 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       case SyntaxKind.DoStatement:
       case SyntaxKind.EmptyStatement:
       case SyntaxKind.EnumDeclaration:
+      case SyntaxKind.EnumMember:
       case SyntaxKind.ExportAssignment:
       case SyntaxKind.ExportDeclaration:
+      case SyntaxKind.ExportSpecifier:
       case SyntaxKind.ExpressionStatement:
+      case SyntaxKind.ExpressionWithTypeArguments:
       case SyntaxKind.ForInStatement:
       case SyntaxKind.ForOfStatement:
       case SyntaxKind.ForStatement:
       case SyntaxKind.FunctionDeclaration:
       case SyntaxKind.GetAccessor:
       case SyntaxKind.IfStatement:
+      case SyntaxKind.ImportAttribute:
       case SyntaxKind.ImportDeclaration:
       case SyntaxKind.ImportEqualsDeclaration:
+      case SyntaxKind.ImportSpecifier:
       case SyntaxKind.IndexSignature:
       case SyntaxKind.InterfaceDeclaration:
       case SyntaxKind.LabeledStatement:
@@ -2798,15 +2804,21 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       case SyntaxKind.ModuleBlock:
       case SyntaxKind.ModuleDeclaration:
       case SyntaxKind.NotEmittedStatement:
+      case SyntaxKind.Parameter:
+      case SyntaxKind.PropertyAssignment:
       case SyntaxKind.PropertyDeclaration:
       case SyntaxKind.PropertySignature:
       case SyntaxKind.ReturnStatement:
       case SyntaxKind.SetAccessor:
+      case SyntaxKind.ShorthandPropertyAssignment:
+      case SyntaxKind.SpreadAssignment:
       case SyntaxKind.NamespaceExportDeclaration:
       case SyntaxKind.SwitchStatement:
       case SyntaxKind.ThrowStatement:
       case SyntaxKind.TryStatement:
       case SyntaxKind.TypeAliasDeclaration:
+      case SyntaxKind.TypeParameter:
+      case SyntaxKind.VariableDeclaration:
       case SyntaxKind.VariableStatement:
       case SyntaxKind.WhileStatement:
       case SyntaxKind.WithStatement:

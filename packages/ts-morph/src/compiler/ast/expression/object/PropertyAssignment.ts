@@ -3,7 +3,7 @@ import { insertIntoParentTextRange } from "../../../../manipulation";
 import { PropertyAssignmentSpecificStructure, PropertyAssignmentStructure, StructureKind } from "../../../../structures";
 import { WriterFunction } from "../../../../types";
 import { getTextFromStringOrWriter } from "../../../../utils";
-import { InitializerExpressionGetableNode, JSDocableNode, PropertyNamedNode, QuestionTokenableNode } from "../../base";
+import { ChildOrderableNode, InitializerExpressionGetableNode, JSDocableNode, PropertyNamedNode, QuestionTokenableNode } from "../../base";
 import { callBaseGetStructure } from "../../callBaseGetStructure";
 import { callBaseSet } from "../../callBaseSet";
 import { ObjectLiteralElement } from "./ObjectLiteralElement";
@@ -13,9 +13,9 @@ import { ShorthandPropertyAssignment } from "./ShorthandPropertyAssignment";
 // (See https://github.com/Microsoft/TypeScript/pull/5121/files)
 
 const createBase = <T extends typeof ObjectLiteralElement>(ctor: T) =>
-  JSDocableNode(InitializerExpressionGetableNode(
+  ChildOrderableNode(JSDocableNode(InitializerExpressionGetableNode(
     QuestionTokenableNode(PropertyNamedNode(ctor)),
-  ));
+  )));
 export const PropertyAssignmentBase = createBase(ObjectLiteralElement);
 export class PropertyAssignment extends PropertyAssignmentBase<ts.PropertyAssignment> {
   /**
