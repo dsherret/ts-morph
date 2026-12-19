@@ -28,6 +28,8 @@ import {
   Statement,
   StringLiteral,
   TemplateLiteralTypeNode,
+  TransformRemoveResult,
+  TransformTraversalControl,
   TypeElement,
   TypeNode,
   TypeParameterDeclaration,
@@ -2409,7 +2411,7 @@ class MyClass {
     function doTest(
       text: string,
       selectNode: (sourceFile: SourceFile) => Node,
-      visitNode: (traversal: { factory: ts.NodeFactory; visitChildren(): ts.Node; currentNode: ts.Node }) => ts.Node,
+      visitNode: (traversal: TransformTraversalControl) => ts.Node | readonly ts.Node[] | TransformRemoveResult,
       expectedText: string,
       additionalChecks?: (sourceFile: SourceFile) => void,
       opts?: { isJsx?: boolean },
@@ -2758,6 +2760,1339 @@ class MyClass {
         "const x = <>\n  world\n</>;",
         undefined,
         { isJsx: true },
+      );
+    });
+
+    it("should remove statements in a source file by returning traversal.remove()", () => {
+      let removedStmt: Node;
+      doTest(
+        "const a = 1;\nconst b = 2;\nconst c = 3;",
+        sourceFile => {
+          sourceFile.getDescendants();
+          removedStmt = sourceFile.getStatements()[1];
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "b")
+            return traversal.remove();
+          return node;
+        },
+        "const a = 1;\nconst c = 3;",
+        sourceFile => {
+          expect(sourceFile.wasForgotten()).to.be.false;
+          expect(removedStmt!.wasForgotten()).to.be.true;
+          expect(sourceFile.getStatements().length).to.equal(2);
+        },
+      );
+
+      // first statement
+      doTest(
+        "const a = 1;\nconst b = 2;\nconst c = 3;",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "a")
+            return traversal.remove();
+          return node;
+        },
+        "const b = 2;\nconst c = 3;",
+      );
+
+      // last statement without trailing newline
+      doTest(
+        "const a = 1;\nconst b = 2;\nconst c = 3;",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "c")
+            return traversal.remove();
+          return node;
+        },
+        "const a = 1;\nconst b = 2;",
+      );
+
+      // last statement with trailing newline
+      doTest(
+        "const a = 1;\nconst b = 2;\n",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "b")
+            return traversal.remove();
+          return node;
+        },
+        "const a = 1;\n",
+      );
+
+      // only statement
+      doTest(
+        "debugger;",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isDebuggerStatement(node))
+            return traversal.remove();
+          return node;
+        },
+        "",
+      );
+
+      // crlf newlines
+      doTest(
+        "const a = 1;\r\nconst b = 2;\r\nconst c = 3;",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "b")
+            return traversal.remove();
+          return node;
+        },
+        "const a = 1;\r\nconst c = 3;",
+      );
+    });
+
+    it("should preserve formatting of untouched code when removing statements in a source file", () => {
+      doTest(
+        `import { foo } from './foo';\nimport { debug } from './debug';\n\nfunction keepMe() {\n  const x = 'hello';\n\n  return x;\n}\n\ndebug('loaded');\n`,
+        sourceFile => sourceFile,
+        traversal => {
+          if (
+            ts.isImportDeclaration(traversal.currentNode)
+            && ts.isStringLiteral(traversal.currentNode.moduleSpecifier)
+            && traversal.currentNode.moduleSpecifier.text === "./debug"
+          ) {
+            return traversal.remove();
+          }
+          if (
+            ts.isExpressionStatement(traversal.currentNode)
+            && ts.isCallExpression(traversal.currentNode.expression)
+            && ts.isIdentifier(traversal.currentNode.expression.expression)
+            && traversal.currentNode.expression.expression.text === "debug"
+          ) {
+            return traversal.remove();
+          }
+          return traversal.visitChildren();
+        },
+        `import { foo } from './foo';\n\nfunction keepMe() {\n  const x = 'hello';\n\n  return x;\n}\n`,
+      );
+    });
+
+    it("should remove multiple statements in a single transform pass", () => {
+      // adjacent at end of file
+      doTest(
+        "const a = 1;\nconst b = 2;\nconst c = 3;",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() !== "a")
+            return traversal.remove();
+          return node;
+        },
+        "const a = 1;",
+      );
+
+      // adjacent at start of file with blank lines
+      doTest(
+        "const a = 1;\n\nconst b = 2;\n\nconst c = 3;",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() !== "c")
+            return traversal.remove();
+          return node;
+        },
+        "const c = 3;",
+      );
+
+      // middle with blank lines on both sides
+      doTest(
+        "const a = 1;\n\nconst b = 2;\n\nconst c = 3;",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "b")
+            return traversal.remove();
+          return node;
+        },
+        "const a = 1;\n\nconst c = 3;",
+      );
+
+      // all statements
+      doTest(
+        "const a = 1;\nconst b = 2;\nconst c = 3;",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node))
+            return traversal.remove();
+          return node;
+        },
+        "",
+      );
+
+      // inline statements
+      doTest(
+        "1; 2; 3;",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isExpressionStatement(node) && ts.isNumericLiteral(node.expression) && node.expression.text === "2")
+            return traversal.remove();
+          return node;
+        },
+        "1; 3;",
+      );
+
+      doTest(
+        "1; 2; 3;",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isExpressionStatement(node) && ts.isNumericLiteral(node.expression) && node.expression.text !== "1")
+            return traversal.remove();
+          return node;
+        },
+        "1;",
+      );
+
+      // two inline statements on a line followed by another line
+      doTest(
+        "const a = 1; const b = 2;\nconst c = 3;",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() !== "c")
+            return traversal.remove();
+          return node;
+        },
+        "const c = 3;",
+      );
+    });
+
+    it("should handle comments when removing statements", () => {
+      // non-jsdoc leading comment stays, jsdoc is removed with node
+      doTest(
+        "// keep\nconst a = 1;\n/** doc */\nconst b = 2;\nconst c = 3;",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() !== "c")
+            return traversal.remove();
+          return node;
+        },
+        "// keep\nconst c = 3;",
+      );
+
+      // trailing comment on same line is preserved
+      doTest(
+        "const a = 1; // trailing\nconst b = 2;",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "a")
+            return traversal.remove();
+          return node;
+        },
+        "// trailing\nconst b = 2;",
+      );
+
+      // comment between two removed statements is preserved
+      doTest(
+        "const a = 1;\n// middle\nconst b = 2;",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node))
+            return traversal.remove();
+          return node;
+        },
+        "// middle",
+      );
+    });
+
+    it("should combine statement removal with sibling and descendant transformations", () => {
+      doTest(
+        "const a = 1;\nconst b = 2;\nconst c = 3;",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isNumericLiteral(node))
+            return traversal.factory.createNumericLiteral((parseInt(node.text, 10) * 10).toString());
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "b")
+            return traversal.remove();
+          return node;
+        },
+        "const a = 10;\nconst c = 30;",
+      );
+
+      // transforming first statement completely and removing last statement
+      doTest(
+        "const a = 1;\nconst b = 2;\n",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node)) {
+            const name = node.declarationList.declarations[0].name.getText();
+            if (name === "a")
+              return traversal.factory.createExpressionStatement(traversal.factory.createNumericLiteral("10"));
+            if (name === "b")
+              return traversal.remove();
+          }
+          return node;
+        },
+        "10;\n",
+      );
+
+      // removing statement and explicitly updating sourceFile (preserving top comment without duplication)
+      doTest(
+        "// top\nconst a = 1;\nconst b = 2;\n",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "b")
+            return traversal.remove();
+          if (ts.isSourceFile(node)) {
+            return traversal.factory.updateSourceFile(node, [
+              ...node.statements,
+              traversal.factory.createExpressionStatement(traversal.factory.createIdentifier("done")),
+            ]);
+          }
+          return node;
+        },
+        "// top\nconst a = 1;\ndone;\n",
+      );
+    });
+
+    it("should remove statements inside blocks, classes, namespaces, and switch clauses", () => {
+      let otherFunc: Node;
+      let targetFunc: Node;
+      let targetBlock: Node;
+      doTest(
+        "function keep() {\n  return 1;\n}\n\nclass A {\n  foo() {\n    const a = 1;\n    debugger;\n    return a;\n  }\n}",
+        sourceFile => {
+          sourceFile.getDescendants();
+          otherFunc = sourceFile.getFunctionOrThrow("keep");
+          targetFunc = sourceFile.getClassOrThrow("A").getMethodOrThrow("foo");
+          targetBlock = targetFunc.asKindOrThrow(SyntaxKind.MethodDeclaration).getBodyOrThrow();
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isDebuggerStatement(node))
+            return traversal.remove();
+          return node;
+        },
+        "function keep() {\n  return 1;\n}\n\nclass A {\n  foo() {\n    const a = 1;\n    return a;\n  }\n}",
+        () => {
+          expect(otherFunc!.wasForgotten()).to.be.false;
+          expect(targetFunc!.wasForgotten()).to.be.false;
+          expect(targetBlock!.wasForgotten()).to.be.false;
+        },
+      );
+
+      // inline block removing single and all statements
+      doTest(
+        "function f() { const a = 1; const b = 2; }",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "b")
+            return traversal.remove();
+          return node;
+        },
+        "function f() { const a = 1; }",
+      );
+
+      doTest(
+        "function f() { const a = 1; const b = 2; }",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node))
+            return traversal.remove();
+          return node;
+        },
+        "function f() {}",
+      );
+
+      // class member removal preserves other members' indentation
+      doTest(
+        "class C {\n  a = 1;\n  b = 2;\n  c() {\n    return 3;\n  }\n}",
+        sourceFile => {
+          sourceFile.getDescendants();
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isPropertyDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "b")
+            return traversal.remove();
+          return node;
+        },
+        "class C {\n  a = 1;\n  c() {\n    return 3;\n  }\n}",
+      );
+
+      // namespace block
+      doTest(
+        "namespace N {\n  const a = 1;\n  const b = 2;\n}",
+        sourceFile => {
+          sourceFile.getDescendants();
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "a")
+            return traversal.remove();
+          return node;
+        },
+        "namespace N {\n  const b = 2;\n}",
+      );
+
+      // switch case clause and transforming a case clause directly
+      doTest(
+        "switch (x) {\n  case 1:\n    a();\n    b();\n  case 2:\n    c();\n}",
+        sourceFile => sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.CaseClause),
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isExpressionStatement(node) && node.getText() === "b();")
+            return traversal.remove();
+          return node;
+        },
+        "switch (x) {\n  case 1:\n    a();\n  case 2:\n    c();\n}",
+      );
+
+      // transforming a block directly
+      doTest(
+        "function f() {\n  const a = 1;\n  const b = 2;\n}",
+        sourceFile => sourceFile.getFunctionOrThrow("f").getBodyOrThrow(),
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "b")
+            return traversal.remove();
+          return node;
+        },
+        "function f() {\n  const a = 1;\n}",
+      );
+
+      // blank lines around first and last statement in block, and removing all statements in block
+      doTest(
+        "function f() {\n  const a = 1;\n\n  const b = 2;\n}",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "a")
+            return traversal.remove();
+          return node;
+        },
+        "function f() {\n  const b = 2;\n}",
+      );
+
+      doTest(
+        "function f() {\n  const a = 1;\n\n  const b = 2;\n}",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "b")
+            return traversal.remove();
+          return node;
+        },
+        "function f() {\n  const a = 1;\n}",
+      );
+
+      doTest(
+        "function f() {\n  const a = 1;\n  const b = 2;\n}",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node))
+            return traversal.remove();
+          return node;
+        },
+        "function f() {\n}",
+      );
+
+      // removing a case clause from a switch case block
+      doTest(
+        "switch (x) {\n  case 1:\n    a();\n  case 2:\n    b();\n}",
+        sourceFile => {
+          sourceFile.getDescendants();
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isCaseClause(node) && ts.isNumericLiteral(node.expression) && node.expression.text === "1")
+            return traversal.remove();
+          return node;
+        },
+        "switch (x) {\n  case 2:\n    b();\n}",
+      );
+    });
+
+    it("should remove non-statement nodes cleanly via parent transformation", () => {
+      // array literal element + sibling transformation
+      doTest(
+        "const arr = [1, 2, 3];",
+        sourceFile => {
+          sourceFile.getDescendants();
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isNumericLiteral(node)) {
+            if (node.text === "2")
+              return traversal.remove();
+            if (node.text === "1")
+              return traversal.factory.createNumericLiteral("10");
+          }
+          return node;
+        },
+        "const arr = [10, 3];",
+      );
+
+      // object literal property
+      doTest(
+        "const obj = { a: 1, b: 2 };",
+        sourceFile => {
+          sourceFile.getDescendants();
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && node.name.text === "a")
+            return traversal.remove();
+          return node;
+        },
+        "const obj = { b: 2 };",
+      );
+
+      // function parameter (both on sourceFile and directly on function declaration)
+      doTest(
+        "function foo(a: number, b: string, c: boolean) { return a; }",
+        sourceFile => {
+          sourceFile.getDescendants();
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isParameter(node) && ts.isIdentifier(node.name) && node.name.text === "b")
+            return traversal.remove();
+          return node;
+        },
+        "function foo(a: number, c: boolean) { return a; }",
+      );
+
+      doTest(
+        "function foo(a: number, b: string) { return a; }",
+        sourceFile => sourceFile.getFunctionOrThrow("foo"),
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isParameter(node) && ts.isIdentifier(node.name) && node.name.text === "b")
+            return traversal.remove();
+          return node;
+        },
+        "function foo(a: number) { return a; }",
+      );
+
+      // optional type annotation on variable declaration
+      doTest(
+        "const x: number = 1;\nconst y: string = 'a';",
+        sourceFile => {
+          sourceFile.getDescendants();
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (node.kind === ts.SyntaxKind.NumberKeyword)
+            return traversal.remove();
+          return node;
+        },
+        "const x = 1;\nconst y: string = 'a';",
+      );
+
+      // optional else statement
+      doTest(
+        "if (cond) { a(); } else { b(); }",
+        sourceFile => {
+          sourceFile.getDescendants();
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isBlock(node) && node.statements.length === 1 && node.getText().includes("b()"))
+            return traversal.remove();
+          return node;
+        },
+        "if (cond) {\n    a();\n}",
+      );
+
+      // export modifier and class member removed together
+      doTest(
+        "export class C {\n  a = 1;\n  b = 2;\n}",
+        sourceFile => {
+          sourceFile.getDescendants();
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (node.kind === ts.SyntaxKind.ExportKeyword)
+            return traversal.remove();
+          if (ts.isPropertyDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "a")
+            return traversal.remove();
+          return node;
+        },
+        "class C {\n    b = 2;\n}",
+      );
+
+      // import specifier
+      doTest(
+        `import { a, b, c } from "mod";`,
+        sourceFile => {
+          sourceFile.getDescendants();
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isImportSpecifier(node) && node.name.text === "b")
+            return traversal.remove();
+          return node;
+        },
+        `import { a, c } from "mod";`,
+      );
+
+      // union type collapsing to single type (on sourceFile and directly on union node)
+      let unionNode: Node;
+      doTest(
+        "type T = string | number;",
+        sourceFile => {
+          sourceFile.getDescendants();
+          unionNode = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.UnionType);
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (node.kind === ts.SyntaxKind.NumberKeyword)
+            return traversal.remove();
+          return node;
+        },
+        "type T = string;",
+        () => {
+          expect(unionNode!.wasForgotten()).to.be.true;
+        },
+      );
+
+      {
+        const { sourceFile } = getInfoFromText("type T = string | number;");
+        const directUnion = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.UnionType);
+        const result = directUnion.transform(traversal => {
+          const node = traversal.visitChildren();
+          if (node.kind === ts.SyntaxKind.NumberKeyword)
+            return traversal.remove();
+          return node;
+        });
+        expect(sourceFile.getFullText()).to.equal("type T = string;");
+        expect(directUnion.wasForgotten()).to.be.true;
+        expect(result.getText()).to.equal("string");
+      }
+
+      // jsx attribute and child
+      doTest(
+        "const el = <Foo a={1} b={2}><A /><B /></Foo>;",
+        sourceFile => {
+          sourceFile.getDescendants();
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isJsxAttribute(node) && ts.isIdentifier(node.name) && node.name.text === "a")
+            return traversal.remove();
+          if (ts.isJsxSelfClosingElement(node) && ts.isIdentifier(node.tagName) && node.tagName.text === "A")
+            return traversal.remove();
+          return node;
+        },
+        "const el = <Foo b={2}><B /></Foo>;",
+        undefined,
+        { isJsx: true },
+      );
+    });
+
+    it("should support returning arrays of nodes like ts.Visitor", () => {
+      // empty array removes statements
+      doTest(
+        "const a = 1;\nconst b = 2;\nconst c = 3;",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "b")
+            return [];
+          return node;
+        },
+        "const a = 1;\nconst c = 3;",
+      );
+
+      // single-element array replaces node (including root)
+      doTest(
+        "const a = 1;",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isNumericLiteral(node))
+            return [traversal.factory.createNumericLiteral("2")];
+          return [node];
+        },
+        "const a = 2;",
+      );
+
+      // multiple statements spliced in indented block
+      doTest(
+        "function f() {\n  const a = 1;\n  const b = 2;\n}",
+        sourceFile => {
+          sourceFile.getDescendants();
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "a") {
+            return [
+              traversal.factory.createExpressionStatement(traversal.factory.createIdentifier("x")),
+              traversal.factory.createExpressionStatement(traversal.factory.createIdentifier("y")),
+            ];
+          }
+          return node;
+        },
+        "function f() {\n  x;\n  y;\n  const b = 2;\n}",
+      );
+
+      // multiple statements spliced inline
+      doTest(
+        "1; 2; 3;",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isExpressionStatement(node) && ts.isNumericLiteral(node.expression) && node.expression.text === "2") {
+            return [
+              traversal.factory.createExpressionStatement(traversal.factory.createNumericLiteral("20")),
+              traversal.factory.createExpressionStatement(traversal.factory.createNumericLiteral("21")),
+            ];
+          }
+          return node;
+        },
+        "1; 20; 21; 3;",
+      );
+
+      // multiple elements spliced in array literal
+      doTest(
+        "const arr = [1, 2];",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isNumericLiteral(node) && node.text === "2")
+            return [traversal.factory.createNumericLiteral("20"), traversal.factory.createNumericLiteral("21")];
+          return node;
+        },
+        "const arr = [1, 20, 21];",
+      );
+
+      // multiple statements and empty array in if branch lifted to block
+      doTest(
+        "if (cond) a();",
+        sourceFile => {
+          sourceFile.getDescendants();
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isExpressionStatement(node)) {
+            return [
+              traversal.factory.createExpressionStatement(traversal.factory.createIdentifier("x")),
+              traversal.factory.createExpressionStatement(traversal.factory.createIdentifier("y")),
+            ];
+          }
+          return node;
+        },
+        "if (cond) {\n    x;\n    y;\n}",
+      );
+
+      doTest(
+        "if (cond) a();",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isExpressionStatement(node))
+            return [];
+          return node;
+        },
+        "if (cond) { }",
+      );
+    });
+
+    it("should throw when removing or replacing the root node with multiple nodes without mutating state", () => {
+      const { sourceFile } = getInfoFromText("const a = 1;\nconst b = 2;");
+      const firstStmt = sourceFile.getStatements()[0];
+      const firstNum = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.NumericLiteral);
+
+      expect(() => {
+        sourceFile.transform(traversal => traversal.remove());
+      }).to.throw(errors.InvalidOperationError);
+      expect(sourceFile.getFullText()).to.equal("const a = 1;\nconst b = 2;");
+      expect(firstStmt.wasForgotten()).to.be.false;
+
+      expect(() => {
+        sourceFile.transform(traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isNumericLiteral(node))
+            return traversal.factory.createStringLiteral(node.text);
+          if (ts.isSourceFile(node))
+            return traversal.remove();
+          return node;
+        });
+      }).to.throw(errors.InvalidOperationError);
+      expect(sourceFile.getFullText()).to.equal("const a = 1;\nconst b = 2;");
+      expect(firstNum.wasForgotten()).to.be.false;
+
+      expect(() => {
+        sourceFile.transform(() => []);
+      }).to.throw(errors.InvalidOperationError);
+
+      expect(() => {
+        sourceFile.transform(traversal => [traversal.currentNode, traversal.currentNode]);
+      }).to.throw(errors.InvalidOperationError);
+
+      expect(() => {
+        firstStmt.transform(traversal => traversal.remove());
+      }).to.throw(errors.InvalidOperationError);
+      expect(firstStmt.wasForgotten()).to.be.false;
+
+      expect(() => {
+        firstStmt.transform(traversal => [
+          traversal.factory.createEmptyStatement(),
+          traversal.factory.createEmptyStatement(),
+        ]);
+      }).to.throw(errors.InvalidOperationError);
+      expect(firstStmt.wasForgotten()).to.be.false;
+    });
+
+    it("should enforce transform callback return types and reject nullish or invalid return values at runtime", () => {
+      type VisitNodeReturnType = ReturnType<Parameters<Node["transform"]>[0]>;
+      assert<IsExact<VisitNodeReturnType, ts.Node | readonly ts.Node[] | TransformRemoveResult>>(true);
+      assert<IsExact<ReturnType<TransformTraversalControl["remove"]>, TransformRemoveResult>>(true);
+      assert<IsNullable<VisitNodeReturnType>>(false);
+      assert<undefined extends VisitNodeReturnType ? true : false>(false);
+      assert<void extends VisitNodeReturnType ? true : false>(false);
+      assert<ts.Node extends VisitNodeReturnType ? true : false>(true);
+      assert<readonly ts.Node[] extends VisitNodeReturnType ? true : false>(true);
+      assert<TransformRemoveResult extends VisitNodeReturnType ? true : false>(true);
+
+      const { sourceFile } = getInfoFromText("const a = 1;\nconst b = 2;");
+      sourceFile.getDescendants();
+      const firstStmt = sourceFile.getStatements()[0];
+      const firstNum = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.NumericLiteral);
+
+      expect(() => {
+        sourceFile.transform(() => undefined as any);
+      }).to.throw(
+        errors.InvalidOperationError,
+        "Expected the transform callback to return a node, an array of nodes, or traversal.remove().",
+      );
+      expect(sourceFile.getFullText()).to.equal("const a = 1;\nconst b = 2;");
+      expect(firstStmt.wasForgotten()).to.be.false;
+
+      expect(() => {
+        sourceFile.transform(traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isNumericLiteral(node) && node.text === "1")
+            return traversal.factory.createStringLiteral("changed");
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "b")
+            return undefined as any;
+          return node;
+        });
+      }).to.throw(
+        errors.InvalidOperationError,
+        "Expected the transform callback to return a node, an array of nodes, or traversal.remove().",
+      );
+      expect(sourceFile.getFullText()).to.equal("const a = 1;\nconst b = 2;");
+      expect(firstStmt.wasForgotten()).to.be.false;
+      expect(firstNum.wasForgotten()).to.be.false;
+
+      expect(() => {
+        sourceFile.transform(() => null as any);
+      }).to.throw(
+        errors.InvalidOperationError,
+        "Expected the transform callback to return a node, an array of nodes, or traversal.remove().",
+      );
+      expect(sourceFile.getFullText()).to.equal("const a = 1;\nconst b = 2;");
+      expect(firstStmt.wasForgotten()).to.be.false;
+
+      expect(() => {
+        sourceFile.transform(traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "b")
+            return [traversal.remove() as any];
+          return node;
+        });
+      }).to.throw(errors.InvalidOperationError, "Expected the transform callback array to only contain nodes.");
+      expect(sourceFile.getFullText()).to.equal("const a = 1;\nconst b = 2;");
+      expect(firstStmt.wasForgotten()).to.be.false;
+
+      expect(() => {
+        sourceFile.transform(traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "b")
+            return [node, undefined as any];
+          return node;
+        });
+      }).to.throw(errors.InvalidOperationError, "Expected the transform callback array to only contain nodes.");
+      expect(sourceFile.getFullText()).to.equal("const a = 1;\nconst b = 2;");
+      expect(firstStmt.wasForgotten()).to.be.false;
+    });
+
+    it("should not remove a node when traversal.remove() is called without returning its result", () => {
+      let secondStmt: Node;
+      doTest(
+        "const a = 1;\nconst b = 2;",
+        sourceFile => {
+          sourceFile.getDescendants();
+          secondStmt = sourceFile.getStatements()[1];
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          traversal.remove();
+          return node;
+        },
+        "const a = 1;\nconst b = 2;",
+        () => {
+          expect(secondStmt!.wasForgotten()).to.be.false;
+        },
+      );
+
+      // destructured remove works without binding to traversal
+      doTest(
+        "const a = 1;\nconst b = 2;",
+        sourceFile => sourceFile,
+        traversal => {
+          const { remove } = traversal;
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "b")
+            return remove();
+          return node;
+        },
+        "const a = 1;",
+      );
+    });
+
+    it("should not forget wrapped nodes when transform throws on removing a required child", () => {
+      const { sourceFile } = getInfoFromText("const a = 1;\nconst b = 1 + 2;");
+      const firstNum = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.NumericLiteral);
+
+      expect(() => {
+        sourceFile.transform(traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isNumericLiteral(node) && node.text === "1") {
+            if (ts.isBinaryExpression(node.parent))
+              return traversal.remove();
+            return traversal.factory.createNumericLiteral("99");
+          }
+          return node;
+        });
+      }).to.throw();
+
+      expect(sourceFile.getFullText()).to.equal("const a = 1;\nconst b = 1 + 2;");
+      expect(firstNum.wasForgotten()).to.be.false;
+    });
+
+    it("should not duplicate leading or trailing source comments when re-printing updated or spliced nodes", () => {
+      // leading comment on function with parameter removal and wrapped descendants
+      let fooFunc: Node;
+      doTest(
+        "// comment on func\nfunction foo(a: number, b: string) {\n  return a;\n}",
+        sourceFile => {
+          sourceFile.getDescendants();
+          fooFunc = sourceFile.getFunctionOrThrow("foo");
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isParameter(node) && ts.isIdentifier(node.name) && node.name.text === "b")
+            return traversal.remove();
+          return node;
+        },
+        "// comment on func\nfunction foo(a: number) {\n    return a;\n}",
+        () => {
+          expect(fooFunc!.wasForgotten()).to.be.false;
+        },
+      );
+
+      // trailing comment on function with parameter removal
+      doTest(
+        "function foo(a: number, b: string) { return a; } // trail\nconst x = 1;",
+        sourceFile => {
+          sourceFile.getDescendants();
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isParameter(node) && ts.isIdentifier(node.name) && node.name.text === "b")
+            return traversal.remove();
+          return node;
+        },
+        "function foo(a: number) { return a; } // trail\nconst x = 1;",
+      );
+
+      // leading comment on export const with modifier removal
+      doTest(
+        "// comment\nexport const x = 1;",
+        sourceFile => {
+          sourceFile.getDescendants();
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (node.kind === ts.SyntaxKind.ExportKeyword)
+            return traversal.remove();
+          return node;
+        },
+        "// comment\nconst x = 1;",
+      );
+
+      // leading comment on interface, enum, and class
+      doTest(
+        "// comment\ninterface Foo { a: number; b: string; }",
+        sourceFile => {
+          sourceFile.getDescendants();
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isPropertySignature(node) && ts.isIdentifier(node.name) && node.name.text === "b")
+            return traversal.remove();
+          return node;
+        },
+        "// comment\ninterface Foo {\n    a: number;\n}",
+      );
+
+      doTest(
+        "// comment\nenum E { A, B }",
+        sourceFile => {
+          sourceFile.getDescendants();
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isEnumMember(node) && ts.isIdentifier(node.name) && node.name.text === "B")
+            return traversal.remove();
+          return node;
+        },
+        "// comment\nenum E {\n    A\n}",
+      );
+
+      doTest(
+        "// class comment\nexport class C { a = 1; b = 2; }",
+        sourceFile => {
+          sourceFile.getDescendants();
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (node.kind === ts.SyntaxKind.ExportKeyword)
+            return traversal.remove();
+          if (ts.isPropertyDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "a")
+            return traversal.remove();
+          return node;
+        },
+        "// class comment\nclass C {\n    b = 2;\n}",
+      );
+
+      // inline leading comment before union type collapsing to single member
+      doTest(
+        "type T = /* lead */ string | number;",
+        sourceFile => {
+          sourceFile.getDescendants();
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (node.kind === ts.SyntaxKind.NumberKeyword)
+            return traversal.remove();
+          return node;
+        },
+        "type T = /* lead */ string;",
+      );
+
+      // regular leading comment + jsdoc + trailing comment on updated class
+      doTest(
+        "// regular\n/** Testing */\nexport class C {} // trail",
+        sourceFile => {
+          sourceFile.getDescendants();
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (node.kind === ts.SyntaxKind.ExportKeyword)
+            return traversal.remove();
+          return node;
+        },
+        "// regular\n/** Testing */\nclass C {\n} // trail",
+      );
+
+      // direct fn.transform with leading comment returns the function declaration, not the comment
+      {
+        const { sourceFile } = getInfoFromText("// comment\nfunction foo(a: number, b: string) { return a; }");
+        const fn = sourceFile.getFunctionOrThrow("foo");
+        const returned = fn.transform(traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isParameter(node) && ts.isIdentifier(node.name) && node.name.text === "b")
+            return traversal.remove();
+          return node;
+        });
+        expect(sourceFile.getFullText()).to.equal("// comment\nfunction foo(a: number) { return a; }");
+        expect(returned).to.equal(fn);
+        expect(fn.wasForgotten()).to.be.false;
+      }
+
+      // multi-node splice preserving leading, trailing, and jsdoc comments without duplication
+      doTest(
+        "// comment\nconst a = 1;\nconst b = 2;",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "a") {
+            return [
+              node,
+              traversal.factory.createExpressionStatement(traversal.factory.createIdentifier("extra")),
+            ];
+          }
+          return node;
+        },
+        "// comment\nconst a = 1;\nextra;\nconst b = 2;",
+      );
+
+      doTest(
+        "const a = 1; // trail\nconst b = 2;",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "a") {
+            return [
+              traversal.factory.createExpressionStatement(traversal.factory.createIdentifier("extra")),
+              node,
+            ];
+          }
+          return node;
+        },
+        "extra;\nconst a = 1; // trail\nconst b = 2;",
+      );
+
+      doTest(
+        "/** doc */\nconst a = 1;\nconst b = 2;",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "a") {
+            return [
+              node,
+              traversal.factory.createExpressionStatement(traversal.factory.createIdentifier("extra")),
+            ];
+          }
+          return node;
+        },
+        "/** doc */\nconst a = 1;\nextra;\nconst b = 2;",
+      );
+
+      // synthetic leading/trailing comments preserved alongside existing source comments
+      doTest(
+        "const /*orig*/ x = 1; // trail",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isIdentifier(node) && node.text === "x")
+            return ts.addSyntheticLeadingComment(node, ts.SyntaxKind.MultiLineCommentTrivia, "S", false);
+          return node;
+        },
+        "const /*orig*/ /*S*/ x = 1; // trail\n",
+      );
+
+      doTest(
+        "// lead\nconst /*orig*/ x = 1; // trail",
+        sourceFile => sourceFile.getStatements()[0],
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isIdentifier(node) && node.text === "x") {
+            ts.addSyntheticLeadingComment(node, ts.SyntaxKind.MultiLineCommentTrivia, "L", false);
+            return ts.addSyntheticTrailingComment(node, ts.SyntaxKind.MultiLineCommentTrivia, "T", false);
+          }
+          return node;
+        },
+        "// lead\nconst /*orig*/ /*L*/ x /*T*/ = 1; // trail",
+      );
+    });
+
+    it("should not leave a blank line when removing across parent boundaries in a switch statement", () => {
+      doTest(
+        "switch (x) {\n  case 1:\n    a();\n  case 2:\n    b();\n  case 3:\n    c();\n}",
+        sourceFile => {
+          sourceFile.getDescendants();
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isExpressionStatement(node) && node.getText() === "a();")
+            return traversal.remove();
+          if (ts.isCaseClause(node) && ts.isNumericLiteral(node.expression) && node.expression.text === "2")
+            return traversal.remove();
+          return node;
+        },
+        "switch (x) {\n  case 1:\n  case 3:\n    c();\n}",
+      );
+    });
+
+    it("should preserve line breaks when removing adjacent mid-line statements across lines", () => {
+      doTest(
+        "const a = 1; const b = 2;\nconst c = 3; const d = 4;",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node)) {
+            const name = node.declarationList.declarations[0].name.getText();
+            if (name === "b" || name === "c")
+              return traversal.remove();
+          }
+          return node;
+        },
+        "const a = 1;\nconst d = 4;",
+      );
+
+      doTest(
+        "function f() { a();\n  b(); c(); }",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isExpressionStatement(node) && (node.getText() === "a();" || node.getText() === "b();"))
+            return traversal.remove();
+          return node;
+        },
+        "function f() {\n  c(); }",
+      );
+
+      doTest(
+        "class C {} b()\nc(); d()",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isExpressionStatement(node) && (node.getText() === "b()" || node.getText() === "c();"))
+            return traversal.remove();
+          return node;
+        },
+        "class C {}\nd()",
+      );
+
+      doTest(
+        "function f() {\n  const a = 1;\n  const b = 2; const c = 3;\n}",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node)) {
+            const name = node.declarationList.declarations[0].name.getText();
+            if (name === "a" || name === "b")
+              return traversal.remove();
+          }
+          return node;
+        },
+        "function f() {\n  const c = 3;\n}",
+      );
+    });
+
+    it("should handle interface/type literal/enum member removal, combined removal with multi-node splice, and node forgetting boundaries", () => {
+      // type literal member removal (including comma-separated members)
+      doTest(
+        "type T = { a: number, b: string, c: boolean };",
+        sourceFile => {
+          sourceFile.getDescendants();
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isPropertySignature(node) && ts.isIdentifier(node.name) && node.name.text === "b")
+            return traversal.remove();
+          return node;
+        },
+        "type T = {\n    a: number;\n    c: boolean;\n};",
+      );
+
+      // interface and enum member removal
+      doTest(
+        "interface I { a: string; b: number; }\nenum E { A, B, C }",
+        sourceFile => {
+          sourceFile.getDescendants();
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isPropertySignature(node) && ts.isIdentifier(node.name) && node.name.text === "a")
+            return traversal.remove();
+          if (ts.isEnumMember(node) && ts.isIdentifier(node.name) && node.name.text === "B")
+            return traversal.remove();
+          return node;
+        },
+        "interface I {\n    b: number;\n}\nenum E {\n    A,\n    C\n}",
+      );
+
+      // adjacent removal combined with multi-node splice in the same pass
+      doTest(
+        "const a = 1;\nconst b = 2;\nconst c = 3;",
+        sourceFile => {
+          sourceFile.getDescendants();
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node)) {
+            const name = node.declarationList.declarations[0].name.getText();
+            if (name === "a")
+              return traversal.remove();
+            if (name === "b") {
+              return [
+                traversal.factory.createExpressionStatement(traversal.factory.createIdentifier("s1")),
+                traversal.factory.createExpressionStatement(traversal.factory.createIdentifier("s2")),
+              ];
+            }
+            if (name === "c")
+              return traversal.remove();
+          }
+          return node;
+        },
+        "s1;\ns2;",
+      );
+
+      // untouched sibling nodes outside a modified block stay valid while removed/collapsed nodes are forgotten
+      let untouchedBefore: Node;
+      let untouchedAfter: Node;
+      let removedInBlock: Node;
+      let collapsedUnion: Node;
+      doTest(
+        "const before = 1;\nfunction f() {\n  const inner = 2;\n  debugger;\n}\ntype U = string | number;\nconst after = 3;",
+        sourceFile => {
+          sourceFile.getDescendants();
+          untouchedBefore = sourceFile.getVariableStatementOrThrow("before");
+          untouchedAfter = sourceFile.getVariableStatementOrThrow("after");
+          removedInBlock = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.DebuggerStatement);
+          collapsedUnion = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.UnionType);
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isDebuggerStatement(node) || node.kind === ts.SyntaxKind.NumberKeyword)
+            return traversal.remove();
+          return node;
+        },
+        "const before = 1;\nfunction f() {\n  const inner = 2;\n}\ntype U = string;\nconst after = 3;",
+        () => {
+          expect(untouchedBefore!.wasForgotten()).to.be.false;
+          expect(untouchedBefore!.getText()).to.equal("const before = 1;");
+          expect(untouchedAfter!.wasForgotten()).to.be.false;
+          expect(untouchedAfter!.getText()).to.equal("const after = 3;");
+          expect(removedInBlock!.wasForgotten()).to.be.true;
+          expect(collapsedUnion!.wasForgotten()).to.be.true;
+        },
       );
     });
   });
