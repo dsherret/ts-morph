@@ -89,7 +89,7 @@ export class Program {
   _reset() {
     if (this.#isDisposed)
       return;
-    // cache external library status before cached files become root names in the next program
+    // cache external library status before the next snapshot is opened
     this.#context.inProjectCoordinator.memoizeExternalLibraryFiles();
     this.#typeChecker._reset(() => this.#context.compilerFactory.documentRegistry.checker);
   }

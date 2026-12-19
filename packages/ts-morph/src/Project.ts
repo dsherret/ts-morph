@@ -207,8 +207,10 @@ export class Project {
 
     compilerFactory.onSourceFileAdded(onSourceFileAdded);
 
+    let compilerProgram: ts.Program;
     try {
       this.#addProgramSourceFiles();
+      compilerProgram = this.getProgram().compilerObject;
     } finally {
       compilerFactory.onSourceFileAdded(onSourceFileAdded, false); // unsubscribe
     }
@@ -218,6 +220,9 @@ export class Project {
       sourceFiles.add(sourceFile);
     for (const sourceFile of result.unchangedSourceFiles)
       sourceFiles.delete(sourceFile);
+
+    if (result.changedSourceFiles.length > 0 && result.changedSourceFiles.some(sf => compilerProgram.getSourceFile(sf.getFilePath()) == null))
+      this._context.resetProgram();
 
     return Array.from(sourceFiles.values());
   }

@@ -1441,6 +1441,32 @@ describe("SourceFile", () => {
       expect(librarySourceFile.isFromExternalLibrary()).to.be.true;
     });
 
+    it("should not treat a cached not-in-project external library file as a root file in the language service or after a reset", () => {
+      {
+        const fileSystem = createLibraryFileSystem();
+        const { project, sourceFile } = getInfoFromText("import { Test } from 'library';", { host: fileSystem });
+        const librarySourceFile = project._context.compilerFactory.addOrGetSourceFileFromFilePath(
+          project._context.fileSystemWrapper.getStandardizedAbsolutePath("node_modules/library/index.d.ts"),
+          { markInProject: false, scriptKind: undefined },
+        )!;
+        expect(librarySourceFile.isFromExternalLibrary()).to.be.false;
+        project.getLanguageService().getDefinitions(sourceFile.getImportDeclarations()[0].getNamedImports()[0].getNameNode());
+        expect(librarySourceFile.isFromExternalLibrary()).to.be.true;
+      }
+      {
+        const fileSystem = createLibraryFileSystem();
+        const { project, sourceFile } = getInfoFromText("import { Test } from 'library';", { host: fileSystem });
+        const librarySourceFile = project._context.compilerFactory.addOrGetSourceFileFromFilePath(
+          project._context.fileSystemWrapper.getStandardizedAbsolutePath("node_modules/library/index.d.ts"),
+          { markInProject: false, scriptKind: undefined },
+        )!;
+        sourceFile.addStatements("console;");
+        expect(librarySourceFile.isFromExternalLibrary()).to.be.false;
+        project.getProgram().compilerObject;
+        expect(librarySourceFile.isFromExternalLibrary()).to.be.true;
+      }
+    });
+
     function createLibraryFileSystem() {
       return getFileSystemHostWithFiles([
         { filePath: "package.json", text: `{ "name": "testing", "version": "0.0.1" }` },

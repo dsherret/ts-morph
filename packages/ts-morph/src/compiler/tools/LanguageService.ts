@@ -45,6 +45,8 @@ export class LanguageService {
   readonly #onSourceFileAdded: (sourceFile: SourceFile) => void;
   /** @internal */
   readonly #onSourceFileRemoved: () => void;
+  /** @internal */
+  readonly #onSourceFileMarkedInProject: () => void;
 
   /**
    * Gets the compiler language service.
@@ -71,8 +73,10 @@ export class LanguageService {
         this._reset();
     };
     this.#onSourceFileRemoved = () => this._reset();
+    this.#onSourceFileMarkedInProject = () => this._reset();
     this.#context.compilerFactory.onSourceFileAdded(this.#onSourceFileAdded);
     this.#context.compilerFactory.onSourceFileRemoved(this.#onSourceFileRemoved);
+    this.#context.inProjectCoordinator.onSourceFileMarkedInProject(this.#onSourceFileMarkedInProject);
   }
 
   /**
@@ -653,6 +657,7 @@ export class LanguageService {
     this.#isDisposed = true;
     this.#context.compilerFactory.onSourceFileAdded(this.#onSourceFileAdded, false);
     this.#context.compilerFactory.onSourceFileRemoved(this.#onSourceFileRemoved, false);
+    this.#context.inProjectCoordinator.onSourceFileMarkedInProject(this.#onSourceFileMarkedInProject, false);
     this.#program._dispose();
   }
 
