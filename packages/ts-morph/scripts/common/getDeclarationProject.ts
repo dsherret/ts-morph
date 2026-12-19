@@ -3,6 +3,10 @@ import { createDeclarationProject as scriptsCreateDeclarationProject, folders, p
 export function getDeclarationProject() {
   const project = new tsMorph.Project({
     tsConfigFilePath: path.join(folders.tsMorph, "tsconfig.json"),
+    compilerOptions: {
+      module: tsMorph.ts.ModuleKind.NodeNext,
+      moduleResolution: tsMorph.ts.ModuleResolutionKind.NodeNext,
+    },
     manipulationSettings: {
       newLineKind: tsMorph.NewLineKind.LineFeed,
     },
