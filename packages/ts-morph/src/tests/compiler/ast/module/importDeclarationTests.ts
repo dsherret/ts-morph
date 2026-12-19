@@ -1,10 +1,11 @@
-import { errors, ModuleResolutionKind, nameof, NewLineKind, SyntaxKind } from "@ts-morph/common";
+import { errors, InMemoryFileSystemHost, ModuleResolutionKind, nameof, NewLineKind, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
 import { ImportDeclaration } from "../../../../compiler";
 import { Project } from "../../../../Project";
 import { ImportAttributeStructure, ImportDeclarationStructure, ImportSpecifierStructure, OptionalKind, StructureKind } from "../../../../structures";
 import { WriterFunction } from "../../../../types";
 import { MakeRequired } from "../../../../typings";
+import { createWrappedNode } from "../../../../utils/compiler/createWrappedNode";
 import { getInfoFromText, OptionalKindAndTrivia, OptionalTrivia } from "../../testHelpers";
 
 describe("ImportDeclaration", () => {
@@ -177,6 +178,48 @@ describe("ImportDeclaration", () => {
       const mainSourceFile = project.createSourceFile("main.ts", `import {Class} from "./class";`);
 
       expect(mainSourceFile.getImportDeclarations()[0].getModuleSpecifierSourceFile()).to.be.undefined;
+    });
+
+    it("should get the source file resolved via tsconfig paths", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync(
+        "/repo/src/tsconfig.json",
+        JSON.stringify({
+          compilerOptions: {
+            paths: {
+              "vs/*": ["./vs/*"],
+            },
+          },
+          include: ["./**/*.ts"],
+        }),
+      );
+      fileSystem.writeFileSync("/repo/src/vs/editor/a.ts", "export const a = 1;");
+      fileSystem.writeFileSync("/repo/src/vs/editor/main.ts", `import { a } from "vs/editor/a"; export { a };`);
+
+      const project = new Project({ fileSystem, tsConfigFilePath: "/repo/src/tsconfig.json", skipLoadingLibFiles: true });
+      const main = project.getSourceFileOrThrow("/repo/src/vs/editor/main.ts");
+      const fileA = project.getSourceFileOrThrow("/repo/src/vs/editor/a.ts");
+
+      expect(main.getImportDeclarations()[0].getModuleSpecifierSourceFile()).to.equal(fileA);
+    });
+
+    it("should get the source file for a side-effect import of a non-module script file", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const main = project.createSourceFile("/main.ts", `import "./script";`);
+      const script = project.createSourceFile("/script.ts", `console.log("side effect");`);
+
+      expect(main.getImportDeclarations()[0].getModuleSpecifierSourceFile()).to.equal(script);
+    });
+
+    it("should return undefined without throwing when called on a wrapped node without a language service", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const main = project.createSourceFile("/main.ts", `import "./missing";`);
+      const wrappedImport = createWrappedNode(main.getImportDeclarations()[0].compilerNode, {
+        sourceFile: main.compilerNode,
+        typeChecker: project.getTypeChecker().compilerObject,
+      }) as ImportDeclaration;
+
+      expect(wrappedImport.getModuleSpecifierSourceFile()).to.be.undefined;
     });
   });
 

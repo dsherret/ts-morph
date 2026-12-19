@@ -2,6 +2,7 @@ import {
   CompilerOptionsContainer,
   createModuleResolutionHost,
   errors,
+  getNormalizedCompilerOptions,
   type ResolutionHost,
   type ResolutionHostFactory,
   TransactionalFileSystem,
@@ -78,7 +79,7 @@ export class ProjectContext {
     this.skipLoadingLibFiles = params.skipLoadingLibFiles;
     this.libFolderPath = params.libFolderPath;
     this.initialHeapSize = params.initialHeapSize;
-    this.resolutionHost = params.resolutionHost?.(() => this.#compilerOptions.get());
+    this.resolutionHost = params.resolutionHost?.(() => getNormalizedCompilerOptions(this.#compilerOptions.get(), this.fileSystemWrapper));
     this.compilerFactory = new CompilerFactory(this);
     this.inProjectCoordinator = new InProjectCoordinator(this.compilerFactory);
     this.structurePrinterFactory = new StructurePrinterFactory(() => this.manipulationSettings.getFormatCodeSettings());

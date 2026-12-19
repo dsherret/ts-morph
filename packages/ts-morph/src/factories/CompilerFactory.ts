@@ -5,6 +5,7 @@ import {
   EventContainer,
   FileUtils,
   getLibFolderPath,
+  getNormalizedCompilerOptions,
   isCompilerOwnedPath,
   KeyValueCache,
   RemoveSourceFileOptions,
@@ -1063,8 +1064,8 @@ export class CompilerFactory {
  * the project's own compiler options.
  */
 function getRegistryCompilerOptions(context: ProjectContext): ts.CompilerOptions {
-  const compilerOptions = context.compilerOptions.get();
+  const compilerOptions = getNormalizedCompilerOptions(context.compilerOptions.get(), context.fileSystemWrapper);
   if (context.skipLoadingLibFiles)
-    compilerOptions.noLib = true;
+    return { ...compilerOptions, noLib: true };
   return compilerOptions;
 }

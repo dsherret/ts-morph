@@ -980,6 +980,14 @@ export interface VirtualFileSystemOptions {
     useCaseSensitiveFileNames?: boolean;
 }
 
+/**
+ * Resolves relative `pathsBasePath` against the tsconfig directory or current working
+ * directory so module resolution produces absolute paths.
+ * @param compilerOptions - Compiler options to normalize.
+ * @param transactionalFileSystem - File system to resolve paths against.
+ */
+export declare function getNormalizedCompilerOptions(compilerOptions: ts.CompilerOptions, transactionalFileSystem: TransactionalFileSystem): ts.CompilerOptions;
+
 /** Creates a fully synchronous {@link API} backed by the in-process tsgo build. */
 export declare function createInProcessApi(options?: InProcessApiOptions): API;
 

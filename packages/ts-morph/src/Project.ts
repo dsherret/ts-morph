@@ -124,9 +124,11 @@ export class Project {
       : new TsConfigResolver(fileSystemWrapper, fileSystemWrapper.getStandardizedAbsolutePath(options.tsConfigFilePath), getEncoding());
 
     // compiler options initialization
-    const compilerOptions = getCompilerOptions();
     const compilerOptionsContainer = new CompilerOptionsContainer(options.defaultCompilerOptions);
-    compilerOptionsContainer.set(compilerOptions);
+    if (tsConfigResolver != null)
+      compilerOptionsContainer.set(tsConfigResolver.getCompilerOptions());
+    if (options.compilerOptions != null)
+      compilerOptionsContainer.set(options.compilerOptions);
 
     // setup context
     this._context = new ProjectContext({
@@ -147,7 +149,7 @@ export class Project {
 
     // add any file paths from the tsconfig if necessary
     if (tsConfigResolver != null && options.skipAddingFilesFromTsConfig !== true) {
-      this.#addSourceFilesForTsConfigResolver(tsConfigResolver, compilerOptions);
+      this.#addSourceFilesForTsConfigResolver(tsConfigResolver, compilerOptionsContainer.get());
 
       if (!options.skipFileDependencyResolution)
         this.resolveSourceFileDependencies();
@@ -162,17 +164,6 @@ export class Project {
       if (options.useInMemoryFileSystem)
         return new InMemoryFileSystemHost();
       return options.fileSystem ?? new RealFileSystemHost();
-    }
-
-    function getCompilerOptions(): CompilerOptions {
-      return {
-        ...getTsConfigCompilerOptions(),
-        ...(options.compilerOptions ?? {}) as CompilerOptions,
-      };
-    }
-
-    function getTsConfigCompilerOptions() {
-      return tsConfigResolver?.getCompilerOptions() ?? {};
     }
 
     // tsgo has no `charset` compiler option, so files are always read as utf-8.

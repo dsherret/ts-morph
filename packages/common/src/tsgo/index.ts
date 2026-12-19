@@ -16,6 +16,7 @@ export {
   type VirtualFileSystemOptions,
 } from "./fileSystemAdapter";
 export { getChildren, getLastToken } from "./getChildren";
+export { getNormalizedCompilerOptions } from "./getNormalizedCompilerOptions";
 export { createInProcessApi, type InProcessApiOptions } from "./inProcessApi";
 export { createModuleResolutionHost, type CreateModuleResolutionHostOptions, type ModuleResolutionSourceFileContainer } from "./moduleResolutionHost";
 export { setSourceFileProperty } from "./mutableSourceFile";

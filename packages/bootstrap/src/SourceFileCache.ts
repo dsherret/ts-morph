@@ -4,6 +4,7 @@ import {
   DocumentRegistry,
   FileUtils,
   getLibFolderPath,
+  getNormalizedCompilerOptions,
   type ResolutionHost,
   StandardizedFilePath,
   StringUtils,
@@ -48,7 +49,7 @@ export class SourceFileCache {
     // the registry owns the tsgo session: the wasm compiler, the snapshot, and
     // the project the program, the checker and every source file come from
     this.documentRegistry = new DocumentRegistry({
-      compilerOptions: getRegistryCompilerOptions(compilerOptions, options),
+      compilerOptions: getRegistryCompilerOptions(compilerOptions, fileSystemWrapper, options),
       // so module resolution, `/// <reference>`s and typeRoots see everything the
       // project's file system holds, not only the files pushed into the registry
       fs: createFileSystemAdapter(fileSystemWrapper, { encoding: compilerOptions.getEncoding() }),
@@ -63,7 +64,7 @@ export class SourceFileCache {
     // changing the options reopens the project, which reparses every file, so the
     // cached nodes have to be replaced with the ones the new project holds
     this.#onCompilerOptionsModified = () => {
-      this.documentRegistry.setCompilerOptions(getRegistryCompilerOptions(compilerOptions, options));
+      this.documentRegistry.setCompilerOptions(getRegistryCompilerOptions(compilerOptions, fileSystemWrapper, options));
       for (const [filePath] of this.#sourceFilesByFilePath) {
         const sourceFile = this.documentRegistry.getSourceFile(filePath);
         if (sourceFile != null)
@@ -173,9 +174,13 @@ export class SourceFileCache {
  * but tsgo carries its own copies inside the wasm module and reads those by
  * default, so the option becomes `noLib`.
  */
-function getRegistryCompilerOptions(compilerOptions: CompilerOptionsContainer, options: SourceFileCacheOptions): ts.CompilerOptions {
-  const result = compilerOptions.get();
+function getRegistryCompilerOptions(
+  compilerOptions: CompilerOptionsContainer,
+  fileSystemWrapper: TransactionalFileSystem,
+  options: SourceFileCacheOptions,
+): ts.CompilerOptions {
+  const result = getNormalizedCompilerOptions(compilerOptions.get(), fileSystemWrapper);
   if (options.skipLoadingLibFiles)
-    result.noLib = true;
+    return { ...result, noLib: true };
   return result;
 }

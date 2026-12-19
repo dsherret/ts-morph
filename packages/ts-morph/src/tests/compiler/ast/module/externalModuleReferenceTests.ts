@@ -71,6 +71,14 @@ describe("ExternalModuleReference", () => {
 
       expect(mainSourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ExternalModuleReference).getReferencedSourceFile()).to.be.undefined;
     });
+
+    it("should get the referenced source file when it is a non-module script", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const mainSourceFile = project.createSourceFile("/main.ts", `import test = require("./script");`);
+      const scriptSourceFile = project.createSourceFile("/script.ts", `console.log("script");`);
+
+      expect(mainSourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ExternalModuleReference).getReferencedSourceFile()).to.equal(scriptSourceFile);
+    });
   });
 
   describe(nameof<ExternalModuleReference>("getReferencedSourceFileOrThrow"), () => {

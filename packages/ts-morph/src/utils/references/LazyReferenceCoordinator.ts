@@ -2,6 +2,7 @@ import {
   CompilerOptions,
   FileUtils,
   getEmitModuleResolutionKind,
+  getNormalizedCompilerOptions,
   isCompilerOwnedPath,
   ModuleResolutionKind,
   StandardizedFilePath,
@@ -265,7 +266,7 @@ export class LazyReferenceCoordinator {
       entry.alwaysCheck = true;
     else {
       const { fileSystemWrapper } = this.#context;
-      const compilerOptions = this.#context.compilerOptions.get();
+      const compilerOptions = getNormalizedCompilerOptions(this.#context.compilerOptions.get(), fileSystemWrapper);
       const moduleResolution = getEmitModuleResolutionKind(compilerOptions);
       const importerDirPath = sourceFile.getDirectoryPath();
       const hasRootDirs = compilerOptions.rootDirs != null && compilerOptions.rootDirs.length > 0;
@@ -462,7 +463,7 @@ export class LazyReferenceCoordinator {
       return;
     }
 
-    const compilerOptions = this.#context.compilerOptions.get();
+    const compilerOptions = getNormalizedCompilerOptions(this.#context.compilerOptions.get(), this.#context.fileSystemWrapper);
     const moduleResolution = getEmitModuleResolutionKind(compilerOptions);
     const importerDirPath = sourceFile.getDirectoryPath();
     let matchingLiterals: Set<StringLiteral> | undefined;
@@ -523,7 +524,7 @@ export class LazyReferenceCoordinator {
     if (referenceContainer.hasDotOnlyResolvedLiteral())
       return true;
 
-    const compilerOptions = this.#context.compilerOptions.get();
+    const compilerOptions = getNormalizedCompilerOptions(this.#context.compilerOptions.get(), this.#context.fileSystemWrapper);
     const moduleResolution = getEmitModuleResolutionKind(compilerOptions);
 
     if (referenceContainer.hasNonRelativeLiterals()) {

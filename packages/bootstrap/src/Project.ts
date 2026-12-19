@@ -4,6 +4,7 @@ import {
   errors,
   FileSystemHost,
   FileUtils,
+  getNormalizedCompilerOptions,
   initializeWasm,
   InMemoryFileSystemHost,
   isCompilerOwnedPath,
@@ -179,15 +180,17 @@ export class Project {
     this.#fileSystemWrapper = objs.fileSystemWrapper;
 
     // initialize the compiler options
-    const tsCompilerOptions = getCompilerOptions();
     this.compilerOptions = new CompilerOptionsContainer();
-    this.compilerOptions.set(tsCompilerOptions);
+    if (tsConfigResolver != null)
+      this.compilerOptions.set(tsConfigResolver.getCompilerOptions());
+    if (options.compilerOptions != null)
+      this.compilerOptions.set(options.compilerOptions);
 
     // initialize the source file cache, which owns the compiler session
     this.#sourceFileCache = new SourceFileCache(this.#fileSystemWrapper, this.compilerOptions, {
       libFolderPath: options.libFolderPath,
       skipLoadingLibFiles: options.skipLoadingLibFiles,
-      resolutionHost: options.resolutionHost?.(() => this.compilerOptions.get()),
+      resolutionHost: options.resolutionHost?.(() => getNormalizedCompilerOptions(this.compilerOptions.get(), this.#fileSystemWrapper)),
       initialHeapSize: options.initialHeapSize,
     });
     this.fileSystem = createInvalidatingFileSystemProxy(
@@ -195,19 +198,6 @@ export class Project {
       () => this.#sourceFileCache.documentRegistry.invalidateFileSystem(),
     );
     this.#configFileParsingDiagnostics = tsConfigResolver?.getErrors() ?? [];
-
-    function getCompilerOptions(): ts.CompilerOptions {
-      return {
-        ...getTsConfigCompilerOptions(),
-        ...(options.compilerOptions || {}) as ts.CompilerOptions,
-      };
-    }
-
-    function getTsConfigCompilerOptions() {
-      if (tsConfigResolver == null)
-        return {};
-      return tsConfigResolver.getCompilerOptions();
-    }
   }
 
   /** Gets the compiler options for modification. */

@@ -191,4 +191,137 @@ describe("SettingsContainer", () => {
     container.reset();
     expect(count).to.equal(1);
   });
+
+  describe("CompilerOptionsContainer pathsBasePath", () => {
+    it("should set pathsBasePath to the configFilePath directory when paths are set without pathsBasePath", () => {
+      const container = new CompilerOptionsContainer();
+      container.set({ configFilePath: "/repo/src/tsconfig.json" });
+      container.set({ paths: { "vs/*": ["./vs/*"] } });
+      expect(container.get()).to.deep.equal({
+        configFilePath: "/repo/src/tsconfig.json",
+        paths: { "vs/*": ["./vs/*"] },
+        pathsBasePath: "/repo/src",
+      });
+    });
+
+    it("should preserve pathsBasePath from an extended tsconfig when paths are not overridden", () => {
+      const container = new CompilerOptionsContainer();
+      container.set({
+        configFilePath: "/repo/src/tsconfig.json",
+        paths: { "vs/*": ["./src/vs/*"] },
+        pathsBasePath: "/repo",
+      });
+      container.set({ allowJs: true });
+      expect(container.get()).to.deep.equal({
+        configFilePath: "/repo/src/tsconfig.json",
+        paths: { "vs/*": ["./src/vs/*"] },
+        pathsBasePath: "/repo",
+        allowJs: true,
+      });
+    });
+
+    it("should update pathsBasePath to the configFilePath directory when paths override an extended tsconfig", () => {
+      const container = new CompilerOptionsContainer();
+      container.set({
+        configFilePath: "/repo/src/tsconfig.json",
+        paths: { "old/*": ["./old/*"] },
+        pathsBasePath: "/repo",
+      });
+      container.set({ paths: { "vs/*": ["./vs/*"] } });
+      expect(container.get()).to.deep.equal({
+        configFilePath: "/repo/src/tsconfig.json",
+        paths: { "vs/*": ["./vs/*"] },
+        pathsBasePath: "/repo/src",
+      });
+    });
+
+    it("should respect an explicit pathsBasePath when setting paths", () => {
+      const container = new CompilerOptionsContainer();
+      container.set({ configFilePath: "/repo/src/tsconfig.json" });
+      container.set({ paths: { "vs/*": ["./vs/*"] }, pathsBasePath: "/custom" });
+      expect(container.get()).to.deep.equal({
+        configFilePath: "/repo/src/tsconfig.json",
+        paths: { "vs/*": ["./vs/*"] },
+        pathsBasePath: "/custom",
+      });
+    });
+
+    it("should clear pathsBasePath when paths are cleared", () => {
+      const container = new CompilerOptionsContainer();
+      container.set({
+        configFilePath: "/repo/src/tsconfig.json",
+        paths: { "vs/*": ["./vs/*"] },
+        pathsBasePath: "/repo/src",
+      });
+      container.set({ paths: undefined });
+      expect(container.get().pathsBasePath).to.be.undefined;
+    });
+
+    it("should set pathsBasePath when configFilePath is added after default paths", () => {
+      const container = new CompilerOptionsContainer({ paths: { "vs/*": ["./vs/*"] } });
+      container.set({ configFilePath: "/repo/src/tsconfig.json" });
+      expect(container.get()).to.deep.equal({
+        configFilePath: "/repo/src/tsconfig.json",
+        paths: { "vs/*": ["./vs/*"] },
+        pathsBasePath: "/repo/src",
+      });
+    });
+
+    it("should set pathsBasePath for absolute configFilePath and paths in constructor defaults and restore on reset", () => {
+      const container = new CompilerOptionsContainer({
+        configFilePath: "/repo/src/tsconfig.json",
+        paths: { "vs/*": ["./vs/*"] },
+      });
+      expect(container.get()).to.deep.equal({
+        configFilePath: "/repo/src/tsconfig.json",
+        paths: { "vs/*": ["./vs/*"] },
+        pathsBasePath: "/repo/src",
+      });
+
+      container.set({ paths: undefined });
+      expect(container.get().pathsBasePath).to.be.undefined;
+
+      container.reset();
+      expect(container.get()).to.deep.equal({
+        configFilePath: "/repo/src/tsconfig.json",
+        paths: { "vs/*": ["./vs/*"] },
+        pathsBasePath: "/repo/src",
+      });
+    });
+
+    it("should not assign a relative pathsBasePath when configFilePath is relative", () => {
+      const container = new CompilerOptionsContainer();
+      container.set({ configFilePath: "src/tsconfig.json", paths: { "vs/*": ["./vs/*"] } });
+      expect(container.get()).to.deep.equal({
+        configFilePath: "src/tsconfig.json",
+        paths: { "vs/*": ["./vs/*"] },
+      });
+    });
+
+    it("should clear stale pathsBasePath when paths are cleared without configFilePath or when configFilePath is also cleared", () => {
+      const container1 = new CompilerOptionsContainer({ paths: { "vs/*": ["./vs/*"] }, pathsBasePath: "/custom" });
+      container1.set({ paths: undefined });
+      expect(container1.get().pathsBasePath).to.be.undefined;
+
+      const container2 = new CompilerOptionsContainer({
+        configFilePath: "/repo/src/tsconfig.json",
+        paths: { "vs/*": ["./vs/*"] },
+      });
+      container2.set({ configFilePath: undefined, paths: undefined });
+      expect(container2.get().pathsBasePath).to.be.undefined;
+    });
+
+    it("should clear stale pathsBasePath when paths are replaced while configFilePath is absent or relative", () => {
+      const container1 = new CompilerOptionsContainer({ paths: { "old/*": ["./old/*"] }, pathsBasePath: "/custom" });
+      container1.set({ paths: { "vs/*": ["./vs/*"] } });
+      expect(container1.get().pathsBasePath).to.be.undefined;
+
+      const container2 = new CompilerOptionsContainer({
+        configFilePath: "/repo/src/tsconfig.json",
+        paths: { "old/*": ["./old/*"] },
+      });
+      container2.set({ configFilePath: "other/tsconfig.json", paths: { "vs/*": ["./vs/*"] } });
+      expect(container2.get().pathsBasePath).to.be.undefined;
+    });
+  });
 });
