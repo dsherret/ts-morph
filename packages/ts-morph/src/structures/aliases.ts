@@ -34,7 +34,7 @@ import {
   ModuleDeclarationStructure,
   SourceFileStructure,
 } from "./module";
-import { VariableDeclarationStructure, VariableStatementStructure } from "./statement";
+import { CaseClauseStructure, DefaultClauseStructure, VariableDeclarationStructure, VariableStatementStructure } from "./statement";
 import { TypeAliasDeclarationStructure, TypeParameterDeclarationStructure } from "./type";
 
 export type StatementStructures =
@@ -75,12 +75,15 @@ export type ObjectLiteralExpressionPropertyStructures =
   | SetAccessorDeclarationStructure
   | MethodDeclarationStructure;
 
+export type CaseOrDefaultClauseStructures = CaseClauseStructure | DefaultClauseStructure;
+
 export type JsxStructures = JsxAttributeStructure | JsxSpreadAttributeStructure | JsxElementStructure | JsxSelfClosingElementStructure;
 
 export type Structures =
   | BindingElementStructure
   | ImportAttributeStructure
   | StatementStructures
+  | CaseOrDefaultClauseStructures
   | ClassMemberStructures
   | EnumMemberStructure
   | InterfaceMemberStructures

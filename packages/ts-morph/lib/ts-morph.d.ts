@@ -8299,8 +8299,64 @@ export declare class BreakStatement extends BreakStatementBase<ts.BreakStatement
 declare const CaseBlockBase: Constructor<TextInsertableNode> & typeof Node;
 
 export declare class CaseBlock extends CaseBlockBase<ts.CaseBlock> {
+  #private;
   /** Gets the clauses. */
   getClauses(): CaseOrDefaultClause[];
+  /**
+   * Adds a clause to the case block.
+   * @param structure - Structure, text, or writer function of the clause to add.
+   */
+  addClause(structure: string | WriterFunction | CaseOrDefaultClauseStructures): CaseOrDefaultClause;
+  /**
+   * Adds clauses to the case block.
+   * @param structures - Structures, text, or writer function of the clauses to add.
+   */
+  addClauses(structures: string | WriterFunction | ReadonlyArray<string | WriterFunction | CaseOrDefaultClauseStructures>): CaseOrDefaultClause[];
+  /**
+   * Inserts a clause at the specified index.
+   * @param index - Child index to insert at.
+   * @param structure - Structure, text, or writer function of the clause to insert.
+   */
+  insertClause(index: number, structure: string | WriterFunction | CaseOrDefaultClauseStructures): CaseOrDefaultClause;
+  /**
+   * Inserts clauses at the specified index.
+   * @param index - Child index to insert at.
+   * @param structures - Structures, text, or writer function of the clauses to insert.
+   */
+  insertClauses(index: number, structures: string | WriterFunction | ReadonlyArray<string | WriterFunction | CaseOrDefaultClauseStructures>): CaseOrDefaultClause[];
+  /**
+   * Adds a case clause to the case block.
+   * @param structure - Structure of the case clause to add.
+   */
+  addCaseClause(structure: OptionalKind<CaseClauseStructure>): CaseClause;
+  /**
+   * Adds case clauses to the case block.
+   * @param structures - Structures of the case clauses to add.
+   */
+  addCaseClauses(structures: ReadonlyArray<OptionalKind<CaseClauseStructure>>): CaseClause[];
+  /**
+   * Inserts a case clause at the specified index.
+   * @param index - Child index to insert at.
+   * @param structure - Structure of the case clause to insert.
+   */
+  insertCaseClause(index: number, structure: OptionalKind<CaseClauseStructure>): CaseClause;
+  /**
+   * Inserts case clauses at the specified index.
+   * @param index - Child index to insert at.
+   * @param structures - Structures of the case clauses to insert.
+   */
+  insertCaseClauses(index: number, structures: ReadonlyArray<OptionalKind<CaseClauseStructure>>): CaseClause[];
+  /**
+   * Adds a default clause to the case block.
+   * @param structure - Structure of the default clause to add.
+   */
+  addDefaultClause(structure?: OptionalKind<DefaultClauseStructure>): DefaultClause;
+  /**
+   * Inserts a default clause at the specified index.
+   * @param index - Child index to insert at.
+   * @param structure - Structure of the default clause to insert.
+   */
+  insertDefaultClause(index: number, structure?: OptionalKind<DefaultClauseStructure>): DefaultClause;
   /**
    * Removes the clause at the specified index.
    * @param index - Index.
@@ -8311,6 +8367,8 @@ export declare class CaseBlock extends CaseBlockBase<ts.CaseBlock> {
    * @param indexRange - Index range.
    */
   removeClauses(indexRange: [number, number]): this;
+  /** Gets the indentation level of the current node. */
+  getIndentationLevel(): number;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.CaseBlock>;
   /** @inheritdoc **/
@@ -8322,6 +8380,15 @@ declare const CaseClauseBase: Constructor<JSDocableNode> & Constructor<Expressio
 export declare class CaseClause extends CaseClauseBase<ts.CaseClause> {
   /** Removes this case clause. */
   remove(): void;
+  /**
+   * Sets the node from a structure.
+   * @param structure - Structure to set the node with.
+   */
+  set(structure: Partial<CaseClauseStructure>): this;
+  /** Gets the structure equivalent to this node. */
+  getStructure(): CaseClauseStructure;
+  /** Gets the indentation level of the current node. */
+  getIndentationLevel(): number;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.CaseClause>;
   /** @inheritdoc **/
@@ -8373,6 +8440,15 @@ declare const DefaultClauseBase: Constructor<TextInsertableNode> & Constructor<S
 export declare class DefaultClause extends DefaultClauseBase<ts.DefaultClause> {
   /** Removes the default clause. */
   remove(): void;
+  /**
+   * Sets the node from a structure.
+   * @param structure - Structure to set the node with.
+   */
+  set(structure: Partial<DefaultClauseStructure>): this;
+  /** Gets the structure equivalent to this node. */
+  getStructure(): DefaultClauseStructure;
+  /** Gets the indentation level of the current node. */
+  getIndentationLevel(): number;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.DefaultClause>;
   /** @inheritdoc **/
@@ -8919,6 +8995,61 @@ export declare class SwitchStatement extends SwitchStatementBase<ts.SwitchStatem
   getCaseBlock(): CaseBlock;
   /** Gets the switch statement's case block's clauses. */
   getClauses(): CaseOrDefaultClause[];
+  /**
+   * Adds a clause to the switch statement's case block.
+   * @param structure - Structure, text, or writer function of the clause to add.
+   */
+  addClause(structure: string | WriterFunction | CaseOrDefaultClauseStructures): CaseOrDefaultClause;
+  /**
+   * Adds clauses to the switch statement's case block.
+   * @param structures - Structures, text, or writer function of the clauses to add.
+   */
+  addClauses(structures: string | WriterFunction | ReadonlyArray<string | WriterFunction | CaseOrDefaultClauseStructures>): CaseOrDefaultClause[];
+  /**
+   * Inserts a clause at the specified index in the switch statement's case block.
+   * @param index - Child index to insert at.
+   * @param structure - Structure, text, or writer function of the clause to insert.
+   */
+  insertClause(index: number, structure: string | WriterFunction | CaseOrDefaultClauseStructures): CaseOrDefaultClause;
+  /**
+   * Inserts clauses at the specified index in the switch statement's case block.
+   * @param index - Child index to insert at.
+   * @param structures - Structures, text, or writer function of the clauses to insert.
+   */
+  insertClauses(index: number, structures: string | WriterFunction | ReadonlyArray<string | WriterFunction | CaseOrDefaultClauseStructures>): CaseOrDefaultClause[];
+  /**
+   * Adds a case clause to the switch statement's case block.
+   * @param structure - Structure of the case clause to add.
+   */
+  addCaseClause(structure: OptionalKind<CaseClauseStructure>): CaseClause;
+  /**
+   * Adds case clauses to the switch statement's case block.
+   * @param structures - Structures of the case clauses to add.
+   */
+  addCaseClauses(structures: ReadonlyArray<OptionalKind<CaseClauseStructure>>): CaseClause[];
+  /**
+   * Inserts a case clause at the specified index in the switch statement's case block.
+   * @param index - Child index to insert at.
+   * @param structure - Structure of the case clause to insert.
+   */
+  insertCaseClause(index: number, structure: OptionalKind<CaseClauseStructure>): CaseClause;
+  /**
+   * Inserts case clauses at the specified index in the switch statement's case block.
+   * @param index - Child index to insert at.
+   * @param structures - Structures of the case clauses to insert.
+   */
+  insertCaseClauses(index: number, structures: ReadonlyArray<OptionalKind<CaseClauseStructure>>): CaseClause[];
+  /**
+   * Adds a default clause to the switch statement's case block.
+   * @param structure - Structure of the default clause to add.
+   */
+  addDefaultClause(structure?: OptionalKind<DefaultClauseStructure>): DefaultClause;
+  /**
+   * Inserts a default clause at the specified index in the switch statement's case block.
+   * @param index - Child index to insert at.
+   * @param structure - Structure of the default clause to insert.
+   */
+  insertDefaultClause(index: number, structure?: OptionalKind<DefaultClauseStructure>): DefaultClause;
   /**
    * Removes the specified clause based on the provided index.
    * @param index - Index.
@@ -10864,8 +10995,9 @@ export type ClassMemberStructures = ConstructorDeclarationStructure | GetAccesso
 export type TypeElementMemberStructures = CallSignatureDeclarationStructure | ConstructSignatureDeclarationStructure | IndexSignatureDeclarationStructure | MethodSignatureStructure | PropertySignatureStructure;
 export type InterfaceMemberStructures = TypeElementMemberStructures;
 export type ObjectLiteralExpressionPropertyStructures = PropertyAssignmentStructure | ShorthandPropertyAssignmentStructure | SpreadAssignmentStructure | GetAccessorDeclarationStructure | SetAccessorDeclarationStructure | MethodDeclarationStructure;
+export type CaseOrDefaultClauseStructures = CaseClauseStructure | DefaultClauseStructure;
 export type JsxStructures = JsxAttributeStructure | JsxSpreadAttributeStructure | JsxElementStructure | JsxSelfClosingElementStructure;
-export type Structures = BindingElementStructure | ImportAttributeStructure | StatementStructures | ClassMemberStructures | EnumMemberStructure | InterfaceMemberStructures | ObjectLiteralExpressionPropertyStructures | JsxStructures | FunctionDeclarationOverloadStructure | MethodDeclarationOverloadStructure | ConstructorDeclarationOverloadStructure | ParameterDeclarationStructure | TypeParameterDeclarationStructure | SourceFileStructure | ExportSpecifierStructure | ImportSpecifierStructure | VariableDeclarationStructure | JSDocStructure | JSDocTagStructure | DecoratorStructure;
+export type Structures = BindingElementStructure | ImportAttributeStructure | StatementStructures | CaseOrDefaultClauseStructures | ClassMemberStructures | EnumMemberStructure | InterfaceMemberStructures | ObjectLiteralExpressionPropertyStructures | JsxStructures | FunctionDeclarationOverloadStructure | MethodDeclarationOverloadStructure | ConstructorDeclarationOverloadStructure | ParameterDeclarationStructure | TypeParameterDeclarationStructure | SourceFileStructure | ExportSpecifierStructure | ImportSpecifierStructure | VariableDeclarationStructure | JSDocStructure | JSDocTagStructure | DecoratorStructure;
 
 export interface AbstractableNodeStructure {
   isAbstract?: boolean;
@@ -11343,6 +11475,18 @@ interface SourceFileSpecificStructure {
   kind: StructureKind.SourceFile;
 }
 
+export interface CaseClauseStructure extends Structure, CaseClauseSpecificStructure, ExpressionedNodeStructure, JSDocableNodeStructure, StatementedNodeStructure {
+}
+
+interface CaseClauseSpecificStructure extends KindedStructure<StructureKind.CaseClause> {
+}
+
+export interface DefaultClauseStructure extends Structure, DefaultClauseSpecificStructure, StatementedNodeStructure {
+}
+
+interface DefaultClauseSpecificStructure extends KindedStructure<StructureKind.DefaultClause> {
+}
+
 export interface StatementedNodeStructure {
   statements?: (string | WriterFunction | StatementStructures)[] | string | WriterFunction;
 }
@@ -11394,6 +11538,12 @@ export declare const Structure: {
       readonly isReturnTyped: <T>(structure: T) => structure is T & ReturnTypedNodeStructure;
       /** Gets if the provided structure is a TypeParameteredNodeStructure. */
       readonly isTypeParametered: <T>(structure: T) => structure is T & TypeParameteredNodeStructure;
+      /** Gets if the provided structure is a CaseClauseStructure. */
+      readonly isCaseClause: (structure: unknown) => structure is CaseClauseStructure;
+      /** Gets if the provided structure is a ExpressionedNodeStructure. */
+      readonly isExpressioned: <T>(structure: T) => structure is T & ExpressionedNodeStructure;
+      /** Gets if the provided structure is a StatementedNodeStructure. */
+      readonly isStatemented: <T>(structure: T) => structure is T & StatementedNodeStructure;
       /** Gets if the provided structure is a ClassDeclarationStructure. */
       readonly isClass: (structure: unknown) => structure is ClassDeclarationStructure;
       /** Gets if the provided structure is a ClassLikeDeclarationBaseStructure. */
@@ -11412,8 +11562,6 @@ export declare const Structure: {
       readonly isExportable: <T>(structure: T) => structure is T & ExportableNodeStructure;
       /** Gets if the provided structure is a ClassStaticBlockDeclarationStructure. */
       readonly isClassStaticBlock: (structure: unknown) => structure is ClassStaticBlockDeclarationStructure;
-      /** Gets if the provided structure is a StatementedNodeStructure. */
-      readonly isStatemented: <T>(structure: T) => structure is T & StatementedNodeStructure;
       /** Gets if the provided structure is a ConstructorDeclarationOverloadStructure. */
       readonly isConstructorDeclarationOverload: (structure: unknown) => structure is ConstructorDeclarationOverloadStructure;
       /** Gets if the provided structure is a ScopedNodeStructure. */
@@ -11426,6 +11574,8 @@ export declare const Structure: {
       readonly isConstructSignature: (structure: unknown) => structure is ConstructSignatureDeclarationStructure;
       /** Gets if the provided structure is a DecoratorStructure. */
       readonly isDecorator: (structure: unknown) => structure is DecoratorStructure;
+      /** Gets if the provided structure is a DefaultClauseStructure. */
+      readonly isDefaultClause: (structure: unknown) => structure is DefaultClauseStructure;
       /** Gets if the provided structure is a EnumDeclarationStructure. */
       readonly isEnum: (structure: unknown) => structure is EnumDeclarationStructure;
       /** Gets if the provided structure is a NamedNodeStructure. */
@@ -11522,8 +11672,6 @@ export declare const Structure: {
       readonly isSourceFile: (structure: unknown) => structure is SourceFileStructure;
       /** Gets if the provided structure is a SpreadAssignmentStructure. */
       readonly isSpreadAssignment: (structure: unknown) => structure is SpreadAssignmentStructure;
-      /** Gets if the provided structure is a ExpressionedNodeStructure. */
-      readonly isExpressioned: <T>(structure: T) => structure is T & ExpressionedNodeStructure;
       /** Gets if the provided structure is a TypeAliasDeclarationStructure. */
       readonly isTypeAlias: (structure: unknown) => structure is TypeAliasDeclarationStructure;
       /** Gets if the provided structure is a TypeParameterDeclarationStructure. */
@@ -11581,7 +11729,9 @@ export declare enum StructureKind {
   TypeParameter = 39,
   VariableDeclaration = 40,
   VariableStatement = 41,
-  BindingElement = 42
+  BindingElement = 42,
+  CaseClause = 43,
+  DefaultClause = 44
 }
 
 export interface TypeAliasDeclarationStructure extends Structure, TypeAliasDeclarationSpecificStructure, NamedNodeStructure, TypedNodeStructure, TypeParameteredNodeStructure, JSDocableNodeStructure, AmbientableNodeStructure, ExportableNodeStructure {
