@@ -1,4 +1,4 @@
-import { errors, SymbolFlags, SyntaxKind, ts, TypeFormatFlags } from "@ts-morph/common";
+import { errors, IndexKind, SymbolFlags, SyntaxKind, ts, TypeFormatFlags } from "@ts-morph/common";
 import { ProjectContext } from "../../ProjectContext";
 import { CallLikeExpression } from "../ast/aliases";
 import { Node } from "../ast/common";
@@ -6,7 +6,7 @@ import { EnumMember } from "../ast/enum";
 import { Expression } from "../ast/expression";
 import { ExportSpecifier } from "../ast/module";
 import { Signature, Symbol } from "../symbols";
-import { Type } from "../types";
+import { IndexInfo, Type } from "../types";
 
 /**
  * Wrapper around the TypeChecker.
@@ -163,6 +163,38 @@ export class TypeChecker {
    */
   getPropertiesOfType(type: Type) {
     return this.compilerObject.getPropertiesOfType(type.compilerType).map(p => this.#context.compilerFactory.getSymbol(p));
+  }
+
+  /**
+   * Gets the index infos of a type.
+   * @param type - Type.
+   */
+  getIndexInfosOfType(type: Type): IndexInfo[] {
+    return this.compilerObject.getIndexInfosOfType(type.compilerType)
+      .map(info => this.#context.compilerFactory.getIndexInfo(info));
+  }
+
+  /**
+   * Gets the index info of a type for the specified index kind.
+   * @param type - Type.
+   * @param kind - Index kind.
+   */
+  getIndexInfoOfType(type: Type, kind: IndexKind): IndexInfo | undefined {
+    const indexInfo = this.compilerObject.getIndexInfoOfType(type.compilerType, kind);
+    return indexInfo == null ? undefined : this.#context.compilerFactory.getIndexInfo(indexInfo);
+  }
+
+  /**
+   * Gets the index info of a type for the specified index kind or throws if it does not exist.
+   * @param type - Type.
+   * @param kind - Index kind.
+   * @param message - Optional error message.
+   */
+  getIndexInfoOfTypeOrThrow(type: Type, kind: IndexKind, message?: string | (() => string)): IndexInfo {
+    return errors.throwIfNullOrUndefined(
+      this.getIndexInfoOfType(type, kind),
+      message ?? (() => `Expected to find a ${IndexKind[kind]?.toLowerCase() ?? kind} index info.`),
+    );
   }
 
   /**

@@ -7,6 +7,7 @@ export {
   EmitHint,
   type FileSystemHost,
   type ImportPhaseModifierSyntaxKind,
+  IndexKind,
   InMemoryFileSystemHost,
   LanguageVariant,
   ModuleKind,

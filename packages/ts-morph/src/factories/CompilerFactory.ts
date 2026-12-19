@@ -25,6 +25,7 @@ import {
   DiagnosticMessageChain,
   DiagnosticWithLocation,
   DocumentSpan,
+  IndexInfo,
   JSDocTagInfo,
   Node,
   ReferencedSymbol,
@@ -61,6 +62,7 @@ export class CompilerFactory {
   readonly #definitionInfoCache = new WeakCache<ts.DefinitionInfo, DefinitionInfo>();
   readonly #documentSpanCache = new WeakCache<ts.DocumentSpan, DocumentSpan>();
   readonly #diagnosticMessageChainCache = new WeakCache<ts.DiagnosticMessageChain, DiagnosticMessageChain>();
+  readonly #indexInfoCache = new WeakCache<ts.IndexInfo, IndexInfo>();
   readonly #jsDocTagInfoCache = new WeakCache<ts.JSDocTagInfo, JSDocTagInfo>();
   readonly #signatureCache = new WeakCache<ts.Signature, Signature>();
   readonly #symbolCache = new WeakCache<ts.Symbol, Symbol>();
@@ -545,6 +547,14 @@ export class CompilerFactory {
    */
   getTypeParameter(typeParameter: ts.TypeParameter): TypeParameter {
     return this.#typeParameterCache.getOrCreate(typeParameter, () => new TypeParameter(this.#context, typeParameter));
+  }
+
+  /**
+   * Gets a wrapped index info from a compiler index info.
+   * @param indexInfo - Compiler index info.
+   */
+  getIndexInfo(indexInfo: ts.IndexInfo): IndexInfo {
+    return this.#indexInfoCache.getOrCreate(indexInfo, () => new IndexInfo(this.#context, indexInfo));
   }
 
   /**
