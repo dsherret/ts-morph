@@ -7,7 +7,8 @@ const emitMainFile = declarationProject.getSourceFileOrThrow("./dist/index.d.ts"
 const writeProject = new tsMorph.Project({
   compilerOptions: {
     target: tsMorph.ts.ScriptTarget.ESNext,
-    moduleResolution: tsMorph.ts.ModuleResolutionKind.Bundler,
+    module: tsMorph.ts.ModuleKind.NodeNext,
+    moduleResolution: tsMorph.ts.ModuleResolutionKind.NodeNext,
   },
   manipulationSettings: {
     indentationText: tsMorph.IndentationText.TwoSpaces,

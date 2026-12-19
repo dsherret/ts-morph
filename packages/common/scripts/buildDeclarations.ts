@@ -7,7 +7,8 @@ const emitMainFile = declarationProject.getSourceFileOrThrow("./dist/index.d.ts"
 const writeProject = new tsMorph.Project({
   compilerOptions: {
     target: tsMorph.ts.ScriptTarget.ES2023,
-    moduleResolution: tsMorph.ts.ModuleResolutionKind.Bundler,
+    module: tsMorph.ts.ModuleKind.NodeNext,
+    moduleResolution: tsMorph.ts.ModuleResolutionKind.NodeNext,
   },
   manipulationSettings: {
     indentationText: tsMorph.IndentationText.TwoSpaces,
@@ -17,7 +18,7 @@ const writeProject = new tsMorph.Project({
 const declarationFile = writeProject.addSourceFileAtPath("lib/ts-morph-common.d.ts");
 
 const writer = declarationProject.createWriter();
-writer.write(`import { ts } from `).quote("./typescript").write(";").newLine();
+writer.write(`import { ts } from `).quote("./typescript.js").write(";").newLine();
 
 const tsNames: string[] = [];
 

@@ -2,7 +2,15 @@
   "name": "@ts-morph/common",
   "version": "0.29.1",
   "description": "Common functionality for ts-morph packages.",
-  "main": "dist/ts-morph-common.js",
+  "type": "module",
+  "main": "./dist/ts-morph-common.js",
+  "types": "./lib/ts-morph-common.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/ts-morph-common.d.ts",
+      "default": "./dist/ts-morph-common.js"
+    }
+  },
   "author": "David Sherret",
   "license": "MIT",
   "repository": {
@@ -10,7 +18,6 @@
     "url": "git+https://github.com/dsherret/ts-morph.git",
     "directory": "packages/common"
   },
-  "types": "lib/ts-morph-common.d.ts",
   "scripts": {
     "build": "deno task build:declarations && deno task build:node",
     "build:node": "rimraf dist && deno task createLibFile && deno task rollup && deno run -A scripts/bundleLocalTs.ts",

@@ -2,8 +2,15 @@
   "name": "ts-morph",
   "version": "28.0.0",
   "description": "TypeScript compiler wrapper for static analysis and code manipulation.",
-  "main": "dist/ts-morph.js",
-  "types": "lib/ts-morph.d.ts",
+  "type": "module",
+  "main": "./dist/ts-morph.js",
+  "types": "./lib/ts-morph.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/ts-morph.d.ts",
+      "default": "./dist/ts-morph.js"
+    }
+  },
   "scripts": {
     "dopublish": "deno task type-check-docs && deno task code-generate && deno task package && deno task publish-code-verification && echo \"Run: npm publish\"",
     "build": "deno task build:declarations && deno task build:node",
