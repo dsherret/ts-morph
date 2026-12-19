@@ -36,6 +36,7 @@ Common:
 - [Expressions](expressions)
 - [Object Literal Expressions](object-literal-expressions)
 - [Identifiers](identifiers)
+- [Binding Patterns (Destructuring)](binding-patterns)
 - [Ambient](ambient)
 - [Async](async)
 - [Exports](exports)
