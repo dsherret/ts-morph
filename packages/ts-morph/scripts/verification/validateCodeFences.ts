@@ -41,8 +41,7 @@ export function validateCodeFences(
     // todo: add more functions here in the future
     function forGetChildren() {
       const getChildrenSymbol = tsInspector
-        .getTsSymbol()
-        .getExportOrThrow("Node")
+        .getTsExportOrThrow("Node")
         .getMemberOrThrow("getChildren");
 
       // wish it were possible to get the references from a symbol

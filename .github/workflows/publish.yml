@@ -14,6 +14,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
+        with:
+          submodules: recursive
       - uses: denoland/setup-deno@v2
         with:
           deno-version: canary
@@ -21,11 +23,19 @@ jobs:
         with:
           node-version: "24.x"
           registry-url: "https://registry.npmjs.org"
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: submodules/typescript-go/tsc/go.mod
+          cache-dependency-path: submodules/typescript-go/tsc/go.sum
+      - name: Build the tsgo compiler
+        run: |
+          cd submodules/typescript-go
+          # bypass package-lock.json, which references a private Microsoft npm feed
+          npm install --package-lock=false --ignore-scripts --workspace=@typescript/typescript --include-workspace-root
+          go -C tsc build -o ../built/local/tsc ./cmd/tsc
+          ./built/local/tsc -b packages/typescript
+          node packages/typescript/scripts/build-wasm.mjs
       - run: deno install
-      - name: Build JSR
-        run: deno task build:deno
-      - name: Publish JSR
-        run: cd deno && deno publish
       - name: Build npm
         run: deno task build
       - name: Publish npm

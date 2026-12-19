@@ -3,12 +3,10 @@ import {
   createModuleResolutionHost,
   errors,
   getNormalizedCompilerOptions,
-  Memoize,
-  ResolutionHostFactory,
-  StandardizedFilePath,
+  type ResolutionHost,
+  type ResolutionHostFactory,
   TransactionalFileSystem,
   ts,
-  TsSourceFileContainer,
 } from "@ts-morph/common";
 import { CodeBlockWriter } from "./codeBlockWriter";
 import { Diagnostic, LanguageService, QuoteKind, SourceFile, TypeChecker } from "./compiler";
@@ -27,10 +25,11 @@ export interface ProjectContextCreationParams {
   configFileParsingDiagnostics: ts.Diagnostic[];
   projectReferences?: ReadonlyArray<ts.ProjectReference>;
   createLanguageService: boolean;
-  resolutionHost?: ResolutionHostFactory;
   typeChecker?: ts.TypeChecker;
   skipLoadingLibFiles: boolean | undefined;
   libFolderPath: string | undefined;
+  resolutionHost?: ResolutionHostFactory;
+  initialHeapSize?: number;
 }
 
 /**
@@ -42,6 +41,7 @@ export class ProjectContext {
   readonly #compilerOptions: CompilerOptionsContainer;
   readonly #customTypeChecker: TypeChecker | undefined;
   readonly #project: Project | undefined;
+  #moduleResolutionHost: ts.ModuleResolutionHost | undefined;
   readonly #hasCustomResolutionHost: boolean;
   readonly #hasProjectReferences: boolean;
   #isDisposed = false;
@@ -60,6 +60,20 @@ export class ProjectContext {
   readonly structurePrinterFactory: StructurePrinterFactory;
   readonly compilerFactory: CompilerFactory;
   readonly inProjectCoordinator: InProjectCoordinator;
+  /** Whether the project was asked not to make the lib files available. */
+  readonly skipLoadingLibFiles: boolean | undefined;
+  /** Folder the lib files are read from, when the project named one. */
+  readonly libFolderPath: string | undefined;
+  /** Bytes of linear memory reserved for the compiler's heap before it starts. */
+  readonly initialHeapSize: number | undefined;
+  /** Project references from the project's tsconfig.json. */
+  readonly projectReferences: ReadonlyArray<ts.ProjectReference> | undefined;
+  /**
+   * Resolves module specifiers in place of the compiler, or undefined when the
+   * project did not ask to. Built here rather than per call so a host that
+   * keeps state keeps it for the life of the project.
+   */
+  readonly resolutionHost: ResolutionHost | undefined;
 
   constructor(params: ProjectContextCreationParams) {
     this.#project = params.project;
@@ -67,6 +81,11 @@ export class ProjectContext {
     this.#hasProjectReferences = params.projectReferences != null && params.projectReferences.length > 0;
     this.fileSystemWrapper = params.fileSystemWrapper;
     this.#compilerOptions = params.compilerOptionsContainer;
+    this.skipLoadingLibFiles = params.skipLoadingLibFiles;
+    this.libFolderPath = params.libFolderPath;
+    this.initialHeapSize = params.initialHeapSize;
+    this.projectReferences = params.projectReferences;
+    this.resolutionHost = params.resolutionHost?.(() => getNormalizedCompilerOptions(this.#compilerOptions.get(), this.fileSystemWrapper));
     this.compilerFactory = new CompilerFactory(this);
     this.inProjectCoordinator = new InProjectCoordinator(this.compilerFactory);
     this.structurePrinterFactory = new StructurePrinterFactory(() => this.manipulationSettings.getFormatCodeSettings());
@@ -76,11 +95,6 @@ export class ProjectContext {
       ? new LanguageService({
         context: this,
         configFileParsingDiagnostics: params.configFileParsingDiagnostics,
-        projectReferences: params.projectReferences,
-        resolutionHost: params.resolutionHost
-          && params.resolutionHost(this.getModuleResolutionHost(), () => getNormalizedCompilerOptions(this.compilerOptions.get(), this.fileSystemWrapper)),
-        skipLoadingLibFiles: params.skipLoadingLibFiles,
-        libFolderPath: params.libFolderPath,
       })
       : undefined;
 
@@ -162,13 +176,6 @@ export class ProjectContext {
   }
 
   /**
-   * Helper for getting the user preferences.
-   */
-  getUserPreferences() {
-    return this.manipulationSettings.getUserPreferences();
-  }
-
-  /**
    * Resets the program.
    */
   resetProgram() {
@@ -193,45 +200,32 @@ export class ProjectContext {
    * @param sourceFile - Optional source file to filter the results by.
    */
   getPreEmitDiagnostics(sourceFile?: SourceFile): Diagnostic[] {
+    // tsgo has no `getPreEmitDiagnostics`; the adapter assembles it out of every
+    // category the compiler reports before an emit. The compiler is only ever
+    // opened on the document registry's own config, so a complaint about the one
+    // the caller wrote is not among those categories and has to be added back —
+    // it is what the `typescript` package reported first.
     const compilerDiagnostics = ts.getPreEmitDiagnostics(this.program.compilerObject, sourceFile?.compilerNode);
-    return compilerDiagnostics.map(d => this.compilerFactory.getDiagnostic(d));
+    return [
+      ...this.program.getConfigFileParsingDiagnostics(),
+      ...compilerDiagnostics.map(d => this.compilerFactory.getDiagnostic(d)),
+    ];
   }
 
   /**
-   * Gets a source file container that is used to interact with the @ts-morph/common library.
+   * Gets a module resolution host that answers out of the project first and the file
+   * system second.
    */
-  @Memoize
-  getSourceFileContainer(): TsSourceFileContainer {
-    return {
-      addOrGetSourceFileFromFilePath: (filePath, opts) => {
-        return Promise.resolve(this.compilerFactory.addOrGetSourceFileFromFilePath(filePath, opts)?.compilerNode);
-      },
-      addOrGetSourceFileFromFilePathSync: (filePath, opts) => {
-        return this.compilerFactory.addOrGetSourceFileFromFilePath(filePath, opts)?.compilerNode;
-      },
-      containsDirectoryAtPath: dirPath => this.compilerFactory.containsDirectoryAtPath(dirPath),
-      containsSourceFileAtPath: filePath => this.compilerFactory.containsSourceFileAtPath(filePath),
-      getSourceFileFromCacheFromFilePath: filePath => {
-        const sourceFile = this.compilerFactory.getSourceFileFromCacheFromFilePath(filePath);
-        return sourceFile?.compilerNode;
-      },
-      getSourceFilePaths: () => this.compilerFactory.getSourceFilePaths(),
-      getSourceFileVersion: sourceFile => this.compilerFactory.documentRegistry.getSourceFileVersion(sourceFile),
-      getChildDirectoriesOfDirectory: dirPath => {
-        const result: StandardizedFilePath[] = [];
-        for (const dir of this.compilerFactory.getChildDirectoriesOfDirectory(dirPath))
-          result.push(dir.getPath());
-        return result;
-      },
-    };
-  }
-
-  @Memoize
   getModuleResolutionHost(): ts.ModuleResolutionHost {
-    return createModuleResolutionHost({
+    return this.#moduleResolutionHost ??= createModuleResolutionHost({
       transactionalFileSystem: this.fileSystemWrapper,
       getEncoding: () => this.getEncoding(),
-      sourceFileContainer: this.getSourceFileContainer(),
+      sourceFileContainer: {
+        containsDirectoryAtPath: dirPath => this.compilerFactory.containsDirectoryAtPath(dirPath),
+        containsSourceFileAtPath: filePath => this.compilerFactory.containsSourceFileAtPath(filePath),
+        getSourceFileFromCacheFromFilePath: filePath => this.compilerFactory.getSourceFileFromCacheFromFilePath(filePath),
+        getChildDirectoriesOfDirectory: dirPath => Array.from(this.compilerFactory.getChildDirectoriesOfDirectory(dirPath), d => d.getPath()),
+      },
     });
   }
 

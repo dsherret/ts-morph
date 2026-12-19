@@ -1,4 +1,4 @@
-import { ts } from "@ts-morph/common";
+import { getChildren, ts } from "@ts-morph/common";
 import { insertIntoParentTextRange } from "../../../../manipulation";
 import { TemplateLiteral } from "../../aliases";
 import { LeftHandSideExpression, MemberExpression } from "../../expression";
@@ -28,7 +28,7 @@ export class TaggedTemplateExpression extends MemberExpression<ts.TaggedTemplate
     const template = this.getTemplate();
     insertIntoParentTextRange({
       // @code-fence-allow(getChildren): This seems a little suspect, but shouldn't cause any issues...
-      customMappings: (newParent, newSourceFile) => [{ currentNode: template, newNode: newParent.getChildren(newSourceFile)[index] }],
+      customMappings: (newParent, newSourceFile) => [{ currentNode: template, newNode: getChildren(newParent, newSourceFile)[index] }],
       parent,
       insertPos: this.getStart(),
       newText: this.getTemplate().getText(),

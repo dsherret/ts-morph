@@ -59,21 +59,41 @@ export class DirectoryCoordinator {
     return sourceFile;
   }
 
+  /**
+   * Adds the files at the given paths, throwing when one of them is not there.
+   *
+   * The files are added in one batch, which does less work than the same paths
+   * added one at a time — see `CompilerFactory#addOrGetSourceFilesFromFilePaths`.
+   */
+  addSourceFilesAtFilePaths(filePaths: readonly StandardizedFilePath[], options: { markInProject: boolean }): SourceFile[] {
+    const sourceFiles = this.#compilerFactory.addOrGetSourceFilesFromFilePaths(filePaths, {
+      markInProject: options.markInProject,
+      scriptKind: undefined,
+    });
+    return sourceFiles.map((sourceFile, i) => {
+      if (sourceFile == null)
+        throw new errors.FileNotFoundError(this.#fileSystemWrapper.getStandardizedAbsolutePath(filePaths[i]));
+      return sourceFile;
+    });
+  }
+
   addSourceFilesAtPaths(fileGlobs: string | ReadonlyArray<string>, options: { markInProject: boolean }): SourceFile[] {
     if (typeof fileGlobs === "string")
       fileGlobs = [fileGlobs];
 
-    const sourceFiles: SourceFile[] = [];
+    const globbedFilePaths: StandardizedFilePath[] = [];
     const globbedDirectories = new Set<StandardizedFilePath>();
 
     for (const filePath of this.#fileSystemWrapper.globSync(fileGlobs)) {
-      const sourceFile = this.addSourceFileAtPathIfExists(filePath, options);
-      if (sourceFile != null)
-        sourceFiles.push(sourceFile);
+      globbedFilePaths.push(filePath);
       globbedDirectories.add(FileUtils.getDirPath(filePath));
     }
 
-    // A glob should only add dependency directories when it matches files inside them.
+    const sourceFiles = this.#compilerFactory
+      .addOrGetSourceFilesFromFilePaths(globbedFilePaths, { markInProject: options.markInProject, scriptKind: undefined })
+      .filter(sourceFile => sourceFile != null);
+
+    // a glob should only add dependency directories when it matches files inside them
     const traversedDirectories = new Set<StandardizedFilePath>();
     const includeDescendant = (dirPath: StandardizedFilePath) => {
       if (FileUtils.getBaseName(dirPath) === "node_modules")

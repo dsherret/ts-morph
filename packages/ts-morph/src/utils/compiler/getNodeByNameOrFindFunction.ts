@@ -14,6 +14,9 @@ export function getNodeByNameOrFindFunction<T extends Node>(items: T[], nameOrFi
 export function nodeHasName(node: Node, name: string): boolean {
   if ((node as any).getNameNode == null)
     return false;
+  // an elision in an array binding pattern has no name to match against
+  if (Node.isBindingElement(node) && node.isElision())
+    return false;
   const nameNode = (node as any).getNameNode() as Node;
   if (nameNode == null)
     return false;

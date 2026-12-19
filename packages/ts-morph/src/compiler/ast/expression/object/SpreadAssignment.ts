@@ -6,7 +6,8 @@ import { callBaseSet } from "../../callBaseSet";
 import { ExpressionedNode } from "../expressioned";
 import { ObjectLiteralElement } from "./ObjectLiteralElement";
 
-export const SpreadAssignmentBase = ExpressionedNode(JSDocableNode(ObjectLiteralElement));
+const createBase = <T extends typeof ObjectLiteralElement>(ctor: T) => ExpressionedNode(JSDocableNode(ctor));
+export const SpreadAssignmentBase = createBase(ObjectLiteralElement);
 export class SpreadAssignment extends SpreadAssignmentBase<ts.SpreadAssignment> {
   /**
    * Sets the node from a structure.

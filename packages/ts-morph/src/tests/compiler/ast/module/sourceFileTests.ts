@@ -12,7 +12,7 @@ import {
   ts,
 } from "@ts-morph/common";
 import { expect } from "chai";
-import { EmitResult, FileSystemRefreshResult, FormatCodeSettings, Program, SourceFile, TextChange, VariableDeclarationKind } from "../../../../compiler";
+import { EmitResult, FileSystemRefreshResult, FormatCodeSettings, QuoteKind, SourceFile, TextChange, VariableDeclarationKind } from "../../../../compiler";
 import { IndentationText, ManipulationSettings } from "../../../../options";
 import { Project } from "../../../../Project";
 import { SourceFileStructure, StructureKind } from "../../../../structures";
@@ -250,6 +250,36 @@ describe("SourceFile", () => {
       doTest("/dir/file.ts", "../subDir/existingFile.ts", "/subDir/existingFile.ts");
     });
 
+    // the file the move left behind is still on disk until the move is saved, and
+    // the compiler must not resolve to it
+    it("should stop an import of the old path resolving", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const sourceFile = project.createSourceFile("/dir/a.ts", "export class A {}");
+      project.saveSync();
+
+      sourceFile.move("/dir/b.ts");
+      project.createSourceFile("/importer.ts", `import { A } from "./dir/a";\nconst a = new A();`);
+      // 2307: cannot find module
+      expect(project.getPreEmitDiagnostics().map(d => d.getCode())).to.deep.equal([2307]);
+    });
+
+    // The destination was never wrapped, so nothing in ts-morph's caches speaks
+    // for it — only the compiler, which resolved the import and parsed the copy
+    // on disk. That copy has to stop speaking for the path the move lands on.
+    it("should overwrite a destination that exists only on the file system", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      project.getFileSystem().writeFileSync("/b.ts", "export class Stale {}");
+      const importer = project.createSourceFile("/c.ts", `import { Moved } from "./b";\nconst m = new Moved();`);
+      // 2305: `Moved` is not exported by the copy on disk — this is what resolves it
+      expect(project.getPreEmitDiagnostics().map(d => d.getCode())).to.deep.equal([2305]);
+
+      project.createSourceFile("/a.ts", "export class Moved {}").move("/b.ts", { overwrite: true });
+
+      expect(project.getSourceFileOrThrow("/b.ts").getFullText()).to.equal("export class Moved {}");
+      expect(project.getPreEmitDiagnostics().map(d => d.getCode())).to.deep.equal([]);
+      expect(importer.getFullText()).to.equal(`import { Moved } from "./b";\nconst m = new Moved();`);
+    });
+
     it("should change the module specifiers in other files when moving", () => {
       const fileText = "export interface MyInterface {}\nexport class MyClass {};";
       const { sourceFile, project } = getInfoFromText(fileText, { filePath: "/MyInterface.ts" });
@@ -363,7 +393,8 @@ describe("SourceFile", () => {
         { options: bundler, from: "/lib/c.jsx", to: "/lib/m/c.jsx", specifier: "../lib/c.jsx", expected: "../lib/m/c.jsx" },
         { options: bundler, from: "/lib/data.json.d.ts", to: "/lib/m/data.json.d.ts", specifier: "../lib/data.json", expected: "../lib/m/data.json" },
         { options: nodeNext, from: "/lib/foo.d.js", to: "/lib/m/foo.d.js", specifier: "../lib/foo.d.js", expected: "../lib/m/foo.d.js" },
-        { options: node10, from: "/a/index.ts", to: "/index/index.ts", specifier: "../a/index.js", expected: "../index" },
+        // TypeScript 7 keeps explicit index specifiers because node10 resolution is removed
+        { options: node10, from: "/a/index.ts", to: "/index/index.ts", specifier: "../a/index.js", expected: "../index/index.js" },
         { options: node10, from: "/lib/jquery.js.ts", to: "/lib/m/jquery.js.ts", specifier: "../lib/jquery.js", expected: "../lib/m/jquery.js" },
         { options: bundler, from: "/lib/s.d.css.ts", to: "/lib/m/s.d.css.ts", specifier: "../lib/s.css", expected: "../lib/m/s.css" },
       ];
@@ -555,24 +586,13 @@ describe("SourceFile", () => {
         files.map((_, i) => `export { v${i} } from "./feature/f${i}";`).join("\n") + "\n",
       );
 
-      let programCreateCount = 0;
-      const program = project.getProgram();
-      const origDescriptor = Object.getOwnPropertyDescriptor(Program.prototype, "compilerObject")!;
-      Object.defineProperty(program, "compilerObject", {
-        get() {
-          const wasCreated = this._isCompilerProgramCreated();
-          const result = origDescriptor.get!.call(this);
-          if (!wasCreated)
-            programCreateCount++;
-          return result;
-        },
-        configurable: true,
-      });
+      const registry = project._context.compilerFactory.documentRegistry;
+      const snapshotsBefore = registry.snapshotsOpened;
 
       for (let i = 0; i < files.length; i++)
         files[i].move(`/src/moved/sub${i % 2}/f${i}.ts`);
 
-      expect(programCreateCount).to.equal(1);
+      expect(registry.snapshotsOpened - snapshotsBefore).to.equal(1);
       expect(barrel.getFullText()).to.equal(
         files.map((_, i) => `export { v${i} } from "./moved/sub${i % 2}/f${i}";`).join("\n") + "\n",
       );
@@ -582,13 +602,13 @@ describe("SourceFile", () => {
         .to.deep.equal(["/src/index.ts", "/src/moved/sub1/f1.ts"]);
       expect(barrel.getReferencedSourceFiles().map(f => f.getFilePath()).sort())
         .to.deep.equal(files.map(f => f.getFilePath()).sort());
-      expect(programCreateCount).to.equal(1);
+      expect(registry.snapshotsOpened - snapshotsBefore).to.equal(1);
     });
 
     it("should not create the compiler program when moving to the same path", () => {
       const { sourceFile, project } = getInfoFromText(`export const x = 1;`, { filePath: "/file.ts" });
       sourceFile.move("/file.ts");
-      expect(project.getProgram()._isCompilerProgramCreated()).to.be.false;
+      expect(project._context.compilerFactory.documentRegistry.snapshotsOpened).to.equal(0);
     });
 
     it("should resolve a previously unresolved relative import when the importing file moves next to the target", () => {
@@ -713,16 +733,12 @@ describe("SourceFile", () => {
     it("should resolve imports when moving a file with a custom resolution host", () => {
       const project = new Project({
         useInMemoryFileSystem: true,
-        resolutionHost: (moduleResolutionHost, getCompilerOptions) => ({
-          resolveModuleNames: (moduleNames, containingFile) =>
-            moduleNames.map(moduleName => {
-              if (moduleName === "virtual:target") {
-                const resolvedFileName = "/virtual/target.ts";
-                if (moduleResolutionHost.fileExists(resolvedFileName))
-                  return { resolvedFileName, isExternalLibraryImport: false };
-              }
-              return ts.resolveModuleName(moduleName, containingFile, getCompilerOptions(), moduleResolutionHost).resolvedModule;
-            }),
+        resolutionHost: () => ({
+          resolveModuleName: ({ moduleName }) => {
+            if (moduleName === "virtual:target" && project.getModuleResolutionHost().fileExists("/virtual/target.ts"))
+              return { resolvedFileName: "/virtual/target.ts" };
+            return undefined;
+          },
         }),
       });
       const importer = project.createSourceFile("/a.ts", `import { v } from "virtual:target";`);
@@ -879,13 +895,12 @@ describe("SourceFile", () => {
     it("should refresh references on a same-directory rename when a custom resolution host is used", () => {
       const project = new Project({
         useInMemoryFileSystem: true,
-        resolutionHost: (moduleResolutionHost, getCompilerOptions) => ({
-          resolveModuleNames: (moduleNames, containingFile) =>
-            moduleNames.map(moduleName => {
-              if (moduleName === "virtual:by-name" && containingFile.endsWith("/renamed.ts"))
-                return { resolvedFileName: "/dir/target.ts", isExternalLibraryImport: false };
-              return ts.resolveModuleName(moduleName, containingFile, getCompilerOptions(), moduleResolutionHost).resolvedModule;
-            }),
+        resolutionHost: () => ({
+          resolveModuleName: ({ moduleName, containingFile }) => {
+            if (moduleName === "virtual:by-name" && containingFile.endsWith("/renamed.ts"))
+              return { resolvedFileName: "/dir/target.ts" };
+            return undefined;
+          },
         }),
       });
       const target = project.createSourceFile("/dir/target.ts", "export const x = 1;");
@@ -1192,6 +1207,20 @@ describe("SourceFile", () => {
       expect(host.getDeleteLog().length).to.equal(1);
       expect(host.getFiles()).to.deep.equal([]);
     });
+
+    // the compiler reads the file system for anything the project no longer holds,
+    // so a deleted file has to be reported as gone rather than left to the copy
+    // still sitting on disk until the delete is saved
+    it("should stop an import of the file resolving", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const sourceFile = project.createSourceFile("/dir/a.ts", "export class A {}");
+      project.createSourceFile("/importer.ts", `import { A } from "./dir/a";\nconst a = new A();`);
+      project.saveSync();
+
+      sourceFile.delete();
+      // 2307: cannot find module
+      expect(project.getPreEmitDiagnostics().map(d => d.getCode())).to.deep.equal([2307]);
+    });
   });
 
   describe(nameof<SourceFile>("deleteImmediately"), () => {
@@ -1249,6 +1278,95 @@ describe("SourceFile", () => {
       expect(sourceFile.isSaved()).to.be.true;
       sourceFile.getClasses()[0].rename("NewClassName");
       expect(sourceFile.isSaved()).to.be.false;
+    });
+  });
+
+  // the lib files come from inside the wasm module, so they have no path on any
+  // file system and every operation that would read or write one is refused. they
+  // are reachable by navigating to a declaration, not from getSourceFiles().
+  describe("compiler owned lib files", () => {
+    const message = "This operation is not permitted on a lib file the compiler carries.";
+
+    function getLibFile(project: Project) {
+      const sourceFile = project.createSourceFile("/file.ts", "const a: Date = null as any;");
+      return sourceFile.getVariableDeclarationOrThrow("a").getType().getSymbolOrThrow().getDeclarations()[0].getSourceFile();
+    }
+
+    it("should refuse to copy, move or delete one", () => {
+      const libFile = getLibFile(new Project({ useInMemoryFileSystem: true }));
+      expect(libFile.getFilePath()).to.equal("bundled:///libs/lib.es5.d.ts");
+      expect(() => libFile.copy("/copy.d.ts")).to.throw(errors.InvalidOperationError, message);
+      expect(() => libFile.move("/moved.d.ts")).to.throw(errors.InvalidOperationError, message);
+      expect(() => libFile.delete()).to.throw(errors.InvalidOperationError, message);
+      expect(() => libFile.deleteImmediatelySync()).to.throw(errors.InvalidOperationError, message);
+    });
+
+    it("should refuse the operations that would reach for the file", () => {
+      const libFile = getLibFile(new Project({ useInMemoryFileSystem: true }));
+      // it is in no directory, and there is nothing on disk to re-read, format,
+      // organize or emit
+      expect(() => libFile.getDirectory()).to.throw(errors.InvalidOperationError, message);
+      expect(() => libFile.refreshFromFileSystemSync()).to.throw(errors.InvalidOperationError, message);
+      expect(() => libFile.formatText()).to.throw(errors.InvalidOperationError, message);
+      expect(() => libFile.organizeImports()).to.throw(errors.InvalidOperationError, message);
+      expect(() => libFile.getEmitOutput()).to.throw(errors.InvalidOperationError, message);
+    });
+
+    it("should be reached again after being forgotten", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const sourceFile = project.createSourceFile("/file.ts", "const a: Date = null as any;");
+      function navigate() {
+        return sourceFile.getVariableDeclarationOrThrow("a").getType().getSymbolOrThrow().getDeclarations()[0].getSourceFile();
+      }
+      navigate().forget();
+      // the wrapper is cached under the name the compiler gave it, so forgetting one
+      // has to remove that key rather than the path it standardizes to
+      expect(navigate().getFilePath()).to.equal("bundled:///libs/lib.es5.d.ts");
+    });
+
+    it("should not stop the project from resolving its dependencies", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipFileDependencyResolution: true });
+      getLibFile(project);
+      // a lib file is not the user's file, so it is never marked as in the project —
+      // which would ask for the directory it does not have
+      expect(project.resolveSourceFileDependencies().map(s => s.getFilePath())).to.deep.equal([]);
+      expect(project.getSourceFiles().map(s => s.getFilePath())).to.deep.equal(["/file.ts"]);
+    });
+
+    it("should be where a definition in one is reported to be", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const sourceFile = project.createSourceFile("/file.ts", "const a: Date = null as any;");
+      const dateRef = sourceFile.getDescendantsOfKind(SyntaxKind.Identifier).find(n => n.getText() === "Date")!;
+      // the language service names the file the compiler carries, which no file
+      // system can answer for, so it is asked of the compiler instead
+      expect(dateRef.getDefinitionNodes().map(n => n.getSourceFile().getFilePath())).to.include("bundled:///libs/lib.es5.d.ts");
+      // every one names the declaration it found; before the file could be wrapped
+      // the name was read out of a file that was not there and came back empty
+      expect(dateRef.getDefinitions().map(d => d.getName())).to.deep.equal(["Date", "Date", "Date", "Date", "Date", "Date"]);
+      expect(dateRef.findReferencesAsNodes().map(n => n.getSourceFile().getFilePath())).to.include("/file.ts");
+    });
+
+    it("should do nothing when saving one", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const libFile = getLibFile(project);
+      libFile.saveSync();
+      expect(libFile.isSaved()).to.be.false;
+    });
+
+    it("should leave nothing behind when the project is saved", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      getLibFile(project);
+      project.saveSync();
+      expect(project.getFileSystem().readDirSync("/").map(e => e.name)).to.deep.equal(["/file.ts"]);
+    });
+
+    it("should save a user file that sits where the lib files used to", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const fileSystem = project.getFileSystem();
+      for (const filePath of ["/node_modules/typescript/lib/lib.es5.d.ts", "/node_modules/typescript/lib/mine.ts"]) {
+        project.createSourceFile(filePath, "export const b = 1;").saveSync();
+        expect(fileSystem.fileExistsSync(filePath)).to.be.true;
+      }
     });
   });
 
@@ -1379,6 +1497,47 @@ describe("SourceFile", () => {
       const referencedSourceFile = project.getSourceFileOrThrow("node_modules/other/referenced-file.d.ts");
       return { sourceFile, librarySourceFile, referencedSourceFile };
     }
+
+    // the tests above reach the library file through the import declaration's symbol.
+    // resolveSourceFileDependencies takes the other route — the compiler pulls the file
+    // into the program and ts-morph looks it up by path afterwards — and that route has
+    // to end up with the same answer
+    describe("resolved dependencies", () => {
+      it("should be for a dependency the compiler resolved into the program", () => {
+        const { project } = resolvedSetup();
+        expect(project.getSourceFileOrThrow("/node_modules/library/index.d.ts").isFromExternalLibrary()).to.be.true;
+      });
+
+      it("should not be for the file that imported the dependency", () => {
+        const { project } = resolvedSetup();
+        expect(project.getSourceFileOrThrow("/main.ts").isFromExternalLibrary()).to.be.false;
+      });
+
+      it("should be for exactly the files the compiler found searching node_modules", () => {
+        const { project } = resolvedSetup();
+        const compilerProgram = project.getProgram().compilerObject;
+        const external = compilerProgram.getSourceFileNames()
+          .map(name => compilerProgram.getSourceFile(name)!)
+          .filter(f => compilerProgram.isSourceFileFromExternalLibrary(f));
+        expect(external.map(f => f.fileName)).to.deep.equal(["/node_modules/library/index.d.ts"]);
+      });
+
+      function resolvedSetup() {
+        const fileSystem = getFileSystemHostWithFiles([
+          { filePath: "package.json", text: `{ "name": "testing", "version": "0.0.1" }` },
+          {
+            filePath: "node_modules/library/package.json",
+            text: `{ "name": "library", "version": "0.0.1", "main": "index.js", "typings": "index.d.ts" }`,
+          },
+          { filePath: "node_modules/library/index.d.ts", text: "export declare class Test {}" },
+          { filePath: "main.ts", text: "import { Test } from 'library';\nconst t: Test = null as any;\n" },
+        ], ["node_modules", "node_modules/library"]);
+        const project = new Project({ fileSystem, skipLoadingLibFiles: true });
+        project.addSourceFileAtPath("/main.ts");
+        project.resolveSourceFileDependencies();
+        return { project };
+      }
+    });
   });
 
   describe(nameof<SourceFile>("isInNodeModules"), () => {
@@ -1416,35 +1575,35 @@ describe("SourceFile", () => {
       expect(result).to.be.instanceof(EmitResult);
       const writeLog = fileSystem.getWriteLog();
       expect(writeLog[0].filePath).to.equal("/dist/file1.js");
-      expect(writeLog[0].fileText).to.equal("var num1 = 1;\n");
+      expect(writeLog[0].fileText).to.equal("\"use strict\";\nconst num1 = 1;\n");
       expect(writeLog.length).to.equal(1);
     }
 
     it("should emit the source file asynchronously", async () => {
-      doTest(sourceFile => sourceFile.emit());
+      await doTest(sourceFile => sourceFile.emit());
     });
 
     it("should emit the source file synchronously", async () => {
-      doTest(sourceFile => Promise.resolve(sourceFile.emitSync()));
+      await doTest(sourceFile => Promise.resolve(sourceFile.emitSync()));
     });
   });
 
   describe(nameof<SourceFile>("getEmitOutput"), () => {
     it("should get the emit output for the source file", () => {
-      const project = new Project({ compilerOptions: { noLib: true, outDir: "dist", target: ScriptTarget.ES5 }, useInMemoryFileSystem: true });
+      const project = new Project({ compilerOptions: { noLib: true, outDir: "dist", target: ScriptTarget.ES2015 }, useInMemoryFileSystem: true });
       const sourceFile = project.createSourceFile("file1.ts", "const num1 = 1;");
       const result = sourceFile.getEmitOutput();
 
       expect(result.getEmitSkipped()).to.be.false;
       expect(result.getOutputFiles().length).to.equal(1);
       const outputFile = result.getOutputFiles()[0];
-      expect(outputFile.getText()).to.equal("\"use strict\";\nvar num1 = 1;\n");
+      expect(outputFile.getText()).to.equal("\"use strict\";\nconst num1 = 1;\n");
       expect(outputFile.getFilePath()).to.equal("/dist/file1.js");
     });
 
     it("should only emit the declaration file when specified", () => {
       const project = new Project({
-        compilerOptions: { noLib: true, declaration: true, outDir: "dist", target: ScriptTarget.ES5 },
+        compilerOptions: { noLib: true, declaration: true, outDir: "dist", target: ScriptTarget.ES2015 },
         useInMemoryFileSystem: true,
       });
       const sourceFile = project.createSourceFile("file1.ts", "const num1 = 1;");
@@ -1504,8 +1663,49 @@ describe("SourceFile", () => {
       doTest("class MyClass{ }", "class MyClass { }", {}, { ensureNewLineAtEndOfFile: false });
     });
 
+    it("should use the newline character from the format settings over the manipulation setting", () => {
+      doTest("class MyClass{\n}", "class MyClass {\r\n}\r\n", { newLineKind: NewLineKind.LineFeed }, { newLineCharacter: "\r\n" });
+    });
+
     it("should by default add spaces immediately within named import braces", () => {
       doTest("import {name, name2} from 'test';", "import { name, name2 } from 'test';\n");
+    });
+
+    it("should remove the spaces immediately within braces when told not to insert them", () => {
+      doTest(
+        "import { name } from 'test';\nconst o = { a: 1 };\ninterface I { a: number; }\nclass C { m() { return 1; } }\n",
+        // the space before the class's brace stays: a `}` that closed a block is
+        // followed by one whatever this setting says
+        "import {name} from 'test';\nconst o = {a: 1};\ninterface I {a: number;}\nclass C {m() {return 1;} }\n",
+        {},
+        { insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces: false },
+      );
+    });
+
+    it("should leave braces written in a string, a template or a comment alone when told not to insert spaces", () => {
+      doTest(
+        "const s = \"{ a }\";\nconst t = `{ b }`;\n// { c }\nconst o = { d: 1 };\n",
+        "const s = \"{ a }\";\nconst t = `{ b }`;\n// { c }\nconst o = {d: 1};\n",
+        {},
+        { insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces: false },
+      );
+    });
+
+    it("should leave the braces of a jsdoc type expression alone when told not to insert spaces", () => {
+      doTest(
+        "const x = 1;\n/** @type { { a: number } } */\nconst o = { a: 1 };\n",
+        "const x = 1;\n/** @type { { a: number } } */\nconst o = {a: 1};\n",
+        {},
+        { insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces: false },
+      );
+    });
+
+    it("should take the brace spacing from the manipulation settings", () => {
+      doTest(
+        "import { name } from 'test';",
+        "import {name} from 'test';\n",
+        { insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces: false },
+      );
     });
 
     it("should format the text with eight spaces", () => {
@@ -1863,13 +2063,8 @@ function myFunction(param: MyClass) {
       doSourceFileTest("/dir/file.ts", "/dir2/index.d.ts", "../dir2/index");
     });
 
-    it("should use an explicit index when the module resolution strategy is classic", () => {
-      doSourceFileTest("/dir/file.ts", "/dir2/index.d.ts", "../dir2/index", { moduleResolution: ModuleResolutionKind.Classic });
-    });
-
-    it("should use an implicit index when the module resolution strategy is node10", () => {
-      doSourceFileTest("/dir/file.ts", "/dir2/index.d.ts", "../dir2", { moduleResolution: ModuleResolutionKind.NodeJs });
-    });
+    // the module resolution mode no longer changes the answer: node10 was the only
+    // mode that left the index implicit, and TypeScript 7 removed it along with classic.
 
     it("should use an implicit index when specifying the index file in the same directory", () => {
       doSourceFileTest("/dir/file.ts", "/dir/index.ts", "./index");
@@ -1888,10 +2083,6 @@ function myFunction(param: MyClass) {
 
     it("should get the path to a directory as a module specifier", () => {
       doDirectoryTest("/dir/file.ts", "/dir/dir2", "./dir2/index");
-    });
-
-    it("should use an explicit index when getting the module specifier to a directory and the module resolution strategy is classic", () => {
-      doDirectoryTest("/dir/file.ts", "/dir2", "../dir2/index", { moduleResolution: ModuleResolutionKind.Classic });
     });
 
     describe("node16 and nodenext extensions", () => {
@@ -2156,13 +2347,12 @@ function myFunction(param: MyClass) {
       expect(fileC.getReferencingSourceFiles()).to.deep.equal([]);
     });
 
-    it("should resolve source files imported via tsconfig paths and baseUrl", () => {
+    it("should resolve source files imported via tsconfig paths", () => {
       const fileSystem = new InMemoryFileSystemHost();
       fileSystem.writeFileSync(
         "/repo/src/tsconfig.json",
         JSON.stringify({
           compilerOptions: {
-            baseUrl: ".",
             paths: {
               "vs/*": ["./vs/*"],
             },
@@ -2365,12 +2555,12 @@ function myFunction(param: MyClass) {
       expect(fileA.getReferencingSourceFiles()).to.deep.equal([main]);
     });
 
-    it("should resolve relative programmatic baseUrl without corrupting source file paths", () => {
+    it("should resolve relative programmatic pathsBasePath without corrupting source file paths", () => {
       const project = new Project({
         useInMemoryFileSystem: true,
         skipLoadingLibFiles: true,
         compilerOptions: {
-          baseUrl: "./src",
+          pathsBasePath: "./src",
           paths: {
             "vs/*": ["./vs/*"],
           },
@@ -2385,7 +2575,7 @@ function myFunction(param: MyClass) {
         .to.deep.equal(["/src/vs/editor/a.ts", "/src/vs/editor/editor.main.ts"]);
     });
 
-    it("should resolve relative programmatic baseUrl against tsConfigFilePath directory", () => {
+    it("should resolve relative programmatic pathsBasePath against tsConfigFilePath directory", () => {
       const fileSystem = new InMemoryFileSystemHost();
       fileSystem.writeFileSync("/repo/src/tsconfig.json", JSON.stringify({ compilerOptions: {}, include: ["./**/*.ts"] }));
       fileSystem.writeFileSync("/repo/src/vs/editor/a.ts", "export const a = 1;");
@@ -2395,7 +2585,7 @@ function myFunction(param: MyClass) {
         fileSystem,
         tsConfigFilePath: "/repo/src/tsconfig.json",
         compilerOptions: {
-          baseUrl: ".",
+          pathsBasePath: ".",
           paths: {
             "vs/*": ["./vs/*"],
           },
@@ -2530,14 +2720,14 @@ function myFunction(param: MyClass) {
       expectResult(main, [fileA]);
     });
 
-    it("should resolve relative backslash baseUrl without corrupting source file paths", () => {
+    it("should resolve relative backslash pathsBasePath without corrupting source file paths", () => {
       const fileSystem = new InMemoryFileSystemHost();
       fileSystem.getCurrentDirectory = () => "/repo";
       const project = new Project({
         fileSystem,
         skipLoadingLibFiles: true,
         compilerOptions: {
-          baseUrl: ".\\src",
+          pathsBasePath: ".\\src",
           paths: {
             "vs/*": ["./vs/*"],
           },
@@ -2550,7 +2740,7 @@ function myFunction(param: MyClass) {
       expect(fileA.getFilePath()).to.equal("/repo/src/vs/editor/a.ts");
     });
 
-    it("should resolve a deferred path-mapped target file added after inspection with tsConfigFilePath and relative baseUrl", () => {
+    it("should resolve a deferred path-mapped target file added after inspection with tsConfigFilePath and relative pathsBasePath", () => {
       const fileSystem = new InMemoryFileSystemHost();
       fileSystem.writeFileSync("/repo/src/tsconfig.json", JSON.stringify({ compilerOptions: {}, include: ["./**/*.ts"] }));
       fileSystem.writeFileSync("/repo/src/vs/editor/editor.main.ts", `import { a } from "vs/editor/a"; export { a };`);
@@ -2559,7 +2749,7 @@ function myFunction(param: MyClass) {
         fileSystem,
         tsConfigFilePath: "/repo/src/tsconfig.json",
         compilerOptions: {
-          baseUrl: ".",
+          pathsBasePath: ".",
           paths: {
             "vs/*": ["./vs/*"],
           },
@@ -2733,7 +2923,8 @@ function myFunction(param: MyClass) {
 
       sourceFile.fixMissingImports();
 
-      expect(sourceFile.getFullText()).to.equal("import { qux } from \"./baz\";\n\n console.log(qux);");
+      // TypeScript 7 matches the leading indentation of the line the import is inserted above
+      expect(sourceFile.getFullText()).to.equal(" import { qux } from \"./baz\";\n\n console.log(qux);");
       expect(sourceFile.getChildSyntaxListOrThrow()).to.equal(syntaxList);
       expect(sourceFile.getStatements()[1]).to.equal(statement);
       expect(statement.getDescendants()).to.have.ordered.members(descendants);
@@ -2753,6 +2944,14 @@ function myFunction(param: MyClass) {
           newLineCharacter: "\r\n",
         },
       );
+    });
+
+    it("should use the quote kind from the manipulation settings", () => {
+      const project = new Project({ useInMemoryFileSystem: true, manipulationSettings: { quoteKind: QuoteKind.Single } });
+      project.createSourceFile("/MyClass.ts", "export class MyClass {}");
+      const sourceFile = project.createSourceFile("/main.ts", "const t = new MyClass();");
+      sourceFile.fixMissingImports();
+      expect(sourceFile.getFullText()).to.equal("import { MyClass } from './MyClass';\n\nconst t = new MyClass();");
     });
 
     it("should add missing imports when some exist", () => {
@@ -3218,63 +3417,7 @@ interface I {
     });
   });
 
-  describe(nameof<SourceFile>("fixUnusedIdentifiers"), () => {
-    it("should remove unused import declarations, import names, and default imports", () => {
-      const project = new Project({ useInMemoryFileSystem: true });
-      project.createSourceFile(
-        "test.d.ts",
-        `
-declare module "foo";
-declare module "a";
-declare module "b";
-declare module "bar";
-`,
-      );
-      const sourceFile = project.createSourceFile(
-        "/test.ts",
-        `
-/// <reference path="./test.d.ts" />
-import {foo} from 'foo'
-import * as a from 'a'
-import b from 'b'
-import {used, unused} from 'bar'
-export const c = used + 1
-export function f(...args: any[]) {
-    var a
-    const c = 5;
-    const {x, y, z} = {x: 1, y: 1, z: 1}
-    return y + c
-}
-export class C<T> {
-    private constructor(a: number, b: Date) { this.a = a; this.b = b }
-    private m() { }
-    private b: Date
-    private a = 1
-    protected n({a, b, c}: {a: number, b: string, c: boolean}) { return this.b.getTime() + a }
-}
-export type T<S, V> = V extends string ? never : any
-            `,
-      );
-      expect(project.getPreEmitDiagnostics().map(d => d.getMessageText())).to.deep.equal([]);
-      sourceFile.fixUnusedIdentifiers();
-      sourceFile.fixUnusedIdentifiers();
-      expect(sourceFile.getFullText().trim()).to.equals(`
-/// <reference path="./test.d.ts" />
-import {used} from 'bar'
-export const c = used + 1
-export function f() {
-    const c = 5;
-    const {y} = {x: 1, y: 1, z: 1}
-    return y + c
-}
-export class C {
-    private constructor(a: number, b: Date) { this.a = a; this.b = b }
-    private b: Date
-    private a = 1
-    protected n({a}: {a: number, b: string, c: boolean}) { return this.b.getTime() + a }
-}
-export type T<V> = V extends string ? never : any
-                        `.trim());
-    });
-  });
+  // fixUnusedIdentifiers is gone: it drove the unusedIdentifier_delete and
+  // unusedIdentifier_deleteImports fix-alls, and tsgo registers neither. Its three
+  // code fix providers are listed at internal/ls/codeactions.go:86.
 });

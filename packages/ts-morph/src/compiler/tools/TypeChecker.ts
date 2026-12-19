@@ -1,5 +1,6 @@
-import { errors, SymbolFlags, SyntaxKind, ts, TypeFormatFlags } from "@ts-morph/common";
+import { errors, getStoredNode, isReconstructedNode, SymbolFlags, SyntaxKind, ts, TypeFormatFlags } from "@ts-morph/common";
 import { ProjectContext } from "../../ProjectContext";
+import { wrapStaleHandleErrors } from "../../utils/compiler/wrapStaleHandleErrors";
 import { CallLikeExpression } from "../ast/aliases";
 import { Node } from "../ast/common";
 import { EnumMember } from "../ast/enum";
@@ -40,7 +41,7 @@ export class TypeChecker {
   /**
    * Gets the ambient module symbols (ex. modules in the @types folder or node_modules).
    */
-  getAmbientModules() {
+  getAmbientModules(): Symbol[] {
     return this.compilerObject.getAmbientModules().map(s => this.#context.compilerFactory.getSymbol(s));
   }
 
@@ -53,15 +54,6 @@ export class TypeChecker {
   }
 
   /**
-   * Gets the awaited type of a type (ex. `Promise<string>` -> `string`).
-   * @param type - Type to get the awaited type of.
-   */
-  getAwaitedType(type: Type) {
-    const awaitedType = this.compilerObject.getAwaitedType(type.compilerType);
-    return awaitedType ? this.#context.compilerFactory.getType(awaitedType) : undefined;
-  }
-
-  /**
    * Gets the constant value of a declaration.
    * @param node - Node to get the constant value from.
    */
@@ -70,18 +62,14 @@ export class TypeChecker {
   }
 
   /**
-   * Gets the fully qualified name of a symbol.
-   * @param symbol - Symbol to get the fully qualified name of.
-   */
-  getFullyQualifiedName(symbol: Symbol) {
-    return this.compilerObject.getFullyQualifiedName(symbol.compilerSymbol);
-  }
-
-  /**
    * Gets the type at the specified location.
    * @param node - Node to get the type for.
    */
   getTypeAtLocation(node: Node): Type {
+    // a rebuilt node has no handle to ask the compiler about; `any` is what the
+    // checker answered for one of these anyway
+    if (isReconstructedNode(node.compilerNode))
+      return this.#context.compilerFactory.getType(this.compilerObject.getAnyType());
     return this.#context.compilerFactory.getType(this.compilerObject.getTypeAtLocation(node.compilerNode));
   }
 
@@ -116,7 +104,27 @@ export class TypeChecker {
    * @param node - Node to get the symbol for.
    */
   getSymbolAtLocation(node: Node): Symbol | undefined {
+    // punctuation and syntax lists have no symbol, and no handle to ask with
+    if (isReconstructedNode(node.compilerNode))
+      return undefined;
     const compilerSymbol = this.compilerObject.getSymbolAtLocation(node.compilerNode);
+    return compilerSymbol == null ? undefined : this.#context.compilerFactory.getSymbol(compilerSymbol);
+  }
+
+  /**
+   * Gets the symbol a declaration node declares, or undefined when the node is not a declaration.
+   *
+   * `getSymbolAtLocation` answers for the *name* of a declaration, so an anonymous
+   * one — an arrow function, an object literal, a call signature — has nothing to
+   * ask it with. This asks the declaration itself, which is how the binder's
+   * internal symbol (`__object`, `__call`, `__type`) is reached.
+   * @internal
+   */
+  _getSymbolOfDeclaration(node: Node): Symbol | undefined {
+    // a rebuilt node declares nothing, and has no handle to ask with either
+    if (isReconstructedNode(node.compilerNode))
+      return undefined;
+    const compilerSymbol = this.compilerObject.getSymbolOfNode(node.compilerNode);
     return compilerSymbol == null ? undefined : this.#context.compilerFactory.getSymbol(compilerSymbol);
   }
 
@@ -144,17 +152,61 @@ export class TypeChecker {
   }
 
   /**
-   * Gets the export symbol of a local symbol with a corresponding export symbol. Otherwise returns the input symbol.
+   * Gets the symbols in the scope of the provided node.
    *
-   * The following is from the compiler API documentation:
+   * Note: This will always return the local symbols. If you want the export symbol from a local
+   * symbol, then use the `#getExportSymbolOfSymbol(symbol)` method.
+   * @param node - Node to check the scope for.
+   * @param meaning - Meaning of symbol to filter by.
+   */
+  getSymbolsInScope(node: Node, meaning: SymbolFlags): Symbol[] {
+    // what is in scope is a question about a position, so a rebuilt node is asked
+    // about as the node that encloses it
+    const location = getStoredNode(node.compilerNode) ?? node.compilerNode;
+    return this.compilerObject.getSymbolsInScope(location, meaning)
+      .map(s => this.#context.compilerFactory.getSymbol(s));
+  }
+
+  /**
+   * Gets the export symbol of a local symbol with a corresponding export symbol.
+   * Otherwise returns the passed in symbol.
    *
    * For example, at `export type T = number;`:
    *     - `getSymbolAtLocation` at the location `T` will return the exported symbol for `T`.
    *     - But the result of `getSymbolsInScope` will contain the *local* symbol for `T`, not the exported symbol.
    *     - Calling `getExportSymbolOfSymbol` on that local symbol will return the exported symbol.
+   *
+   * The checker has no such method in tsgo, so this goes through the symbol; it is
+   * the same call {@link Symbol#getExportSymbol} makes.
    */
-  getExportSymbolOfSymbol(symbol: Symbol) {
-    return this.#context.compilerFactory.getSymbol(this.compilerObject.getExportSymbolOfSymbol(symbol.compilerSymbol));
+  getExportSymbolOfSymbol(symbol: Symbol): Symbol {
+    return this.#context.compilerFactory.getSymbol(symbol.compilerSymbol.getExportSymbol());
+  }
+
+  /**
+   * Gets the symbols the binder placed in the node's own local scope, in declaration order.
+   * @param node - Node to get the locals of.
+   */
+  getLocals(node: Node): Symbol[] {
+    return this.compilerObject.getLocalsOfNode(node.compilerNode).map(s => this.#context.compilerFactory.getSymbol(s));
+  }
+
+  /**
+   * Gets the type a value of the provided type resolves to when awaited, or undefined when
+   * the type cannot be awaited.
+   * @param type - Type to get the awaited type of.
+   */
+  getAwaitedType(type: Type): Type | undefined {
+    const awaitedType = this.compilerObject.getAwaitedType(type.compilerType);
+    return awaitedType == null ? undefined : this.#context.compilerFactory.getType(awaitedType);
+  }
+
+  /**
+   * Gets the fully qualified name of a symbol, that is its name qualified by each of its parents.
+   * @param symbol - Symbol to get the fully qualified name of.
+   */
+  getFullyQualifiedName(symbol: Symbol): string {
+    return this.compilerObject.getFullyQualifiedName(symbol.compilerSymbol);
   }
 
   /**
@@ -173,7 +225,7 @@ export class TypeChecker {
    */
   getTypeText(type: Type, enclosingNode?: Node, typeFormatFlags?: TypeFormatFlags) {
     if (typeFormatFlags == null)
-      typeFormatFlags = this.#getDefaultTypeFormatFlags(enclosingNode);
+      typeFormatFlags = this.#getDefaultTypeFormatFlags(type, enclosingNode);
 
     return this.compilerObject.typeToString(type.compilerType, enclosingNode?.compilerNode, typeFormatFlags);
   }
@@ -202,6 +254,36 @@ export class TypeChecker {
   getExportsOfModule(moduleSymbol: Symbol) {
     const symbols = this.compilerObject.getExportsOfModule(moduleSymbol.compilerSymbol);
     return (symbols || []).map(s => this.#context.compilerFactory.getSymbol(s));
+  }
+
+  /**
+   * Gets what each of the given files exports, paired with the declarations of the
+   * symbol each name is exported on.
+   *
+   * This is `getExportsOfModule` for a batch of files, with the question of which
+   * symbol a file is and the resolution of each export's declarations answered by the
+   * same request. It exists because asking a whole project what it exports otherwise
+   * costs three requests a file for something the checker has in hand — see
+   * `ModuledNode#getExportedDeclarations`, its only caller.
+   *
+   * The declarations are the exported symbol's own, so an export specifier or an
+   * import comes back as itself rather than as what it names.
+   * @internal
+   */
+  _getExportedSymbolsOfFiles(filePaths: ReadonlyArray<string>): { name: string; declarations: Node[] }[][] {
+    const compilerFactory = this.#context.compilerFactory;
+    return this.compilerObject.getExportedSymbolsOfFiles(filePaths as string[]).map(exports =>
+      exports.map(exported => ({
+        name: exported.name,
+        // a handle resolves to undefined when the file it points at has left the
+        // program, which is not a declaration this project can hand back — the same
+        // rule Symbol#getDeclarations follows
+        declarations: exported.declarations
+          .map(handle => handle.resolve())
+          .filter((d): d is ts.Node => d != null)
+          .map(d => compilerFactory.getNodeFromCompilerNode(d, compilerFactory.getSourceFileForNode(d))),
+      }))
+    );
   }
 
   /**
@@ -243,19 +325,6 @@ export class TypeChecker {
   }
 
   /**
-   * Gets the symbols in the scope of the provided node.
-   *
-   * Note: This will always return the local symbols. If you want the export symbol from a local symbol, then
-   * use the `#getExportSymbolOfSymbol(symbol)` method.
-   * @param node - Node to check the scope for.
-   * @param meaning - Meaning of symbol to filter by.
-   */
-  getSymbolsInScope(node: Node, meaning: SymbolFlags) {
-    return this.compilerObject.getSymbolsInScope(node.compilerNode, meaning)
-      .map(s => this.#context.compilerFactory.getSymbol(s));
-  }
-
-  /**
    * Gets the type arguments from a type reference.
    * @param typeReference - Type reference.
    */
@@ -270,12 +339,18 @@ export class TypeChecker {
   }
 
   /** @internal */
-  #getDefaultTypeFormatFlags(enclosingNode?: Node) {
+  #getDefaultTypeFormatFlags(type: Type, enclosingNode?: Node) {
     let formatFlags = (TypeFormatFlags.UseTypeOfFunction | TypeFormatFlags.NoTruncation | TypeFormatFlags.UseFullyQualifiedType
       | TypeFormatFlags.WriteTypeArgumentsOfSignature) as TypeFormatFlags;
 
     if (enclosingNode != null && enclosingNode.getKind() === SyntaxKind.TypeAliasDeclaration)
       formatFlags |= TypeFormatFlags.InTypeAlias;
+
+    // The checker honours `UseTypeOfFunction` for a function expression or arrow function
+    // assigned to a module-level variable, printing `typeof f` where the signature used to
+    // be printed. Leave the flag off for those types so the signature is kept.
+    if (isTypeOfModuleLevelFunctionExpression(type))
+      formatFlags &= ~TypeFormatFlags.UseTypeOfFunction;
 
     return formatFlags;
   }
@@ -289,7 +364,36 @@ export class TypeChecker {
   }
 
   resolveName(name: string, location: Node | undefined, meaning: SymbolFlags, excludeGlobals: boolean) {
-    const symbol = this.compilerObject.resolveName(name, location?.compilerNode, meaning, excludeGlobals);
+    const symbol = this.compilerObject.resolveName(name, meaning, location?.compilerNode, excludeGlobals);
     return symbol ? this.#context.compilerFactory.getSymbol(symbol) : undefined;
   }
 }
+
+/**
+ * Whether the type is the anonymous type of a function expression or arrow function
+ * declared in a module-level variable statement.
+ *
+ * The checker writes `typeof` for those on top of the function declarations and static
+ * methods it has always written it for, so this is the set where `UseTypeOfFunction`
+ * turns a printed signature into a `typeof`.
+ */
+function isTypeOfModuleLevelFunctionExpression(type: Type) {
+  const symbol = type.compilerType.getSymbol();
+  if (symbol == null || (symbol.flags & SymbolFlags.Function) === 0)
+    return false;
+  const declarations = symbol.declarations;
+  if (declarations == null || declarations.length === 0)
+    return false;
+  return declarations.every(handle => {
+    if (handle.kind !== SyntaxKind.FunctionExpression && handle.kind !== SyntaxKind.ArrowFunction)
+      return false;
+    const declaration = handle.resolve();
+    const statement = declaration?.parent?.parent?.parent;
+    return statement != null && ts.isVariableDeclaration(declaration!.parent) && ts.isVariableDeclarationList(declaration!.parent.parent)
+      && ts.isVariableStatement(statement) && (ts.isSourceFile(statement.parent) || ts.isModuleBlock(statement.parent));
+  });
+}
+
+// the checker is handed the same handles, so one that has gone stale must read
+// the same way here as it does when the type or symbol is asked directly
+wrapStaleHandleErrors(TypeChecker.prototype);

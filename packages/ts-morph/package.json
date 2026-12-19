@@ -14,7 +14,6 @@
     "test:debug": "deno task test --inspect-brk",
     "test:watch": "deno task test --watch-extensions ts --watch",
     "test:ci": "deno task test",
-    "test:ts-versions": "deno run -A scripts/test/testTypeScriptVersions.ts",
     "type-check": "deno run -A scripts/typeCheckLibrary.ts",
     "code-generate": "deno run -A scripts/generation/main.ts",
     "output-wrapped-nodes": "deno run -A scripts/generation/outputWrappedNodesInfo.ts",
@@ -52,7 +51,6 @@
     "code-block-writer": "^13.0.3"
   },
   "devDependencies": {
-    "@rollup/plugin-typescript": "^12.1.2",
     "@types/chai": "^5.2.1",
     "@types/diff": "^7.0.2",
     "@types/mocha": "^10.0.10",
@@ -64,8 +62,7 @@
     "mocha": "11.1.0",
     "rimraf": "^6.0.1",
     "rollup": "=4.40.0",
-    "ts-node": "10.9.2",
-    "typescript": "~6.0.2"
+    "tslib": "^2.8.1"
   },
   "browser": {
     "fs": false,

@@ -1,11 +1,13 @@
-import * as ts from "typescript";
-// flattened typescript exports
+import * as ts from "../tsgo/ts";
+// flattened compiler exports, now backed by tsgo
 import {
   type CompilerOptions,
   DiagnosticCategory,
   type EditorSettings,
   EmitHint,
+  type FreshableType,
   type ImportPhaseModifierSyntaxKind,
+  IndentStyle,
   LanguageVariant,
   ModuleKind,
   ModuleResolutionKind,
@@ -16,15 +18,18 @@ import {
   ScriptTarget,
   SymbolFlags,
   SyntaxKind,
+  TokenFlags,
   TypeFlags,
   TypeFormatFlags,
-} from "typescript";
+} from "../tsgo/ts";
 export {
   type CompilerOptions,
   DiagnosticCategory,
   type EditorSettings,
   EmitHint,
+  type FreshableType,
   type ImportPhaseModifierSyntaxKind,
+  IndentStyle,
   LanguageVariant,
   ModuleKind,
   ModuleResolutionKind,
@@ -35,6 +40,7 @@ export {
   ScriptTarget,
   SymbolFlags,
   SyntaxKind,
+  TokenFlags,
   ts,
   TypeFlags,
   TypeFormatFlags,

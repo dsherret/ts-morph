@@ -30,8 +30,6 @@ export function createWrappedNode<T extends ts.Node = ts.Node>(node: T, opts: Cr
     project: undefined,
     fileSystemWrapper: new TransactionalFileSystem({
       fileSystem: new RealFileSystemHost(),
-      skipLoadingLibFiles: true,
-      libFolderPath: undefined,
     }),
     compilerOptionsContainer,
     createLanguageService: false,
@@ -39,6 +37,8 @@ export function createWrappedNode<T extends ts.Node = ts.Node>(node: T, opts: Cr
     configFileParsingDiagnostics: [],
     skipLoadingLibFiles: true,
     libFolderPath: undefined,
+    // wrapped nodes never open a compiler program, so skip the 512 MiB heap reserve
+    initialHeapSize: 0,
   });
   const wrappedSourceFile = projectContext.compilerFactory.getSourceFile(getSourceFileNode(), { markInProject: true });
 
@@ -52,7 +52,7 @@ export function createWrappedNode<T extends ts.Node = ts.Node>(node: T, opts: Cr
     if (compilerNode.kind === SyntaxKind.SourceFile)
       return compilerNode as ts.SourceFile;
     if (compilerNode.parent == null)
-      throw new errors.InvalidOperationError("Please ensure the node was created from a source file with 'setParentNodes' set to 'true'.");
+      throw new errors.InvalidOperationError("Please ensure the node is part of a source file. A node built by the factory has no parent to find one through.");
 
     let parent = compilerNode;
     while (parent.parent != null)

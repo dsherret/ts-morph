@@ -713,7 +713,7 @@ export class Directory {
       oldFilePath: sourceFile.getFilePath(),
       oldDirPath: sourceFile.getDirectoryPath(),
       oldExt: ModuleUtils.getModuleFileExtension(sourceFile.getFilePath()),
-      oldImpliedNodeFormat: sourceFile.compilerNode.impliedNodeFormat,
+      oldImpliedNodeFormat: sourceFile._getImpliedNodeFormat(),
       newFilePath: fileSystem.getStandardizedAbsolutePath(this.getRelativePathTo(sourceFile), newPath),
       references: this.#getReferencesForMove(sourceFile),
     }));
@@ -854,7 +854,7 @@ export class Directory {
   async deleteImmediately() {
     const { fileSystemWrapper } = this._context;
     const path = this.getPath();
-    this.forget();
+    this._forgetDiscardingContents();
     await fileSystemWrapper.deleteDirectoryImmediately(path);
   }
 
@@ -864,7 +864,7 @@ export class Directory {
   deleteImmediatelySync() {
     const { fileSystemWrapper } = this._context;
     const path = this.getPath();
-    this.forget();
+    this._forgetDiscardingContents();
     fileSystemWrapper.deleteDirectoryImmediatelySync(path);
   }
 
@@ -874,14 +874,36 @@ export class Directory {
    * Note: Does not delete the directory from the file system.
    */
   forget() {
+    this.#forget(false);
+  }
+
+  /**
+   * Forgets the directory and lets the compiler drop what it holds for its files,
+   * rather than leaving the file system's copies to speak for their paths. For a
+   * caller that is deleting them — see `SourceFile#_forgetDiscardingContents`.
+   * @internal
+   */
+  _forgetDiscardingContents() {
+    this.#forget(true);
+  }
+
+  #forget(discardContents: boolean) {
     if (this.wasForgotten())
       return;
 
-    for (const sourceFile of this.getSourceFiles())
-      sourceFile.forget();
+    for (const sourceFile of this.getSourceFiles()) {
+      if (discardContents)
+        sourceFile._forgetDiscardingContents();
+      else
+        sourceFile.forget();
+    }
 
-    for (const dir of this.getDirectories())
-      dir.forget();
+    for (const dir of this.getDirectories()) {
+      if (discardContents)
+        dir._forgetDiscardingContents();
+      else
+        dir.forget();
+    }
 
     this._forgetOnlyThis();
   }
@@ -962,54 +984,21 @@ export class Directory {
   /** @internal */
   getRelativePathAsModuleSpecifierTo(sourceFileOrDir: SourceFile | Directory | string): string;
   getRelativePathAsModuleSpecifierTo(sourceFileDirOrFilePath: SourceFile | Directory | string) {
-    const moduleResolution = this._context.program.getEmitModuleResolutionKind();
+    // The index is spelled out, and no longer depends on the module resolution
+    // mode. `node10` was the one mode that wanted `../dir` where every other mode
+    // wrote `../dir/index`, and TypeScript 7 removed both `node10` and `classic`
+    // (the "Removed in TS7" block in internal/compiler/program.go). Bundler,
+    // node16 and nodenext are what is left, and all three took this branch.
     const thisDirectory = this;
     const moduleSpecifier = ModuleUtils.removeFileExtension(FileUtils.getRelativePathTo(this.getPath(), getPath()));
     return moduleSpecifier.startsWith("../") ? moduleSpecifier : "./" + moduleSpecifier;
 
     function getPath() {
       return sourceFileDirOrFilePath instanceof SourceFile
-        ? getPathForSourceFile(sourceFileDirOrFilePath)
+        ? sourceFileDirOrFilePath.getFilePath()
         : sourceFileDirOrFilePath instanceof Directory
-        ? getPathForDirectory(sourceFileDirOrFilePath)
-        : getPathForFilePath(thisDirectory._context.fileSystemWrapper.getStandardizedAbsolutePath(sourceFileDirOrFilePath, thisDirectory.getPath()));
-
-      function getPathForSourceFile(sourceFile: SourceFile) {
-        return getPathForFilePath(sourceFile.getFilePath());
-      }
-
-      function getPathForDirectory(dir: Directory) {
-        switch (moduleResolution) {
-          case ModuleResolutionKind.Node10:
-            if (dir === thisDirectory)
-              return FileUtils.pathJoin(dir.getPath(), "index.ts");
-            return dir.getPath();
-          case ModuleResolutionKind.Classic:
-          case ModuleResolutionKind.Node16:
-          case ModuleResolutionKind.NodeNext:
-          case ModuleResolutionKind.Bundler:
-            return FileUtils.pathJoin(dir.getPath(), "index.ts");
-          default:
-            return errors.throwNotImplementedForNeverValueError(moduleResolution);
-        }
-      }
-
-      function getPathForFilePath(filePath: StandardizedFilePath) {
-        const dirPath = FileUtils.getDirPath(filePath);
-        switch (moduleResolution) {
-          case ModuleResolutionKind.Node10:
-            if (dirPath === thisDirectory.getPath())
-              return filePath;
-            return filePath.replace(/\/index?(\.d\.ts|\.ts|\.js)$/i, "") as StandardizedFilePath;
-          case ModuleResolutionKind.Classic:
-          case ModuleResolutionKind.Node16:
-          case ModuleResolutionKind.NodeNext:
-          case ModuleResolutionKind.Bundler:
-            return filePath;
-          default:
-            return errors.throwNotImplementedForNeverValueError(moduleResolution);
-        }
-      }
+        ? FileUtils.pathJoin(sourceFileDirOrFilePath.getPath(), "index.ts")
+        : thisDirectory._context.fileSystemWrapper.getStandardizedAbsolutePath(sourceFileDirOrFilePath, thisDirectory.getPath());
     }
   }
 

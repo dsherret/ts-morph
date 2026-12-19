@@ -142,10 +142,19 @@ export function removeCommaSeparatedChild(child: Node) {
       return;
 
     const precedingComma = child.getPreviousSiblingIfKind(SyntaxKind.CommaToken);
-    // keep the comma when it belongs to a preceding omitted expression (e.g. `[, a]` -> `[,]`)
-    if (precedingComma != null && precedingComma.getPreviousSiblingIfKind(SyntaxKind.OmittedExpression) == null)
+    // keep the comma when it belongs to a preceding omitted element (e.g. `[, a]` -> `[,]`)
+    if (precedingComma != null && !isOmittedElement(precedingComma.getPreviousSibling()))
       childrenToRemove.unshift(precedingComma);
   }
+}
+
+function isOmittedElement(node: Node | undefined) {
+  if (node == null)
+    return false;
+  if (node.getKind() === SyntaxKind.OmittedExpression)
+    return true;
+  // tsgo represents omitted array binding elements as empty BindingElements with no name
+  return Node.isBindingElement(node) && node.compilerNode.name == null;
 }
 
 export function removeOverloadableStatementedNodeChild(node: Node & OverloadableNode) {

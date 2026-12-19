@@ -3,7 +3,8 @@ import { JSDocableNode } from "../base";
 import { ExpressionedNode } from "../expression";
 import { Statement } from "./Statement";
 
-export const WithStatementBase = ExpressionedNode(JSDocableNode(Statement));
+const createBase = <T extends typeof Statement>(ctor: T) => ExpressionedNode(JSDocableNode(ctor));
+export const WithStatementBase = createBase(Statement);
 export class WithStatement extends WithStatementBase<ts.WithStatement> {
   /**
    * Gets this with statement's statement.

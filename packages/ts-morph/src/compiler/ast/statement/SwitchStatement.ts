@@ -5,7 +5,8 @@ import { ExpressionedNode } from "../expression";
 import { CaseBlock } from "./CaseBlock";
 import { Statement } from "./Statement";
 
-export const SwitchStatementBase = ExpressionedNode(JSDocableNode(Statement));
+const createBase = <T extends typeof Statement>(ctor: T) => ExpressionedNode(JSDocableNode(ctor));
+export const SwitchStatementBase = createBase(Statement);
 export class SwitchStatement extends SwitchStatementBase<ts.SwitchStatement> {
   /**
    * Gets this switch statement's case block.

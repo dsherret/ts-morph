@@ -3,6 +3,7 @@ import {
   FileUtils,
   getEmitModuleResolutionKind,
   getNormalizedCompilerOptions,
+  isCompilerOwnedPath,
   ModuleResolutionKind,
   StandardizedFilePath,
   TransactionalFileSystem,
@@ -17,7 +18,7 @@ export interface MovedSourceFileInfo {
   oldFilePath: StandardizedFilePath;
   oldDirPath: StandardizedFilePath;
   oldExt: string;
-  oldImpliedNodeFormat: ts.ResolutionMode;
+  oldImpliedNodeFormat: ts.ModuleKind | undefined;
 }
 
 interface PackageJsonExportsInfo {
@@ -71,7 +72,7 @@ export class LazyReferenceCoordinator {
     };
 
     factory.onSourceFileAdded(sourceFile => {
-      if (!sourceFile._isLibFileInMemory()) {
+      if (!isCompilerOwnedPath(sourceFile.getFilePath())) {
         this.#dirtySourceFiles.add(sourceFile);
         sourceFile.onModified(this.#onSourceFileModified);
       }
@@ -142,7 +143,7 @@ export class LazyReferenceCoordinator {
   }
 
   addDirtySourceFile(sourceFile: SourceFile) {
-    if (!sourceFile._isLibFileInMemory())
+    if (!isCompilerOwnedPath(sourceFile.getFilePath()))
       this.#dirtySourceFiles.add(sourceFile);
   }
 
@@ -179,6 +180,13 @@ export class LazyReferenceCoordinator {
   }
 
   finalizeMovedSourceFile(info: MovedSourceFileInfo, dirCheckCache?: Map<StandardizedFilePath, boolean>) {
+    const isCaseSensitive = this.#context.fileSystemWrapper.getFileSystem().isCaseSensitive?.() ?? true;
+    const newFilePath = info.sourceFile.wasForgotten() ? undefined : info.sourceFile.getFilePath();
+    if (isPackageJsonFilePath(info.oldFilePath, isCaseSensitive))
+      this.#markSourceFilesUnderDirDirty(info.oldDirPath);
+    if (newFilePath != null && isPackageJsonFilePath(newFilePath, isCaseSensitive))
+      this.#markSourceFilesUnderDirDirty(info.sourceFile.getDirectoryPath());
+
     if (this.#dirtySourceFiles.has(info.sourceFile) || info.sourceFile.wasForgotten())
       return;
 
@@ -186,6 +194,13 @@ export class LazyReferenceCoordinator {
       this.addDirtySourceFile(info.sourceFile);
     else if (info.oldDirPath !== info.sourceFile.getDirectoryPath() && this.#unresolvedIndexBySourceFile.has(info.sourceFile))
       this.#reindexUnresolvedSourceFile(info.sourceFile);
+  }
+
+  #markSourceFilesUnderDirDirty(dirPath: StandardizedFilePath) {
+    for (const sourceFile of this.#context.compilerFactory.getSourceFilesByDirectoryDepth()) {
+      if (!sourceFile.wasForgotten() && FileUtils.pathStartsWith(sourceFile.getFilePath(), dirPath))
+        this.addDirtySourceFile(sourceFile);
+    }
   }
 
   finalizeMovedSourceFiles(infos: ReadonlyArray<MovedSourceFileInfo>) {
@@ -261,7 +276,7 @@ export class LazyReferenceCoordinator {
         || moduleResolution === ModuleResolutionKind.Bundler;
       const pathsBasePath = compilerOptions.paths != null
         ? fileSystemWrapper.getStandardizedAbsolutePath(
-          compilerOptions.baseUrl ?? (compilerOptions as { pathsBasePath?: string }).pathsBasePath ?? fileSystemWrapper.getCurrentDirectory(),
+          (compilerOptions as { pathsBasePath?: string }).pathsBasePath ?? fileSystemWrapper.getCurrentDirectory(),
         )
         : undefined;
       const packageJsonCache = new Map<StandardizedFilePath, PackageJsonExportsInfo | undefined>();
@@ -305,11 +320,6 @@ export class LazyReferenceCoordinator {
           const pkgInfo = this.#getNearestPackageJsonExportsInfo(importerDirPath, packageJsonCache);
           if (pkgInfo != null && pkgInfo.hasExports && pkgInfo.name != null && getPackageNameFromSpecifier(literalText) === pkgInfo.name)
             entry.alwaysCheck = true;
-        }
-
-        if (compilerOptions.baseUrl != null) {
-          const baseUrlDir = fileSystemWrapper.getStandardizedAbsolutePath(compilerOptions.baseUrl);
-          addTargetPathKeys(resolveTargetBasePath(fileSystemWrapper, baseUrlDir, literalText));
         }
 
         if (pathsBasePath != null) {
@@ -496,7 +506,7 @@ export class LazyReferenceCoordinator {
 
     if (oldExt !== ModuleUtils.getModuleFileExtension(newFilePath))
       return true;
-    if (oldImpliedNodeFormat !== sourceFile.compilerNode.impliedNodeFormat)
+    if (oldImpliedNodeFormat !== sourceFile._getImpliedNodeFormat())
       return true;
     if (isPackageJsonFilePath(oldFilePath, isCaseSensitive) || isPackageJsonFilePath(newFilePath, isCaseSensitive))
       return true;
@@ -528,17 +538,7 @@ export class LazyReferenceCoordinator {
     if (unresolvedRelativeLiterals.length > 0) {
       const moduleResolutionHost = this.#context.getModuleResolutionHost();
       for (const literal of unresolvedRelativeLiterals) {
-        const resolutionMode = getResolutionModeForLiteral(sourceFile, literal, compilerOptions);
-        const resolved = ts.resolveModuleName(
-          literal.getLiteralText(),
-          newFilePath,
-          compilerOptions,
-          moduleResolutionHost,
-          undefined,
-          undefined,
-          resolutionMode,
-        );
-        if (resolved.resolvedModule != null)
+        if (doesRelativeSpecifierTargetExist(literal.getLiteralText(), newDirPath, moduleResolutionHost, this.#context.fileSystemWrapper))
           return true;
       }
     }
@@ -621,14 +621,11 @@ export class LazyReferenceCoordinator {
 
     const pathsBasePath = compilerOptions.paths != null
       ? fileSystemWrapper.getStandardizedAbsolutePath(
-        compilerOptions.baseUrl ?? (compilerOptions as { pathsBasePath?: string }).pathsBasePath ?? fileSystemWrapper.getCurrentDirectory(),
+        (compilerOptions as { pathsBasePath?: string }).pathsBasePath ?? fileSystemWrapper.getCurrentDirectory(),
       )
       : undefined;
     const pathsTargets = pathsBasePath != null
       ? getPathsMappingTargetBasePaths(literalText, compilerOptions, pathsBasePath, fileSystemWrapper)
-      : undefined;
-    const baseUrlTarget = compilerOptions.baseUrl != null
-      ? resolveTargetBasePath(fileSystemWrapper, fileSystemWrapper.getStandardizedAbsolutePath(compilerOptions.baseUrl), literalText)
       : undefined;
     const classicBaseNameLower = moduleResolution === ModuleResolutionKind.Classic
       ? getFirstSegmentLower(getSpecifierBaseName(literalText))
@@ -640,9 +637,6 @@ export class LazyReferenceCoordinator {
 
       const addedPathLower = addedPath.toLowerCase();
       if (addedPathLower.includes("/node_modules/"))
-        return true;
-
-      if (baseUrlTarget != null && matchesTargetBasePath(baseUrlTarget, addedPath, moduleSuffixes))
         return true;
 
       if (pathsTargets != null) {
@@ -969,8 +963,45 @@ function isPackageJsonFilePath(filePath: StandardizedFilePath, isCaseSensitive: 
   return isCaseSensitive ? baseName === "package.json" : baseName.toLowerCase() === "package.json";
 }
 
-function getResolutionModeForLiteral(sourceFile: SourceFile, literal: StringLiteral, compilerOptions: CompilerOptions): ts.ResolutionMode {
-  if (typeof (ts as { getModeForUsageLocation?: unknown }).getModeForUsageLocation === "function")
-    return ts.getModeForUsageLocation(sourceFile.compilerNode, literal.compilerNode, compilerOptions);
-  return sourceFile.compilerNode.impliedNodeFormat;
+function doesRelativeSpecifierTargetExist(
+  specifier: string,
+  baseDir: StandardizedFilePath,
+  host: ts.ModuleResolutionHost,
+  fileSystemWrapper: TransactionalFileSystem,
+): boolean {
+  const targetBase = resolveTargetBasePath(fileSystemWrapper, baseDir, specifier);
+  if (host.fileExists(targetBase))
+    return true;
+
+  const baseName = FileUtils.getBaseName(targetBase);
+  const dotIndex = baseName.lastIndexOf(".");
+  if (dotIndex !== -1) {
+    const ext = baseName.substring(dotIndex + 1).toLowerCase();
+    const mappedExtensions = getMappedModuleExtensions(ext);
+    if (mappedExtensions != null) {
+      const stemPath = targetBase.substring(0, targetBase.length - (ext.length + 1));
+      for (const candidateExt of mappedExtensions) {
+        if (host.fileExists(stemPath + candidateExt))
+          return true;
+      }
+    }
+  }
+
+  for (const candidateExt of extensionlessCandidateExtensions) {
+    if (host.fileExists(targetBase + candidateExt))
+      return true;
+  }
+
+  if (host.directoryExists?.(targetBase)) {
+    if (host.fileExists(FileUtils.pathJoin(targetBase, "package.json")))
+      return true;
+    for (const candidateExt of extensionlessCandidateExtensions) {
+      if (host.fileExists(FileUtils.pathJoin(targetBase, "index" + candidateExt)))
+        return true;
+    }
+  }
+
+  return false;
 }
+
+const extensionlessCandidateExtensions = [".ts", ".tsx", ".d.ts", ".mts", ".d.mts", ".cts", ".d.cts", ".js", ".jsx", ".mjs", ".cjs", ".json"];

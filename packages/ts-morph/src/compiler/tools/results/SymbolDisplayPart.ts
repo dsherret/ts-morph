@@ -25,9 +25,7 @@ export class SymbolDisplayPart {
   }
 
   /**
-   * Gets the kind.
-   *
-   * Examples: "text", "lineBreak"
+   * Gets the display part kind (for example `"keyword"`, `"className"`, or `"text"`).
    */
   getKind() {
     return this.compilerObject.kind;

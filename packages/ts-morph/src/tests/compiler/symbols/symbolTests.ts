@@ -1,4 +1,4 @@
-import { nameof, SymbolFlags } from "@ts-morph/common";
+import { errors, nameof, SymbolFlags } from "@ts-morph/common";
 import { expect } from "chai";
 import { Symbol, TypeAliasDeclaration } from "../../../compiler";
 import { getInfoFromText } from "../testHelpers";
@@ -11,6 +11,24 @@ describe("Symbol", () => {
   describe(nameof<Symbol>("getName"), () => {
     it("should get the symbol name", () => {
       expect(enumNameNodeSymbol.getName()).to.equal("MyEnum");
+    });
+
+    it("should get the declared name of a private identifier class member", () => {
+      const { sourceFile } = getInfoFromText(
+        "class C { #prop = 1; pub = 2; #method() {} get #getter() { return 1; } set #setter(value: number) {} }\nlet c: C;",
+      );
+      const type = sourceFile.getVariableDeclarationOrThrow("c").getType();
+      expect(type.getProperties().map(p => p.getName())).to.deep.equal(["#prop", "pub", "#method", "#getter", "#setter"]);
+      expect(type.getProperty("#prop")?.getName()).to.equal("#prop");
+      // the escaped name keeps the mangled form the symbol table uses
+      expect(type.getPropertyOrThrow("#prop").getEscapedName()).to.match(/^__#\d+@#prop$/);
+    });
+
+    it("should get the declared name of a static and an auto accessor private identifier member", () => {
+      const { sourceFile } = getInfoFromText("class C { static #stat = 1; accessor #auto = 2; }");
+      const classDec = sourceFile.getClassOrThrow("C");
+      expect(classDec.getStaticPropertyOrThrow("#stat").getSymbolOrThrow().getName()).to.equal("#stat");
+      expect(classDec.getPropertyOrThrow("#auto").getSymbolOrThrow().getName()).to.equal("#auto");
     });
   });
 
@@ -212,6 +230,19 @@ describe("Symbol", () => {
 
       const exportSymbol = typeAliasSymbol.getExportSymbol();
       expect(exportSymbol).to.equal(typeAliasSymbol);
+    });
+  });
+
+  describe("using a symbol after a manipulation", () => {
+    // a symbol is a handle into the snapshot it was taken from, so it goes stale
+    // for the same reason a type does and has to say so the same way
+    it("should throw an error that says the program has been replaced", () => {
+      const { firstChild, sourceFile } = getInfoFromText<TypeAliasDeclaration>("type T = number;");
+      const symbol = firstChild.getNameNode().getSymbolOrThrow();
+      sourceFile.addStatements("let other: number;");
+
+      expect(() => symbol.getFullyQualifiedName())
+        .to.throw(errors.InvalidOperationError, "This symbol came from a program that a manipulation has since replaced.");
     });
   });
 });

@@ -1,4 +1,4 @@
-import { SyntaxKind, ts } from "@ts-morph/common";
+import { getChildren, SyntaxKind, ts } from "@ts-morph/common";
 import { CommentNodeParser, ContainerNodes } from "./CommentNodeParser";
 
 const forEachChildSaver = new WeakMap<ts.Node, ts.Node[]>();
@@ -52,12 +52,12 @@ export class ExtendedParser {
     if (result == null) {
       if (isStatementMemberOrPropertyHoldingSyntaxList()) {
         // @code-fence-allow(getChildren): This merges in comment nodes.
-        const newArray = [...node.getChildren(sourceFile)]; // make a copy; do not modify the compiler api's array
+        const newArray = [...getChildren(node, sourceFile)]; // make a copy; do not modify the returned array
         mergeInComments(newArray, CommentNodeParser.getOrParseChildren(node as ts.SyntaxList, sourceFile));
         result = newArray;
       } else {
         // @code-fence-allow(getChildren): No need to merge in comment nodes.
-        result = node.getChildren(sourceFile);
+        result = getChildren(node, sourceFile);
       }
       getChildrenSaver.set(node, result);
     }

@@ -1,4 +1,4 @@
-import { EventContainer, FileUtils, StandardizedFilePath, ts } from "@ts-morph/common";
+import { EventContainer, FileUtils, isCompilerOwnedPath, StandardizedFilePath } from "@ts-morph/common";
 import { SourceFile } from "../compiler";
 import { Directory } from "../fileSystem";
 import { CompilerFactory } from "./CompilerFactory";
@@ -71,6 +71,11 @@ export class InProjectCoordinator {
     return { changedSourceFiles, unchangedSourceFiles };
 
     function shouldMarkInProject(sourceFile: SourceFile) {
+      // a lib file the compiler carries is not the user's file, and is in no
+      // directory to mark
+      if (isCompilerOwnedPath(sourceFile.getFilePath()))
+        return false;
+
       // check if there's a node_modules directory (use the closest one)
       const filePath = sourceFile.getFilePath();
       const index = filePath.toLowerCase().lastIndexOf(nodeModulesSearchName);
@@ -101,15 +106,18 @@ export class InProjectCoordinator {
    * Caches external library status for not-in-project source files discovered by the program
    * before the program is reset.
    */
-  memoizeExternalLibraryFiles(compilerProgram: ts.Program) {
+  memoizeExternalLibraryFiles() {
     for (const sourceFile of this.#notInProjectFiles) {
       if (!sourceFile.wasForgotten())
-        sourceFile._memoizeIsFromExternalLibraryIfTrue(compilerProgram);
+        sourceFile._memoizeIsFromExternalLibraryIfTrue();
     }
   }
 
   #internalMarkSourceFileAsInProject(sourceFile: SourceFile) {
     (sourceFile as any)._inProject = true;
+    const filePath = sourceFile.getFilePath();
+    if (!isCompilerOwnedPath(filePath))
+      this.#compilerFactory.documentRegistry.addRootFile(filePath);
     this.markDirectoryAsInProject(sourceFile.getDirectory());
   }
 

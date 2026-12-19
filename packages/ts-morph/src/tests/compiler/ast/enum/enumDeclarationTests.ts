@@ -267,7 +267,7 @@ describe("EnumDeclaration", () => {
         const existingMembers = firstChild.getMembers();
         const firstAdded = firstChild.addMember({ name: "member4" });
         expect(existingMembers.map(member => member.getValue())).to.deep.equal([0, 1, 2]);
-        expect(project.getLanguageService().compilerObject.getSyntacticDiagnostics(sourceFile.getFilePath()).map(d => d.code)).to.deep.equal([]);
+        expect(project.getProgram().compilerObject.getSyntacticDiagnostics(sourceFile.getFilePath()).map(d => d.code)).to.deep.equal([]);
         const secondAdded = firstChild.addMember({ name: "member5" });
 
         expect(existingMembers.map(member => member.getValue())).to.deep.equal([0, 1, 2]);
@@ -277,7 +277,7 @@ describe("EnumDeclaration", () => {
         expect(secondAdded).to.equal(firstChild.getMembers()[4]);
         expect([firstAdded.getName(), secondAdded.getName()]).to.deep.equal(["member4", "member5"]);
         expect([firstAdded.getValue(), secondAdded.getValue()]).to.deep.equal([3, 4]);
-        expect(project.getLanguageService().compilerObject.getSyntacticDiagnostics(sourceFile.getFilePath()).map(d => d.code)).to.deep.equal([]);
+        expect(project.getProgram().compilerObject.getSyntacticDiagnostics(sourceFile.getFilePath()).map(d => d.code)).to.deep.equal([]);
         expect(sourceFile.getFullText()).to.equal(expectedCode);
       });
     }
@@ -314,7 +314,7 @@ describe("EnumDeclaration", () => {
         expect(result[1]).to.equal(firstChild.getMembers()[4]);
         expect(result.map(member => member.getName())).to.deep.equal(["member4", "member5"]);
         expect(result.map(member => member.getValue())).to.deep.equal([3, 4]);
-        expect(project.getLanguageService().compilerObject.getSyntacticDiagnostics(sourceFile.getFilePath()).map(d => d.code)).to.deep.equal([]);
+        expect(project.getProgram().compilerObject.getSyntacticDiagnostics(sourceFile.getFilePath()).map(d => d.code)).to.deep.equal([]);
         expect(sourceFile.getFullText()).to.equal(expectedCode);
       });
     }

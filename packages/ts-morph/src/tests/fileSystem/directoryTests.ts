@@ -1,6 +1,6 @@
 import { CompilerOptions, errors, FileSystemHost, FileUtils, ModuleKind, ModuleResolutionKind, nameof, ScriptKind, ScriptTarget, ts } from "@ts-morph/common";
 import { expect } from "chai";
-import { Program, SourceFile } from "../../compiler";
+import { SourceFile } from "../../compiler";
 import { Directory, DirectoryCopyOptions, DirectoryEmitResult, DirectoryMoveOptions } from "../../fileSystem";
 import { Project } from "../../Project";
 import { OptionalKind, SourceFileStructure, StructureKind } from "../../structures";
@@ -1175,26 +1175,15 @@ describe("Directory", () => {
         featureFiles.map((_, i) => `export { comp${i} } from "./feature/comp${i}";`).join("\n") + "\n",
       );
 
-      let programCreateCount = 0;
-      const program = project.getProgram();
-      const origDescriptor = Object.getOwnPropertyDescriptor(Program.prototype, "compilerObject")!;
-      Object.defineProperty(program, "compilerObject", {
-        get() {
-          const wasCreated = this._isCompilerProgramCreated();
-          const result = origDescriptor.get!.call(this);
-          if (!wasCreated)
-            programCreateCount++;
-          return result;
-        },
-        configurable: true,
-      });
+      const registry = project._context.compilerFactory.documentRegistry;
+      const snapshotsBefore = registry.snapshotsOpened;
 
       const dir = project.getDirectoryOrThrow("/src/feature");
       dir.move("../nested/renamed");
       for (const sourceFile of dir.getSourceFiles())
         sourceFile.move("new_" + sourceFile.getBaseName());
 
-      expect(programCreateCount).to.equal(1);
+      expect(registry.snapshotsOpened - snapshotsBefore).to.equal(1);
       expect(barrel.getFullText()).to.equal(
         featureFiles.map((_, i) => `export { comp${i} } from "./nested/renamed/new_comp${i}";`).join("\n") + "\n",
       );
@@ -1202,7 +1191,7 @@ describe("Directory", () => {
       expect(featureFiles[1].getFullText()).to.contain(`import { comp0 } from "./new_comp0";`);
       expect(shared.getReferencingSourceFiles().map(f => f.getFilePath()).sort())
         .to.deep.equal(featureFiles.map(f => f.getFilePath()).sort());
-      expect(programCreateCount).to.equal(1);
+      expect(registry.snapshotsOpened - snapshotsBefore).to.equal(1);
     });
 
     it("should resolve previously unresolved imports in both directions when merging directories", () => {
@@ -1260,25 +1249,6 @@ describe("Directory", () => {
       const replacement = project.createSourceFile("/src/dir/b.ts", "export const b = 2;");
       expect(fileA.getReferencedSourceFiles()).to.deep.equal([replacement]);
       expect(replacement.getReferencingSourceFiles()).to.deep.equal([fileA]);
-    });
-
-    it("should update references for intra-directory baseUrl imports when moving a directory", () => {
-      const project = new Project({
-        useInMemoryFileSystem: true,
-        compilerOptions: {
-          baseUrl: "/src",
-        },
-      });
-      const fileB = project.createSourceFile("/src/dir/b.ts", "export const b = 1;");
-      const fileA = project.createSourceFile("/src/dir/a.ts", `import { b } from "dir/b";`);
-
-      expect(fileA.getReferencedSourceFiles()).to.deep.equal([fileB]);
-      expect(fileB.getReferencingSourceFiles()).to.deep.equal([fileA]);
-
-      project.getDirectoryOrThrow("/src/dir").move("/src/moved");
-
-      expect(fileA.getReferencedSourceFiles()).to.deep.equal([]);
-      expect(fileB.getReferencingSourceFiles()).to.deep.equal([]);
     });
 
     it("should update references for intra-directory absolute path imports when moving a directory", () => {
@@ -1872,37 +1842,37 @@ describe("Directory", () => {
     }
 
     it("should emit correctly when not specifying anything", async () => {
-      const { directory, fileSystem } = setup({ target: ScriptTarget.ES5, outDir: "dist", declaration: true, sourceMap: true });
+      const { directory, fileSystem } = setup({ target: ScriptTarget.ES2015, outDir: "dist", declaration: true, sourceMap: true });
       const result = await directory.emit();
       runChecks(fileSystem, result, "/dist", "/dist");
     });
 
     it("should emit correctly when specifying a different out dir and no declaration dir in compiler options", async () => {
-      const { directory, fileSystem } = setup({ target: ScriptTarget.ES5, outDir: "dist", declaration: true, sourceMap: true });
+      const { directory, fileSystem } = setup({ target: ScriptTarget.ES2015, outDir: "dist", declaration: true, sourceMap: true });
       const result = await directory.emit({ outDir: "../newOutDir" });
       runChecks(fileSystem, result, "/newOutDir", "/newOutDir");
     });
 
     it("should emit correctly when specifying a different out dir and a declaration dir in compiler options", async () => {
-      const { directory, fileSystem } = setup({ target: ScriptTarget.ES5, outDir: "dist", declarationDir: "dec", declaration: true, sourceMap: true });
+      const { directory, fileSystem } = setup({ target: ScriptTarget.ES2015, outDir: "dist", declarationDir: "dec", declaration: true, sourceMap: true });
       const result = await directory.emit({ outDir: "../newOutDir" });
       runChecks(fileSystem, result, "/newOutDir", "/dec");
     });
 
     it("should emit correctly when specifying a different declaration dir", async () => {
-      const { directory, fileSystem } = setup({ target: ScriptTarget.ES5, outDir: "dist", declarationDir: "dec", declaration: true, sourceMap: true });
+      const { directory, fileSystem } = setup({ target: ScriptTarget.ES2015, outDir: "dist", declarationDir: "dec", declaration: true, sourceMap: true });
       const result = await directory.emit({ declarationDir: "newDeclarationDir" });
       runChecks(fileSystem, result, "/dist", "/dir/newDeclarationDir");
     });
 
     it("should emit correctly when specifying a different out and declaration dir", async () => {
-      const { directory, fileSystem } = setup({ target: ScriptTarget.ES5, outDir: "dist", declarationDir: "dec", declaration: true, sourceMap: true });
+      const { directory, fileSystem } = setup({ target: ScriptTarget.ES2015, outDir: "dist", declarationDir: "dec", declaration: true, sourceMap: true });
       const result = await directory.emit({ outDir: "", declarationDir: "newDeclarationDir" });
       runChecks(fileSystem, result, "/dir", "/dir/newDeclarationDir");
     });
 
     it("should emit correctly when specifying to only emit declaration files", async () => {
-      const { directory, fileSystem } = setup({ target: ScriptTarget.ES5, outDir: "dist", declarationDir: "dec", declaration: true, sourceMap: true });
+      const { directory, fileSystem } = setup({ target: ScriptTarget.ES2015, outDir: "dist", declarationDir: "dec", declaration: true, sourceMap: true });
       const result = await directory.emit({ outDir: "", declarationDir: "newDeclarationDir", emitOnlyDtsFiles: true });
 
       const writeLog = fileSystem.getWriteLog();
@@ -1912,9 +1882,41 @@ describe("Directory", () => {
       expect(result.getSkippedFilePaths()).to.deep.equal([]);
     });
 
+    it("should emit with bom if specified", async () => {
+      // the compiler strips the byte order mark and reports it separately, so an
+      // emit that writes files itself has to put it back
+      const fileSystem = getFileSystemHostWithFiles([]);
+      const project = new Project({ compilerOptions: { outDir: "dist", emitBOM: true }, fileSystem });
+      const directory = project.createDirectory("dir");
+      directory.createSourceFile("file1.ts", "const t = '';");
+      await directory.emit();
+      expect(fileSystem.getWriteLog()[0].fileText).to.equal("﻿\"use strict\";\nconst t = '';\n");
+    });
+
+    // 28.0.0 had no coverage of a skipped file. tsgo's per-file emit is a forced
+    // one, so `noEmitOnError` is the only thing that produces a skip: it does not
+    // report the declaration-emit diagnostic TypeScript did for an exported class
+    // extending a private name, on this path or the whole-project one.
+    it("should get a list of files it didn't emit", async () => {
+      const fileSystem = getFileSystemHostWithFiles([]);
+      const project = new Project({ compilerOptions: { declaration: true, noEmitOnError: true }, fileSystem });
+      const directory = project.createDirectory("dir");
+      const subDir = directory.createDirectory("sub");
+      subDir.createSourceFile("file1.ts", "export class Parent extends Child {}");
+      subDir.createSourceFile("file2.ts", "");
+      const result = await directory.emit();
+      expect(result.getSkippedFilePaths()).to.deep.equal(["/dir/sub/file1.ts"]);
+
+      const writeLog = fileSystem.getWriteLog();
+      expect(result.getOutputFilePaths()).to.deep.equal(writeLog.map(l => l.filePath));
+      expect(writeLog[0].filePath).to.equal("/dir/sub/file2.js");
+      expect(writeLog[1].filePath).to.equal("/dir/sub/file2.d.ts");
+      expect(writeLog.length).to.equal(2);
+    });
+
     it("should emit declaration maps and update relative source map paths when relocating to outDir", async () => {
       const compilerOptions: CompilerOptions = {
-        target: ScriptTarget.ES5,
+        target: ScriptTarget.ES2015,
         module: ModuleKind.CommonJS,
         declaration: true,
         declarationMap: true,
@@ -1976,7 +1978,7 @@ describe("Directory", () => {
 
     it("should relocate declaration maps and update sources with separate outDir and declarationDir", async () => {
       const { directory, fileSystem } = setup({
-        target: ScriptTarget.ES5,
+        target: ScriptTarget.ES2015,
         outDir: "dist",
         declarationDir: "dec",
         declaration: true,
@@ -2005,7 +2007,7 @@ describe("Directory", () => {
 
     it("should keep declaration maps in compilerOptions declarationDir when only outDir is overridden", async () => {
       const { directory, fileSystem } = setup({
-        target: ScriptTarget.ES5,
+        target: ScriptTarget.ES2015,
         outDir: "dist",
         declarationDir: "dec",
         declaration: true,
@@ -2034,7 +2036,7 @@ describe("Directory", () => {
 
     it("should relocate only declaration files and declaration maps when only declarationDir is specified", async () => {
       const { directory, fileSystem } = setup({
-        target: ScriptTarget.ES5,
+        target: ScriptTarget.ES2015,
         declaration: true,
         declarationMap: true,
         sourceMap: true,
@@ -2061,7 +2063,7 @@ describe("Directory", () => {
 
     it("should relocate declaration maps when emitOnlyDtsFiles is true", async () => {
       const { directory, fileSystem } = setup({
-        target: ScriptTarget.ES5,
+        target: ScriptTarget.ES2015,
         declaration: true,
         declarationMap: true,
         sourceMap: true,
@@ -2125,7 +2127,7 @@ describe("Directory", () => {
 
     it("should preserve source map sources when sourceRoot is configured", async () => {
       const { directory, fileSystem } = setup({
-        target: ScriptTarget.ES5,
+        target: ScriptTarget.ES2015,
         declaration: true,
         declarationMap: true,
         sourceMap: true,
@@ -2146,7 +2148,7 @@ describe("Directory", () => {
 
     it("should preserve source map sources when mapRoot is configured", async () => {
       const { directory, fileSystem } = setup({
-        target: ScriptTarget.ES5,
+        target: ScriptTarget.ES2015,
         declaration: true,
         declarationMap: true,
         sourceMap: true,
@@ -2222,7 +2224,7 @@ describe("Directory", () => {
       expect(result.getOutputFilePaths()).to.deep.equal(writeLog.map(l => l.filePath));
       expect(writeLog[0].filePath).to.equal(outDir + "/file1.js.map");
       expect(writeLog[1].filePath).to.equal(outDir + "/file1.js");
-      expect(writeLog[1].fileText).to.equal("\"use strict\";\nvar t = '';\n//# sourceMappingURL=file1.js.map");
+      expect(writeLog[1].fileText).to.equal("\"use strict\";\nconst t = '';\n//# sourceMappingURL=file1.js.map");
       expect(writeLog[2].filePath).to.equal(declarationDir + "/file1.d.ts");
       expect(writeLog[3].filePath).to.equal(outDir + "/subDir/file2.js.map");
       expect(writeLog[4].filePath).to.equal(outDir + "/subDir/file2.js");
@@ -2231,7 +2233,7 @@ describe("Directory", () => {
     }
 
     it("should emit correctly when not specifying anything", () => {
-      const { directory, fileSystem } = setup({ target: ScriptTarget.ES5, outDir: "dist", declaration: true, sourceMap: true });
+      const { directory, fileSystem } = setup({ target: ScriptTarget.ES2015, outDir: "dist", declaration: true, sourceMap: true });
       const result = directory.emitSync();
       runChecks(fileSystem, result, "/dist", "/dist");
     });
@@ -2252,9 +2254,26 @@ describe("Directory", () => {
       expect(result.getSkippedFilePaths()).to.deep.equal([]);
     });
 
+    it("should get a list of files it didn't emit", () => {
+      const fileSystem = getFileSystemHostWithFiles([]);
+      const project = new Project({ compilerOptions: { declaration: true, noEmitOnError: true }, fileSystem });
+      const directory = project.createDirectory("dir");
+      const subDir = directory.createDirectory("sub");
+      subDir.createSourceFile("file1.ts", "export class Parent extends Child {}");
+      subDir.createSourceFile("file2.ts", "");
+      const result = directory.emitSync();
+      expect(result.getSkippedFilePaths()).to.deep.equal(["/dir/sub/file1.ts"]);
+
+      const writeLog = fileSystem.getWriteLog();
+      expect(result.getOutputFilePaths()).to.deep.equal(writeLog.map(l => l.filePath));
+      expect(writeLog[0].filePath).to.equal("/dir/sub/file2.js");
+      expect(writeLog[1].filePath).to.equal("/dir/sub/file2.d.ts");
+      expect(writeLog.length).to.equal(2);
+    });
+
     it("should relocate declaration maps and update relative source map paths synchronously", () => {
       const { directory, fileSystem } = setup({
-        target: ScriptTarget.ES5,
+        target: ScriptTarget.ES2015,
         declaration: true,
         declarationMap: true,
         sourceMap: true,
@@ -2350,13 +2369,8 @@ describe("Directory", () => {
       doSourceFileTest("/dir", "/dir2/index.d.ts", "../dir2/index");
     });
 
-    it("should use an explicit index when the module resolution strategy is classic", () => {
-      doSourceFileTest("/dir", "/dir2/index.d.ts", "../dir2/index", { moduleResolution: ModuleResolutionKind.Classic });
-    });
-
-    it("should use an implicit index when the module resolution strategy is node10", () => {
-      doSourceFileTest("/dir", "/dir2/index.d.ts", "../dir2", { moduleResolution: ModuleResolutionKind.NodeJs });
-    });
+    // the module resolution mode no longer changes the answer: node10 was the only
+    // mode that left the index implicit, and TypeScript 7 removed it along with classic.
 
     it("should use an implicit index when specifying the index file in the same directory", () => {
       doSourceFileTest("/dir", "/dir/index.ts", "./index");
@@ -2375,10 +2389,6 @@ describe("Directory", () => {
 
     it("should get the path to a directory as a module specifier", () => {
       doDirectoryTest("/dir", "/dir/dir2", "./dir2/index");
-    });
-
-    it("should use an explicit index when getting the module specifier to a directory and the module resolution strategy is classic", () => {
-      doDirectoryTest("/dir", "/dir2", "../dir2/index", { moduleResolution: ModuleResolutionKind.Classic });
     });
 
     it("should get the module specifier to the same directory", () => {

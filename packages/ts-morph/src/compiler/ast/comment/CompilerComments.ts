@@ -47,6 +47,10 @@ export abstract class CompilerCommentNode implements ts.Node {
     return this.#sourceFile;
   }
 
+  getModifiers() {
+    return undefined;
+  }
+
   getChildCount(sourceFile?: ts.SourceFile | undefined): number {
     return 0;
   }
@@ -58,6 +62,11 @@ export abstract class CompilerCommentNode implements ts.Node {
   // @code-fence-allow(getChildren): this is an implementation, so it's ok.
   getChildren(sourceFile?: ts.SourceFile | undefined): ts.Node[] {
     return [];
+  }
+
+  // a comment has no children, so this ends immediately
+  *childrenIter<TNext = void>(): Generator<ts.Node, TNext | undefined, TNext> {
+    return undefined;
   }
 
   getStart(sourceFile?: ts.SourceFile | undefined, includeJsDocComment?: boolean | undefined) {

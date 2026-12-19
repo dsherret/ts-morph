@@ -7,6 +7,8 @@ export type EventContainerSubscription<EventArgType> = (arg: EventArgType) => vo
  * Event container for event subscriptions.
  */
 export class EventContainer<EventArgType = undefined> {
+  // a set keeps insertion order and makes subscribe/unsubscribe O(1), which matters
+  // because some containers get one subscription per source file in the project
   readonly #subscriptions = new Set<EventContainerSubscription<EventArgType>>();
 
   /**

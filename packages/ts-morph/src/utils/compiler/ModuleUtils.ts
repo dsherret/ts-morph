@@ -74,8 +74,7 @@ export class ModuleUtils {
       return undefined;
 
     const program = context.program.compilerObject;
-    const resolvedModule: ts.ResolvedModuleFull | undefined = (program as any)
-      .getResolvedModuleFromModuleSpecifier(literal.compilerNode, literal._sourceFile.compilerNode)?.resolvedModule;
+    const resolvedModule = program.getResolvedModuleFromModuleSpecifier(literal.compilerNode, literal._sourceFile.getFilePath());
     if (resolvedModule == null)
       return undefined;
 

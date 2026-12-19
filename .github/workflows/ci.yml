@@ -13,10 +13,27 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          submodules: recursive
       - uses: denoland/setup-deno@v2
         with:
           cache: true
           deno-version: canary
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: submodules/typescript-go/tsc/go.mod
+          cache-dependency-path: submodules/typescript-go/tsc/go.sum
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.x"
+      - name: Build the tsgo compiler
+        run: |
+          cd submodules/typescript-go
+          # bypass package-lock.json, which references a private Microsoft npm feed
+          npm install --package-lock=false --ignore-scripts --workspace=@typescript/typescript --include-workspace-root
+          go -C tsc build -o ../built/local/tsc ./cmd/tsc
+          ./built/local/tsc -b packages/typescript
+          node packages/typescript/scripts/build-wasm.mjs
       - name: Build
         run: |
           deno install
@@ -27,24 +44,23 @@ jobs:
       - name: Test
         run: |
           deno task -r test:ci
-          deno task -r test:ts-versions
       - name: Code Verification
         run: |
           deno task -r code-verification
-
-  jsr:
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v6
-      - uses: denoland/setup-deno@v2
-        with:
-          cache: true
-          deno-version: canary
-      - run: deno install
-      - name: Build
-        run: deno task build:deno
-      - name: Test
-        run: cd deno && deno test --allow-read
-      - name: Publish
-        run: cd deno && deno publish --dry-run
+      - name: Browser
+        # Two things this step needs come from the runner rather than from this
+        # repository: the ubuntu image preinstalls Chrome, and the Deno installed
+        # above provides `deno bundle`. Both are asserted here so that the day
+        # either changes reads as that rather than as a browser test failure.
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          if [ ! -x "$CHROME_PATH" ]; then
+            echo "::error::$CHROME_PATH is missing: the runner image no longer preinstalls Chrome. Install it in this step, or point CHROME_PATH at another Chromium."
+            exit 1
+          fi
+          if ! deno bundle --help >/dev/null 2>&1; then
+            echo "::error::\`deno bundle\` is unavailable in this Deno. Install one that has it, or bundle tsgo-wasm/browser/worker.ts another way."
+            exit 1
+          fi
+          node tsgo-wasm/browser/run.mjs

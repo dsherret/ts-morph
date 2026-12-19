@@ -5,7 +5,8 @@ import { ApplyFileTextChangesOptions, FileTextChanges } from "./FileTextChanges"
 /**
  * Represents file changes.
  *
- * @remarks Commands are currently not implemented.
+ * There are no `commands`: the compiler's combined code fixes are edits only,
+ * so there is nothing to run alongside them.
  */
 export class CombinedCodeActions {
   /** @internal */
@@ -42,6 +43,4 @@ export class CombinedCodeActions {
 
     return this;
   }
-
-  // TODO: commands property
 }

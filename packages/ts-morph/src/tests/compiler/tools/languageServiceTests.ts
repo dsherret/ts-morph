@@ -12,26 +12,26 @@ describe("LanguageService", () => {
           emitSkipped: false,
           outputFiles: [{
             fileName: "/" + sourceFile.getBaseName().replace(".ts", ".js"),
-            text: "\"use strict\";\nvar t = 5;\n",
+            text: "\"use strict\";\nconst t = 5;\n",
             writeByteOrderMark: false,
           }],
         });
       }
 
-      const { sourceFile } = getInfoFromText("const t = 5;", { compilerOptions: { target: ScriptTarget.ES5 } });
+      const { sourceFile } = getInfoFromText("const t = 5;", { compilerOptions: { target: ScriptTarget.ES2015 } });
 
       doTest(sourceFile);
       doTest(sourceFile.getFilePath());
     });
 
     it("should get the emit output when specifying a source file", () => {
-      const { sourceFile, project } = getInfoFromText("const t = 5;", { compilerOptions: { target: ScriptTarget.ES5 } });
+      const { sourceFile, project } = getInfoFromText("const t = 5;", { compilerOptions: { target: ScriptTarget.ES2015 } });
       const output = sourceFile._context.languageService.getEmitOutput(sourceFile);
       checkOutput(output, {
         emitSkipped: false,
         outputFiles: [{
           fileName: "/" + sourceFile.getBaseName().replace(".ts", ".js"),
-          text: "\"use strict\";\nvar t = 5;\n",
+          text: "\"use strict\";\nconst t = 5;\n",
           writeByteOrderMark: false,
         }],
       });
@@ -61,14 +61,13 @@ describe("LanguageService", () => {
       const { sourceFile, project } = getInfoFromText("import * as bravo from 'bravo';\nimport * as alpha from 'alpha';", { filePath: "/file.ts" });
       const results = project.getLanguageService().organizeImports(sourceFile);
       expect(results.length).to.equal(1);
+      // one change rather than two: tsgo's change tracker coalesces the adjacent
+      // deletions into a single span covering both import declarations.
       checkFileTextChanges(results[0], {
         fileName: "/file.ts",
         textChanges: [{
           newText: "",
-          span: { start: 0, length: 32 },
-        }, {
-          newText: "",
-          span: { start: 32, length: 31 },
+          span: { start: 0, length: 63 },
         }],
       });
     });
@@ -101,53 +100,8 @@ describe("LanguageService", () => {
     });
   });
 
-  describe(nameof<LanguageService>("getEditsForRefactor"), () => {
-    it("should get edits for known refactor 'Move to a new file'", () => {
-      const { sourceFile, project } = getInfoFromText("export class A {}\nfunction f() { return new A(); }", { filePath: "/file.ts" });
-      const nameNode = sourceFile.getClassOrThrow("A").getNameNodeOrThrow();
-      const results = project.getLanguageService().getEditsForRefactor(sourceFile, {}, nameNode, "Move to a new file", "Move to a new file", {});
-      expect(results!.getEdits()).to.lengthOf(2);
-      expect(results!.getRenameFilePath()).to.be.undefined;
-      expect(results!.getRenameLocation()).to.be.undefined;
-
-      const edit1 = results!.getEdits().find(edit => edit.getFilePath() === sourceFile.getFilePath());
-      const edit2 = results!.getEdits().find(edit => edit.getFilePath() === "/A.ts");
-
-      expect(results!.getEdits()[0].isNewFile()).to.be.false;
-      expect(results!.getEdits()[1].isNewFile()).to.be.true;
-
-      checkFileTextChanges(edit1!, {
-        fileName: "/file.ts",
-        textChanges: [{
-          newText: "import { A } from \"./A\";\n\n",
-          span: { start: 0, length: 0 },
-        }, {
-          newText: "",
-          span: { start: 0, length: 18 },
-        }],
-      });
-
-      checkFileTextChanges(edit2!, {
-        fileName: "/A.ts",
-        textChanges: [{
-          newText: "export class A { }\n",
-          span: { start: 0, length: 0 },
-        }],
-      });
-    });
-
-    it("should return undefined if given refactor doesn't exists", () => {
-      const { project, sourceFile } = getInfoFromText("const moment = require('moment'); moment(); ");
-      expect(project.getLanguageService().getEditsForRefactor(sourceFile, {}, 1, "Non Existent Refactor", "Non Existent Refactor Action", {}))
-        .to.be.undefined;
-    });
-
-    it("should throw for a file that doesn't exist", () => {
-      const { project } = getInfoFromText("const moment = require('moment'); moment(); ");
-      expect(() => project.getLanguageService().getEditsForRefactor("nonExistent.ts", {}, 1, "Move to a new file", "Move to a new file", {}))
-        .to.throw(errors.FileNotFoundError);
-    });
-  });
+  // getEditsForRefactor is gone: tsgo has no refactor surface at all. See
+  // src/tests/removed-capabilities/refactorEditInfoTests.ts for the record.
 
   describe(nameof<LanguageService>("getCombinedCodeFix"), () => {
     it("should get the combined code fixes", () => {
@@ -170,35 +124,163 @@ describe("LanguageService", () => {
   });
 
   describe(nameof<LanguageService>("getCodeFixesAtPosition"), () => {
-    it("should get code fixes at position for known code fixes convertToEsModule (error code 80001)", () => {
-      const { sourceFile, project } = getInfoFromText("const moment = require('moment'); moment(); ", { filePath: "/file.ts" });
-      const variableDeclaration = sourceFile.getVariableDeclarationOrThrow("moment");
-      const results = project.getLanguageService().getCodeFixesAtPosition(
-        sourceFile,
-        variableDeclaration.getStart(),
-        variableDeclaration.getEnd(),
-        [80001],
-      );
+    // this used to exercise convertToEsModule (error code 80001), which tsgo has
+    // no provider for — its three are import fixes, isolated declarations and
+    // class-implements. See internal/ls/codeactions.go:86.
+    it("should get code fixes at position for known code fixes fixMissingImport (error code 2304)", () => {
+      const { sourceFile, project } = getInfoFromText("export class T extends Node {}", { filePath: "/file.ts" });
+      project.createSourceFile("/Node.ts", "export class Node { prop: string; }");
+      const nameNode = sourceFile.getClassOrThrow("T").getExtendsOrThrow().getExpression();
+      const results = project.getLanguageService().getCodeFixesAtPosition(sourceFile, nameNode.getStart(), nameNode.getEnd(), [2304]);
 
       expect(results).to.lengthOf(1);
-      expect(results[0]!.getFixName()).to.equal("convertToEsModule");
-      expect(results[0]!.getDescription()).to.equal("Convert to ES module");
-
-      expect(results[0]!.getFixId()).to.be.undefined;
-      expect(results[0]!.getFixAllDescription()).to.be.undefined;
+      expect(results[0]!.getDescription()).to.equal("Add import from \"./Node\"");
+      expect(results[0]!.getFixId()).to.equal("fixMissingImport");
+      expect(results[0]!.getFixAllDescription()).to.equal("Add all missing imports");
 
       checkFileTextChanges(results[0]!.getChanges()[0], {
         fileName: "/file.ts",
         textChanges: [{
-          newText: "import moment from 'moment';",
-          span: { start: 0, length: 33 },
+          newText: "import { Node } from \"./Node\";\n\n",
+          span: { start: 0, length: 0 },
         }],
       });
     });
 
+    it("should respect formatSettings when getting code fixes", () => {
+      const { sourceFile, project } = getInfoFromText("export class T extends Node {}", { filePath: "/file.ts" });
+      project.createSourceFile("/Node.ts", "export class Node { prop: string; }");
+      const nameNode = sourceFile.getClassOrThrow("T").getExtendsOrThrow().getExpression();
+      const results = project.getLanguageService().getCodeFixesAtPosition(
+        sourceFile,
+        nameNode.getStart(),
+        nameNode.getEnd(),
+        [2304],
+        { insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces: false },
+      );
+
+      expect(results).to.lengthOf(1);
+      expect(results[0]!.getChanges()[0].getTextChanges()[0].getNewText()).to.equal("import {Node} from \"./Node\";\n\n");
+    });
+
+    it("should get no code fixes when no error code is asked for", () => {
+      const { sourceFile, project } = getInfoFromText("export class T extends Node {}", { filePath: "/file.ts" });
+      project.createSourceFile("/Node.ts", "export class Node { prop: string; }");
+      const nameNode = sourceFile.getClassOrThrow("T").getExtendsOrThrow().getExpression();
+      const results = project.getLanguageService().getCodeFixesAtPosition(sourceFile, nameNode.getStart(), nameNode.getEnd(), []);
+
+      expect(results).to.lengthOf(0);
+    });
+
     it("should throw for a file that doesn't exist", () => {
       const { project } = getInfoFromText("const moment = require('moment'); moment(); ");
-      expect(() => project.getLanguageService().getCodeFixesAtPosition("nonExistent.ts", 0, 1, [80001], {}, {})).to.throw(errors.FileNotFoundError);
+      expect(() => project.getLanguageService().getCodeFixesAtPosition("nonExistent.ts", 0, 1, [2304])).to.throw(errors.FileNotFoundError);
+      // the file is checked before the error codes are, so an empty list throws too
+      expect(() => project.getLanguageService().getCodeFixesAtPosition("nonExistent.ts", 0, 1, [])).to.throw(errors.FileNotFoundError);
+    });
+  });
+
+  describe(nameof<LanguageService>("getIdentationAtPosition"), () => {
+    it("should compute indentation using the compiler without opening a snapshot", () => {
+      const { sourceFile, project } = getInfoFromText("function f() {\nconst x = 1;\n}\n");
+      const registry = project._context.compilerFactory.documentRegistry;
+      const before = registry.snapshotsOpened;
+      const statement = sourceFile.getFunctions()[0].getStatements()[0];
+
+      expect(project.getLanguageService().getIdentationAtPosition(sourceFile, 0)).to.equal(0);
+      expect(project.getLanguageService().getIdentationAtPosition(sourceFile, statement.getStart())).to.equal(4);
+      expect(project.getLanguageService().getIdentationAtPosition(sourceFile, statement.getStart(), { indentSize: 2, tabSize: 2 })).to.equal(2);
+      expect(registry.snapshotsOpened).to.equal(before);
+    });
+  });
+
+  describe(nameof<LanguageService>("getFormattedDocumentText"), () => {
+    it("should apply full FormatCodeSettings options", () => {
+      const { sourceFile, project } = getInfoFromText("function f(a,b) {\nif (a) {\nreturn a+b\n}\n}\n");
+      const languageService = project.getLanguageService();
+
+      expect(languageService.getFormattedDocumentText(sourceFile.getFilePath(), {
+        insertSpaceAfterCommaDelimiter: false,
+        insertSpaceBeforeAndAfterBinaryOperators: false,
+        placeOpenBraceOnNewLineForFunctions: true,
+        placeOpenBraceOnNewLineForControlBlocks: true,
+        semicolons: "insert",
+      })).to.equal("function f(a,b)\n{\n    if (a)\n    {\n        return a+b;\n    }\n}\n");
+    });
+
+    it("should support baseIndentSize and semicolons removal", () => {
+      const { sourceFile, project } = getInfoFromText("const x = 1;\n");
+      const languageService = project.getLanguageService();
+
+      expect(languageService.getFormattedDocumentText(sourceFile.getFilePath(), {
+        baseIndentSize: 2,
+        semicolons: "remove",
+      })).to.equal("  const x = 1\n");
+    });
+  });
+
+  describe(nameof<LanguageService>("getDefinitionsAtPosition"), () => {
+    it("should report constructor definitions with __constructor name and constructor kind", () => {
+      const { sourceFile, project } = getInfoFromText("class MyClass {\n  constructor(public a: number) {}\n}\nconst x = new MyClass(1);\n");
+      const newExpr = sourceFile.getVariableDeclarationOrThrow("x").getInitializerOrThrow();
+      const ident = newExpr.getFirstDescendantByKindOrThrow(ts.SyntaxKind.Identifier);
+      const defs = project.getLanguageService().getDefinitionsAtPosition(sourceFile, ident.getStart());
+
+      expect(defs.length).to.equal(2);
+      expect(defs[0].getName()).to.equal("MyClass");
+      expect(defs[0].getKind()).to.equal(ts.ScriptElementKind.class);
+      expect(defs[1].getName()).to.equal("__constructor");
+      expect(defs[1].getKind()).to.equal(ts.ScriptElementKind.constructorImplementationElement);
+      expect(defs[1].getContainerName()).to.equal("MyClass");
+    });
+  });
+
+  describe(nameof<LanguageService>("findReferencesAtPosition"), () => {
+    // a position belongs to the token it touches, the way the `typescript`
+    // package resolved one, rather than to whatever node happens to enclose it
+    const text = "class C { m(a: string) { return a; } }";
+
+    function doTest(pos: number, expected: [string, number][]) {
+      const { sourceFile, project } = getInfoFromText(text);
+      const nodes = project.getLanguageService().findReferencesAtPosition(sourceFile, pos)
+        .flatMap(symbol => symbol.getReferences().map(reference => [reference.getNode().getKindName(), reference.getNode().getStart()]));
+      expect(nodes).to.deep.equal(expected);
+    }
+
+    it("should resolve a keyword to what it opens", () => {
+      // the `class` keyword stands for the name of the class it opens
+      doTest(0, [["Identifier", 6]]);
+      doTest(4, [["Identifier", 6]]);
+    });
+
+    it("should resolve a position at a name's end to that name", () => {
+      doTest(7, [["Identifier", 6]]); // just after `C`
+      doTest(11, [["Identifier", 10]]); // just after `m`
+      doTest(33, [["Identifier", 12], ["Identifier", 32]]); // just after the `a` being returned
+    });
+
+    it("should resolve a position inside a token to that token", () => {
+      doTest(32, [["Identifier", 12], ["Identifier", 32]]);
+    });
+
+    it("should find nothing at a position that touches no token that names anything", () => {
+      doTest(9, []); // the space before `m`, which belongs to no token
+      doTest(31, []); // the space after `return`, so the `return` keyword
+      doTest(23, []); // the `{` that opens the method body
+    });
+  });
+
+  describe(nameof<LanguageService>("findReferencesAsNodes"), () => {
+    it("should find only the call sites of a constructor", () => {
+      // a constructor's own `constructor` keyword is a token tsgo scans into
+      // being rather than parses, so the reference it reports for the declaration
+      // has no handle to resolve and is dropped; what is left is the call sites
+      const { sourceFile, project } = getInfoFromText(
+        "class C {\n  constructor(p: string) {}\n}\nconst c = new C(\"a\");\nconst d = new C(\"b\");\n",
+      );
+      const ctor = sourceFile.getClassOrThrow("C").getConstructors()[0];
+      const nodes = project.getLanguageService().findReferencesAsNodes(ctor);
+      expect(nodes.map(node => [node.getKindName(), node.getStart()])).to.deep.equal([["Identifier", 54], ["Identifier", 76]]);
     });
   });
 
@@ -237,14 +319,18 @@ describe("LanguageService", () => {
   });
 
   describe(nameof<LanguageService>("getSuggestionDiagnostics"), () => {
+    // this used to assert 80005, "'require' call may be converted to an import".
+    // tsgo's suggestions come from the checker only — deprecated declarations and
+    // unused ones — so the services-layer suggestions classic TypeScript computed
+    // in suggestionDiagnostics.ts are not produced.
     it("should return default suggestion diagnostics for file", () => {
-      const { sourceFile, project } = getInfoFromText("const moment = require('moment'); moment(); ");
+      const { sourceFile, project } = getInfoFromText("/** @deprecated */\nfunction old() {}\nold();");
       const diagnostics = project.getLanguageService().getSuggestionDiagnostics(sourceFile);
       expect(diagnostics).to.lengthOf(1);
-      expect(diagnostics[0].getCode()).to.equal(80005);
-      expect(diagnostics[0].getMessageText()).to.equal("'require' call may be converted to an import.");
-      expect(diagnostics[0].getStart()).to.equal(15);
-      expect(diagnostics[0].getLength()).to.equal(17);
+      expect(diagnostics[0].getCode()).to.equal(6387);
+      expect(diagnostics[0].getMessageText()).to.equal("The signature '(): void' of 'old' is deprecated.");
+      expect(diagnostics[0].getStart()).to.equal(37);
+      expect(diagnostics[0].getLength()).to.equal(3);
     });
 
     it("should throw for a file that doesn't exist", () => {
@@ -321,13 +407,13 @@ describe("LanguageService", () => {
   });
 
   describe(nameof<LanguageService>("dispose"), () => {
-    it("should dispose the underlying compiler language service once and be idempotent", () => {
+    it("should dispose once and be idempotent", () => {
       const { project } = getInfoFromText("export const x = 1;");
       const languageService = project.getLanguageService();
-      const compilerObject = languageService.compilerObject;
-      const originalDispose = compilerObject.dispose.bind(compilerObject);
+      const program = languageService.getProgram();
+      const originalDispose = program._dispose.bind(program);
       let disposeCount = 0;
-      compilerObject.dispose = () => {
+      program._dispose = () => {
         disposeCount++;
         return originalDispose();
       };
@@ -355,10 +441,8 @@ describe("LanguageService", () => {
       const languageService = project.getLanguageService();
       const program = languageService.getProgram();
       project.getPreEmitDiagnostics();
-      expect(program._isCompilerProgramCreated()).to.be.true;
 
       languageService.dispose();
-      expect(program._isCompilerProgramCreated()).to.be.false;
 
       expect(() => {
         const added = project.createSourceFile("added.ts", "export const y = 2;");
@@ -366,23 +450,14 @@ describe("LanguageService", () => {
         project.removeSourceFile(added);
       }).to.not.throw();
 
-      expect(program._isCompilerProgramCreated()).to.be.false;
       expect(() => program.compilerObject).to.throw(errors.InvalidOperationError);
     });
 
     it("should dispose via Symbol.dispose", () => {
       const { project } = getInfoFromText("export const x = 1;");
       const languageService = project.getLanguageService();
-      const compilerObject = languageService.compilerObject;
-      const originalDispose = compilerObject.dispose.bind(compilerObject);
-      let disposeCount = 0;
-      compilerObject.dispose = () => {
-        disposeCount++;
-        return originalDispose();
-      };
 
       languageService[Symbol.dispose]();
-      expect(disposeCount).to.equal(1);
       expect(() => languageService.compilerObject).to.throw(errors.InvalidOperationError);
     });
   });

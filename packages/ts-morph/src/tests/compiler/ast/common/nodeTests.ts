@@ -235,7 +235,7 @@ describe("Node", () => {
   describe(nameof<Node>("getParentSyntaxList"), () => {
     it("should return undefined for an end of file token", () => {
       const { sourceFile } = getInfoFromText("class C {}");
-      const endOfFileToken = sourceFile.getFirstChildByKindOrThrow(SyntaxKind.EndOfFileToken);
+      const endOfFileToken = sourceFile.getFirstChildByKindOrThrow(SyntaxKind.EndOfFile);
       expect(endOfFileToken.getParentSyntaxList()).to.be.undefined;
     });
   });
@@ -1761,7 +1761,7 @@ class MyClass {
 
     it("should iterate over all the children of a source file", () => {
       const { sourceFile } = getInfoFromText("class Test {} interface Interface {}");
-      doNodeCbSyntaxKindTest(sourceFile, [SyntaxKind.ClassDeclaration, SyntaxKind.InterfaceDeclaration, SyntaxKind.EndOfFileToken]);
+      doNodeCbSyntaxKindTest(sourceFile, [SyntaxKind.ClassDeclaration, SyntaxKind.InterfaceDeclaration, SyntaxKind.EndOfFile]);
     });
 
     it("should iterate over all the children when it includes an array", () => {
@@ -1891,7 +1891,7 @@ class MyClass {
         SyntaxKind.Identifier,
         SyntaxKind.InterfaceDeclaration,
         SyntaxKind.Identifier,
-        SyntaxKind.EndOfFileToken,
+        SyntaxKind.EndOfFile,
       ]);
     });
 
@@ -1936,7 +1936,7 @@ class MyClass {
         SyntaxKind.ClassDeclaration,
         SyntaxKind.InterfaceDeclaration,
         SyntaxKind.Identifier,
-        SyntaxKind.EndOfFileToken,
+        SyntaxKind.EndOfFile,
       ], (node, traversal) => {
         if (node.getKind() === SyntaxKind.ClassDeclaration)
           traversal.skip();
@@ -1951,7 +1951,7 @@ class MyClass {
         SyntaxKind.PropertyDeclaration,
         SyntaxKind.InterfaceDeclaration,
         SyntaxKind.Identifier,
-        SyntaxKind.EndOfFileToken,
+        SyntaxKind.EndOfFile,
       ], (node, traversal) => {
         if (node.getKind() === SyntaxKind.PropertyDeclaration)
           traversal.up();
@@ -2002,7 +2002,7 @@ class MyClass {
           SyntaxKind.Block,
           SyntaxKind.Identifier,
           SyntaxKind.Identifier,
-          SyntaxKind.EndOfFileToken,
+          SyntaxKind.EndOfFile,
         ],
         [
           [SyntaxKind.ClassDeclaration, SyntaxKind.InterfaceDeclaration],
@@ -2057,7 +2057,7 @@ class MyClass {
       const { sourceFile } = getInfoFromText("class Test { prop: string; prop2: string; } interface Interface { prop: string; }");
       doNodeArrayCbSyntaxKindTest(
         sourceFile,
-        [SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.StringKeyword, SyntaxKind.EndOfFileToken],
+        [SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.StringKeyword, SyntaxKind.EndOfFile],
         [
           [SyntaxKind.ClassDeclaration, SyntaxKind.InterfaceDeclaration],
           [SyntaxKind.PropertyDeclaration, SyntaxKind.PropertyDeclaration],
@@ -2074,7 +2074,7 @@ class MyClass {
       const { sourceFile } = getInfoFromText("class Test { prop: string; prop2: string; } interface Interface { prop: string; }");
       doNodeArrayCbSyntaxKindTest(
         sourceFile,
-        [SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.StringKeyword, SyntaxKind.EndOfFileToken],
+        [SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.StringKeyword, SyntaxKind.EndOfFile],
         [
           [SyntaxKind.ClassDeclaration, SyntaxKind.InterfaceDeclaration],
           [SyntaxKind.PropertySignature],
@@ -2157,7 +2157,7 @@ class MyClass {
       runTest(
         "class T {} interface I {}",
         sourceFile => sourceFile,
-        [SyntaxKind.ClassDeclaration, SyntaxKind.InterfaceDeclaration, SyntaxKind.EndOfFileToken],
+        [SyntaxKind.ClassDeclaration, SyntaxKind.InterfaceDeclaration, SyntaxKind.EndOfFile],
       );
     });
 
@@ -2165,7 +2165,7 @@ class MyClass {
       runTest(
         "// testing\nclass T {}",
         sourceFile => sourceFile,
-        [SyntaxKind.ClassDeclaration, SyntaxKind.EndOfFileToken],
+        [SyntaxKind.ClassDeclaration, SyntaxKind.EndOfFile],
       );
     });
 
@@ -2190,7 +2190,7 @@ class MyClass {
       runTest(
         "class T {} interface I {}",
         sourceFile => sourceFile,
-        [SyntaxKind.ClassDeclaration, SyntaxKind.Identifier, SyntaxKind.InterfaceDeclaration, SyntaxKind.Identifier, SyntaxKind.EndOfFileToken],
+        [SyntaxKind.ClassDeclaration, SyntaxKind.Identifier, SyntaxKind.InterfaceDeclaration, SyntaxKind.Identifier, SyntaxKind.EndOfFile],
       );
     });
   });
@@ -2277,6 +2277,160 @@ class MyClass {
   function getExpectedForgottenMessage(nodeText: string) {
     return `Attempted to get information from a node that was removed or forgotten.\n\nNode text: ${nodeText}`;
   }
+
+  describe(nameof<Node>("getIndentationLevel"), () => {
+    function doTest(text: string, selectNode: (sourceFile: SourceFile) => Node, expected: number) {
+      const { sourceFile } = getInfoFromText(text);
+      expect(selectNode(sourceFile).getIndentationLevel()).to.equal(expected);
+    }
+
+    const fourSpaceClass = "class C {\n    m() {\n        const x = 1;\n    }\n}\n";
+    const twoSpaceClass = "class C {\n  m() {\n    a();\n  }\n}\n";
+    const allmanClass = "class C\n{\n    m()\n    {\n        const x = 1;\n    }\n}\n";
+
+    function getCloseBraces(sourceFile: SourceFile) {
+      return sourceFile.getDescendantsOfKind(SyntaxKind.CloseBraceToken);
+    }
+
+    it("should get the level of a node that starts its own line", () => {
+      doTest(fourSpaceClass, sourceFile => sourceFile.getClassOrThrow("C"), 0);
+      doTest(fourSpaceClass, sourceFile => sourceFile.getClassOrThrow("C").getMethodOrThrow("m"), 1);
+      doTest(fourSpaceClass, sourceFile => sourceFile.getClassOrThrow("C").getMethodOrThrow("m").getStatements()[0], 2);
+    });
+
+    it("should not indent a closing brace past the block it closes", () => {
+      const { sourceFile } = getInfoFromText(fourSpaceClass);
+      expect(getCloseBraces(sourceFile).map(b => b.getIndentationLevel())).to.deep.equal([1, 0]);
+    });
+
+    it("should not indent a closing brace past the block it closes when nested", () => {
+      const { sourceFile } = getInfoFromText("function f() {\n    if (true) {\n        a();\n    }\n}\n");
+      expect(getCloseBraces(sourceFile).map(b => b.getIndentationLevel())).to.deep.equal([1, 0]);
+    });
+
+    it("should not indent braces past their block when using allman style", () => {
+      const { sourceFile } = getInfoFromText(allmanClass);
+      expect(getCloseBraces(sourceFile).map(b => b.getIndentationLevel())).to.deep.equal([1, 0]);
+      expect(sourceFile.getDescendantsOfKind(SyntaxKind.OpenBraceToken).map(b => b.getIndentationLevel())).to.deep.equal([0, 1]);
+      doTest(allmanClass, sourceFile => sourceFile.getClassOrThrow("C").getMethodOrThrow("m").getBodyOrThrow(), 1);
+    });
+
+    it("should get a fractional level when the file's indentation is not a whole number of levels", () => {
+      // the default setting is four spaces, so a two space file sits at half a level
+      doTest(twoSpaceClass, sourceFile => sourceFile.getClassOrThrow("C").getMethodOrThrow("m").getBodyOrThrow(), 0.5);
+      doTest(twoSpaceClass, sourceFile => sourceFile.getClassOrThrow("C").getMethodOrThrow("m").getStatements()[0], 1.5);
+      doTest("class C {\n   m() {\n      a();\n   }\n}\n", sourceFile => sourceFile.getClassOrThrow("C").getMethodOrThrow("m").getBodyOrThrow(), 0.75);
+    });
+
+    it("should use the indentation of the line for a node that starts partway through one", () => {
+      doTest(twoSpaceClass, sourceFile => sourceFile.getClassOrThrow("C").getMethodOrThrow("m").getStatements()[0].getLastChildOrThrow(), 1);
+    });
+
+    it("should treat a tab as a tab stop", () => {
+      doTest("class C {\n\tm() {\n\t\ta();\n\t}\n}\n", sourceFile => sourceFile.getClassOrThrow("C").getMethodOrThrow("m").getBodyOrThrow(), 1);
+    });
+
+    it("should line a doc comment's contents up under its asterisks", () => {
+      doTest("/**\n * @example\n */\nfunction test() {}", sourceFile => sourceFile.getFunctions()[0].getJsDocs()[0].getTags()[0], 0);
+      doTest(
+        "class C {\n    /**\n     * @example\n     */\n    m() {}\n}",
+        sourceFile => sourceFile.getClassOrThrow("C").getMethodOrThrow("m").getJsDocs()[0].getTags()[0],
+        1,
+      );
+    });
+
+    it("should indent a node written between a list's brackets a level past the line they opened on", () => {
+      // the entries of a list are a level in even when they share the line their bracket is on
+      doTest(`import { a } from "./b";`, sourceFile => sourceFile.getImportDeclarations()[0].getNamedImports()[0], 1);
+      doTest(`import { a } from "./b";`, sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.CloseBraceToken)[0], 1);
+      doTest("function f(a: string) {}", sourceFile => sourceFile.getFunctionOrThrow("f").getParameters()[0], 1);
+      doTest("function f() {}", sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.CloseParenToken)[0], 1);
+      doTest("foo(a);", sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.CloseParenToken)[0], 1);
+      doTest("const x = 1;", sourceFile => sourceFile.getVariableDeclarationOrThrow("x"), 1);
+      // ... but only where an entry could begin, so the rest of an entry is not
+      doTest("const x = 1;", sourceFile => sourceFile.getVariableDeclarationOrThrow("x").getInitializerOrThrow(), 0);
+    });
+
+    it("should keep a function written as a list entry at the list's own level", () => {
+      // so that `run(() => {` opens its block at the level `run` is at
+      doTest("run(() => {\n    a();\n});\n", sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.ArrowFunction)[0], 0);
+      doTest("const f = () => {\n    a();\n};\n", sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.CloseParenToken)[0], 0);
+    });
+
+    it("should line a wrapped list's separators and closing bracket up under its entries", () => {
+      const wrapped = "foo(\n    a,\n    b,\n);\n";
+      doTest(wrapped, sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.CommaToken)[1], 1);
+      doTest(wrapped, sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.CloseParenToken)[0], 1);
+      doTest("enum E {\n    A,\n    B,\n}\n", sourceFile => getCloseBraces(sourceFile)[0], 1);
+    });
+
+    it("should indent a node trailing a construct that wrapped a level past that construct", () => {
+      doTest("const x = {\n    a: 1,\n};\n", sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.SemicolonToken)[0], 1);
+      doTest(`import {\n    a,\n} from "./b";\n`, sourceFile => sourceFile.getImportDeclarations()[0].getModuleSpecifier(), 1);
+    });
+
+    it("should keep a keyword that resumes a construct after its brace at that construct's level", () => {
+      doTest("if (a) {\n    b();\n} else {\n    c();\n}\n", sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.ElseKeyword)[0], 0);
+      doTest("try {\n    a();\n} catch (e) {\n    b();\n}\n", sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.CatchClause)[0], 0);
+      doTest("do {\n    a();\n} while (b);\n", sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.WhileKeyword)[0], 0);
+      // the brace is what it resumes from, wherever that brace was written
+      doTest("if (a)\n{\n    b();\n}\nelse\n{\n    c();\n}\n", sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.ElseKeyword)[0], 0);
+      doTest("if (a) {\n    b();\n} /* x */ else {\n    c();\n}\n", sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.ElseKeyword)[0], 0);
+      // ... and without one there is nothing to resume from, so it indents
+      doTest("if (a)\n    b();\nelse\n    c();\n", sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.ElseKeyword)[0], 1);
+      // a member is not resuming anything, whichever line the brace before it is on
+      doTest("class C {\n    m() {}\n    static x = 1;\n}\n", sourceFile => sourceFile.getClassOrThrow("C").getPropertyOrThrow("x"), 1);
+      doTest("class C {\n    m() {} static x = 1;\n}\n", sourceFile => sourceFile.getClassOrThrow("C").getPropertyOrThrow("x"), 1);
+    });
+
+    it("should not let a type argument list stand in for the parameters or arguments it precedes", () => {
+      doTest("function f<T>(a: string) {}", sourceFile => sourceFile.getFunctionOrThrow("f").getParameters()[0], 1);
+      doTest("function f<T>(a: string) {}", sourceFile => sourceFile.getFunctionOrThrow("f").getTypeParameters()[0], 1);
+      doTest("class C {\n    m<T>(a: T) {}\n}\n", sourceFile => sourceFile.getClassOrThrow("C").getMethodOrThrow("m").getParameters()[0], 2);
+      doTest("foo<number>(a, b);", sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression)[0].getArguments()[0], 1);
+    });
+
+    it("should handle a file with nothing in it", () => {
+      doTest("", sourceFile => sourceFile, 0);
+      doTest("", sourceFile => sourceFile.getLastChildByKindOrThrow(SyntaxKind.EndOfFile), 0);
+      doTest("// just a comment\n", sourceFile => sourceFile.getLastChildByKindOrThrow(SyntaxKind.EndOfFile), 0);
+    });
+
+    it("should take an object literal's brace from its own line", () => {
+      // the brace is written wherever the expression holding it already is
+      doTest("foo({\n    a: 1,\n});\n", sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.ObjectLiteralExpression)[0], 0);
+      doTest(
+        "const x = {\n    a: 1,\n    b: {\n        c: 2,\n    },\n};\n",
+        sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.ObjectLiteralExpression)[1],
+        1,
+      );
+    });
+
+    it("should report the level a node would be written at rather than the one it has", () => {
+      doTest("class C {\n        m() {\n            a();\n        }\n}\n", sourceFile => sourceFile.getClassOrThrow("C").getMethodOrThrow("m"), 1);
+      doTest("class C {\nm() {\na();\n}\n}\n", sourceFile => sourceFile.getClassOrThrow("C").getMethodOrThrow("m"), 1);
+    });
+
+    it("should count one level per tab when the indentation text is a tab", () => {
+      const project = new Project({ useInMemoryFileSystem: true, manipulationSettings: { indentationText: IndentationText.Tab } });
+      const sourceFile = project.createSourceFile("/a.ts", "class C {\n\tm() {\n\t\ta();\n\t}\n}\n");
+      const method = sourceFile.getClassOrThrow("C").getMethodOrThrow("m");
+      expect(method.getBodyOrThrow().getIndentationLevel()).to.equal(1);
+      expect(method.getStatements()[0].getIndentationLevel()).to.equal(2);
+      method.setBodyText("b();");
+      expect(sourceFile.getFullText()).to.equal("class C {\n\tm() {\n\t\tb();\n\t}\n}\n");
+    });
+  });
+
+  describe(nameof<Node>("getIndentationText"), () => {
+    it("should get the text of a closing brace's own line", () => {
+      const { sourceFile } = getInfoFromText("class C {\n    m() {\n        const x = 1;\n    }\n}\n");
+      const closeBraces = sourceFile.getDescendantsOfKind(SyntaxKind.CloseBraceToken);
+      expect(closeBraces.map(b => b.getIndentationText())).to.deep.equal(["    ", ""]);
+      expect(closeBraces.map(b => b.getChildIndentationText())).to.deep.equal(["        ", "    "]);
+      expect(closeBraces.map(b => b.getChildIndentationLevel())).to.deep.equal([2, 1]);
+    });
+  });
 
   describe(nameof<Node>("getNonWhitespaceStart"), () => {
     function doTest(text: string, selectNode: (sourceFile: SourceFile) => Node, expected: number) {
@@ -2655,7 +2809,7 @@ class MyClass {
         sourceFile => sourceFile,
         traversal => {
           if (ts.isJsxText(traversal.currentNode))
-            return traversal.factory.updateJsxText(traversal.currentNode, "\n  world\n", false);
+            return traversal.factory.createJsxText("\n  world\n", false);
           return traversal.visitChildren();
         },
         "const x = <>\n  world\n</>;",
@@ -2707,6 +2861,72 @@ class MyClass {
 
     it("should throw when it doesn't exist", () => {
       doTest("const t = 5;\nclass U {}\ninterface I", "m", undefined);
+    });
+  });
+
+  describe(nameof<Node>("getSymbol"), () => {
+    function doTest(text: string, kind: SyntaxKind, expectedName: string | undefined) {
+      const { sourceFile } = getInfoFromText(text);
+      const node = sourceFile.getFirstDescendantByKindOrThrow(kind);
+      expect(node.getSymbol()?.getName()).to.equal(expectedName);
+    }
+
+    it("should get the symbol of a named declaration", () => {
+      doTest("class C {}", SyntaxKind.ClassDeclaration, "C");
+    });
+
+    it("should get the symbol of an identifier", () => {
+      doTest("const t = 5;", SyntaxKind.Identifier, "t");
+    });
+
+    it("should get the symbol of an import specifier", () => {
+      doTest(`import { a as b } from "./other";`, SyntaxKind.ImportSpecifier, "b");
+    });
+
+    // the anonymous declarations below have no name for the checker to be asked
+    // with, so they are answered by asking the declaration itself
+    it("should get the symbol of an arrow function", () => {
+      doTest("const t = (a: number) => a;", SyntaxKind.ArrowFunction, "__function");
+    });
+
+    it("should get the symbol of an anonymous function expression", () => {
+      doTest("const t = function (a: number) { return a; };", SyntaxKind.FunctionExpression, "__function");
+    });
+
+    it("should get the symbol of an object literal expression", () => {
+      doTest("const t = { p: 1 };", SyntaxKind.ObjectLiteralExpression, "__object");
+    });
+
+    it("should get the symbol of a type literal", () => {
+      doTest("type T = { p: number };", SyntaxKind.TypeLiteral, "__type");
+    });
+
+    it("should get the symbol of a mapped type", () => {
+      doTest(`type T = { [K in "a"]: number };`, SyntaxKind.MappedType, "__type");
+    });
+
+    it("should get the symbol of a call signature", () => {
+      doTest("interface I { (a: string): void; }", SyntaxKind.CallSignature, "__call");
+    });
+
+    it("should get the symbol of a construct signature", () => {
+      doTest("interface I { new (a: string): I; }", SyntaxKind.ConstructSignature, "__new");
+    });
+
+    it("should get the symbol of an index signature", () => {
+      doTest("interface I { [key: string]: any; }", SyntaxKind.IndexSignature, "__index");
+    });
+
+    it("should get the symbol of a constructor", () => {
+      doTest("class C { constructor() {} }", SyntaxKind.Constructor, "__constructor");
+    });
+
+    it("should get the symbol of an export assignment", () => {
+      doTest("class C {}\nexport = C;", SyntaxKind.ExportAssignment, "export=");
+    });
+
+    it("should return undefined for a node that declares nothing", () => {
+      doTest("const t = [1, 2, 3];", SyntaxKind.ArrayLiteralExpression, undefined);
     });
   });
 
@@ -2784,7 +3004,7 @@ class MyClass {
         const { sourceFile } = getInfoFromText("export { T };\n// comment\n");
         const comment = sourceFile.getStatementsWithComments()[1];
         expect(comment.getIndentationLevel()).to.equal(0);
-        expect(sourceFile.getFirstChildByKindOrThrow(SyntaxKind.EndOfFileToken).getIndentationLevel()).to.equal(0);
+        expect(sourceFile.getFirstChildByKindOrThrow(SyntaxKind.EndOfFile).getIndentationLevel()).to.equal(0);
       }
     });
 

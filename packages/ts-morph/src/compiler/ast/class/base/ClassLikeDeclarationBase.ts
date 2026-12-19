@@ -650,8 +650,9 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
       if (extendsClause == null)
         return undefined;
 
+      // a class's `extends` names an expression, so the compiler parses it as one
       const types = extendsClause.getTypeNodes();
-      return types.length === 0 ? undefined : types[0];
+      return types.length === 0 ? undefined : types[0] as ExpressionWithTypeArguments;
     }
 
     addMembers(members: string | WriterFunction | ReadonlyArray<string | WriterFunction | ClassMemberStructures>) {
@@ -1204,13 +1205,16 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
 
     getDerivedClasses() {
       const classes = getImmediateDerivedClasses(this);
+      const seen = new Set(classes);
 
       for (let i = 0; i < classes.length; i++) {
         const derivedClasses = getImmediateDerivedClasses(classes[i]);
         for (const derivedClass of derivedClasses) {
           // don't allow circular references
-          if (derivedClass !== (this as ClassLikeDeclarationBaseSpecific) && classes.indexOf(derivedClass) === -1)
+          if (derivedClass !== (this as ClassLikeDeclarationBaseSpecific) && !seen.has(derivedClass)) {
+            seen.add(derivedClass);
             classes.push(derivedClass);
+          }
         }
       }
 
