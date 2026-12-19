@@ -150,7 +150,7 @@ import { FileSystemRefreshResult } from "ts-morph";
 const result = await sourceFile.refreshFromFileSystem(); // or refreshFromFileSystemSync()
 ```
 
-This is useful when you are using a file system watcher and want to refresh a source file from the file system based on changes.
+This is useful when you are using a file system watcher and want to refresh a source file from the file system based on changes. See [File Watching](../setup/file-watching) for a complete example.
 
 If the file was _updated_: All the child nodes of the source file will be forgotten and you will have to renavigate the file.
 If the file was _deleted_: The source file will be removed and all its nodes forgotten.
