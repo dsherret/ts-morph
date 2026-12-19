@@ -1,4 +1,6 @@
 import {
+  ArrayBindingPattern,
+  BindingElement,
   CallExpression,
   CallLikeExpression,
   CallSignatureDeclaration,
@@ -34,6 +36,7 @@ import {
   ModuleDeclarationKind,
   Node,
   NumericLiteral,
+  ObjectBindingPattern,
   ObjectLiteralExpression,
   ParameterDeclaration,
   Program,
@@ -63,6 +66,7 @@ import {
   VariableDeclaration,
   VariableDeclarationKind,
   VariableStatement,
+  Writers,
 } from "../../packages/ts-morph/src/main";
 
 let project: Project,
@@ -113,4 +117,7 @@ let project: Project,
   program: Program,
   typeChecker: TypeChecker,
   typeParameter: TypeParameterDeclaration,
-  callLikeExpression: CallLikeExpression;
+  callLikeExpression: CallLikeExpression,
+  objectBindingPattern: ObjectBindingPattern,
+  arrayBindingPattern: ArrayBindingPattern,
+  bindingElement: BindingElement;
