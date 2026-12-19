@@ -9351,6 +9351,8 @@ export declare class Symbol {
   getTypeAtLocation(node: Node): Type<ts.Type>;
   /** Gets the fully qualified name. */
   getFullyQualifiedName(): string;
+  /** Gets the documentation comment of the symbol. */
+  getDocumentationComment(): SymbolDisplayPart[];
   /** Gets the JS doc tag infos of the symbol. */
   getJsDocTags(): JSDocTagInfo[];
 }
