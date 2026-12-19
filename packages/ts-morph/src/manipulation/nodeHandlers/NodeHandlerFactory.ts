@@ -1,6 +1,7 @@
 import { errors, ts } from "@ts-morph/common";
 import { Node, SourceFile } from "../../compiler";
 import { CompilerFactory } from "../../factories";
+import { CaseBlockClauseInsertionHandler, CaseBlockClauseInsertionHandlerOptions } from "./CaseBlockClauseInsertionHandler";
 import { ChangeChildOrderParentHandler } from "./ChangeChildOrderParentHandler";
 import { DefaultParentHandler } from "./DefaultParentHandler";
 import { ForgetChangedNodeHandler } from "./ForgetChangedNodeHandler";
@@ -127,6 +128,13 @@ export class NodeHandlerFactory {
 
   getForTryOrForget(handler: NodeHandler) {
     return new TryOrForgetNodeHandler(handler);
+  }
+
+  getForCaseBlockClauseInsertion(parent: Node, opts: CaseBlockClauseInsertionHandlerOptions) {
+    const sourceFile = parent.getSourceFile();
+    const compilerFactory = sourceFile._context.compilerFactory;
+    const parentHandler = new CaseBlockClauseInsertionHandler(compilerFactory, opts);
+    return new ParentFinderReplacementNodeHandler(compilerFactory, parentHandler, parent);
   }
 
   getForChangingChildOrder(opts: ReplaceTreeChangingChildOrderOptions) {
