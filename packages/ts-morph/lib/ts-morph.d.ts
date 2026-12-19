@@ -2449,8 +2449,34 @@ export declare class BindingElement extends BindingElementBase<ts.BindingElement
    * For example in `const { a: b } = { a: 5 }`, `a` would be the property name.
    */
   getPropertyNameNode(): PropertyName | undefined;
+  /**
+   * Sets the property name.
+   * @param propertyName - Property name to set. Removes the property name if empty or whitespace.
+   */
+  setPropertyName(propertyName: string): this;
+  /** Removes the property name. */
+  removePropertyName(): this;
+  /**
+   * Sets the initializer.
+   * @param textOrWriterFunction - Text or writer function to set for the initializer.
+   */
+  setInitializer(textOrWriterFunction: string | WriterFunction): this;
+  /** Gets if this is a rest binding element (ex. `...rest`). */
+  isRest(): boolean;
+  /**
+   * Sets if this is a rest binding element.
+   * @param value - Whether this should be a rest binding element.
+   */
+  setIsRest(value: boolean): this;
   /** Removes this binding element. */
   remove(): void;
+  /**
+   * Sets the node from a structure.
+   * @param structure - Structure to set the node with.
+   */
+  set(structure: Partial<BindingElementStructure>): this;
+  /** Gets the structure equivalent to this node. */
+  getStructure(): BindingElementStructure;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.BindingElement>;
   /** @inheritdoc **/
@@ -2458,8 +2484,66 @@ export declare class BindingElement extends BindingElementBase<ts.BindingElement
 }
 
 export declare class ObjectBindingPattern extends Node<ts.ObjectBindingPattern> {
+  /**
+   * Gets an element by name or returns undefined if it doesn't exist.
+   * @param name - Name of the binding element.
+   */
+  getElement(name: string): BindingElement | undefined;
+  /**
+   * Gets an element by a find function or returns undefined if it doesn't exist.
+   * @param findFunction - Function to use to find the binding element.
+   */
+  getElement(findFunction: (element: BindingElement) => boolean): BindingElement | undefined;
+  /**
+   * Gets an element by name or throws if it doesn't exist.
+   * @param name - Name of the binding element.
+   * @param message - Optional error message.
+   */
+  getElementOrThrow(name: string, message?: string | (() => string)): BindingElement;
+  /**
+   * Gets an element by a find function or throws if it doesn't exist.
+   * @param findFunction - Function to use to find the binding element.
+   * @param message - Optional error message.
+   */
+  getElementOrThrow(findFunction: (element: BindingElement) => boolean, message?: string | (() => string)): BindingElement;
   /** Gets the object binding pattern's elements. */
   getElements(): BindingElement[];
+  /**
+   * Adds an element to the object binding pattern.
+   * @param structureOrText - Structure, text, or writer function to add as an element.
+   * @param options - Options.
+   */
+  addElement(structureOrText: OptionalKind<BindingElementStructure> | string | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): BindingElement;
+  /**
+   * Adds elements to the object binding pattern.
+   * @param structuresOrTexts - Structures, texts, or writer function to add as elements.
+   * @param options - Options.
+   */
+  addElements(structuresOrTexts: ReadonlyArray<OptionalKind<BindingElementStructure> | string | WriterFunction> | string | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): BindingElement[];
+  /**
+   * Inserts an element into the object binding pattern.
+   * @param index - Child index to insert at.
+   * @param structureOrText - Structure, text, or writer function to insert as an element.
+   * @param options - Options.
+   */
+  insertElement(index: number, structureOrText: OptionalKind<BindingElementStructure> | string | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): BindingElement;
+  /**
+   * Inserts elements into the object binding pattern.
+   * @param index - Child index to insert at.
+   * @param structuresOrTexts - Structures, texts, or writer function to insert as elements.
+   * @param options - Options.
+   */
+  insertElements(index: number, structuresOrTexts: ReadonlyArray<OptionalKind<BindingElementStructure> | string | WriterFunction> | string | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): BindingElement[];
+  /** Gets the indentation level of the current node. */
+  getIndentationLevel(): number;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.ObjectBindingPattern>;
   /** @inheritdoc **/
@@ -10781,7 +10865,7 @@ export type TypeElementMemberStructures = CallSignatureDeclarationStructure | Co
 export type InterfaceMemberStructures = TypeElementMemberStructures;
 export type ObjectLiteralExpressionPropertyStructures = PropertyAssignmentStructure | ShorthandPropertyAssignmentStructure | SpreadAssignmentStructure | GetAccessorDeclarationStructure | SetAccessorDeclarationStructure | MethodDeclarationStructure;
 export type JsxStructures = JsxAttributeStructure | JsxSpreadAttributeStructure | JsxElementStructure | JsxSelfClosingElementStructure;
-export type Structures = ImportAttributeStructure | StatementStructures | ClassMemberStructures | EnumMemberStructure | InterfaceMemberStructures | ObjectLiteralExpressionPropertyStructures | JsxStructures | FunctionDeclarationOverloadStructure | MethodDeclarationOverloadStructure | ConstructorDeclarationOverloadStructure | ParameterDeclarationStructure | TypeParameterDeclarationStructure | SourceFileStructure | ExportSpecifierStructure | ImportSpecifierStructure | VariableDeclarationStructure | JSDocStructure | JSDocTagStructure | DecoratorStructure;
+export type Structures = BindingElementStructure | ImportAttributeStructure | StatementStructures | ClassMemberStructures | EnumMemberStructure | InterfaceMemberStructures | ObjectLiteralExpressionPropertyStructures | JsxStructures | FunctionDeclarationOverloadStructure | MethodDeclarationOverloadStructure | ConstructorDeclarationOverloadStructure | ParameterDeclarationStructure | TypeParameterDeclarationStructure | SourceFileStructure | ExportSpecifierStructure | ImportSpecifierStructure | VariableDeclarationStructure | JSDocStructure | JSDocTagStructure | DecoratorStructure;
 
 export interface AbstractableNodeStructure {
   isAbstract?: boolean;
@@ -10915,6 +10999,16 @@ export interface TypeElementMemberedNodeStructure {
 
 export interface TypeParameteredNodeStructure {
   typeParameters?: (OptionalKind<TypeParameterDeclarationStructure> | string)[];
+}
+
+export interface BindingElementStructure extends Structure, BindingElementSpecificStructure, BindingNamedNodeStructure, InitializerExpressionableNodeStructure {
+}
+
+interface BindingElementSpecificStructure extends KindedStructure<StructureKind.BindingElement> {
+  /** Property name when renaming or nesting in an object binding pattern (ex. `a` in `{ a: b }`). */
+  propertyName?: string;
+  /** Whether this is a rest binding element (ex. `...rest`). */
+  isRest?: boolean;
 }
 
 export interface ClassLikeDeclarationBaseStructure extends NameableNodeStructure, ClassLikeDeclarationBaseSpecificStructure, ImplementsClauseableNodeStructure, DecoratableNodeStructure, TypeParameteredNodeStructure, JSDocableNodeStructure, AbstractableNodeStructure {
@@ -11282,6 +11376,12 @@ export declare const Structure: {
       readonly hasName: <T extends Structure>(structure: T) => structure is T & {
           name: string;
       };
+      /** Gets if the provided structure is a BindingElementStructure. */
+      readonly isBindingElement: (structure: unknown) => structure is BindingElementStructure;
+      /** Gets if the provided structure is a BindingNamedNodeStructure. */
+      readonly isBindingNamed: <T>(structure: T) => structure is T & BindingNamedNodeStructure;
+      /** Gets if the provided structure is a InitializerExpressionableNodeStructure. */
+      readonly isInitializerExpressionable: <T>(structure: T) => structure is T & InitializerExpressionableNodeStructure;
       /** Gets if the provided structure is a CallSignatureDeclarationStructure. */
       readonly isCallSignature: (structure: unknown) => structure is CallSignatureDeclarationStructure;
       /** Gets if the provided structure is a JSDocableNodeStructure. */
@@ -11334,8 +11434,6 @@ export declare const Structure: {
       readonly isEnumMember: (structure: unknown) => structure is EnumMemberStructure;
       /** Gets if the provided structure is a PropertyNamedNodeStructure. */
       readonly isPropertyNamed: <T>(structure: T) => structure is T & PropertyNamedNodeStructure;
-      /** Gets if the provided structure is a InitializerExpressionableNodeStructure. */
-      readonly isInitializerExpressionable: <T>(structure: T) => structure is T & InitializerExpressionableNodeStructure;
       /** Gets if the provided structure is a ExportAssignmentStructure. */
       readonly isExportAssignment: (structure: unknown) => structure is ExportAssignmentStructure;
       /** Gets if the provided structure is a ExportDeclarationStructure. */
@@ -11404,8 +11502,6 @@ export declare const Structure: {
       readonly isModuleNamed: <T>(structure: T) => structure is T & ModuleNamedNodeStructure;
       /** Gets if the provided structure is a ParameterDeclarationStructure. */
       readonly isParameter: (structure: unknown) => structure is ParameterDeclarationStructure;
-      /** Gets if the provided structure is a BindingNamedNodeStructure. */
-      readonly isBindingNamed: <T>(structure: T) => structure is T & BindingNamedNodeStructure;
       /** Gets if the provided structure is a TypedNodeStructure. */
       readonly isTyped: <T>(structure: T) => structure is T & TypedNodeStructure;
       /** Gets if the provided structure is a ScopeableNodeStructure. */
@@ -11484,7 +11580,8 @@ export declare enum StructureKind {
   TypeAlias = 38,
   TypeParameter = 39,
   VariableDeclaration = 40,
-  VariableStatement = 41
+  VariableStatement = 41,
+  BindingElement = 42
 }
 
 export interface TypeAliasDeclarationStructure extends Structure, TypeAliasDeclarationSpecificStructure, NamedNodeStructure, TypedNodeStructure, TypeParameteredNodeStructure, JSDocableNodeStructure, AmbientableNodeStructure, ExportableNodeStructure {
