@@ -2513,6 +2513,40 @@ interface ClassLikeDeclarationBaseSpecific {
   /** Gets the static blocks. */
   getStaticBlocks(): ClassStaticBlockDeclaration[];
   /**
+   * Adds an index signature.
+   * @param structure - Structure representing the index signature.
+   */
+  addIndexSignature(structure: OptionalKind<IndexSignatureDeclarationStructure>): IndexSignatureDeclaration;
+  /**
+   * Adds index signatures.
+   * @param structures - Structures representing the index signatures.
+   */
+  addIndexSignatures(structures: ReadonlyArray<OptionalKind<IndexSignatureDeclarationStructure>>): IndexSignatureDeclaration[];
+  /**
+   * Inserts an index signature.
+   * @param index - Child index to insert at.
+   * @param structure - Structure representing the index signature.
+   */
+  insertIndexSignature(index: number, structure: OptionalKind<IndexSignatureDeclarationStructure>): IndexSignatureDeclaration;
+  /**
+   * Inserts index signatures.
+   * @param index - Child index to insert at.
+   * @param structures - Structures representing the index signatures.
+   */
+  insertIndexSignatures(index: number, structures: ReadonlyArray<OptionalKind<IndexSignatureDeclarationStructure>>): IndexSignatureDeclaration[];
+  /**
+   * Gets the first index signature by a find function.
+   * @param findFunction - Function to find the index signature by.
+   */
+  getIndexSignature(findFunction: (member: IndexSignatureDeclaration) => boolean): IndexSignatureDeclaration | undefined;
+  /**
+   * Gets the first index signature by a find function or throws if not found.
+   * @param findFunction - Function to find the index signature by.
+   */
+  getIndexSignatureOrThrow(findFunction: (member: IndexSignatureDeclaration) => boolean, message?: string | (() => string)): IndexSignatureDeclaration;
+  /** Gets the class index signatures. */
+  getIndexSignatures(): IndexSignatureDeclaration[];
+  /**
    * Add get accessor.
    * @param structure - Structure representing the get accessor.
    */
@@ -2871,7 +2905,7 @@ export type ClassInstancePropertyTypes = ClassPropertyTypes | ParameterDeclarati
 export type ClassInstanceMemberTypes = MethodDeclaration | ClassInstancePropertyTypes;
 export type ClassStaticPropertyTypes = PropertyDeclaration | GetAccessorDeclaration | SetAccessorDeclaration;
 export type ClassStaticMemberTypes = MethodDeclaration | ClassStaticBlockDeclaration | ClassStaticPropertyTypes;
-export type ClassMemberTypes = MethodDeclaration | PropertyDeclaration | GetAccessorDeclaration | SetAccessorDeclaration | ConstructorDeclaration | ClassStaticBlockDeclaration;
+export type ClassMemberTypes = MethodDeclaration | PropertyDeclaration | GetAccessorDeclaration | SetAccessorDeclaration | ConstructorDeclaration | ClassStaticBlockDeclaration | IndexSignatureDeclaration;
 type ClassLikeDeclarationBaseExtensionType = Node<ts.ClassLikeDeclarationBase>;
 type ClassLikeDeclarationBaseSpecificExtensionType = Node<ts.ClassLikeDeclarationBase> & HeritageClauseableNode & ModifierableNode & NameableNode;
 declare const ClassDeclarationBase: Constructor<ModuleChildableNode> & Constructor<AmbientableNode> & Constructor<ExportableNode> & Constructor<ClassLikeDeclarationBase> & typeof Statement;
@@ -6150,7 +6184,7 @@ export declare class ConstructSignatureDeclaration extends ConstructSignatureDec
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ConstructSignatureDeclaration>>;
 }
 
-declare const IndexSignatureDeclarationBase: Constructor<ReturnTypedNode> & Constructor<ChildOrderableNode> & Constructor<JSDocableNode> & Constructor<ReadonlyableNode> & Constructor<ModifierableNode> & typeof TypeElement;
+declare const IndexSignatureDeclarationBase: Constructor<ReturnTypedNode> & Constructor<ChildOrderableNode> & Constructor<JSDocableNode> & Constructor<StaticableNode> & Constructor<ReadonlyableNode> & Constructor<ModifierableNode> & typeof TypeElement;
 
 export declare class IndexSignatureDeclaration extends IndexSignatureDeclarationBase<ts.IndexSignatureDeclaration> {
   /** Gets the key name. */
@@ -6171,6 +6205,8 @@ export declare class IndexSignatureDeclaration extends IndexSignatureDeclaration
   setKeyType(type: string): this;
   /** Gets the key type node. */
   getKeyTypeNode(): TypeNode;
+  /** Removes the index signature. */
+  remove(): void;
   /**
    * Sets the node from a structure.
    * @param structure - Structure to set the node with.
@@ -10347,7 +10383,7 @@ export declare class ManipulationSettingsContainer extends SettingsContainer<Man
 }
 
 export type StatementStructures = ClassDeclarationStructure | EnumDeclarationStructure | FunctionDeclarationStructure | InterfaceDeclarationStructure | ModuleDeclarationStructure | TypeAliasDeclarationStructure | ImportDeclarationStructure | ExportDeclarationStructure | ExportAssignmentStructure | VariableStatementStructure;
-export type ClassMemberStructures = ConstructorDeclarationStructure | GetAccessorDeclarationStructure | SetAccessorDeclarationStructure | MethodDeclarationStructure | PropertyDeclarationStructure | ClassStaticBlockDeclarationStructure;
+export type ClassMemberStructures = ConstructorDeclarationStructure | GetAccessorDeclarationStructure | SetAccessorDeclarationStructure | MethodDeclarationStructure | PropertyDeclarationStructure | ClassStaticBlockDeclarationStructure | IndexSignatureDeclarationStructure;
 export type TypeElementMemberStructures = CallSignatureDeclarationStructure | ConstructSignatureDeclarationStructure | IndexSignatureDeclarationStructure | MethodSignatureStructure | PropertySignatureStructure;
 export type InterfaceMemberStructures = TypeElementMemberStructures;
 export type ObjectLiteralExpressionPropertyStructures = PropertyAssignmentStructure | ShorthandPropertyAssignmentStructure | SpreadAssignmentStructure | GetAccessorDeclarationStructure | SetAccessorDeclarationStructure | MethodDeclarationStructure;
@@ -10496,6 +10532,7 @@ interface ClassLikeDeclarationBaseSpecificStructure {
   ctors?: OptionalKind<ConstructorDeclarationStructure>[];
   staticBlocks?: OptionalKind<ClassStaticBlockDeclarationStructure>[];
   properties?: OptionalKind<PropertyDeclarationStructure>[];
+  indexSignatures?: OptionalKind<IndexSignatureDeclarationStructure>[];
   getAccessors?: OptionalKind<GetAccessorDeclarationStructure>[];
   setAccessors?: OptionalKind<SetAccessorDeclarationStructure>[];
   methods?: OptionalKind<MethodDeclarationStructure>[];
@@ -10673,7 +10710,7 @@ export interface ConstructSignatureDeclarationStructure extends Structure, Const
 interface ConstructSignatureDeclarationSpecificStructure extends KindedStructure<StructureKind.ConstructSignature> {
 }
 
-export interface IndexSignatureDeclarationStructure extends Structure, IndexSignatureDeclarationSpecificStructure, JSDocableNodeStructure, ReadonlyableNodeStructure, ReturnTypedNodeStructure {
+export interface IndexSignatureDeclarationStructure extends Structure, IndexSignatureDeclarationSpecificStructure, JSDocableNodeStructure, ReadonlyableNodeStructure, ReturnTypedNodeStructure, StaticableNodeStructure {
 }
 
 interface IndexSignatureDeclarationSpecificStructure extends KindedStructure<StructureKind.IndexSignature> {

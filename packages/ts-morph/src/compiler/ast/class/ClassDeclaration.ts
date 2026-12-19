@@ -45,6 +45,10 @@ export class ClassDeclaration extends ClassDeclarationBase<ts.ClassDeclaration> 
     else if (structure.hasOwnProperty(nameof(structure, "extends")))
       this.removeExtends();
 
+    if (structure.indexSignatures != null) {
+      this.getIndexSignatures().forEach(i => i.remove());
+      this.addIndexSignatures(structure.indexSignatures);
+    }
     if (structure.ctors != null) {
       this.getConstructors().forEach(c => c.remove());
       this.addConstructors(structure.ctors);
@@ -90,6 +94,7 @@ export class ClassDeclaration extends ClassDeclarationBase<ts.ClassDeclaration> 
       extends: getExtends ? getExtends.getText() : undefined,
       getAccessors: this.getGetAccessors().map(getAccessor => getAccessor.getStructure()),
       setAccessors: this.getSetAccessors().map(accessor => accessor.getStructure()),
+      indexSignatures: this.getIndexSignatures().map(indexSignature => indexSignature.getStructure()),
     }) as any as ClassDeclarationStructure;
   }
 

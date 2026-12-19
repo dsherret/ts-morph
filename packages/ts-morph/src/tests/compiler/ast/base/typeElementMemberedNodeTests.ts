@@ -303,6 +303,7 @@ describe("TypeElementMemberedNode", () => {
         docs: [{ description: "Test" }],
         returnType: "string",
         isReadonly: true,
+        isStatic: false,
         keyName: "keyName",
         keyType: "number",
       };
@@ -1178,6 +1179,7 @@ describe("TypeElementMemberedNode", () => {
             kind: StructureKind.IndexSignature,
             docs: [],
             isReadonly: false,
+            isStatic: false,
             keyName: "test",
             keyType: "string",
             returnType: "string",

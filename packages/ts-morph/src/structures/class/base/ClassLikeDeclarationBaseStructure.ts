@@ -7,6 +7,7 @@ import {
   NameableNodeStructure,
   TypeParameteredNodeStructure,
 } from "../../base";
+import { IndexSignatureDeclarationStructure } from "../../interface";
 import { OptionalKind } from "../../types";
 import { ClassStaticBlockDeclarationStructure } from "../ClassStaticBlockDeclarationStructure";
 import { ConstructorDeclarationStructure } from "../ConstructorDeclarationStructure";
@@ -32,6 +33,7 @@ export interface ClassLikeDeclarationBaseSpecificStructure {
   ctors?: OptionalKind<ConstructorDeclarationStructure>[];
   staticBlocks?: OptionalKind<ClassStaticBlockDeclarationStructure>[];
   properties?: OptionalKind<PropertyDeclarationStructure>[];
+  indexSignatures?: OptionalKind<IndexSignatureDeclarationStructure>[];
   getAccessors?: OptionalKind<GetAccessorDeclarationStructure>[];
   setAccessors?: OptionalKind<SetAccessorDeclarationStructure>[];
   methods?: OptionalKind<MethodDeclarationStructure>[];

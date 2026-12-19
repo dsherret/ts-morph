@@ -24,6 +24,17 @@ describe("ClassDeclarationStructurePrinter", () => {
       it("should write the members in the correct order", () => {
         const structure: OptionalKind<ClassDeclarationStructure> = {
           name: "C",
+          indexSignatures: [{
+            keyName: "key",
+            keyType: "string",
+            returnType: "any",
+          }, {
+            isStatic: true,
+            isReadonly: true,
+            keyName: "key2",
+            keyType: "number",
+            returnType: "string",
+          }],
           properties: [{
             name: "pNoKeyword",
           }, {
@@ -57,6 +68,8 @@ describe("ClassDeclarationStructurePrinter", () => {
         doTest(
           structure,
           `class C {
+    [key: string]: any;
+    static readonly [key2: number]: string;
     pNoKeyword;
     public pPublic;
     private pPrivate;
@@ -84,6 +97,29 @@ describe("ClassDeclarationStructurePrinter", () => {
     public m3() {
     }
 }`,
+        );
+      });
+
+      it("should write index signatures with blank line before methods when no properties exist", () => {
+        doTest(
+          {
+            name: "C",
+            indexSignatures: [{ returnType: "any" }],
+            methods: [{ name: "m" }],
+          },
+          `class C {\n    [key: string]: any;\n\n    m() {\n    }\n}`,
+        );
+      });
+
+      it("should write index signatures with newline before methods in ambient class", () => {
+        doTest(
+          {
+            name: "C",
+            hasDeclareKeyword: true,
+            indexSignatures: [{ returnType: "any" }],
+            methods: [{ name: "m" }],
+          },
+          `declare class C {\n    [key: string]: any;\n    m();\n}`,
         );
       });
     });

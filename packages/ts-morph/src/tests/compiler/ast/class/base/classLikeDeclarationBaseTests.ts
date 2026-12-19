@@ -8,6 +8,7 @@ import {
   ConstructorDeclaration,
   ExpressionWithTypeArguments,
   GetAccessorDeclaration,
+  IndexSignatureDeclaration,
   MethodDeclaration,
   Node,
   ParameterDeclaration,
@@ -21,6 +22,7 @@ import {
   ClassStaticBlockDeclarationStructure,
   ConstructorDeclarationStructure,
   GetAccessorDeclarationStructure,
+  IndexSignatureDeclarationStructure,
   MethodDeclarationStructure,
   PropertyDeclarationStructure,
   SetAccessorDeclarationStructure,
@@ -210,13 +212,16 @@ describe("ClassLikeDeclarationBase", () => {
     });
 
     it("should insert all the different kinds of members", () => {
-      const expectedText = `class c {\n    constructor() {\n    }\n\n    p1;\n    p2;\n\n`
+      const expectedText = `class c {\n    constructor() {\n    }\n\n    [key: string]: any;\n    p1;\n    p2;\n\n`
         + `    m1() {\n    }\n\n    get g1() {\n    }\n\n    set s1() {\n    }\n\n    // testing\n}`;
       doTest(
         "class c {\n}",
         0,
         [{
           kind: StructureKind.Constructor,
+        }, {
+          kind: StructureKind.IndexSignature,
+          returnType: "any",
         }, {
           kind: StructureKind.Property,
           name: "p1",
@@ -234,7 +239,7 @@ describe("ClassLikeDeclarationBase", () => {
           name: "s1",
         }, "// testing"],
         expectedText,
-        7,
+        8,
       );
     });
 
@@ -514,6 +519,184 @@ describe("ClassLikeDeclarationBase", () => {
       const { firstChild } = getInfoFromText<ClassDeclaration>("class Identifier { static { } static { console; } }");
       expect(firstChild.getStaticBlocks()[0]!.getText()).to.equal("static { }");
       expect(firstChild.getStaticBlocks()[1]!.getText()).to.equal("static { console; }");
+    });
+  });
+
+  describe(nameof<ClassLikeDeclarationBase>("insertIndexSignatures"), () => {
+    function doTest(
+      startCode: string,
+      insertIndex: number,
+      structures: OptionalKindAndTrivia<IndexSignatureDeclarationStructure>[],
+      expectedCode: string,
+    ) {
+      const { classNode } = getInfoFromTextForClassLike(startCode);
+      const result = classNode.insertIndexSignatures(insertIndex, structures);
+      expect(classNode.getText()).to.equal(expectedCode);
+      expect(result.length).to.equal(structures.length);
+    }
+
+    it("should insert when none exists", () => {
+      doTest("class c {\n}", 0, [{}, { returnType: "number" }], "class c {\n    [key: string];\n    [key: string]: number;\n}");
+    });
+
+    it("should insert into a class expression", () => {
+      doTest("const C = class {\n};", 0, [{ returnType: "string" }], "class {\n    [key: string]: string;\n}");
+    });
+
+    it("should insert multiple into other properties", () => {
+      doTest(
+        "class c {\n//1\n    prop1;\n    prop2;\n}",
+        2,
+        [{ returnType: "number" }, { keyName: "key2", keyType: "number", returnType: writer => writer.write("Date") }],
+        "class c {\n//1\n    prop1;\n    [key: string]: number;\n    [key2: number]: Date;\n    prop2;\n}",
+      );
+    });
+
+    it("should add a blank line if inserting before a method", () => {
+      doTest("class c {\n    myMethod() {}\n}", 0, [{ returnType: "any" }], "class c {\n    [key: string]: any;\n\n    myMethod() {}\n}");
+    });
+
+    it("should add a blank line if inserting after a method", () => {
+      doTest("class c {\n    myMethod() {}\n}", 1, [{ returnType: "any" }], "class c {\n    myMethod() {}\n\n    [key: string]: any;\n}");
+    });
+
+    it("should not add a blank line in an ambient class", () => {
+      doTest("declare class c {\n    myMethod();\n}", 1, [{ returnType: "any" }], "declare class c {\n    myMethod();\n    [key: string]: any;\n}");
+    });
+
+    it("should insert when the structure has everything", () => {
+      const structure: OptionalKindAndTrivia<MakeRequired<IndexSignatureDeclarationStructure>> = {
+        docs: [{ description: "Test" }],
+        returnType: "string",
+        isReadonly: true,
+        isStatic: true,
+        keyName: "keyName",
+        keyType: "number",
+      };
+      doTest("class c {\n}", 0, [structure], "class c {\n    /** Test */\n    static readonly [keyName: number]: string;\n}");
+    });
+  });
+
+  describe(nameof<ClassLikeDeclarationBase>("insertIndexSignature"), () => {
+    function doTest(startCode: string, insertIndex: number, structure: OptionalKindAndTrivia<IndexSignatureDeclarationStructure>, expectedCode: string) {
+      const { classNode } = getInfoFromTextForClassLike(startCode);
+      const result = classNode.insertIndexSignature(insertIndex, structure);
+      expect(classNode.getText()).to.equal(expectedCode);
+      expect(result).to.be.instanceOf(IndexSignatureDeclaration);
+    }
+
+    it("should insert at index", () => {
+      doTest(
+        "class c {\n    prop1;\n    prop2;\n}",
+        1,
+        { returnType: "Date" },
+        "class c {\n    prop1;\n    [key: string]: Date;\n    prop2;\n}",
+      );
+    });
+
+    it("should insert at a negative index", () => {
+      doTest(
+        "class c {\n    prop1;\n    prop2;\n}",
+        -1,
+        { returnType: "Date" },
+        "class c {\n    prop1;\n    [key: string]: Date;\n    prop2;\n}",
+      );
+    });
+  });
+
+  describe(nameof<ClassLikeDeclarationBase>("addIndexSignatures"), () => {
+    function doTest(startCode: string, structures: OptionalKindAndTrivia<IndexSignatureDeclarationStructure>[], expectedCode: string) {
+      const { classNode } = getInfoFromTextForClassLike(startCode);
+      const result = classNode.addIndexSignatures(structures);
+      expect(classNode.getText()).to.equal(expectedCode);
+      expect(result.length).to.equal(structures.length);
+    }
+
+    it("should add multiple at end after a property", () => {
+      doTest(
+        "class c {\n    prop1;\n}",
+        [{ returnType: "string" }, { isStatic: true, returnType: "Date" }],
+        "class c {\n    prop1;\n    [key: string]: string;\n    static [key: string]: Date;\n}",
+      );
+    });
+
+    it("should add at end after a method with a blank line", () => {
+      doTest(
+        "class c {\n    method1() {}\n}",
+        [{ returnType: "string" }],
+        "class c {\n    method1() {}\n\n    [key: string]: string;\n}",
+      );
+    });
+  });
+
+  describe(nameof<ClassLikeDeclarationBase>("addIndexSignature"), () => {
+    function doTest(startCode: string, structure: OptionalKindAndTrivia<IndexSignatureDeclarationStructure>, expectedCode: string) {
+      const { classNode } = getInfoFromTextForClassLike(startCode);
+      const result = classNode.addIndexSignature(structure);
+      expect(classNode.getText()).to.equal(expectedCode);
+      expect(result).to.be.instanceOf(IndexSignatureDeclaration);
+    }
+
+    it("should add at end of a class declaration", () => {
+      doTest("class c {\n    prop1;\n}", { returnType: "string" }, "class c {\n    prop1;\n    [key: string]: string;\n}");
+    });
+
+    it("should add at end of a class expression", () => {
+      doTest("const C = class {\n    prop1;\n};", { isStatic: true, returnType: "string" }, "class {\n    prop1;\n    static [key: string]: string;\n}");
+    });
+  });
+
+  describe(nameof<ClassLikeDeclarationBase>("getIndexSignatures"), () => {
+    it("should return empty when none exists", () => {
+      const { classNode } = getInfoFromTextForClassLike("class Identifier {\n}\n");
+      expect(classNode.getIndexSignatures().length).to.equal(0);
+    });
+
+    it("should get index signatures in a class declaration", () => {
+      const text = "class Identifier {\n    prop: string;\n    [key: string]: string;\n    static readonly [key2: number]: number;\n    method1() {}\n}\n";
+      const { classNode } = getInfoFromTextForClassLike(text);
+      const indexSignatures = classNode.getIndexSignatures();
+      expect(indexSignatures.length).to.equal(2);
+      expect(indexSignatures[0]).to.be.instanceOf(IndexSignatureDeclaration);
+      expect(indexSignatures[0].isStatic()).to.equal(false);
+      expect(indexSignatures[1]).to.be.instanceOf(IndexSignatureDeclaration);
+      expect(indexSignatures[1].isStatic()).to.equal(true);
+      expect(indexSignatures[1].isReadonly()).to.equal(true);
+    });
+
+    it("should get index signatures in a class expression", () => {
+      const { classNode } = getInfoFromTextForClassLike("const C = class { [key: string]: any; };");
+      const indexSignatures = classNode.getIndexSignatures();
+      expect(indexSignatures.length).to.equal(1);
+      expect(indexSignatures[0]).to.be.instanceOf(IndexSignatureDeclaration);
+    });
+  });
+
+  describe(nameof<ClassLikeDeclarationBase>("getIndexSignature"), () => {
+    const { classNode } = getInfoFromTextForClassLike("class Identifier { [key: string]: string; static [key2: string]: Date; }");
+
+    it("should get the first that matches", () => {
+      expect(classNode.getIndexSignature(c => c.getKeyName() === "key2")).to.equal(classNode.getIndexSignatures()[1]);
+    });
+
+    it("should return undefined when none match", () => {
+      expect(classNode.getIndexSignature(c => c.getKeyName() === "other")).to.be.undefined;
+    });
+  });
+
+  describe(nameof<ClassLikeDeclarationBase>("getIndexSignatureOrThrow"), () => {
+    const { classNode } = getInfoFromTextForClassLike("class Identifier { [key: string]: string; static [key2: string]: Date; }");
+
+    it("should get the first that matches", () => {
+      expect(classNode.getIndexSignatureOrThrow(c => c.getKeyName() === "key2")).to.equal(classNode.getIndexSignatures()[1]);
+    });
+
+    it("should throw when none match", () => {
+      expect(() => classNode.getIndexSignatureOrThrow(c => c.getKeyName() === "other")).to.throw();
+    });
+
+    it("should throw with custom message when none match", () => {
+      expect(() => classNode.getIndexSignatureOrThrow(c => c.getKeyName() === "other", "Custom message")).to.throw("Custom message");
     });
   });
 
@@ -1324,7 +1507,7 @@ describe("ClassLikeDeclarationBase", () => {
 
   describe(nameof<ClassLikeDeclarationBase>("getInstanceMembers"), () => {
     const { firstChild } = getInfoFromText<ClassDeclaration>(
-      "class Identifier {\nconstructor(public p: string) {}\nstatic prop2: string;\nstatic method() {}\nprop: string;\n"
+      "class Identifier {\n[key: string]: any;\nstatic [key: number]: any;\nconstructor(public p: string) {}\nstatic prop2: string;\nstatic method() {}\nprop: string;\n"
         + "prop2: number;method1() {}\n}\n",
     );
     it("should get the right number of instance members", () => {
@@ -1383,7 +1566,7 @@ describe("ClassLikeDeclarationBase", () => {
 
   describe(nameof<ClassLikeDeclarationBase>("getStaticMembers"), () => {
     const { firstChild } = getInfoFromText<ClassDeclaration>(
-      "class Identifier {\nconstructor(public p: string) {}\nstatic prop2: string;\nstatic method() {}\nprop: string;\n"
+      "class Identifier {\n[key: string]: any;\nstatic [key: number]: any;\nconstructor(public p: string) {}\nstatic prop2: string;\nstatic method() {}\nprop: string;\n"
         + "prop2: number;method1() {}\n}\n",
     );
     it("should get the right number of static members", () => {
@@ -1456,6 +1639,15 @@ describe("ClassLikeDeclarationBase", () => {
       const { firstChild } = getInfoFromText<ClassDeclaration>(code);
       const members = firstChild.getMembers();
       expect(members.map(m => m.getText())).to.deep.equal(["p;"]);
+    });
+
+    it("should include index signatures", () => {
+      const code = "class C {\n  [key: string]: any;\n  static [key: number]: string;\n  p;\n}";
+      const { firstChild } = getInfoFromText<ClassDeclaration>(code);
+      const members = firstChild.getMembers();
+      expect(members.map(m => m.getText())).to.deep.equal(["[key: string]: any;", "static [key: number]: string;", "p;"]);
+      expect(members[0]).to.be.instanceOf(IndexSignatureDeclaration);
+      expect(members[1]).to.be.instanceOf(IndexSignatureDeclaration);
     });
   });
 
@@ -1561,6 +1753,14 @@ class c {
     it("should get a property by function", () => {
       const method = firstChild.getMember(m => Node.isMethodDeclaration(m) && m.getName() === "method")! as MethodDeclaration;
       expect(method.getName()).to.equal("method");
+    });
+
+    it("should get an index signature by function and ignore it when searching by name", () => {
+      const { firstChild: classDec } = getInfoFromText<ClassDeclaration>("class Identifier { [key: string]: any; prop: string; }");
+      const indexSig = classDec.getMember(m => Node.isIndexSignatureDeclaration(m))!;
+      expect(indexSig).to.be.instanceOf(IndexSignatureDeclaration);
+      expect(classDec.getMember("key")).to.be.undefined;
+      expect(classDec.getMember("prop")!.getText()).to.equal("prop: string;");
     });
   });
 

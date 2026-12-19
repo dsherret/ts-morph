@@ -1,16 +1,18 @@
 import { errors, ts } from "@ts-morph/common";
+import { removeClassMember } from "../../../manipulation";
 import { IndexSignatureDeclarationSpecificStructure, IndexSignatureDeclarationStructure, StructureKind } from "../../../structures";
 import { Type } from "../../types";
 import { BindingName } from "../aliases";
-import { ChildOrderableNode, JSDocableNode, ModifierableNode, ReadonlyableNode, ReturnTypedNode } from "../base";
+import { ChildOrderableNode, JSDocableNode, ModifierableNode, ReadonlyableNode, ReturnTypedNode, StaticableNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
+import { Node } from "../common";
 import { TypeNode } from "../type";
 import { TypeElement } from "./TypeElement";
 
 const createBase = <T extends typeof TypeElement>(ctor: T) =>
   ReturnTypedNode(ChildOrderableNode(JSDocableNode(
-    ReadonlyableNode(ModifierableNode(ctor)),
+    StaticableNode(ReadonlyableNode(ModifierableNode(ctor))),
   )));
 export const IndexSignatureDeclarationBase = createBase(TypeElement);
 export class IndexSignatureDeclaration extends IndexSignatureDeclarationBase<ts.IndexSignatureDeclaration> {
@@ -70,6 +72,17 @@ export class IndexSignatureDeclaration extends IndexSignatureDeclarationBase<ts.
     // this node must exist for it to be an index signature (otherwise it's a property signature)
     const param = this.compilerNode.parameters[0];
     return this._getNodeFromCompilerNode(param.type!);
+  }
+
+  /**
+   * Removes the index signature.
+   */
+  override remove() {
+    const parent = this.getParentOrThrow();
+    if (Node.isClassDeclaration(parent) || Node.isClassExpression(parent))
+      removeClassMember(this);
+    else
+      super.remove();
   }
 
   /**

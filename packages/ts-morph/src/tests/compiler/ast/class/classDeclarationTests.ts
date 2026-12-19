@@ -94,6 +94,7 @@ describe("ClassDeclaration", () => {
     it("should not modify anything if the structure doesn't change anything", () => {
       const code = `
 class Identifier extends Test {
+    [key: string]: any;
     constructor() {}
     method() {}
     property: string;
@@ -107,6 +108,7 @@ class Identifier extends Test {
     it("should replace the existing items when specified", () => {
       const code = `
 class Identifier extends Test {
+    [key: string]: any;
     constructor() {}
     method() {}
     property: string;
@@ -116,6 +118,8 @@ class Identifier extends Test {
 `;
       const expectedCode = `
 class Identifier extends Other {
+    [key: string]: string;
+
     constructor() {
     }
 
@@ -137,6 +141,7 @@ class Identifier extends Other {
 `;
       const structure: OptionalKindAndTrivia<MakeRequired<ClassDeclarationSpecificStructure & ClassLikeDeclarationBaseSpecificStructure>> = {
         extends: "Other",
+        indexSignatures: [{ returnType: "string" }],
         ctors: [{}],
         staticBlocks: [{ statements: ["test;"] }],
         properties: [{ name: "p" }],
@@ -150,6 +155,7 @@ class Identifier extends Other {
     it("should remove the existing items when specifying empty values", () => {
       const code = `
 class Identifier extends Test {
+    [key: string]: any;
     constructor() {}
     method() {}
     property: string;
@@ -163,6 +169,7 @@ class Identifier {
 `;
       const structure: OptionalKindAndTrivia<MakeRequired<ClassDeclarationSpecificStructure & ClassLikeDeclarationBaseSpecificStructure>> = {
         extends: undefined,
+        indexSignatures: [],
         ctors: [],
         staticBlocks: [],
         properties: [],
@@ -192,6 +199,7 @@ class Identifier {
         implements: [],
         getAccessors: [],
         hasDeclareKeyword: false,
+        indexSignatures: [],
         isAbstract: false,
         isDefaultExport: false,
         isExported: false,
@@ -207,6 +215,8 @@ class Identifier {
       const code = `
 /** Test */
 @dec export default abstract class Identifier<T> extends Base implements IBase {
+    [key: string]: any;
+    static readonly [key2: number]: string;
     constructor() {}
     static {}
     method() {}
@@ -225,6 +235,10 @@ class Identifier {
         implements: ["IBase"],
         getAccessors: [{ name: "getAccessor", statements: [] }],
         hasDeclareKeyword: false,
+        indexSignatures: [
+          { keyName: "key", keyType: "string", returnType: "any" },
+          { isStatic: true, isReadonly: true, keyName: "key2", keyType: "number", returnType: "string" },
+        ],
         isAbstract: true,
         isDefaultExport: true,
         isExported: true,
@@ -239,6 +253,7 @@ class Identifier {
     it("should get the structure of an ambient class", () => {
       const code = `
 declare class Identifier {
+    [key: string]: any;
     constructor(): string;
     constructor(): number;
     method();
@@ -258,6 +273,7 @@ declare class Identifier {
         implements: [],
         getAccessors: [{ name: "getAccessor" }],
         hasDeclareKeyword: true,
+        indexSignatures: [{ keyName: "key", keyType: "string", returnType: "any" }],
         isAbstract: false,
         isDefaultExport: false,
         isExported: false,
@@ -289,6 +305,7 @@ abstract class Identifier {
         implements: [],
         getAccessors: [],
         hasDeclareKeyword: false,
+        indexSignatures: [],
         isAbstract: true,
         isDefaultExport: false,
         isExported: false,
