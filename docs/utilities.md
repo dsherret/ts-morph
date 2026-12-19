@@ -48,8 +48,14 @@ import { printNode, ts } from "ts-morph";
 
 // get a compiler node from somewhere
 const compilerNode: ts.Node = ...;
-// optionally provide a source file and there is some printing options on this
-const functionText = printNode(compilerNode);
+// optionally provide a source file and printing options (including TypeScript PrintHandlers)
+const functionText = printNode(compilerNode, {
+  handlers: {
+    substituteNode(hint, node) {
+      return node;
+    },
+  },
+});
 
 console.log(functionText);
 ```

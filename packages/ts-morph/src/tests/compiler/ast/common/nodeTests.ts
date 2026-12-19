@@ -1,4 +1,4 @@
-import { errors, nameof, NewLineKind, SymbolFlags, SyntaxKind, ts } from "@ts-morph/common";
+import { EmitHint, errors, nameof, NewLineKind, SymbolFlags, SyntaxKind, ts } from "@ts-morph/common";
 import { expect } from "chai";
 import { assert, IsExact, IsNullable } from "conditional-type-checks";
 import { CodeBlockWriter } from "../../../../codeBlockWriter";
@@ -1563,6 +1563,67 @@ class MyClass {
 
     it("should print the node with different newlines", () => {
       expect(firstChild.print({ newLineKind: NewLineKind.CarriageReturnLineFeed })).to.equal(nodeText.replace(/\n/g, "\r\n"));
+    });
+
+    it("should not mutate the provided options object", () => {
+      const options = Object.freeze({ removeComments: true });
+      expect(firstChild.print(options)).to.equal("class MyClass {\n    prop: string;\n}");
+    });
+
+    it("should support print handlers when printing a source file", () => {
+      const { sourceFile: sf } = getInfoFromText("const a = 1;\nconst b = 1;");
+      const targetInitializer = sf.getVariableDeclarationOrThrow("a").getInitializerOrThrow();
+      const result = sf.print({
+        handlers: {
+          substituteNode(_hint, node) {
+            if (node === targetInitializer.compilerNode)
+              return ts.factory.createNumericLiteral(99);
+            return node;
+          },
+        },
+      });
+      expect(result).to.equal("const a = 99;\nconst b = 1;\n");
+    });
+
+    it("should support print handlers when printing a non-source-file node", () => {
+      const { sourceFile: sf } = getInfoFromText("function fn() {\n    return foo;\n}");
+      const fn = sf.getFunctionOrThrow("fn");
+      const notifiedNodes: ts.Node[] = [];
+      const result = fn.print({
+        handlers: {
+          isEmitNotificationEnabled(node) {
+            return ts.isIdentifier(node);
+          },
+          onEmitNode(hint, node, emitCallback) {
+            notifiedNodes.push(node);
+            emitCallback(hint, node);
+          },
+          substituteNode(hint, node) {
+            if (hint === EmitHint.Expression && ts.isIdentifier(node) && node.text === "foo")
+              return ts.factory.createPropertyAccessExpression(ts.factory.createIdentifier("exports"), "foo");
+            return node;
+          },
+        },
+      });
+      expect(result).to.equal("function fn() {\n    return exports.foo;\n}");
+      expect(notifiedNodes.map(n => (n as ts.Identifier).text)).to.deep.equal(["fn", "foo", "exports", "foo"]);
+    });
+
+    it("should support hasGlobalName with substituteNode", () => {
+      const { sourceFile: sf } = getInfoFromText("const x = 1;");
+      const result = sf.print({
+        handlers: {
+          substituteNode(_hint, node) {
+            if (ts.isIdentifier(node) && node.text === "x")
+              return ts.factory.createUniqueName("foo", ts.GeneratedIdentifierFlags.Optimistic);
+            return node;
+          },
+          hasGlobalName(name) {
+            return name === "foo";
+          },
+        },
+      });
+      expect(result).to.equal("const foo_1 = 1;\n");
     });
   });
 
