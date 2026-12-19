@@ -5874,6 +5874,8 @@ export declare class SatisfiesExpression extends SatisfiesExpressionBase<ts.Sati
 declare const SpreadElementBase: Constructor<ExpressionedNode> & typeof Expression;
 
 export declare class SpreadElement extends SpreadElementBase<ts.SpreadElement> {
+  /** Removes this spread element from its array or argument list. */
+  remove(): void;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.SpreadElement>;
   /** @inheritdoc **/
