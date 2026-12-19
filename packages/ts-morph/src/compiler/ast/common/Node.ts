@@ -44,6 +44,13 @@ export type NodeParentType<NodeType extends ts.Node> = NodeType extends ts.Sourc
   : ts.Node extends NodeType ? CompilerNodeToWrappedType<NodeType["parent"]> | undefined
   : CompilerNodeToWrappedType<NodeType["parent"]>;
 
+/**
+ * Compiler transformer factory accepted by `Node#transform()`.
+ */
+export type NodeTransformerFactory<NodeType extends ts.Node = ts.Node> =
+  | ((context: ts.TransformationContext) => (node: NodeType) => ts.Node)
+  | ([NodeType] extends [ts.SourceFile] ? ts.CustomTransformerFactory : never);
+
 export class Node<NodeType extends ts.Node = ts.Node> {
   #compilerNode: NodeType | undefined;
   #forgottenText: string | undefined;
@@ -1616,6 +1623,26 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   }
 
   /**
+   * Transforms the node using TypeScript compiler transformer factories and returns
+   * the node that was transformed (experimental).
+   *
+   * WARNING: This will forget descendants of transformed nodes and potentially this node.
+   * @param transformers - Compiler transformer factories to apply in order.
+   * @example Applies a TypeScript `TransformerFactory` to a source file.
+   * ```ts
+   * const transformer: ts.TransformerFactory<ts.SourceFile> = context => sourceFile => {
+   *   const visitor: ts.Visitor = node => {
+   *     if (ts.isNumericLiteral(node))
+   *       return context.factory.createNumericLiteral((parseInt(node.text, 10) + 1).toString());
+   *     return ts.visitEachChild(node, visitor, context);
+   *   };
+   *   return ts.visitEachChild(sourceFile, visitor, context);
+   * };
+   * sourceFile.transform([transformer]);
+   * ```
+   */
+  transform(transformers: ReadonlyArray<NodeTransformerFactory<NodeType>>): Node;
+  /**
    * Transforms the node using the compiler api nodes and functions and returns
    * the node that was transformed (experimental).
    *
@@ -1650,18 +1677,163 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * });
    * ```
    */
-  transform(visitNode: (traversal: TransformTraversalControl) => ts.Node | readonly ts.Node[] | TransformRemoveResult): Node {
+  transform(visitNode: (traversal: TransformTraversalControl) => ts.Node | readonly ts.Node[] | TransformRemoveResult): Node;
+  transform(
+    visitNodeOrTransformers:
+      | ((traversal: TransformTraversalControl) => ts.Node | readonly ts.Node[] | TransformRemoveResult)
+      | ReadonlyArray<NodeTransformerFactory<NodeType>>,
+  ): Node {
+    if (ArrayUtils.isReadonlyArray(visitNodeOrTransformers))
+      return this.#transformWithFactories(visitNodeOrTransformers);
+    return this.#transformWithCallback(visitNodeOrTransformers);
+  }
+
+  /** @internal */
+  #transformWithFactories(transformers: ReadonlyArray<NodeTransformerFactory<NodeType>>): Node {
+    const compilerNode = this.compilerNode;
+    if (transformers.length === 0)
+      return this;
+
+    const compilerSourceFile = this._sourceFile.compilerNode;
+    const isSourceFile = this.getKind() === ts.SyntaxKind.SourceFile;
+    const rangeStart = isSourceFile ? 0 : getTransformNodeStart(compilerNode, compilerSourceFile);
+    const rangeEnd = this.getEnd();
+    const newLineKind = this._context.manipulationSettings.getNewLineKind();
+
+    let transformContext: ts.TransformationContext | undefined;
+    let initialOnSubstituteNode: ts.TransformationContext["onSubstituteNode"] | undefined;
+    let initialOnEmitNode: ts.TransformationContext["onEmitNode"] | undefined;
+
+    const wrappedFactories: ts.TransformerFactory<ts.Node>[] = [
+      context => {
+        transformContext = context;
+        initialOnSubstituteNode = context.onSubstituteNode;
+        initialOnEmitNode = context.onEmitNode;
+        return node => node;
+      },
+      ...transformers.map(wrapTransformerFactory),
+    ];
+
+    let transformationResult: ts.TransformationResult<ts.Node>;
+    try {
+      transformationResult = ts.transform(compilerNode, wrappedFactories, this._context.compilerOptions.get());
+    } catch (err) {
+      disposeCompilerTransformEmitNodes(compilerSourceFile);
+      throw err;
+    }
+
+    let newText: string;
+    let effectiveRootNode: ts.Node;
+    let checkBaselineEquality = false;
+    try {
+      const transformedNode = transformationResult.transformed[0];
+      if (!isCompilerNode(transformedNode))
+        throw new errors.InvalidOperationError("Expected the transformer to return a node.");
+
+      const hasEmitHooks = transformContext != null
+        && (transformContext.onSubstituteNode !== initialOnSubstituteNode || transformContext.onEmitNode !== initialOnEmitNode);
+      const hasEmitAnnotations = (transformedNode as any).emitNode != null || getEmitAnnotatedNodeCount(compilerSourceFile) > 0;
+      if (transformedNode === compilerNode && !hasEmitAnnotations && !hasEmitHooks)
+        return this;
+
+      effectiveRootNode = transformedNode;
+      let didSubstitute = false;
+      let didTriggerEmitNode = false;
+      const { saveEmitState, restoreEmitStates } = createEmitStateSaver();
+      const printer = createTransformPrinter(newLineKind, transformationResult, {
+        onSubstitute: (node, substituted) => {
+          if (substituted !== node) {
+            didSubstitute = true;
+            if (node === effectiveRootNode) {
+              effectiveRootNode = substituted;
+              if (!isSourceFile)
+                suppressOuterCommentsForRange(substituted, compilerSourceFile, rangeStart, rangeEnd, saveEmitState);
+            }
+          }
+        },
+        onEmitNode: () => {
+          didTriggerEmitNode = true;
+        },
+      });
+
+      try {
+        newText = printTransformedCompilerNode(printer, compilerSourceFile, transformedNode, rangeStart, rangeEnd, saveEmitState);
+      } finally {
+        restoreEmitStates();
+      }
+
+      if (transformedNode === compilerNode && !hasEmitAnnotations) {
+        if (!didSubstitute && !didTriggerEmitNode)
+          return this;
+        if (!didSubstitute && didTriggerEmitNode) {
+          if (newText === compilerSourceFile.getFullText().substring(rangeStart, rangeEnd))
+            return this;
+          checkBaselineEquality = true;
+        }
+      }
+    } finally {
+      transformationResult.dispose();
+    }
+
+    if (checkBaselineEquality) {
+      // an onEmitNode hook fired without changing the AST; compare against a hookless print
+      // so no-op hooks do not reformat files whose style differs from the compiler printer
+      let baselineText: string;
+      try {
+        const baselinePrinter = ts.createPrinter({
+          newLine: newLineKind,
+          removeComments: false,
+        });
+        baselineText = printTransformedCompilerNode(baselinePrinter, compilerSourceFile, compilerNode, rangeStart, rangeEnd);
+      } finally {
+        disposeCompilerTransformEmitNodes(compilerSourceFile);
+      }
+      if (newText === baselineText)
+        return this;
+    }
+
+    if (isSourceFile) {
+      this.forgetDescendants();
+      replaceSourceFileTextStraight({
+        sourceFile: this._sourceFile,
+        newText,
+      });
+      return this;
+    } else {
+      if (effectiveRootNode.kind === ts.SyntaxKind.NotEmittedStatement)
+        throw new errors.InvalidOperationError("Cannot remove the root node being transformed. Transform an ancestor node instead.");
+
+      const parent = this.getParentSyntaxList() || this.getParentOrThrow();
+      const childIndex = this.getChildIndex();
+      const wasCommentNode = Node.isCommentNode(this);
+
+      if (shouldForgetTransformedNode(compilerNode, effectiveRootNode))
+        this.forget();
+      else
+        this.forgetDescendants();
+
+      insertIntoParentTextRange({
+        parent,
+        insertPos: rangeStart,
+        newText,
+        replacing: {
+          textLength: rangeEnd - rangeStart,
+        },
+      });
+
+      return getTransformedChildNode(parent, childIndex, rangeStart, rangeStart + newText.length, wasCommentNode);
+    }
+  }
+
+  /** @internal */
+  #transformWithCallback(visitNode: (traversal: TransformTraversalControl) => ts.Node | readonly ts.Node[] | TransformRemoveResult): Node {
     const compilerFactory = this._context.compilerFactory;
     const newLineText = this._context.manipulationSettings.getNewLineKindAsString();
-    const printer = ts.createPrinter({
-      newLine: this._context.manipulationSettings.getNewLineKind(),
-      removeComments: false,
-    });
     interface Transformation {
       start: number;
       end: number;
       removalParent?: ts.Node;
-      getText: () => string;
+      getText: (printer: ts.Printer) => string;
     }
     interface ForgetTarget {
       compilerNode: ts.Node;
@@ -1678,39 +1850,54 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     const fileText = compilerSourceFile.getFullText();
     const compilerNode = this.compilerNode;
     const isSourceFile = this.getKind() === ts.SyntaxKind.SourceFile;
-    const rangeStart = isSourceFile ? 0 : getNodeStart(compilerNode);
+    const rangeStart = isSourceFile ? 0 : getTransformNodeStart(compilerNode, compilerSourceFile);
     const rangeEnd = this.getEnd();
     const transformerFactory: ts.TransformerFactory<ts.Node> = context => {
       return rootNode => innerVisit(rootNode, context, undefined) as ts.Node;
     };
 
+    let transformationResult: ts.TransformationResult<ts.Node>;
+    try {
+      transformationResult = ts.transform(compilerNode, [transformerFactory], this._context.compilerOptions.get());
+    } catch (err) {
+      disposeCompilerTransformEmitNodes(compilerSourceFile);
+      throw err;
+    }
+
+    let newText: string;
+    try {
+      const printer = createTransformPrinter(this._context.manipulationSettings.getNewLineKind(), transformationResult);
+      newText = getTransformedText(printer, [rangeStart, rangeEnd]);
+    } finally {
+      transformationResult.dispose();
+    }
+
     if (isSourceFile) {
-      ts.transform(compilerNode, [transformerFactory], this._context.compilerOptions.get());
       applyForgetTargets();
 
       replaceSourceFileTextStraight({
         sourceFile: this._sourceFile,
-        newText: getTransformedText([rangeStart, rangeEnd]),
+        newText,
       });
 
       return this;
     } else {
       const parent = this.getParentSyntaxList() || this.getParentOrThrow();
       const childIndex = this.getChildIndex();
+      const wasCommentNode = Node.isCommentNode(this);
 
-      ts.transform(compilerNode, [transformerFactory], this._context.compilerOptions.get());
       applyForgetTargets();
 
       insertIntoParentTextRange({
         parent,
         insertPos: rangeStart,
-        newText: getTransformedText([rangeStart, rangeEnd]),
+        newText,
         replacing: {
           textLength: rangeEnd - rangeStart,
         },
       });
 
-      return parent.getChildren()[childIndex];
+      return getTransformedChildNode(parent, childIndex, rangeStart, rangeStart + newText.length, wasCommentNode);
     }
 
     function innerVisit(
@@ -1721,6 +1908,8 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       const originalNode = node;
       const initialTransformationCount = transformations.length;
       const initialForgetCount = forgetTargets.length;
+      const initialAnnotatedCount = getEmitAnnotatedNodeCount(compilerSourceFile);
+      let childAnnotatedDelta = 0;
       const visitContext: VisitContext = {
         originalNode,
         hasStructuralChildChange: false,
@@ -1728,8 +1917,11 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       };
       const traversal: TransformTraversalControl = {
         factory: context.factory,
+        context,
         visitChildren() {
+          const beforeVisitChildren = getEmitAnnotatedNodeCount(compilerSourceFile);
           node = ts.visitEachChild(node, child => innerVisit(child, context, visitContext), context);
+          childAnnotatedDelta += getEmitAnnotatedNodeCount(compilerSourceFile) - beforeVisitChildren;
           return node;
         },
         remove() {
@@ -1743,12 +1935,14 @@ export class Node<NodeType extends ts.Node = ts.Node> {
           "Expected the transform callback to return a node, an array of nodes, or traversal.remove().",
         );
       }
+      const hasDirectEmitAnnotations = (getEmitAnnotatedNodeCount(compilerSourceFile) - initialAnnotatedCount) > childAnnotatedDelta;
       handleTransformation(
         originalNode,
         node,
         resultNode,
         initialTransformationCount,
         initialForgetCount,
+        hasDirectEmitAnnotations,
         visitContext,
         parentContext,
       );
@@ -1763,6 +1957,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       resultNode: ts.Node | readonly ts.Node[] | TransformRemoveResult,
       initialTransformationCount: number,
       initialForgetCount: number,
+      hasDirectEmitAnnotations: boolean,
       visitContext: VisitContext,
       parentContext: VisitContext | undefined,
     ) {
@@ -1778,6 +1973,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
             resultNodes[0],
             initialTransformationCount,
             initialForgetCount,
+            hasDirectEmitAnnotations,
             visitContext,
           );
           return;
@@ -1810,6 +2006,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
         resultNode,
         initialTransformationCount,
         initialForgetCount,
+        hasDirectEmitAnnotations,
         visitContext,
       );
     }
@@ -1820,15 +2017,16 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       newNode: ts.Node,
       initialTransformationCount: number,
       initialForgetCount: number,
+      hasDirectEmitAnnotations: boolean,
       visitContext: VisitContext,
     ) {
-      if (!visitContext.hasStructuralChildChange && oldNode === newNode && (newNode as any).emitNode == null) {
+      if (!visitContext.hasStructuralChildChange && !hasDirectEmitAnnotations && oldNode === newNode && (newNode as any).emitNode == null) {
         if (visitContext.hasDelimiterlessChildCountChange)
           forgetTargets.push({ compilerNode: originalNode, forgetSelf: false });
         return;
       }
 
-      const start = getNodeStart(originalNode);
+      const start = getTransformNodeStart(originalNode, compilerSourceFile);
       const end = originalNode.end;
 
       transformations.length = initialTransformationCount;
@@ -1837,7 +2035,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       transformations.push({
         start,
         end,
-        getText: () => printCompilerNode(newNode, start, end),
+        getText: printer => printTransformedCompilerNode(printer, compilerSourceFile, newNode, start, end),
       });
 
       // It's very difficult and expensive to tell about changes that could have happened to the descendants
@@ -1849,7 +2047,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     }
 
     function addDelimiterlessListRemoval(originalNode: ts.Node, parentNode: ts.Node) {
-      const nodeStart = getNodeStart(originalNode);
+      const nodeStart = getTransformNodeStart(originalNode, compilerSourceFile);
       const nodeEnd = originalNode.end;
       let spanStart = nodeStart;
       const lastTransform = transformations[transformations.length - 1];
@@ -1875,7 +2073,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     }
 
     function addDelimiterlessListMultiNodeReplacement(originalNode: ts.Node, resultNodes: readonly ts.Node[]) {
-      const start = getNodeStart(originalNode);
+      const start = getTransformNodeStart(originalNode, compilerSourceFile);
       const end = originalNode.end;
       const horizStart = skipHorizontalWhitespaceBackwards(fileText, start, rangeStart);
       const isAloneBeforeOnLine = horizStart === rangeStart || getPosBeforeNewLine(fileText, horizStart, rangeStart) != null;
@@ -1890,7 +2088,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       transformations.push({
         start,
         end,
-        getText: () => resultNodes.map(n => printCompilerNode(n, start, end)).join(separator),
+        getText: printer => resultNodes.map(n => printTransformedCompilerNode(printer, compilerSourceFile, n, start, end)).join(separator),
       });
     }
 
@@ -1906,72 +2104,18 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       }
     }
 
-    function printCompilerNode(node: ts.Node, replaceStart: number, replaceEnd: number) {
-      const nodeSourceFile = node.getSourceFile() ?? compilerSourceFile;
-      if (node.kind === ts.SyntaxKind.SourceFile || nodeSourceFile !== compilerSourceFile)
-        return printer.printNode(ts.EmitHint.Unspecified, node, nodeSourceFile);
-
-      // non-jsdoc leading comments before replaceStart and trailing comments after replaceEnd
-      // remain in the surrounding file text, so suppress re-emitting them from the printer
-      const outerCommentRange = ts.getCommentRange(node);
-      const suppressLeading = outerCommentRange.pos >= 0 && outerCommentRange.pos <= replaceStart;
-      const suppressTrailing = outerCommentRange.end >= 0 && outerCommentRange.end >= replaceEnd;
-      if (!suppressLeading && !suppressTrailing)
-        return printer.printNode(ts.EmitHint.Unspecified, node, nodeSourceFile);
-
-      const jsDocPrefix = suppressLeading ? getLeadingJsDocPrefix(node, compilerSourceFile) : "";
-      const savedEmitStates: (() => void)[] = [];
-      const saveEmitState = (target: ts.Node) => {
-        const prevEmitNode = (target as any).emitNode;
-        const prevFlags = prevEmitNode?.flags;
-        const prevCommentRange = prevEmitNode?.commentRange;
-        savedEmitStates.push(() => {
-          if (prevEmitNode === undefined) {
-            (target as any).emitNode = undefined;
-          } else {
-            prevEmitNode.flags = prevFlags;
-            prevEmitNode.commentRange = prevCommentRange;
-          }
-        });
-      };
-
-      const suppressFlags = (suppressLeading ? ts.EmitFlags.NoLeadingComments : 0)
-        | (suppressTrailing ? ts.EmitFlags.NoTrailingComments : 0);
-      saveEmitState(node);
-      ts.setEmitFlags(node, getNodeEmitFlags(node) | suppressFlags);
-
-      if (suppressLeading)
-        suppressMatchingLeadingComments(node, outerCommentRange.pos, saveEmitState);
-      if (suppressTrailing)
-        suppressMatchingTrailingComments(node, outerCommentRange.end, saveEmitState);
-
-      try {
-        return jsDocPrefix + printer.printNode(ts.EmitHint.Unspecified, node, nodeSourceFile);
-      } finally {
-        for (let i = savedEmitStates.length - 1; i >= 0; i--)
-          savedEmitStates[i]();
-      }
-    }
-
-    function getTransformedText(replaceRange: [number, number]) {
+    function getTransformedText(printer: ts.Printer, replaceRange: [number, number]) {
       let finalText = "";
       let lastPos = replaceRange[0];
 
       for (const transform of transformations) {
         finalText += fileText.substring(lastPos, transform.start);
-        finalText += transform.getText();
+        finalText += transform.getText(printer);
         lastPos = transform.end;
       }
 
       finalText += fileText.substring(lastPos, replaceRange[1]);
       return finalText;
-    }
-
-    function getNodeStart(node: ts.Node) {
-      // leading whitespace is part of JsxText's content, and printing a SourceFile emits from pos 0
-      if (node.kind === ts.SyntaxKind.JsxText || node.kind === ts.SyntaxKind.SourceFile)
-        return node.pos;
-      return node.getStart(compilerSourceFile, true);
     }
   }
 
@@ -4970,6 +5114,196 @@ function useParseTreeSearchForKind(thisNodeOrSyntaxKind: Node | SyntaxKind, sear
       return thisNodeOrSyntaxKind;
     return thisNodeOrSyntaxKind.compilerNode.kind;
   }
+}
+
+function isCompilerNode(value: unknown): value is ts.Node {
+  return value != null && typeof value === "object" && !Array.isArray(value) && typeof (value as ts.Node).kind === "number";
+}
+
+function wrapTransformerFactory(factory: NodeTransformerFactory<any>): ts.TransformerFactory<ts.Node> {
+  if (typeof factory !== "function")
+    throw new errors.InvalidOperationError("Expected each transformer factory to be a function.");
+
+  return context => {
+    const transformer = factory(context);
+    if (typeof transformer === "function") {
+      return node => {
+        const result = transformer(node);
+        if (!isCompilerNode(result))
+          throw new errors.InvalidOperationError("Expected the transformer to return a node.");
+        return result;
+      };
+    }
+    if (transformer != null && typeof transformer.transformSourceFile === "function") {
+      return node => {
+        if (!ts.isSourceFile(node))
+          throw new errors.InvalidOperationError("Cannot apply a CustomTransformerFactory to a non-SourceFile node.");
+        const result = transformer.transformSourceFile(node);
+        if (!isCompilerNode(result))
+          throw new errors.InvalidOperationError("Expected the transformer to return a node.");
+        return result;
+      };
+    }
+    throw new errors.InvalidOperationError(
+      "Expected the transformer factory to return a transformer function or CustomTransformer.",
+    );
+  };
+}
+
+function createTransformPrinter(
+  newLine: ts.NewLineKind,
+  transformationResult: ts.TransformationResult<ts.Node>,
+  hooks?: {
+    onSubstitute?: (node: ts.Node, substituted: ts.Node) => void;
+    onEmitNode?: (node: ts.Node) => void;
+  },
+) {
+  const onSubstitute = hooks?.onSubstitute;
+  const onEmitNode = hooks?.onEmitNode;
+  return ts.createPrinter(
+    {
+      newLine,
+      removeComments: false,
+    },
+    {
+      substituteNode: onSubstitute == null
+        ? transformationResult.substituteNode
+        : (hint, node) => {
+          const substituted = transformationResult.substituteNode(hint, node);
+          onSubstitute(node, substituted);
+          return substituted;
+        },
+      onEmitNode: onEmitNode == null
+        ? transformationResult.emitNodeWithNotification
+        : (hint, node, emitCallback) => {
+          onEmitNode(node);
+          transformationResult.emitNodeWithNotification(hint, node, emitCallback);
+        },
+      isEmitNotificationEnabled: transformationResult.isEmitNotificationEnabled,
+    },
+  );
+}
+
+function createEmitStateSaver() {
+  const savedEmitStates: (() => void)[] = [];
+  const saveEmitState = (target: ts.Node) => {
+    const prevEmitNode = (target as any).emitNode;
+    const prevFlags = prevEmitNode?.flags;
+    const prevCommentRange = prevEmitNode?.commentRange;
+    savedEmitStates.push(() => {
+      if (prevEmitNode === undefined) {
+        (target as any).emitNode = undefined;
+      } else {
+        prevEmitNode.flags = prevFlags;
+        prevEmitNode.commentRange = prevCommentRange;
+      }
+    });
+  };
+  const restoreEmitStates = () => {
+    for (let i = savedEmitStates.length - 1; i >= 0; i--)
+      savedEmitStates[i]();
+  };
+  return { saveEmitState, restoreEmitStates };
+}
+
+function suppressOuterCommentsForRange(
+  node: ts.Node,
+  compilerSourceFile: ts.SourceFile,
+  replaceStart: number,
+  replaceEnd: number,
+  saveEmitState: (target: ts.Node) => void,
+) {
+  const nodeSourceFile = node.getSourceFile() ?? compilerSourceFile;
+  if (node.kind === ts.SyntaxKind.SourceFile || nodeSourceFile !== compilerSourceFile)
+    return { suppressLeading: false, suppressTrailing: false };
+
+  // non-jsdoc leading comments before replaceStart and trailing comments after replaceEnd
+  // remain in the surrounding file text, so suppress re-emitting them from the printer
+  const outerCommentRange = ts.getCommentRange(node);
+  const suppressLeading = outerCommentRange.pos >= 0 && outerCommentRange.pos <= replaceStart;
+  const suppressTrailing = outerCommentRange.end >= 0 && outerCommentRange.end >= replaceEnd;
+  if (!suppressLeading && !suppressTrailing)
+    return { suppressLeading: false, suppressTrailing: false };
+
+  const suppressFlags = (suppressLeading ? ts.EmitFlags.NoLeadingComments : 0)
+    | (suppressTrailing ? ts.EmitFlags.NoTrailingComments : 0);
+  saveEmitState(node);
+  ts.setEmitFlags(node, getNodeEmitFlags(node) | suppressFlags);
+
+  if (suppressLeading)
+    suppressMatchingLeadingComments(node, outerCommentRange.pos, saveEmitState);
+  if (suppressTrailing)
+    suppressMatchingTrailingComments(node, outerCommentRange.end, saveEmitState);
+
+  return { suppressLeading, suppressTrailing };
+}
+
+function printTransformedCompilerNode(
+  printer: ts.Printer,
+  compilerSourceFile: ts.SourceFile,
+  node: ts.Node,
+  replaceStart: number,
+  replaceEnd: number,
+  externalSaveEmitState?: (target: ts.Node) => void,
+) {
+  const nodeSourceFile = node.getSourceFile() ?? compilerSourceFile;
+  if (node.kind === ts.SyntaxKind.SourceFile || nodeSourceFile !== compilerSourceFile)
+    return printer.printNode(ts.EmitHint.Unspecified, node, nodeSourceFile);
+
+  const localSaver = externalSaveEmitState == null ? createEmitStateSaver() : undefined;
+  const saveEmitState = externalSaveEmitState ?? localSaver!.saveEmitState;
+  const jsDocPrefix = getLeadingJsDocPrefix(node, compilerSourceFile);
+  const { suppressLeading, suppressTrailing } = suppressOuterCommentsForRange(
+    node,
+    compilerSourceFile,
+    replaceStart,
+    replaceEnd,
+    saveEmitState,
+  );
+  if (!suppressLeading && !suppressTrailing)
+    return printer.printNode(ts.EmitHint.Unspecified, node, nodeSourceFile);
+
+  try {
+    return (suppressLeading ? jsDocPrefix : "") + printer.printNode(ts.EmitHint.Unspecified, node, nodeSourceFile);
+  } finally {
+    localSaver?.restoreEmitStates();
+  }
+}
+
+function getTransformedChildNode(
+  parent: Node,
+  childIndex: number,
+  rangeStart: number,
+  rangeEnd: number,
+  wasCommentNode: boolean,
+) {
+  const children = parent.getChildren();
+  if (!wasCommentNode) {
+    for (let i = childIndex; i < children.length; i++) {
+      const child = children[i];
+      if (child.getStart(true) >= rangeEnd)
+        break;
+      if (!Node.isCommentNode(child) && child.getEnd() > rangeStart)
+        return child;
+    }
+  }
+  return children[childIndex];
+}
+
+function getTransformNodeStart(node: ts.Node, compilerSourceFile: ts.SourceFile) {
+  // leading whitespace is part of JsxText's content, and printing a SourceFile emits from pos 0
+  if (node.kind === ts.SyntaxKind.JsxText || node.kind === ts.SyntaxKind.SourceFile)
+    return node.pos;
+  return node.getStart(compilerSourceFile, true);
+}
+
+function getEmitAnnotatedNodeCount(sourceFile: ts.SourceFile): number {
+  return (sourceFile as any).emitNode?.annotatedNodes?.length ?? 0;
+}
+
+function disposeCompilerTransformEmitNodes(compilerSourceFile: ts.SourceFile) {
+  // ts.transform clears parse-tree emitNode entries up front; calling it with no transformers cleans up partial mutations after a throw
+  ts.transform(compilerSourceFile, []).dispose();
 }
 
 function isTransformRemoveResult(value: unknown): value is TransformRemoveResult {

@@ -3338,6 +3338,8 @@ export interface TransformRemoveResult {
 export interface TransformTraversalControl {
   /** Factory to create nodes with. */
   factory: ts.NodeFactory;
+  /** Transformation context. */
+  context: ts.TransformationContext;
   /**
    * The node currently being transformed.
    * @remarks Use the result of `.visitChildren()` instead before transforming if visiting the children.
@@ -3351,6 +3353,8 @@ export interface TransformTraversalControl {
 
 export type NodePropertyToWrappedType<NodeType extends ts.Node, KeyName extends keyof NodeType, NonNullableNodeType = NonNullable<NodeType[KeyName]>> = NodeType[KeyName] extends ts.NodeArray<infer ArrayNodeTypeForNullable> | undefined ? CompilerNodeToWrappedType<ArrayNodeTypeForNullable>[] | undefined : NodeType[KeyName] extends ts.NodeArray<infer ArrayNodeType> ? CompilerNodeToWrappedType<ArrayNodeType>[] : NodeType[KeyName] extends ts.Node ? CompilerNodeToWrappedType<NodeType[KeyName]> : NonNullableNodeType extends ts.Node ? CompilerNodeToWrappedType<NonNullableNodeType> | undefined : NodeType[KeyName];
 export type NodeParentType<NodeType extends ts.Node> = NodeType extends ts.SourceFile ? undefined : ts.Node extends NodeType ? CompilerNodeToWrappedType<NodeType["parent"]> | undefined : CompilerNodeToWrappedType<NodeType["parent"]>;
+/** Compiler transformer factory accepted by `Node#transform()`. */
+export type NodeTransformerFactory<NodeType extends ts.Node = ts.Node> = ((context: ts.TransformationContext) => (node: NodeType) => ts.Node) | ([NodeType] extends [ts.SourceFile] ? ts.CustomTransformerFactory : never);
 
 export declare class Node<NodeType extends ts.Node = ts.Node> {
   #private;
@@ -4156,6 +4160,26 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
    * @param settings - Format code settings.
    */
   formatText(settings?: FormatCodeSettings): void;
+  /**
+   * Transforms the node using TypeScript compiler transformer factories and returns
+   * the node that was transformed (experimental).
+   *
+   * WARNING: This will forget descendants of transformed nodes and potentially this node.
+   * @param transformers - Compiler transformer factories to apply in order.
+   * @example Applies a TypeScript `TransformerFactory` to a source file.
+   * ```ts
+   * const transformer: ts.TransformerFactory<ts.SourceFile> = context => sourceFile => {
+   *   const visitor: ts.Visitor = node => {
+   *     if (ts.isNumericLiteral(node))
+   *       return context.factory.createNumericLiteral((parseInt(node.text, 10) + 1).toString());
+   *     return ts.visitEachChild(node, visitor, context);
+   *   };
+   *   return ts.visitEachChild(sourceFile, visitor, context);
+   * };
+   * sourceFile.transform([transformer]);
+   * ```
+   */
+  transform(transformers: ReadonlyArray<NodeTransformerFactory<NodeType>>): Node;
   /**
    * Transforms the node using the compiler api nodes and functions and returns
    * the node that was transformed (experimental).
