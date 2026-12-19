@@ -1095,6 +1095,7 @@ export declare class StringUtils {
 export import CompilerOptions = ts.CompilerOptions;
 export import DiagnosticCategory = ts.DiagnosticCategory;
 export import EditorSettings = ts.EditorSettings;
+export import ElementFlags = ts.ElementFlags;
 export import EmitHint = ts.EmitHint;
 export import ImportPhaseModifierSyntaxKind = ts.ImportPhaseModifierSyntaxKind;
 export import IndexKind = ts.IndexKind;

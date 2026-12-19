@@ -1,6 +1,7 @@
-import { IndexKind, InMemoryFileSystemHost, nameof, ObjectFlags, SymbolFlags, ts, TypeFlags, TypeFormatFlags } from "@ts-morph/common";
+import { ElementFlags, IndexKind, InMemoryFileSystemHost, nameof, ObjectFlags, SymbolFlags, ts, TypeFlags, TypeFormatFlags } from "@ts-morph/common";
 import { expect } from "chai";
 import { FunctionDeclaration, Node, Symbol, Type, TypeAliasDeclaration, VariableStatement } from "../../../compiler";
+import { ElementFlags as MainElementFlags } from "../../../main";
 import { getInfoFromText } from "../testHelpers";
 
 describe("Type", () => {
@@ -1941,6 +1942,364 @@ let mapType: Map<string, number>;
       const symbolIndexType = typesByName["typeLiteral"].getSymbolIndexType();
       const indexInfo = typesByName["typeLiteral"].getIndexInfos()[0];
       expect(symbolIndexType).to.equal(indexInfo.getType());
+    });
+  });
+
+  describe("tuple element flags, rest elements, and readonly tuples", () => {
+    const text = `
+type Issue1314 = [unknown, ...unknown[]];
+let issue1314Var: Issue1314;
+let singleFixed: [string];
+let multiFixed: [string, number];
+let emptyTuple: [];
+let readonlyEmptyTuple: readonly [];
+let optionalTrailing: [string, number?];
+let allOptional: [string?, number?];
+let trailingRest: [unknown, ...unknown[]];
+let optionalAndRest: [string, number?, ...boolean[]];
+let genericArrayRest: [unknown, ...Array<unknown>];
+let readonlyArrayRest: [unknown, ...ReadonlyArray<unknown>];
+let leadingRest: [...string[], number];
+let middleRest: [string, ...boolean[], number];
+let singleRest: [...string[]];
+let readonlySingleRest: readonly [...string[]];
+let labeledMixed: [a: string, b?: number, ...rest: boolean[]];
+let readonlyFixed: readonly [string, number];
+let readonlyRest: readonly [string, ...number[]];
+const constTuple = [1, "a"] as const;
+declare const nums: number[];
+const constRestTuple = ["a", ...nums] as const;
+type SpreadReadonly = [...(readonly [string, number])];
+let spreadReadonlyVar: SpreadReadonly;
+type Wrap<T extends unknown[]> = [string, ...T];
+type SingleVariadic<T extends unknown[]> = [...T];
+type LeadingVariadic<T extends unknown[]> = [...T, number];
+type MiddleVariadic<T extends unknown[]> = [string, ...T, number];
+type ReadonlyWrap<T extends unknown[]> = readonly [string, ...T];
+type Concat<T extends unknown[], U extends unknown[]> = [...T, ...U];
+type MappedVariadic<T extends unknown[]> = [string, ...{ [K in keyof T]: T[K] }];
+type IndexedAccessVariadic<T extends Record<string, unknown[]>, K extends keyof T> = [string, ...T[K]];
+let mappedVariadicInst: MappedVariadic<[number, boolean]>;
+let wrapFixedInst: Wrap<[number, boolean]>;
+let wrapOptionalInst: Wrap<[number?]>;
+let wrapRestInst: Wrap<[number, ...boolean[]]>;
+let wrapArrayInst: Wrap<number[]>;
+let wrapEmptyInst: Wrap<[]>;
+let wrapAnyInst: Wrap<any>;
+let wrapNeverInst: Wrap<never>;
+let wrapUnionInst: Wrap<[number] | [boolean, string]>;
+let readonlyWrapFixedInst: ReadonlyWrap<[number]>;
+let readonlyWrapArrayInst: ReadonlyWrap<number[]>;
+let concatNormalizedInst: Concat<[string?], [number]>;
+type Mutable<T> = { -readonly [K in keyof T]: T[K] };
+let readonlyMapped: Readonly<[string, ...number[]]>;
+let partialMapped: Partial<[string, ...number[]]>;
+let requiredMapped: Required<[string?, ...number[]]>;
+let mutableMapped: Mutable<readonly [string, ...number[]]>;
+function paramFn(a: string, b?: number, ...c: boolean[]) {}
+let fnParams: Parameters<typeof paramFn>;
+function onlyRestParamFn(...c: boolean[]) {}
+let onlyRestFnParams: Parameters<typeof onlyRestParamFn>;
+type RecursiveRest = [string, ...RecursiveRest[]];
+let recursiveRestVar: RecursiveRest;
+function constrainedRestTupleFn<T extends [string, ...number[]]>(value: T) {}
+function variadicRestParamFn<T extends unknown[]>(...args: [string, ...T]) {}
+let unionOfTuples: [string, ...number[]] | [boolean];
+let intersectionWithTuple: [string, ...number[]] & { tag: true };
+let stringArray: string[];
+let readonlyStringArray: readonly string[];
+let genericArray: Array<string>;
+let stringType: string;
+let numberType: number;
+let objectType: { prop: string };
+let arrayLikeObject: { 0: string; length: 1 };
+let anyType: any;
+let unknownType: unknown;
+let neverType: never;
+`;
+    const { sourceFile } = getInfoFromTextWithTypeChecking(text);
+    const typesByName: { [name: string]: Type } = {};
+    for (const dec of sourceFile.getVariableDeclarations())
+      typesByName[dec.getName()] = dec.getType();
+    typesByName["issue1314Alias"] = sourceFile.getTypeAliasOrThrow("Issue1314").getType();
+    typesByName["issue1314TypeNode"] = sourceFile.getTypeAliasOrThrow("Issue1314").getTypeNodeOrThrow().getType();
+    typesByName["uninstantiatedWrap"] = sourceFile.getTypeAliasOrThrow("Wrap").getType();
+    typesByName["uninstantiatedSingleVariadic"] = sourceFile.getTypeAliasOrThrow("SingleVariadic").getType();
+    typesByName["uninstantiatedLeadingVariadic"] = sourceFile.getTypeAliasOrThrow("LeadingVariadic").getType();
+    typesByName["uninstantiatedMiddleVariadic"] = sourceFile.getTypeAliasOrThrow("MiddleVariadic").getType();
+    typesByName["uninstantiatedReadonlyWrap"] = sourceFile.getTypeAliasOrThrow("ReadonlyWrap").getType();
+    typesByName["uninstantiatedConcat"] = sourceFile.getTypeAliasOrThrow("Concat").getType();
+    typesByName["uninstantiatedMappedVariadic"] = sourceFile.getTypeAliasOrThrow("MappedVariadic").getType();
+    typesByName["uninstantiatedIndexedAccessVariadic"] = sourceFile.getTypeAliasOrThrow("IndexedAccessVariadic").getType();
+    typesByName["trailingRestTarget"] = typesByName["trailingRest"].getTargetTypeOrThrow();
+    typesByName["readonlyRestTarget"] = typesByName["readonlyRest"].getTargetTypeOrThrow();
+    typesByName["constrainedRestTupleParam"] = sourceFile.getFunctionOrThrow("constrainedRestTupleFn").getParameters()[0].getType();
+    typesByName["variadicRestParam"] = sourceFile.getFunctionOrThrow("variadicRestParamFn").getParameters()[0].getType();
+
+    it("should export ElementFlags from main", () => {
+      expect(MainElementFlags).to.equal(ElementFlags);
+      expect(MainElementFlags).to.equal(ts.ElementFlags);
+    });
+
+    describe(nameof<Type>("getTupleElementFlags"), () => {
+      function doTest(typeName: string, expected: ElementFlags[]) {
+        const type = typesByName[typeName];
+        const flags = type.getTupleElementFlags();
+        expect(flags).to.deep.equal(expected);
+        expect(flags.length).to.equal(type.getTupleElements().length);
+      }
+
+      it("should get element flags for the issue #1314 rest tuple alias and variable", () => {
+        doTest("issue1314Alias", [ElementFlags.Required, ElementFlags.Rest]);
+        doTest("issue1314TypeNode", [ElementFlags.Required, ElementFlags.Rest]);
+        doTest("issue1314Var", [ElementFlags.Required, ElementFlags.Rest]);
+        expect(typesByName["issue1314Alias"].getTupleElements().map(t => t.getText())).to.deep.equal(["unknown", "unknown"]);
+      });
+
+      it("should get element flags for fixed and empty tuples", () => {
+        doTest("singleFixed", [ElementFlags.Required]);
+        doTest("multiFixed", [ElementFlags.Required, ElementFlags.Required]);
+        doTest("emptyTuple", []);
+        doTest("readonlyEmptyTuple", []);
+      });
+
+      it("should get element flags for optional tuple elements", () => {
+        doTest("optionalTrailing", [ElementFlags.Required, ElementFlags.Optional]);
+        doTest("allOptional", [ElementFlags.Optional, ElementFlags.Optional]);
+      });
+
+      it("should get element flags for trailing, leading, middle, and array-rest tuples", () => {
+        doTest("trailingRest", [ElementFlags.Required, ElementFlags.Rest]);
+        doTest("optionalAndRest", [ElementFlags.Required, ElementFlags.Optional, ElementFlags.Rest]);
+        doTest("genericArrayRest", [ElementFlags.Required, ElementFlags.Rest]);
+        doTest("readonlyArrayRest", [ElementFlags.Required, ElementFlags.Rest]);
+        doTest("leadingRest", [ElementFlags.Rest, ElementFlags.Required]);
+        doTest("middleRest", [ElementFlags.Required, ElementFlags.Rest, ElementFlags.Required]);
+        doTest("labeledMixed", [ElementFlags.Required, ElementFlags.Optional, ElementFlags.Rest]);
+      });
+
+      it("should get element flags for readonly and as-const tuples", () => {
+        doTest("readonlyFixed", [ElementFlags.Required, ElementFlags.Required]);
+        doTest("readonlyRest", [ElementFlags.Required, ElementFlags.Rest]);
+        doTest("constTuple", [ElementFlags.Required, ElementFlags.Required]);
+        doTest("constRestTuple", [ElementFlags.Required, ElementFlags.Rest]);
+        doTest("spreadReadonlyVar", [ElementFlags.Required, ElementFlags.Required]);
+      });
+
+      it("should get element flags for uninstantiated generic variadic tuples", () => {
+        doTest("uninstantiatedWrap", [ElementFlags.Required, ElementFlags.Variadic]);
+        doTest("uninstantiatedSingleVariadic", [ElementFlags.Variadic]);
+        doTest("uninstantiatedLeadingVariadic", [ElementFlags.Variadic, ElementFlags.Required]);
+        doTest("uninstantiatedMiddleVariadic", [ElementFlags.Required, ElementFlags.Variadic, ElementFlags.Required]);
+        doTest("uninstantiatedReadonlyWrap", [ElementFlags.Required, ElementFlags.Variadic]);
+        doTest("uninstantiatedConcat", [ElementFlags.Variadic, ElementFlags.Variadic]);
+        doTest("uninstantiatedMappedVariadic", [ElementFlags.Required, ElementFlags.Variadic]);
+        doTest("uninstantiatedIndexedAccessVariadic", [ElementFlags.Required, ElementFlags.Variadic]);
+        doTest("variadicRestParam", [ElementFlags.Required, ElementFlags.Variadic]);
+      });
+
+      it("should get element flags for instantiated generic variadic tuples", () => {
+        doTest("wrapFixedInst", [ElementFlags.Required, ElementFlags.Required, ElementFlags.Required]);
+        doTest("wrapOptionalInst", [ElementFlags.Required, ElementFlags.Optional]);
+        doTest("wrapRestInst", [ElementFlags.Required, ElementFlags.Required, ElementFlags.Rest]);
+        doTest("wrapArrayInst", [ElementFlags.Required, ElementFlags.Rest]);
+        doTest("wrapEmptyInst", [ElementFlags.Required]);
+        doTest("wrapAnyInst", [ElementFlags.Required, ElementFlags.Rest]);
+        doTest("readonlyWrapFixedInst", [ElementFlags.Required, ElementFlags.Required]);
+        doTest("readonlyWrapArrayInst", [ElementFlags.Required, ElementFlags.Rest]);
+        doTest("concatNormalizedInst", [ElementFlags.Required, ElementFlags.Required]);
+        doTest("mappedVariadicInst", [ElementFlags.Required, ElementFlags.Required, ElementFlags.Required]);
+      });
+
+      it("should get element flags for mapped, parameter, recursive, and target tuples", () => {
+        doTest("readonlyMapped", [ElementFlags.Required, ElementFlags.Rest]);
+        doTest("partialMapped", [ElementFlags.Optional, ElementFlags.Rest]);
+        doTest("requiredMapped", [ElementFlags.Required, ElementFlags.Rest]);
+        doTest("mutableMapped", [ElementFlags.Required, ElementFlags.Rest]);
+        doTest("fnParams", [ElementFlags.Required, ElementFlags.Optional, ElementFlags.Rest]);
+        doTest("recursiveRestVar", [ElementFlags.Required, ElementFlags.Rest]);
+        doTest("trailingRestTarget", [ElementFlags.Required, ElementFlags.Rest]);
+        doTest("readonlyRestTarget", [ElementFlags.Required, ElementFlags.Rest]);
+      });
+
+      it("should return an empty array for single concrete rest tuples that collapse to arrays", () => {
+        expect(typesByName["singleRest"].isTuple()).to.be.false;
+        expect(typesByName["readonlySingleRest"].isTuple()).to.be.false;
+        expect(typesByName["onlyRestFnParams"].isTuple()).to.be.false;
+        doTest("singleRest", []);
+        doTest("readonlySingleRest", []);
+        doTest("onlyRestFnParams", []);
+      });
+
+      it("should return an empty array for unions, intersections, and constrained type parameters while their inner tuples expose flags", () => {
+        doTest("unionOfTuples", []);
+        expect(typesByName["unionOfTuples"].getUnionTypes()[0].getTupleElementFlags()).to.deep.equal([ElementFlags.Required, ElementFlags.Rest]);
+        expect(typesByName["unionOfTuples"].getUnionTypes()[1].getTupleElementFlags()).to.deep.equal([ElementFlags.Required]);
+
+        doTest("wrapUnionInst", []);
+        expect(typesByName["wrapUnionInst"].getUnionTypes().map(t => t.getTupleElementFlags())).to.deep.equal([
+          [ElementFlags.Required, ElementFlags.Required],
+          [ElementFlags.Required, ElementFlags.Required, ElementFlags.Required],
+        ]);
+
+        doTest("intersectionWithTuple", []);
+        expect(typesByName["intersectionWithTuple"].getIntersectionTypes()[0].getTupleElementFlags()).to.deep.equal([
+          ElementFlags.Required,
+          ElementFlags.Rest,
+        ]);
+
+        doTest("constrainedRestTupleParam", []);
+        expect(typesByName["constrainedRestTupleParam"].getConstraintOrThrow().getTupleElementFlags()).to.deep.equal([
+          ElementFlags.Required,
+          ElementFlags.Rest,
+        ]);
+      });
+
+      it("should return an empty array for non-tuple types", () => {
+        doTest("wrapNeverInst", []);
+        doTest("stringArray", []);
+        doTest("readonlyStringArray", []);
+        doTest("genericArray", []);
+        doTest("stringType", []);
+        doTest("numberType", []);
+        doTest("objectType", []);
+        doTest("arrayLikeObject", []);
+        doTest("anyType", []);
+        doTest("unknownType", []);
+        doTest("neverType", []);
+      });
+
+      it("should return a fresh copy so mutating the returned array does not affect subsequent calls", () => {
+        const flags = typesByName["trailingRest"].getTupleElementFlags();
+        flags.push(ElementFlags.Optional);
+        expect(typesByName["trailingRest"].getTupleElementFlags()).to.deep.equal([ElementFlags.Required, ElementFlags.Rest]);
+      });
+    });
+
+    describe(nameof<Type>("hasTupleRestElement"), () => {
+      function doTest(typeName: string, expected: boolean) {
+        expect(typesByName[typeName].hasTupleRestElement()).to.equal(expected);
+      }
+
+      it("should be true for tuples with trailing, leading, middle, or array rest elements", () => {
+        doTest("issue1314Alias", true);
+        doTest("issue1314Var", true);
+        doTest("trailingRest", true);
+        doTest("optionalAndRest", true);
+        doTest("genericArrayRest", true);
+        doTest("readonlyArrayRest", true);
+        doTest("leadingRest", true);
+        doTest("middleRest", true);
+        doTest("labeledMixed", true);
+        doTest("readonlyRest", true);
+        doTest("constRestTuple", true);
+        doTest("fnParams", true);
+        doTest("recursiveRestVar", true);
+        doTest("readonlyMapped", true);
+        doTest("partialMapped", true);
+        doTest("requiredMapped", true);
+        doTest("mutableMapped", true);
+        doTest("trailingRestTarget", true);
+        doTest("readonlyRestTarget", true);
+      });
+
+      it("should be true for uninstantiated generic variadic tuples and rest instantiations", () => {
+        doTest("uninstantiatedWrap", true);
+        doTest("uninstantiatedSingleVariadic", true);
+        doTest("uninstantiatedLeadingVariadic", true);
+        doTest("uninstantiatedMiddleVariadic", true);
+        doTest("uninstantiatedReadonlyWrap", true);
+        doTest("uninstantiatedConcat", true);
+        doTest("uninstantiatedMappedVariadic", true);
+        doTest("uninstantiatedIndexedAccessVariadic", true);
+        doTest("variadicRestParam", true);
+        doTest("wrapRestInst", true);
+        doTest("wrapArrayInst", true);
+        doTest("wrapAnyInst", true);
+        doTest("readonlyWrapArrayInst", true);
+      });
+
+      it("should be false for fixed, optional, empty, and fixed-instantiated tuples", () => {
+        doTest("singleFixed", false);
+        doTest("multiFixed", false);
+        doTest("emptyTuple", false);
+        doTest("readonlyEmptyTuple", false);
+        doTest("optionalTrailing", false);
+        doTest("allOptional", false);
+        doTest("readonlyFixed", false);
+        doTest("constTuple", false);
+        doTest("spreadReadonlyVar", false);
+        doTest("wrapFixedInst", false);
+        doTest("wrapOptionalInst", false);
+        doTest("wrapEmptyInst", false);
+        doTest("readonlyWrapFixedInst", false);
+        doTest("concatNormalizedInst", false);
+        doTest("mappedVariadicInst", false);
+      });
+
+      it("should be false for non-tuple types including collapsed single-rest arrays, unions, intersections, and type parameters", () => {
+        doTest("singleRest", false);
+        doTest("readonlySingleRest", false);
+        doTest("onlyRestFnParams", false);
+        doTest("wrapNeverInst", false);
+        doTest("wrapUnionInst", false);
+        doTest("unionOfTuples", false);
+        doTest("intersectionWithTuple", false);
+        doTest("constrainedRestTupleParam", false);
+        doTest("stringArray", false);
+        doTest("readonlyStringArray", false);
+        doTest("genericArray", false);
+        doTest("stringType", false);
+        doTest("numberType", false);
+        doTest("objectType", false);
+        doTest("arrayLikeObject", false);
+        doTest("anyType", false);
+        doTest("unknownType", false);
+        doTest("neverType", false);
+
+        expect(typesByName["constrainedRestTupleParam"].getConstraintOrThrow().hasTupleRestElement()).to.be.true;
+      });
+    });
+
+    describe(nameof<Type>("isReadonlyTuple"), () => {
+      function doTest(typeName: string, expected: boolean) {
+        expect(typesByName[typeName].isReadonlyTuple()).to.equal(expected);
+      }
+
+      it("should be true for readonly, as-const, and Readonly-mapped tuples", () => {
+        doTest("readonlyEmptyTuple", true);
+        doTest("readonlyFixed", true);
+        doTest("readonlyRest", true);
+        doTest("constTuple", true);
+        doTest("constRestTuple", true);
+        doTest("uninstantiatedReadonlyWrap", true);
+        doTest("readonlyWrapFixedInst", true);
+        doTest("readonlyWrapArrayInst", true);
+        doTest("readonlyMapped", true);
+        doTest("readonlyRestTarget", true);
+      });
+
+      it("should be false for mutable tuples and non-tuple types including readonly arrays", () => {
+        doTest("singleFixed", false);
+        doTest("multiFixed", false);
+        doTest("emptyTuple", false);
+        doTest("optionalTrailing", false);
+        doTest("trailingRest", false);
+        doTest("readonlyArrayRest", false);
+        doTest("spreadReadonlyVar", false);
+        doTest("uninstantiatedWrap", false);
+        doTest("wrapFixedInst", false);
+        doTest("mutableMapped", false);
+        doTest("trailingRestTarget", false);
+        doTest("readonlySingleRest", false);
+        doTest("readonlyStringArray", false);
+        doTest("stringArray", false);
+        doTest("stringType", false);
+        doTest("objectType", false);
+        doTest("anyType", false);
+        doTest("unknownType", false);
+        doTest("neverType", false);
+      });
     });
   });
 });
