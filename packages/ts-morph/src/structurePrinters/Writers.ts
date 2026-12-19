@@ -21,22 +21,37 @@ export class Writers {
   /**
    * Gets a writer function for writing the provided object as an object literal expression.
    * @param obj - Object to write.
+   * @param options - Options.
    */
-  static object(obj: { [key: string]: WriterFunctionOrValue | undefined }): WriterFunction {
+  static object(obj: { [key: string]: WriterFunctionOrValue | undefined }, options?: { useNewLines?: boolean }): WriterFunction {
+    const useNewLines = options?.useNewLines ?? true;
+
     return (writer: CodeBlockWriter) => {
       const keyNames = Object.keys(obj);
       writer.write("{");
       if (keyNames.length > 0) {
-        writer.indent(() => {
+        if (useNewLines) {
+          writer.indent(() => {
+            writeObject();
+          });
+        } else {
+          writer.space();
           writeObject();
-        });
+          if (!writer.isLastNewLine())
+            writer.spaceIfLastNot();
+        }
       }
       writer.write("}");
 
       function writeObject() {
         for (let i = 0; i < keyNames.length; i++) {
-          if (i > 0)
-            writer.write(",").newLine();
+          if (i > 0) {
+            writer.write(",");
+            if (useNewLines)
+              writer.newLine();
+            else
+              writer.space();
+          }
 
           const keyName = keyNames[i];
           const value = obj[keyName];
@@ -49,7 +64,8 @@ export class Writers {
           }
         }
 
-        writer.newLine();
+        if (useNewLines)
+          writer.newLine();
       }
     };
   }
