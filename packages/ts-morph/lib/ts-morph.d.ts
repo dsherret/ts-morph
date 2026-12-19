@@ -948,9 +948,12 @@ export declare class Writers {
   /**
    * Gets a writer function for writing the provided object as an object literal expression.
    * @param obj - Object to write.
+   * @param options - Options.
    */
   static object(obj: {
         [key: string]: WriterFunctionOrValue | undefined;
+    }, options?: {
+        useNewLines?: boolean;
     }): WriterFunction;
   /** Gets a writer function for writing an object type. */
   static objectType(structure: TypeElementMemberedNodeStructure): WriterFunction;
@@ -5930,163 +5933,247 @@ export declare class ObjectLiteralExpression extends ObjectLiteralExpressionBase
    *
    * Note: If you only want to add a property assignment, then it might be more convenient to use #addPropertyAssignment.
    * @structure - The structure to add.
+   * @param options - Options.
    */
-  addProperty(structure: string | WriterFunction | ObjectLiteralExpressionPropertyStructures): CommentObjectLiteralElement | ObjectLiteralElementLike;
+  addProperty(structure: string | WriterFunction | ObjectLiteralExpressionPropertyStructures, options?: {
+        useNewLines?: boolean;
+    }): CommentObjectLiteralElement | ObjectLiteralElementLike;
   /**
    * Adds the specified properties to the object literal expression.
    *
    * Note: If you only want to add property assignments, then it might be more convenient to use #addPropertyAssignments.
    * @structures - The structures to add.
+   * @param options - Options.
    */
-  addProperties(structures: string | WriterFunction | ReadonlyArray<string | WriterFunction | ObjectLiteralExpressionPropertyStructures>): (CommentObjectLiteralElement | ObjectLiteralElementLike)[];
+  addProperties(structures: string | WriterFunction | ReadonlyArray<string | WriterFunction | ObjectLiteralExpressionPropertyStructures>, options?: {
+        useNewLines?: boolean;
+    }): (CommentObjectLiteralElement | ObjectLiteralElementLike)[];
   /**
    * Inserts the specified property to the object literal expression.
    *
    * Note: If you only want to insert a property assignment, then it might be more convenient to use #insertPropertyAssignment.
    * @index - The index to insert at.
    * @structure - The structure to insert.
+   * @param options - Options.
    */
-  insertProperty(index: number, structure: string | WriterFunction | ObjectLiteralExpressionPropertyStructures): CommentObjectLiteralElement | ObjectLiteralElementLike;
+  insertProperty(index: number, structure: string | WriterFunction | ObjectLiteralExpressionPropertyStructures, options?: {
+        useNewLines?: boolean;
+    }): CommentObjectLiteralElement | ObjectLiteralElementLike;
   /**
    * Inserts the specified properties to the object literal expression.
    *
    * Note: If you only want to insert property assignments, then it might be more convenient to use #insertPropertyAssignments.
    * @index - The index to insert at.
    * @structures - The structures to insert.
+   * @param options - Options.
    */
-  insertProperties(index: number, structures: string | WriterFunction | ReadonlyArray<string | WriterFunction | ObjectLiteralExpressionPropertyStructures>): (CommentObjectLiteralElement | ObjectLiteralElementLike)[];
+  insertProperties(index: number, structures: string | WriterFunction | ReadonlyArray<string | WriterFunction | ObjectLiteralExpressionPropertyStructures>, options?: {
+        useNewLines?: boolean;
+    }): (CommentObjectLiteralElement | ObjectLiteralElementLike)[];
   /**
    * Adds a property assignment.
    * @param structure - Structure that represents the property assignment to add.
+   * @param options - Options.
    */
-  addPropertyAssignment(structure: OptionalKind<PropertyAssignmentStructure>): PropertyAssignment;
+  addPropertyAssignment(structure: OptionalKind<PropertyAssignmentStructure>, options?: {
+        useNewLines?: boolean;
+    }): PropertyAssignment;
   /**
    * Adds property assignments.
    * @param structures - Structure that represents the property assignments to add.
+   * @param options - Options.
    */
-  addPropertyAssignments(structures: ReadonlyArray<OptionalKind<PropertyAssignmentStructure>>): PropertyAssignment[];
+  addPropertyAssignments(structures: ReadonlyArray<OptionalKind<PropertyAssignmentStructure>>, options?: {
+        useNewLines?: boolean;
+    }): PropertyAssignment[];
   /**
    * Inserts a property assignment at the specified index.
    * @param index - Child index to insert at.
    * @param structure - Structure that represents the property assignment to insert.
+   * @param options - Options.
    */
-  insertPropertyAssignment(index: number, structure: OptionalKind<PropertyAssignmentStructure>): PropertyAssignment;
+  insertPropertyAssignment(index: number, structure: OptionalKind<PropertyAssignmentStructure>, options?: {
+        useNewLines?: boolean;
+    }): PropertyAssignment;
   /**
    * Inserts property assignments at the specified index.
    * @param index - Child index to insert at.
    * @param structures - Structures that represent the property assignments to insert.
+   * @param options - Options.
    */
-  insertPropertyAssignments(index: number, structures: ReadonlyArray<OptionalKind<PropertyAssignmentStructure>>): PropertyAssignment[];
+  insertPropertyAssignments(index: number, structures: ReadonlyArray<OptionalKind<PropertyAssignmentStructure>>, options?: {
+        useNewLines?: boolean;
+    }): PropertyAssignment[];
   /**
    * Adds a shorthand property assignment.
    * @param structure - Structure that represents the shorthand property assignment to add.
+   * @param options - Options.
    */
-  addShorthandPropertyAssignment(structure: OptionalKind<ShorthandPropertyAssignmentStructure>): ShorthandPropertyAssignment;
+  addShorthandPropertyAssignment(structure: OptionalKind<ShorthandPropertyAssignmentStructure>, options?: {
+        useNewLines?: boolean;
+    }): ShorthandPropertyAssignment;
   /**
    * Adds shorthand property assignments.
    * @param structures - Structure that represents the shorthand property assignments to add.
+   * @param options - Options.
    */
-  addShorthandPropertyAssignments(structures: ReadonlyArray<OptionalKind<ShorthandPropertyAssignmentStructure>>): ShorthandPropertyAssignment[];
+  addShorthandPropertyAssignments(structures: ReadonlyArray<OptionalKind<ShorthandPropertyAssignmentStructure>>, options?: {
+        useNewLines?: boolean;
+    }): ShorthandPropertyAssignment[];
   /**
    * Inserts a shorthand property assignment at the specified index.
    * @param index - Child index to insert at.
    * @param structure - Structure that represents the shorthand property assignment to insert.
+   * @param options - Options.
    */
-  insertShorthandPropertyAssignment(index: number, structure: OptionalKind<ShorthandPropertyAssignmentStructure>): ShorthandPropertyAssignment;
+  insertShorthandPropertyAssignment(index: number, structure: OptionalKind<ShorthandPropertyAssignmentStructure>, options?: {
+        useNewLines?: boolean;
+    }): ShorthandPropertyAssignment;
   /**
    * Inserts shorthand property assignments at the specified index.
    * @param index - Child index to insert at.
    * @param structures - Structures that represent the shorthand property assignments to insert.
+   * @param options - Options.
    */
-  insertShorthandPropertyAssignments(index: number, structures: ReadonlyArray<OptionalKind<ShorthandPropertyAssignmentStructure>>): ShorthandPropertyAssignment[];
+  insertShorthandPropertyAssignments(index: number, structures: ReadonlyArray<OptionalKind<ShorthandPropertyAssignmentStructure>>, options?: {
+        useNewLines?: boolean;
+    }): ShorthandPropertyAssignment[];
   /**
    * Adds a spread assignment.
    * @param structure - Structure that represents the spread assignment to add.
+   * @param options - Options.
    */
-  addSpreadAssignment(structure: OptionalKind<SpreadAssignmentStructure>): SpreadAssignment;
+  addSpreadAssignment(structure: OptionalKind<SpreadAssignmentStructure>, options?: {
+        useNewLines?: boolean;
+    }): SpreadAssignment;
   /**
    * Adds spread assignments.
    * @param structures - Structure that represents the spread assignments to add.
+   * @param options - Options.
    */
-  addSpreadAssignments(structures: ReadonlyArray<OptionalKind<SpreadAssignmentStructure>>): SpreadAssignment[];
+  addSpreadAssignments(structures: ReadonlyArray<OptionalKind<SpreadAssignmentStructure>>, options?: {
+        useNewLines?: boolean;
+    }): SpreadAssignment[];
   /**
    * Inserts a spread assignment at the specified index.
    * @param index - Child index to insert at.
    * @param structure - Structure that represents the spread assignment to insert.
+   * @param options - Options.
    */
-  insertSpreadAssignment(index: number, structure: OptionalKind<SpreadAssignmentStructure>): SpreadAssignment;
+  insertSpreadAssignment(index: number, structure: OptionalKind<SpreadAssignmentStructure>, options?: {
+        useNewLines?: boolean;
+    }): SpreadAssignment;
   /**
    * Inserts spread assignments at the specified index.
    * @param index - Child index to insert at.
    * @param structures - Structures that represent the spread assignments to insert.
+   * @param options - Options.
    */
-  insertSpreadAssignments(index: number, structures: ReadonlyArray<OptionalKind<SpreadAssignmentStructure>>): SpreadAssignment[];
+  insertSpreadAssignments(index: number, structures: ReadonlyArray<OptionalKind<SpreadAssignmentStructure>>, options?: {
+        useNewLines?: boolean;
+    }): SpreadAssignment[];
   /**
    * Adds a method.
    * @param structure - Structure that represents the method to add.
+   * @param options - Options.
    */
-  addMethod(structure: OptionalKind<MethodDeclarationStructure>): MethodDeclaration;
+  addMethod(structure: OptionalKind<MethodDeclarationStructure>, options?: {
+        useNewLines?: boolean;
+    }): MethodDeclaration;
   /**
    * Adds methods.
    * @param structures - Structure that represents the methods to add.
+   * @param options - Options.
    */
-  addMethods(structures: ReadonlyArray<OptionalKind<MethodDeclarationStructure>>): MethodDeclaration[];
+  addMethods(structures: ReadonlyArray<OptionalKind<MethodDeclarationStructure>>, options?: {
+        useNewLines?: boolean;
+    }): MethodDeclaration[];
   /**
    * Inserts a method at the specified index.
    * @param index - Child index to insert at.
    * @param structure - Structure that represents the method to insert.
+   * @param options - Options.
    */
-  insertMethod(index: number, structure: OptionalKind<MethodDeclarationStructure>): MethodDeclaration;
+  insertMethod(index: number, structure: OptionalKind<MethodDeclarationStructure>, options?: {
+        useNewLines?: boolean;
+    }): MethodDeclaration;
   /**
    * Inserts methods at the specified index.
    * @param index - Child index to insert at.
    * @param structures - Structures that represent the methods to insert.
+   * @param options - Options.
    */
-  insertMethods(index: number, structures: ReadonlyArray<OptionalKind<MethodDeclarationStructure>>): MethodDeclaration[];
+  insertMethods(index: number, structures: ReadonlyArray<OptionalKind<MethodDeclarationStructure>>, options?: {
+        useNewLines?: boolean;
+    }): MethodDeclaration[];
   /**
    * Adds a get accessor.
    * @param structure - Structure that represents the property assignment to add.
+   * @param options - Options.
    */
-  addGetAccessor(structure: OptionalKind<GetAccessorDeclarationStructure>): GetAccessorDeclaration;
+  addGetAccessor(structure: OptionalKind<GetAccessorDeclarationStructure>, options?: {
+        useNewLines?: boolean;
+    }): GetAccessorDeclaration;
   /**
    * Adds get accessors.
    * @param structures - Structure that represents the get accessors to add.
+   * @param options - Options.
    */
-  addGetAccessors(structures: ReadonlyArray<OptionalKind<GetAccessorDeclarationStructure>>): GetAccessorDeclaration[];
+  addGetAccessors(structures: ReadonlyArray<OptionalKind<GetAccessorDeclarationStructure>>, options?: {
+        useNewLines?: boolean;
+    }): GetAccessorDeclaration[];
   /**
    * Inserts a get accessor at the specified index.
    * @param index - Child index to insert at.
    * @param structure - Structure that represents the get accessor to insert.
+   * @param options - Options.
    */
-  insertGetAccessor(index: number, structure: OptionalKind<GetAccessorDeclarationStructure>): GetAccessorDeclaration;
+  insertGetAccessor(index: number, structure: OptionalKind<GetAccessorDeclarationStructure>, options?: {
+        useNewLines?: boolean;
+    }): GetAccessorDeclaration;
   /**
    * Inserts get accessors at the specified index.
    * @param index - Child index to insert at.
    * @param structures - Structures that represent the get accessors to insert.
+   * @param options - Options.
    */
-  insertGetAccessors(index: number, structures: ReadonlyArray<OptionalKind<GetAccessorDeclarationStructure>>): GetAccessorDeclaration[];
+  insertGetAccessors(index: number, structures: ReadonlyArray<OptionalKind<GetAccessorDeclarationStructure>>, options?: {
+        useNewLines?: boolean;
+    }): GetAccessorDeclaration[];
   /**
    * Adds a set accessor.
    * @param structure - Structure that represents the property assignment to add.
+   * @param options - Options.
    */
-  addSetAccessor(structure: OptionalKind<SetAccessorDeclarationStructure>): SetAccessorDeclaration;
+  addSetAccessor(structure: OptionalKind<SetAccessorDeclarationStructure>, options?: {
+        useNewLines?: boolean;
+    }): SetAccessorDeclaration;
   /**
    * Adds set accessors.
    * @param structures - Structure that represents the set accessors to add.
+   * @param options - Options.
    */
-  addSetAccessors(structures: ReadonlyArray<OptionalKind<SetAccessorDeclarationStructure>>): SetAccessorDeclaration[];
+  addSetAccessors(structures: ReadonlyArray<OptionalKind<SetAccessorDeclarationStructure>>, options?: {
+        useNewLines?: boolean;
+    }): SetAccessorDeclaration[];
   /**
    * Inserts a set accessor at the specified index.
    * @param index - Child index to insert at.
    * @param structure - Structure that represents the set accessor to insert.
+   * @param options - Options.
    */
-  insertSetAccessor(index: number, structure: OptionalKind<SetAccessorDeclarationStructure>): SetAccessorDeclaration;
+  insertSetAccessor(index: number, structure: OptionalKind<SetAccessorDeclarationStructure>, options?: {
+        useNewLines?: boolean;
+    }): SetAccessorDeclaration;
   /**
    * Inserts set accessors at the specified index.
    * @param index - Child index to insert at.
    * @param structures - Structures that represent the set accessors to insert.
+   * @param options - Options.
    */
-  insertSetAccessors(index: number, structures: ReadonlyArray<OptionalKind<SetAccessorDeclarationStructure>>): SetAccessorDeclaration[];
+  insertSetAccessors(index: number, structures: ReadonlyArray<OptionalKind<SetAccessorDeclarationStructure>>, options?: {
+        useNewLines?: boolean;
+    }): SetAccessorDeclaration[];
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.ObjectLiteralExpression>;
   /** @inheritdoc **/
