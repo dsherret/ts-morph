@@ -1060,7 +1060,7 @@ export class Directory {
     const { literalReferences, referencingLiterals } = sourceFile._getReferencesForMoveInternal();
     return {
       literalReferences: literalReferences.filter(r => !this.isAncestorOf(r[1])),
-      // retain non-relative intra-directory references so they are marked dirty when targets move
+      // retain non-relative intra-directory references so path-mapped imports update and other non-relative imports refresh
       referencingLiterals: referencingLiterals.filter(l =>
         !this.isAncestorOf(l._sourceFile)
         || (!l.wasForgotten() && !ModuleUtils.isModuleSpecifierRelative(l.getLiteralText()))
