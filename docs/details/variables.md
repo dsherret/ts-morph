@@ -126,3 +126,44 @@ variableDeclaration.removeType();
 ```
 
 See [getType() vs getTypeNode()](types#gettype-vs-gettypenode) for details on the difference between `.getType()` and `.getTypeNode()`.
+
+### Destructuring
+
+Create destructured variable statements by passing an object or array binding pattern string as the declaration's `name`:
+
+```ts
+import { VariableDeclarationKind } from "ts-morph";
+
+sourceFile.addVariableStatement({
+  isExported: true,
+  declarationKind: VariableDeclarationKind.Const,
+  declarations: [{
+    name: "{ selectIds, selectEntities, selectAll, selectTotal }",
+    initializer: "adapter.getSelectors()",
+  }],
+});
+
+sourceFile.addVariableStatement({
+  declarationKind: VariableDeclarationKind.Const,
+  declarations: [{
+    name: "[first, second]",
+    initializer: "values",
+  }],
+});
+```
+
+Inspect a destructured variable declaration via `.getNameNode()` using `Node.isObjectBindingPattern` or `Node.isArrayBindingPattern`:
+
+```ts
+import { Node } from "ts-morph";
+
+const nameNode = variableDeclaration.getNameNode();
+
+if (Node.isObjectBindingPattern(nameNode)) {
+  const elements = nameNode.getElements(); // returns: BindingElement[]
+} else if (Node.isArrayBindingPattern(nameNode)) {
+  const elements = nameNode.getElements(); // returns: (BindingElement | OmittedExpression)[]
+}
+```
+
+See [Binding Patterns](binding-patterns) for full details on inspecting and modifying `ObjectBindingPattern`, `ArrayBindingPattern`, and `BindingElement` nodes.
