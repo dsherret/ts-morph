@@ -2501,11 +2501,13 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     switch (node?.getKind()) {
       case SyntaxKind.BindingElement:
       case SyntaxKind.CallSignature:
+      case SyntaxKind.CaseClause:
       case SyntaxKind.ClassDeclaration:
       case SyntaxKind.ClassStaticBlockDeclaration:
       case SyntaxKind.Constructor:
       case SyntaxKind.ConstructSignature:
       case SyntaxKind.Decorator:
+      case SyntaxKind.DefaultClause:
       case SyntaxKind.EnumDeclaration:
       case SyntaxKind.EnumMember:
       case SyntaxKind.ExportAssignment:

@@ -42,4 +42,6 @@ export enum StructureKind {
   VariableDeclaration,
   VariableStatement,
   BindingElement,
+  CaseClause,
+  DefaultClause,
 }
