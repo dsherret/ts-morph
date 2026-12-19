@@ -5,7 +5,7 @@ import { TsConfigResolver } from "../../tsconfig";
 import { nameof } from "../../utils";
 
 describe("TsConfigResolver", () => {
-  function getResolver(fileSystem: FileSystemHost) {
+  function getResolver(fileSystem: FileSystemHost, tsConfigPath = "/tsconfig.json") {
     const fileSystemWrapper = new TransactionalFileSystem({
       fileSystem,
       libFolderPath: undefined,
@@ -13,10 +13,154 @@ describe("TsConfigResolver", () => {
     });
     return new TsConfigResolver(
       fileSystemWrapper,
-      fileSystemWrapper.getStandardizedAbsolutePath("/tsconfig.json"),
+      fileSystemWrapper.getStandardizedAbsolutePath(tsConfigPath),
       "utf-8",
     );
   }
+
+  describe(nameof<TsConfigResolver>("getParsedCommandLine"), () => {
+    function getParsedCommandLine(fileSystem: FileSystemHost, tsConfigPath = "/tsconfig.json") {
+      return getResolver(fileSystem, tsConfigPath).getParsedCommandLine();
+    }
+
+    it("should throw an error when the path doesn't exist", () => {
+      const host = new InMemoryFileSystemHost();
+      expect(() => getParsedCommandLine(host)).to.throw(errors.FileNotFoundError, `File not found: /tsconfig.json`);
+    });
+
+    it("should throw an error when the file doesn't parse", () => {
+      const host = new InMemoryFileSystemHost();
+      host.writeFileSync("tsconfig.json", "*&($%0583$#@%");
+      expect(() => getParsedCommandLine(host)).to.throw(Error);
+    });
+
+    it("should get the parsed command line with options, errors, fileNames, projectReferences, and other tsconfig properties", () => {
+      const fs = new InMemoryFileSystemHost();
+      fs.writeFileSync(
+        "/packages/app/tsconfig.json",
+        JSON.stringify({
+          compilerOptions: {
+            rootDir: "src",
+            target: "ES5",
+            strict: true,
+          },
+          include: ["./src"],
+          references: [
+            { path: "../lib" },
+            { path: "../shared/tsconfig.shared.json", circular: true },
+          ],
+          compileOnSave: true,
+        }),
+      );
+      fs.writeFileSync("/packages/app/src/index.ts", "");
+      fs.writeFileSync("/packages/app/other.ts", "");
+
+      const parsed = getParsedCommandLine(fs, "/packages/app/tsconfig.json");
+      expect(parsed.options).to.deep.equal({
+        rootDir: "/packages/app/src",
+        target: 1,
+        strict: true,
+        configFilePath: "/packages/app/tsconfig.json",
+      });
+      expect(parsed.errors).to.deep.equal([]);
+      expect(parsed.fileNames).to.deep.equal(["/packages/app/src/index.ts"]);
+      expect(parsed.projectReferences).to.deep.equal([
+        {
+          path: "/packages/lib",
+          originalPath: "../lib",
+          prepend: undefined,
+          circular: undefined,
+        },
+        {
+          path: "/packages/shared/tsconfig.shared.json",
+          originalPath: "../shared/tsconfig.shared.json",
+          prepend: undefined,
+          circular: true,
+        },
+      ]);
+      expect(parsed.compileOnSave).to.equal(true);
+      expect("directories" in parsed).to.equal(false);
+    });
+
+    it("should include errors in the parsed command line when specifying an invalid compiler option", () => {
+      const fs = new InMemoryFileSystemHost();
+      fs.writeFileSync("tsconfig.json", `{ "compilerOptions": { "target": "FUN" } }`);
+      fs.writeFileSync("main.ts", "");
+
+      const parsed = getParsedCommandLine(fs);
+      expect(parsed.options).to.deep.equal({ target: undefined, configFilePath: "/tsconfig.json" });
+      expect(parsed.errors.length).to.equal(1);
+      expect(parsed.fileNames).to.deep.equal(["/main.ts"]);
+    });
+
+    it("should resolve extended configs", () => {
+      const fs = new InMemoryFileSystemHost();
+      fs.writeFileSync(
+        "/repo/tsconfig.base.json",
+        JSON.stringify({
+          compilerOptions: {
+            strict: true,
+            paths: { "vs/*": ["./src/vs/*"] },
+          },
+          include: ["./app/src"],
+        }),
+      );
+      fs.writeFileSync(
+        "/repo/app/tsconfig.json",
+        JSON.stringify({
+          extends: "../tsconfig.base.json",
+          compilerOptions: {
+            target: "ES5",
+          },
+          references: [{ path: "../lib" }],
+        }),
+      );
+      fs.writeFileSync("/repo/app/src/main.ts", "");
+      fs.writeFileSync("/repo/other/ignored.ts", "");
+
+      const parsed = getParsedCommandLine(fs, "/repo/app/tsconfig.json");
+      expect(parsed.options).to.deep.equal({
+        strict: true,
+        target: 1,
+        paths: { "vs/*": ["./src/vs/*"] },
+        pathsBasePath: "/repo",
+        configFilePath: "/repo/app/tsconfig.json",
+      });
+      expect(parsed.errors).to.deep.equal([]);
+      expect(parsed.fileNames).to.deep.equal(["/repo/app/src/main.ts"]);
+      expect(parsed.projectReferences).to.deep.equal([
+        {
+          path: "/repo/lib",
+          originalPath: "../lib",
+          prepend: undefined,
+          circular: undefined,
+        },
+      ]);
+    });
+
+    it("should memoize the returned parsed command line and keep other getters working", () => {
+      const fs = new InMemoryFileSystemHost();
+      fs.writeFileSync(
+        "/tsconfig.json",
+        JSON.stringify({
+          compilerOptions: { strict: true },
+          include: ["./src"],
+          references: [{ path: "./sub" }],
+        }),
+      );
+      fs.writeFileSync("/src/index.ts", "");
+
+      const resolver = getResolver(fs);
+      const parsed = resolver.getParsedCommandLine();
+      expect(resolver.getParsedCommandLine()).to.equal(parsed);
+      expect(resolver.getCompilerOptions()).to.equal(parsed.options);
+      expect(resolver.getErrors()).to.equal(parsed.errors);
+      expect(resolver.getPaths()).to.deep.equal({
+        filePaths: ["/src/index.ts"],
+        directoryPaths: ["/src"],
+      });
+    });
+  });
 
   describe(nameof<TsConfigResolver>("getCompilerOptions"), () => {
     function getCompilerOptions(fileSystem: FileSystemHost) {
