@@ -13,7 +13,7 @@ import {
   TsSourceFileContainer,
 } from "@ts-morph/common";
 import { CodeBlockWriter } from "./codeBlockWriter";
-import { Diagnostic, LanguageService, QuoteKind, ResolveModuleSpecifierOptions, SourceFile, TypeChecker } from "./compiler";
+import { Diagnostic, LanguageService, QuoteKind, ResolveModuleSpecifierOptions, SourceFile, TreeOrder, TypeChecker } from "./compiler";
 import { CompilerFactory, InProjectCoordinator, StructurePrinterFactory } from "./factories";
 import { DirectoryCoordinator } from "./fileSystem";
 import { IndentationText, ManipulationSettingsContainer } from "./options";
@@ -48,6 +48,7 @@ export class ProjectContext {
   readonly #hasProjectReferences: boolean;
   #resolutionHost: ResolutionHost | undefined;
   #isDisposed = false;
+  readonly #traversalOrderStack: TreeOrder[] = [];
 
   get project(): Project {
     if (this.#project == null)
@@ -287,6 +288,27 @@ export class ProjectContext {
   }
 
   /**
+   * Records entering a tree traversal with the given order.
+   */
+  enterTraversal(order: TreeOrder) {
+    this.#traversalOrderStack.push(order);
+  }
+
+  /**
+   * Records exiting the current tree traversal.
+   */
+  exitTraversal() {
+    this.#traversalOrderStack.pop();
+  }
+
+  /**
+   * Gets whether a forgotten-node error should suggest post-order traversal.
+   */
+  shouldSuggestPostOrderTraversal() {
+    return this.#traversalOrderStack[this.#traversalOrderStack.length - 1] === TreeOrder.Pre;
+  }
+
+  /**
    * Disposes the project context and releases its resources.
    */
   dispose() {
@@ -298,6 +320,7 @@ export class ProjectContext {
     try {
       this.#languageService?.dispose();
     } finally {
+      this.#traversalOrderStack.length = 0;
       this.compilerFactory.dispose();
       this.inProjectCoordinator.clear();
       this.lazyReferenceCoordinator.dispose();
