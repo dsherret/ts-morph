@@ -1455,6 +1455,58 @@ describe("SourceFile", () => {
       const outputFile = result.getOutputFiles()[0];
       expect(outputFile.getFilePath()).to.equal("/dist/file1.d.ts");
     });
+
+    it("should force emitting the declaration file when declaration is false", () => {
+      const project = new Project({
+        compilerOptions: { noLib: true, declaration: false, outDir: "dist", target: ScriptTarget.ES5 },
+        useInMemoryFileSystem: true,
+      });
+      const sourceFile = project.createSourceFile("file1.ts", "const num1 = 1;");
+
+      const skippedOmitted = sourceFile.getEmitOutput({ emitOnlyDtsFiles: true });
+      expect(skippedOmitted.getEmitSkipped()).to.be.true;
+      expect(skippedOmitted.getOutputFiles().length).to.equal(0);
+
+      const skippedFalse = sourceFile.getEmitOutput({ emitOnlyDtsFiles: true, forceDtsEmit: false });
+      expect(skippedFalse.getEmitSkipped()).to.be.true;
+      expect(skippedFalse.getOutputFiles().length).to.equal(0);
+
+      const forcedDtsOnly = sourceFile.getEmitOutput({ emitOnlyDtsFiles: true, forceDtsEmit: true });
+      expect(forcedDtsOnly.getEmitSkipped()).to.be.false;
+      expect(forcedDtsOnly.getOutputFiles().map(f => ({ filePath: f.getFilePath(), text: f.getText() }))).to.deep.equal([{
+        filePath: "/dist/file1.d.ts",
+        text: "declare const num1 = 1;\n",
+      }]);
+
+      const forcedAll = sourceFile.getEmitOutput({ forceDtsEmit: true });
+      expect(forcedAll.getEmitSkipped()).to.be.false;
+      expect(forcedAll.getOutputFiles().map(f => ({ filePath: f.getFilePath(), text: f.getText() }))).to.deep.equal([{
+        filePath: "/dist/file1.js",
+        text: "\"use strict\";\nvar num1 = 1;\n",
+      }, {
+        filePath: "/dist/file1.d.ts",
+        text: "declare const num1 = 1;\n",
+      }]);
+    });
+
+    it("should force emitting the declaration file when noEmit is true", () => {
+      const project = new Project({
+        compilerOptions: { noLib: true, noEmit: true, outDir: "dist", target: ScriptTarget.ES5 },
+        useInMemoryFileSystem: true,
+      });
+      const sourceFile = project.createSourceFile("file1.ts", "const num1 = 1;");
+
+      const skipped = sourceFile.getEmitOutput({ emitOnlyDtsFiles: true });
+      expect(skipped.getEmitSkipped()).to.be.true;
+      expect(skipped.getOutputFiles().length).to.equal(0);
+
+      const forced = sourceFile.getEmitOutput({ emitOnlyDtsFiles: true, forceDtsEmit: true });
+      expect(forced.getEmitSkipped()).to.be.true;
+      expect(forced.getOutputFiles().map(f => ({ filePath: f.getFilePath(), text: f.getText() }))).to.deep.equal([{
+        filePath: "/dist/file1.d.ts",
+        text: "declare const num1 = 1;\n",
+      }]);
+    });
   });
 
   describe(nameof<SourceFile>("set"), () => {

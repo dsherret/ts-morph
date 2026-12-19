@@ -335,6 +335,7 @@ export declare class Directory {
    */
   emit(options?: {
         emitOnlyDtsFiles?: boolean;
+        forceDtsEmit?: boolean;
         outDir?: string;
         declarationDir?: string;
     }): Promise<DirectoryEmitResult>;
@@ -346,6 +347,7 @@ export declare class Directory {
    */
   emitSync(options?: {
         emitOnlyDtsFiles?: boolean;
+        forceDtsEmit?: boolean;
         outDir?: string;
         declarationDir?: string;
     }): DirectoryEmitResult;
@@ -7917,6 +7919,7 @@ export declare class SourceFile extends SourceFileBase<ts.SourceFile> {
    */
   getEmitOutput(options?: {
         emitOnlyDtsFiles?: boolean;
+        forceDtsEmit?: boolean;
     }): EmitOutput;
   /**
    * Formats the source file text using the internal TypeScript formatting API.
@@ -9571,14 +9574,16 @@ export declare class LanguageService {
    * Gets the emit output of a source file.
    * @param sourceFile - Source file.
    * @param emitOnlyDtsFiles - Whether to only emit the d.ts files.
+   * @param forceDtsEmit - Whether to force emitting d.ts files even when disabled by compiler options.
    */
-  getEmitOutput(sourceFile: SourceFile, emitOnlyDtsFiles?: boolean): EmitOutput;
+  getEmitOutput(sourceFile: SourceFile, emitOnlyDtsFiles?: boolean, forceDtsEmit?: boolean): EmitOutput;
   /**
    * Gets the emit output of a source file.
    * @param filePath - File path.
    * @param emitOnlyDtsFiles - Whether to only emit the d.ts files.
+   * @param forceDtsEmit - Whether to force emitting d.ts files even when disabled by compiler options.
    */
-  getEmitOutput(filePath: string, emitOnlyDtsFiles?: boolean): EmitOutput;
+  getEmitOutput(filePath: string, emitOnlyDtsFiles?: boolean, forceDtsEmit?: boolean): EmitOutput;
   /**
    * Gets the indentation at the specified position.
    * @param sourceFile - Source file.

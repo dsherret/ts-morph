@@ -1912,6 +1912,53 @@ describe("Directory", () => {
       expect(result.getSkippedFilePaths()).to.deep.equal([]);
     });
 
+    it("should force emitting declaration files when declaration is false", async () => {
+      const { directory, fileSystem } = setup({ target: ScriptTarget.ES5, declaration: false });
+
+      const skippedResult = await directory.emit({ outDir: "types", emitOnlyDtsFiles: true });
+      expect(fileSystem.getWriteLog()).to.deep.equal([]);
+      expect(skippedResult.getOutputFilePaths()).to.deep.equal([]);
+      expect(skippedResult.getSkippedFilePaths()).to.deep.equal(["/dir/file1.ts", "/dir/subDir/file2.ts"]);
+
+      const skippedFalseResult = await directory.emit({ outDir: "types", emitOnlyDtsFiles: true, forceDtsEmit: false });
+      expect(fileSystem.getWriteLog()).to.deep.equal([]);
+      expect(skippedFalseResult.getOutputFilePaths()).to.deep.equal([]);
+      expect(skippedFalseResult.getSkippedFilePaths()).to.deep.equal(["/dir/file1.ts", "/dir/subDir/file2.ts"]);
+
+      const forcedResult = await directory.emit({ outDir: "types", emitOnlyDtsFiles: true, forceDtsEmit: true });
+      const writeLog = fileSystem.getWriteLog();
+      expect(writeLog).to.deep.equal([
+        { filePath: "/dir/types/file1.d.ts", fileText: "declare const t = \"\";\n" },
+        { filePath: "/dir/types/subDir/file2.d.ts", fileText: "" },
+      ]);
+      expect(forcedResult.getOutputFilePaths()).to.deep.equal([
+        "/dir/types/file1.d.ts",
+        "/dir/types/subDir/file2.d.ts",
+      ]);
+      expect(forcedResult.getSkippedFilePaths()).to.deep.equal([]);
+    });
+
+    it("should force emitting declaration files when noEmit is true", async () => {
+      const { directory, fileSystem } = setup({ target: ScriptTarget.ES5, noEmit: true });
+
+      const skippedResult = await directory.emit({ outDir: "types", emitOnlyDtsFiles: true });
+      expect(fileSystem.getWriteLog()).to.deep.equal([]);
+      expect(skippedResult.getOutputFilePaths()).to.deep.equal([]);
+      expect(skippedResult.getSkippedFilePaths()).to.deep.equal(["/dir/file1.ts", "/dir/subDir/file2.ts"]);
+
+      const result = await directory.emit({ outDir: "types", emitOnlyDtsFiles: true, forceDtsEmit: true });
+      const writeLog = fileSystem.getWriteLog();
+      expect(writeLog).to.deep.equal([
+        { filePath: "/dir/types/file1.d.ts", fileText: "declare const t = \"\";\n" },
+        { filePath: "/dir/types/subDir/file2.d.ts", fileText: "" },
+      ]);
+      expect(result.getOutputFilePaths()).to.deep.equal([
+        "/dir/types/file1.d.ts",
+        "/dir/types/subDir/file2.d.ts",
+      ]);
+      expect(result.getSkippedFilePaths()).to.deep.equal(["/dir/file1.ts", "/dir/subDir/file2.ts"]);
+    });
+
     it("should emit declaration maps and update relative source map paths when relocating to outDir", async () => {
       const compilerOptions: CompilerOptions = {
         target: ScriptTarget.ES5,
@@ -2277,6 +2324,22 @@ describe("Directory", () => {
       expect(JSON.parse(writtenFiles.get("/dir/types/file1.d.ts.map")!).sources).to.deep.equal(["../file1.ts"]);
       expect(JSON.parse(writtenFiles.get("/dir/dist/subDir/file2.js.map")!).sources).to.deep.equal(["../../subDir/file2.ts"]);
       expect(JSON.parse(writtenFiles.get("/dir/types/subDir/file2.d.ts.map")!).sources).to.deep.equal(["../../subDir/file2.ts"]);
+    });
+
+    it("should force emitting declaration files synchronously when declaration is false", () => {
+      const { directory, fileSystem } = setup({ target: ScriptTarget.ES5, declaration: false });
+
+      const result = directory.emitSync({ outDir: "types", emitOnlyDtsFiles: true, forceDtsEmit: true });
+      const writeLog = fileSystem.getWriteLog();
+      expect(writeLog).to.deep.equal([
+        { filePath: "/dir/types/file1.d.ts", fileText: "declare const t = \"\";\n" },
+        { filePath: "/dir/types/subDir/file2.d.ts", fileText: "" },
+      ]);
+      expect(result.getOutputFilePaths()).to.deep.equal([
+        "/dir/types/file1.d.ts",
+        "/dir/types/subDir/file2.d.ts",
+      ]);
+      expect(result.getSkippedFilePaths()).to.deep.equal([]);
     });
   });
 
