@@ -95,6 +95,16 @@ describe("printStructure", () => {
     expect(result).to.equal("@Injectable");
   });
 
+  it("should print an index signature with a writer keyType", () => {
+    const result = printStructure({
+      kind: StructureKind.IndexSignature,
+      keyName: "k",
+      keyType: writer => writer.write("string | number"),
+      returnType: writer => writer.write("boolean"),
+    });
+    expect(result).to.equal("[k: string | number]: boolean;");
+  });
+
   it("should respect indentation options", () => {
     const result = printStructure({
       kind: StructureKind.Class,
