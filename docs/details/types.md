@@ -139,12 +139,14 @@ const constructSignatures = type.getConstructSignatures();
 
 ### Index types
 
-Get either the string index type (ex. for `{ [index: string]: Date; }` it would be `Date`)
-or the number index type (ex. for `{ [index: number]: object; }` it would be `object`):
+Get the string index type (ex. for `{ [index: string]: Date; }` it would be `Date`),
+the number index type (ex. for `{ [index: number]: object; }` it would be `object`),
+or the symbol index type (ex. for `{ [index: symbol]: boolean; }` it would be `boolean`):
 
 ```ts
 const stringIndexType = type.getStringIndexType();
 const numberIndexType = type.getNumberIndexType();
+const symbolIndexType = type.getSymbolIndexType();
 ```
 
 ### Tuple element types
