@@ -16,21 +16,47 @@ const typescriptLibFolderPath = fileSystem.directoryExistsSync(localTypescriptLi
   : path.join(folders.root, "node_modules/typescript/lib");
 const typeScriptSource = fileSystem.readFileSync(path.join(typescriptLibFolderPath, "typescript.js"))
   .replace("\n//# sourceMappingURL=typescript.js.map\n", "\n");
-// typescript.js checks `typeof require !== "undefined"` and reads `__filename`/`__dirname`
-// when initializing `ts.sys`, so provide them via `process.getBuiltinModule` in Node ESM
-// without adding static `node:*` imports that would break browser bundlers.
-const nodeEsmShim = [
-  `const __tsMorphHasBuiltin = typeof globalThis.process?.getBuiltinModule === "function"`,
-  `  && !globalThis.process.browser`,
-  `  && typeof import.meta.url === "string"`,
-  `  && import.meta.url.startsWith("file:");`,
-  `const __filename = __tsMorphHasBuiltin ? globalThis.process.getBuiltinModule("node:url")?.fileURLToPath?.(import.meta.url) : undefined;`,
-  `const __dirname = __filename != null ? globalThis.process.getBuiltinModule("node:path")?.dirname?.(__filename) : undefined;`,
-  `const require = __filename != null && __dirname != null`,
-  `  ? globalThis.process.getBuiltinModule("node:module")?.createRequire?.(import.meta.url)`,
-  `  : undefined;`,
+// isolate typescript.js inside an IIFE that shadows CJS `module`/`exports` so downstream CJS
+// bundlers do not have their `module.exports` overwritten, and scope `__filename`/`__dirname`/`require`
+// locally so they do not collide with CJS wrapper parameters while still initializing `ts.sys` in Node ESM.
+const wrappedTypeScriptSource = [
+  `const ts = ((module, exports, moduleUrl) => {`,
+  `  let __filename;`,
+  `  let __dirname;`,
+  `  let require;`,
+  `  try {`,
+  `    if (`,
+  `      typeof globalThis.process?.getBuiltinModule === "function"`,
+  `      && !globalThis.process.browser`,
+  `      && typeof moduleUrl === "string"`,
+  `      && moduleUrl.startsWith("file:")`,
+  `    ) {`,
+  `      const fileName = globalThis.process.getBuiltinModule("node:url")?.fileURLToPath?.(moduleUrl);`,
+  `      const dirName = fileName != null ? globalThis.process.getBuiltinModule("node:path")?.dirname?.(fileName) : undefined;`,
+  `      const nodeRequire = fileName != null && dirName != null`,
+  `        ? globalThis.process.getBuiltinModule("node:module")?.createRequire?.(moduleUrl)`,
+  `        : undefined;`,
+  `      if (nodeRequire != null) {`,
+  `        __filename = fileName;`,
+  `        __dirname = dirName;`,
+  `        require = nodeRequire;`,
+  `      }`,
+  `    }`,
+  `  } catch {`,
+  `    __filename = undefined;`,
+  `    __dirname = undefined;`,
+  `    require = undefined;`,
+  `  }`,
+  ``,
+  typeScriptSource,
+  ``,
+  `  return ts;`,
+  `})(undefined, undefined, import.meta.url);`,
+  ``,
+  `export { ts };`,
+  ``,
 ].join("\n");
-fileSystem.writeFileSync("./dist/typescript.js", `${nodeEsmShim}\n\n${typeScriptSource}\nexport { ts };\n`);
+fileSystem.writeFileSync("./dist/typescript.js", wrappedTypeScriptSource);
 const typescriptDtsFileText = fileSystem.readFileSync(path.join(typescriptLibFolderPath, "typescript.d.ts"));
 fileSystem.writeFileSync("./lib/typescript.d.ts", typescriptDtsFileText.replace("export = ts;", "export { ts };"));
 
