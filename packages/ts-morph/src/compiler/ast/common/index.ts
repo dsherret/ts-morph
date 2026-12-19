@@ -1,3 +1,4 @@
+export * from "./Modifier";
 export * from "./Node";
 export * from "./Scope";
 export * from "./SyntaxList";

@@ -3725,6 +3725,17 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   /** Gets if the node is a MissingDeclaration. */
   static readonly isMissingDeclaration: (node: compiler.Node | undefined) => node is compiler.Node<ts.MissingDeclaration> = Node.is(SyntaxKind.MissingDeclaration);
 
+  /** Gets if the node is a Modifier. */
+  static isModifier(node: compiler.Node | undefined): node is compiler.Modifier {
+    switch (node?.getKind()) {
+      case SyntaxKind.DeclareKeyword:
+      case SyntaxKind.ExportKeyword:
+        return true;
+      default:
+        return false;
+    }
+  }
+
   /** Gets if the node is a ModifierableNode. */
   static isModifierable<T extends compiler.Node>(node: T | undefined): node is compiler.ModifierableNode & compiler.ModifierableNodeExtensionType & T {
     switch (node?.getKind()) {

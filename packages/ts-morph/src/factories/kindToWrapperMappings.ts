@@ -202,6 +202,8 @@ export const kindToWrapperMappings: { [key: number]: unknown } = {
   [SyntaxKind.AnyKeyword]: compiler.Expression,
   [SyntaxKind.BigIntKeyword]: compiler.Node,
   [SyntaxKind.BooleanKeyword]: compiler.Expression,
+  [SyntaxKind.DeclareKeyword]: compiler.Modifier,
+  [SyntaxKind.ExportKeyword]: compiler.Modifier,
   [SyntaxKind.FalseKeyword]: compiler.FalseLiteral,
   [SyntaxKind.ImportKeyword]: compiler.ImportExpression,
   [SyntaxKind.InferKeyword]: compiler.Node,

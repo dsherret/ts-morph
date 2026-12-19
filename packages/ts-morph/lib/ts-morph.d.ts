@@ -3201,6 +3201,11 @@ export interface TransformTraversalControl {
   remove(): TransformRemoveResult;
 }
 
+export declare class Modifier<T extends ts.Modifier = ts.Modifier> extends Node<T> {
+  /** Removes this modifier. */
+  remove(): void;
+}
+
 export type NodePropertyToWrappedType<NodeType extends ts.Node, KeyName extends keyof NodeType, NonNullableNodeType = NonNullable<NodeType[KeyName]>> = NodeType[KeyName] extends ts.NodeArray<infer ArrayNodeTypeForNullable> | undefined ? CompilerNodeToWrappedType<ArrayNodeTypeForNullable>[] | undefined : NodeType[KeyName] extends ts.NodeArray<infer ArrayNodeType> ? CompilerNodeToWrappedType<ArrayNodeType>[] : NodeType[KeyName] extends ts.Node ? CompilerNodeToWrappedType<NodeType[KeyName]> : NonNullableNodeType extends ts.Node ? CompilerNodeToWrappedType<NonNullableNodeType> | undefined : NodeType[KeyName];
 export type NodeParentType<NodeType extends ts.Node> = NodeType extends ts.SourceFile ? undefined : ts.Node extends NodeType ? CompilerNodeToWrappedType<NodeType["parent"]> | undefined : CompilerNodeToWrappedType<NodeType["parent"]>;
 
@@ -4355,6 +4360,8 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static isMappedTypeNode(node: Node | undefined): node is MappedTypeNode;
   /** Gets if the node is a MemberExpression. */
   static isMemberExpression(node: Node | undefined): node is MemberExpression;
+  /** Gets if the node is a Modifier. */
+  static isModifier(node: Node | undefined): node is Modifier;
   /** Gets if the node is a ModifierableNode. */
   static isModifierable<T extends Node>(node: T | undefined): node is ModifierableNode & ModifierableNodeExtensionType & T;
   /** Gets if the node is a ModuleChildableNode. */
@@ -6774,6 +6781,8 @@ export interface ImplementedKindToNodeMappings {
   [SyntaxKind.SymbolKeyword]: Expression;
   [SyntaxKind.UndefinedKeyword]: Expression;
   [SyntaxKind.SyntheticExpression]: Expression<ts.SyntheticExpression>;
+  [SyntaxKind.DeclareKeyword]: Modifier;
+  [SyntaxKind.ExportKeyword]: Modifier;
   [SyntaxKind.FalseKeyword]: FalseLiteral;
   [SyntaxKind.ImportKeyword]: ImportExpression;
   [SyntaxKind.NullKeyword]: NullLiteral;
@@ -8947,9 +8956,9 @@ export declare class MappedTypeNode extends TypeNode<ts.MappedTypeNode> {
   /** Gets the mapped type node's name type node or throws if it doesn't exist. */
   getNameTypeNodeOrThrow(message?: string | (() => string)): TypeNode;
   /** Gets the mapped type's readonly token. */
-  getReadonlyToken(): Node<ts.ReadonlyKeyword> | Node<ts.PlusToken> | Node<ts.MinusToken> | undefined;
+  getReadonlyToken(): Node<ts.PlusToken> | Node<ts.MinusToken> | Node<ts.ReadonlyKeyword> | undefined;
   /** Gets the mapped type's readonly token or throws if not exist. */
-  getReadonlyTokenOrThrow(message?: string | (() => string)): Node<ts.ReadonlyKeyword> | Node<ts.PlusToken> | Node<ts.MinusToken>;
+  getReadonlyTokenOrThrow(message?: string | (() => string)): Node<ts.PlusToken> | Node<ts.MinusToken> | Node<ts.ReadonlyKeyword>;
   /** Gets the mapped type's question token. */
   getQuestionToken(): Node<ts.QuestionToken> | Node<ts.PlusToken> | Node<ts.MinusToken> | undefined;
   /** Gets the mapped type's question token or throws if not exist. */

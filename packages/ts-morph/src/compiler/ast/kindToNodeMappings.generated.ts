@@ -214,6 +214,8 @@ export interface ImplementedKindToNodeMappings {
   [SyntaxKind.SymbolKeyword]: compiler.Expression;
   [SyntaxKind.UndefinedKeyword]: compiler.Expression;
   [SyntaxKind.SyntheticExpression]: compiler.Expression<ts.SyntheticExpression>;
+  [SyntaxKind.DeclareKeyword]: compiler.Modifier;
+  [SyntaxKind.ExportKeyword]: compiler.Modifier;
   [SyntaxKind.FalseKeyword]: compiler.FalseLiteral;
   [SyntaxKind.ImportKeyword]: compiler.ImportExpression;
   [SyntaxKind.NullKeyword]: compiler.NullLiteral;
