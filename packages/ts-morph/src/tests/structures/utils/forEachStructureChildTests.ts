@@ -1,7 +1,9 @@
 import { expect } from "chai";
 import { assert, IsExact } from "conditional-type-checks";
 import {
+  CaseClauseStructure,
   ClassDeclarationStructure,
+  DefaultClauseStructure,
   forEachStructureChild,
   InterfaceDeclarationStructure,
   PropertyAssignmentStructure,
@@ -71,5 +73,25 @@ describe("forEachStructureChild", () => {
     const jsDoc = forEachStructureChild(structure, child => child.kind === StructureKind.JSDoc ? child : undefined);
     expect(jsDoc).to.not.be.undefined;
     expect(jsDoc!.description).to.equal("Doc");
+  });
+
+  it("should visit docs and statements on case and default clause structures", () => {
+    const caseStructure: CaseClauseStructure = {
+      kind: StructureKind.CaseClause,
+      expression: "1",
+      docs: [{ kind: StructureKind.JSDoc, description: "Case doc" }],
+      statements: [{ kind: StructureKind.VariableStatement, declarations: [{ name: "a", initializer: "1" }] }],
+    };
+    const caseDoc = forEachStructureChild(caseStructure, child => child.kind === StructureKind.JSDoc ? child : undefined);
+    expect(caseDoc?.description).to.equal("Case doc");
+    const caseVarStmt = forEachStructureChild(caseStructure, child => child.kind === StructureKind.VariableStatement ? child : undefined);
+    expect(caseVarStmt?.declarations[0].name).to.equal("a");
+
+    const defaultStructure: DefaultClauseStructure = {
+      kind: StructureKind.DefaultClause,
+      statements: [{ kind: StructureKind.VariableStatement, declarations: [{ name: "b", initializer: "2" }] }],
+    };
+    const defaultVarStmt = forEachStructureChild(defaultStructure, child => child.kind === StructureKind.VariableStatement ? child : undefined);
+    expect(defaultVarStmt?.declarations[0].name).to.equal("b");
   });
 });

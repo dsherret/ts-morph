@@ -1,3 +1,4 @@
+export * from "./CaseBlockClauseInsertionHandler";
 export * from "./ChangeChildOrderParentHandler";
 export * from "./DefaultParentHandler";
 export * from "./ForgetChangedNodeHandler";
