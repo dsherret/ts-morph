@@ -27,4 +27,20 @@ export interface TransformTraversalControl {
    * Visits the children of the current node and returns a new node for the current node.
    */
   visitChildren(): ts.Node;
+  /**
+   * Returns a sentinel indicating that the current node should be removed.
+   */
+  remove(): TransformRemoveResult;
 }
+
+/**
+ * Sentinel returned by `TransformTraversalControl#remove()` to remove the current node during `Node#transform()`.
+ */
+export interface TransformRemoveResult {
+  readonly _transformRemoveResultBrand: undefined;
+}
+
+/** @internal */
+export const transformRemoveResult: TransformRemoveResult = Object.freeze({
+  _transformRemoveResultBrand: undefined,
+});

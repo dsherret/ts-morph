@@ -30,7 +30,7 @@ import { Statement, StatementedNode } from "../statement";
 import { ExtendedParser } from "../utils";
 import { SyntaxList } from "./SyntaxList";
 import { TextRange } from "./TextRange";
-import { ForEachDescendantTraversalControl, TransformTraversalControl } from "./TraversalControl";
+import { ForEachDescendantTraversalControl, transformRemoveResult, TransformRemoveResult, TransformTraversalControl } from "./TraversalControl";
 
 export type NodePropertyToWrappedType<NodeType extends ts.Node, KeyName extends keyof NodeType, NonNullableNodeType = NonNullable<NodeType[KeyName]>> =
   NodeType[KeyName] extends ts.NodeArray<infer ArrayNodeTypeForNullable> | undefined ? CompilerNodeToWrappedType<ArrayNodeTypeForNullable>[] | undefined
@@ -1491,6 +1491,9 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * Transforms the node using the compiler api nodes and functions and returns
    * the node that was transformed (experimental).
    *
+   * Return a `ts.Node` to replace the node, an array of `ts.Node` to splice multiple nodes,
+   * or `traversal.remove()` to remove the node.
+   *
    * WARNING: This will forget descendants of transformed nodes and potentially this node.
    * @example Increments all the numeric literals in a source file.
    * ```ts
@@ -1509,8 +1512,17 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    *   return ts.updateClassDeclaration(node, undefined, undefined, ts.createIdentifier("MyUpdatedClass"), undefined, undefined, []);
    * });
    * ```
+   * @example Removes all debugger statements from a source file.
+   * ```ts
+   * sourceFile.transform(traversal => {
+   *   const node = traversal.visitChildren();
+   *   if (ts.isDebuggerStatement(node))
+   *     return traversal.remove();
+   *   return node;
+   * });
+   * ```
    */
-  transform(visitNode: (traversal: TransformTraversalControl) => ts.VisitResult<ts.Node | undefined>): Node {
+  transform(visitNode: (traversal: TransformTraversalControl) => ts.Node | readonly ts.Node[] | TransformRemoveResult): Node {
     const compilerFactory = this._context.compilerFactory;
     const newLineText = this._context.manipulationSettings.getNewLineKindAsString();
     const printer = ts.createPrinter({
@@ -1592,9 +1604,17 @@ export class Node<NodeType extends ts.Node = ts.Node> {
           node = ts.visitEachChild(node, child => innerVisit(child, context, visitContext), context);
           return node;
         },
+        remove() {
+          return transformRemoveResult;
+        },
         currentNode: node,
       };
       const resultNode = visitNode(traversal);
+      if (resultNode == null) {
+        throw new errors.InvalidOperationError(
+          "Expected the transform callback to return a node, an array of nodes, or traversal.remove().",
+        );
+      }
       handleTransformation(
         originalNode,
         node,
@@ -1604,20 +1624,25 @@ export class Node<NodeType extends ts.Node = ts.Node> {
         visitContext,
         parentContext,
       );
+      if (isTransformRemoveResult(resultNode))
+        return undefined;
       return parentContext == null && ArrayUtils.isReadonlyArray(resultNode) ? resultNode[0] : resultNode;
     }
 
     function handleTransformation(
       originalNode: ts.Node,
       oldNode: ts.Node,
-      resultNode: ts.VisitResult<ts.Node | undefined>,
+      resultNode: ts.Node | readonly ts.Node[] | TransformRemoveResult,
       initialTransformationCount: number,
       initialForgetCount: number,
       visitContext: VisitContext,
       parentContext: VisitContext | undefined,
     ) {
-      if (resultNode == null || ArrayUtils.isReadonlyArray(resultNode)) {
-        const resultNodes = resultNode == null ? [] : resultNode;
+      if (isTransformRemoveResult(resultNode) || ArrayUtils.isReadonlyArray(resultNode)) {
+        if (ArrayUtils.isReadonlyArray(resultNode) && resultNode.some(n => n == null || isTransformRemoveResult(n)))
+          throw new errors.InvalidOperationError("Expected the transform callback array to only contain nodes.");
+
+        const resultNodes = isTransformRemoveResult(resultNode) ? [] : resultNode;
         if (resultNodes.length === 1) {
           handleSingleNodeTransformation(
             originalNode,
@@ -4758,6 +4783,10 @@ function useParseTreeSearchForKind(thisNodeOrSyntaxKind: Node | SyntaxKind, sear
       return thisNodeOrSyntaxKind;
     return thisNodeOrSyntaxKind.compilerNode.kind;
   }
+}
+
+function isTransformRemoveResult(value: unknown): value is TransformRemoveResult {
+  return value === transformRemoveResult;
 }
 
 function shouldForgetTransformedNode(originalNode: ts.Node, newNode: ts.Node) {
