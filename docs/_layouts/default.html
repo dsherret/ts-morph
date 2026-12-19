@@ -50,6 +50,7 @@
                                 <a class="nav-link" href="{{ "/navigation" | prepend: site.baseurl }}">Navigation</a>
                                 {% if page.dir == '/navigation/' %}
                                 <ul>
+                                    <li class="{% if page.path == 'navigation/nodes-types-symbols.md' %}active{% endif %}"><a href="{{ "/navigation/nodes-types-symbols" | prepend: site.baseurl }}">Nodes, Types, and Symbols</a></li>
                                     <li class="{% if page.path == 'navigation/getting-source-files.md' %}active{% endif %}"><a href="{{ "/navigation/getting-source-files" | prepend: site.baseurl }}">Getting Source Files</a></li>
                                     <li class="{% if page.path == 'navigation/directories.md' %}active{% endif %}"><a href="{{ "/navigation/directories" | prepend: site.baseurl }}">Directories</a></li>
                                     <li class="{% if page.path == 'navigation/example.md' %}active{% endif %}"><a href="{{ "/navigation/example" | prepend: site.baseurl }}">Example</a></li>

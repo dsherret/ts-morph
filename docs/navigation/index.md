@@ -6,6 +6,8 @@ title: Navigating the AST
 
 Navigating the AST should be simple and straightforward.
 
+If you are new to ts-morph or the TypeScript Compiler API, see [Nodes, Types, and Symbols](nodes-types-symbols) for an overview of how syntax nodes, semantic bindings, and types connect.
+
 Right now, the best way to explore what's implemented is to look at the autocompletion/intellisense results
 or view [this report](https://github.com/dsherret/ts-morph/blob/latest/packages/ts-morph/wrapped-nodes.md).
 
