@@ -1,4 +1,4 @@
-import { IndexKind, nameof, SymbolFlags, SyntaxKind } from "@ts-morph/common";
+import { IndexKind, nameof, SymbolFlags, SyntaxKind, ts } from "@ts-morph/common";
 import { expect } from "chai";
 import { CallExpression, NamedNode, Node, SourceFile, TypeChecker } from "../../../compiler";
 import { getInfoFromText, getInfoFromTextWithDescendant } from "../testHelpers";
@@ -185,6 +185,38 @@ describe("TypeChecker", () => {
       const type = sourceFile.getInterfaceOrThrow("Indexed").getType();
       const info = project.getTypeChecker().getIndexInfoOfTypeOrThrow(type, IndexKind.String);
       expect(info.getType().getText()).to.equal("number");
+    });
+  });
+
+  describe(nameof<TypeChecker>("runWithCancellationToken"), () => {
+    it("should pass the type checker to the callback and return its result", () => {
+      const { sourceFile, project } = getInfoFromText("const x = 1;");
+      const typeChecker = project.getTypeChecker();
+      const token: ts.CancellationToken = {
+        isCancellationRequested: () => false,
+        throwIfCancellationRequested() {},
+      };
+      const result = typeChecker.runWithCancellationToken(token, checker => {
+        expect(checker).to.equal(typeChecker);
+        return checker.getTypeAtLocation(sourceFile.getVariableDeclarationOrThrow("x")).getText();
+      });
+      expect(result).to.equal("1");
+    });
+
+    it("should throw OperationCanceledException when cancelled", () => {
+      const { sourceFile, project } = getInfoFromText("const x = { a: 1 };");
+      const typeChecker = project.getTypeChecker();
+      const token: ts.CancellationToken = {
+        isCancellationRequested: () => true,
+        throwIfCancellationRequested() {
+          throw new ts.OperationCanceledException();
+        },
+      };
+      expect(() => {
+        typeChecker.runWithCancellationToken(token, checker => {
+          return checker.getTypeAtLocation(sourceFile.getVariableDeclarationOrThrow("x")).getText();
+        });
+      }).to.throw(ts.OperationCanceledException);
     });
   });
 });

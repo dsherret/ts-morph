@@ -198,9 +198,10 @@ export class ProjectContext {
   /**
    * Gets the pre-emit diagnostics.
    * @param sourceFile - Optional source file to filter the results by.
+   * @param cancellationToken - Optional cancellation token.
    */
-  getPreEmitDiagnostics(sourceFile?: SourceFile): Diagnostic[] {
-    const compilerDiagnostics = ts.getPreEmitDiagnostics(this.program.compilerObject, sourceFile?.compilerNode);
+  getPreEmitDiagnostics(sourceFile?: SourceFile, cancellationToken?: ts.CancellationToken): Diagnostic[] {
+    const compilerDiagnostics = ts.getPreEmitDiagnostics(this.program.compilerObject, sourceFile?.compilerNode, cancellationToken);
     return compilerDiagnostics.map(d => this.compilerFactory.getDiagnostic(d));
   }
 

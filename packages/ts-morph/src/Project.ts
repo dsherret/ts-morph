@@ -590,9 +590,10 @@ export class Project {
 
   /**
    * Gets the pre-emit diagnostics.
+   * @param cancellationToken - Optional cancellation token.
    */
-  getPreEmitDiagnostics(): Diagnostic[] {
-    return this._context.getPreEmitDiagnostics();
+  getPreEmitDiagnostics(cancellationToken?: ts.CancellationToken): Diagnostic[] {
+    return this._context.getPreEmitDiagnostics(undefined, cancellationToken);
   }
 
   /**
