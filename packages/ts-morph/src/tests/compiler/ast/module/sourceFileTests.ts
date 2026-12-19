@@ -648,19 +648,19 @@ describe("SourceFile", () => {
       expect(fileA.getFilePath()).to.equal("/b.ts");
     });
 
-    it("should re-resolve non-relative path alias references when the target moves away and a new file takes its place", () => {
+    it("should re-resolve non-relative baseUrl references when the target moves away and a new file takes its place", () => {
       const project = new Project({
         useInMemoryFileSystem: true,
         compilerOptions: {
-          paths: { "@app/*": ["/src/*"] },
+          baseUrl: "/src",
         },
       });
       const util = project.createSourceFile("/src/util.ts", "export const u = 1;");
-      const consumer = project.createSourceFile("/src/consumer.ts", `import { u } from "@app/util";`);
+      const consumer = project.createSourceFile("/src/consumer.ts", `import { u } from "util";`);
       expect(util.getReferencingSourceFiles()).to.deep.equal([consumer]);
 
       util.move("/src/renamed.ts");
-      expect(consumer.getFullText()).to.equal(`import { u } from "@app/util";`);
+      expect(consumer.getFullText()).to.equal(`import { u } from "util";`);
       expect(util.getReferencingSourceFiles()).to.deep.equal([]);
       expect(consumer.getReferencedSourceFiles()).to.deep.equal([]);
 
@@ -1045,6 +1045,1271 @@ describe("SourceFile", () => {
 
       file.move("/PkgB/file.ts");
       expect(file.getReferencedSourceFiles().map(f => f.getFilePath())).to.deep.equal(["/PkgB/node_modules/dep/index.d.ts"]);
+    });
+
+    describe("paths module specifiers (issue #837)", () => {
+      it("should update paths-aliased specifiers across import, export, dynamic import, import-equals, require, and import-type forms", () => {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: {
+            allowJs: true,
+            noEmit: true,
+            baseUrl: ".",
+            paths: {
+              "@components/*": ["./components/*"],
+            },
+          },
+        });
+
+        const component = project.createSourceFile(
+          "/components/ExampleComponent.ts",
+          "export interface Props { id: number; }\nexport default function ExampleComponent() {}\nexport const helper = 1;",
+        );
+        const sideEffectScript = project.createSourceFile("/components/init.ts", `console.log("init");`);
+        const consumer = project.createSourceFile(
+          "/pages/Home.ts",
+          `import ExampleComponent, { helper } from "@components/ExampleComponent";\n`
+            + `import * as ns from '@components/ExampleComponent';\n`
+            + `import "@components/init";\n`
+            + `export { helper as exportedHelper } from "@components/ExampleComponent";\n`
+            + `export * from '@components/ExampleComponent';\n`
+            + `import eq = require("@components/ExampleComponent");\n`
+            + `export type T = import("@components/ExampleComponent").Props;\n`
+            + `export const load = () => import('@components/ExampleComponent');\n`
+            + `export { ExampleComponent, helper, ns, eq };`,
+        );
+        const jsConsumer = project.createSourceFile(
+          "/pages/legacy.js",
+          `const mod = require("@components/ExampleComponent");\nmodule.exports = mod;`,
+        );
+
+        component.move("/components/ui/NewExample.ts");
+        sideEffectScript.move("/components/bootstrap/init.ts");
+
+        expect(consumer.getFullText()).to.equal(
+          `import ExampleComponent, { helper } from "@components/ui/NewExample";\n`
+            + `import * as ns from '@components/ui/NewExample';\n`
+            + `import "@components/bootstrap/init";\n`
+            + `export { helper as exportedHelper } from "@components/ui/NewExample";\n`
+            + `export * from '@components/ui/NewExample';\n`
+            + `import eq = require("@components/ui/NewExample");\n`
+            + `export type T = import("@components/ui/NewExample").Props;\n`
+            + `export const load = () => import('@components/ui/NewExample');\n`
+            + `export { ExampleComponent, helper, ns, eq };`,
+        );
+        expect(jsConsumer.getFullText()).to.equal(
+          `const mod = require("@components/ui/NewExample");\nmodule.exports = mod;`,
+        );
+        expect(component.getReferencingSourceFiles().map(f => f.getFilePath()).sort())
+          .to.deep.equal(["/pages/Home.ts", "/pages/legacy.js"]);
+        expect(sideEffectScript.getReferencingSourceFiles()).to.deep.equal([consumer]);
+      });
+
+      it("should update root wildcard paths specifiers with moveToDirectory while preserving relative imports", () => {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: {
+            baseUrl: ".",
+            paths: {
+              "Root/*": ["./*"],
+            },
+          },
+        });
+
+        const fileAtRoot = project.createSourceFile("a.ts", "export function foo() {}");
+        const fileAtNestedFolder = project.createSourceFile("nested/deep/a.ts", "export function nested() {}");
+        const relImportRoot = project.createSourceFile("b.ts", `import { foo } from "./a";`);
+        const relImportFolder = project.createSourceFile("/b/b.ts", `import { foo } from "../a";`);
+        const aliasImport = project.createSourceFile("c.ts", `import { foo } from "Root/a";`);
+        const aliasExport = project.createSourceFile("d.ts", `export { foo } from "Root/a";`);
+        const aliasImportFolder = project.createSourceFile("/c/c.ts", `import { foo } from "Root/a";`);
+        const aliasToNestedFolder = project.createSourceFile("/d/d.ts", `import { nested } from "Root/nested/deep/a";`);
+
+        const dir = project.createDirectory("./a");
+        const deepDir = project.createDirectory("./nested/deep/deeper");
+        fileAtRoot.moveToDirectory(dir);
+        fileAtNestedFolder.moveToDirectory(deepDir);
+
+        expect(relImportRoot.getFullText()).to.equal(`import { foo } from "./a/a";`);
+        expect(relImportFolder.getFullText()).to.equal(`import { foo } from "../a/a";`);
+        expect(aliasImport.getFullText()).to.equal(`import { foo } from "Root/a/a";`);
+        expect(aliasExport.getFullText()).to.equal(`export { foo } from "Root/a/a";`);
+        expect(aliasImportFolder.getFullText()).to.equal(`import { foo } from "Root/a/a";`);
+        expect(aliasToNestedFolder.getFullText()).to.equal(`import { nested } from "Root/nested/deep/deeper/a";`);
+      });
+
+      it("should resolve paths relative to tsconfig.json without baseUrl, extended tsconfig, programmatic tsConfigFilePath, and cwd", () => {
+        // tsconfig.json without baseUrl
+        {
+          const fileSystem = new InMemoryFileSystemHost();
+          fileSystem.writeFileSync(
+            "/repo/src/tsconfig.json",
+            JSON.stringify({
+              compilerOptions: {
+                paths: { "@components/*": ["./components/*"] },
+              },
+              include: ["./**/*.ts"],
+            }),
+          );
+          fileSystem.writeFileSync("/repo/src/components/Button.ts", "export const Button = 1;");
+          fileSystem.writeFileSync("/repo/src/app.ts", `import { Button } from "@components/Button"; export { Button };`);
+
+          const project = new Project({ fileSystem, tsConfigFilePath: "/repo/src/tsconfig.json", skipLoadingLibFiles: true });
+          const button = project.getSourceFileOrThrow("/repo/src/components/Button.ts");
+          const app = project.getSourceFileOrThrow("/repo/src/app.ts");
+          button.move("/repo/src/components/ui/Button.ts");
+          expect(app.getFullText()).to.equal(`import { Button } from "@components/ui/Button"; export { Button };`);
+        }
+
+        // extended tsconfig.base.json in a parent directory
+        {
+          const fileSystem = new InMemoryFileSystemHost();
+          fileSystem.writeFileSync(
+            "/repo/tsconfig.base.json",
+            JSON.stringify({
+              compilerOptions: {
+                paths: { "@components/*": ["./src/components/*"] },
+              },
+            }),
+          );
+          fileSystem.writeFileSync(
+            "/repo/src/tsconfig.json",
+            JSON.stringify({
+              extends: "../tsconfig.base.json",
+              include: ["./**/*.ts"],
+            }),
+          );
+          fileSystem.writeFileSync("/repo/src/components/Button.ts", "export const Button = 1;");
+          fileSystem.writeFileSync("/repo/src/app.ts", `import { Button } from "@components/Button"; export { Button };`);
+
+          const project = new Project({ fileSystem, tsConfigFilePath: "/repo/src/tsconfig.json", skipLoadingLibFiles: true });
+          const button = project.getSourceFileOrThrow("/repo/src/components/Button.ts");
+          const app = project.getSourceFileOrThrow("/repo/src/app.ts");
+          button.move("/repo/src/components/ui/Button.ts");
+          expect(app.getFullText()).to.equal(`import { Button } from "@components/ui/Button"; export { Button };`);
+        }
+
+        // programmatic compilerOptions.paths with tsConfigFilePath
+        {
+          const fileSystem = new InMemoryFileSystemHost();
+          fileSystem.writeFileSync("/repo/src/tsconfig.json", JSON.stringify({ compilerOptions: {}, include: ["./**/*.ts"] }));
+          fileSystem.writeFileSync("/repo/src/components/Button.ts", "export const Button = 1;");
+          fileSystem.writeFileSync("/repo/src/app.ts", `import { Button } from "@components/Button"; export { Button };`);
+
+          const project = new Project({
+            fileSystem,
+            tsConfigFilePath: "/repo/src/tsconfig.json",
+            compilerOptions: { paths: { "@components/*": ["./components/*"] } },
+            skipLoadingLibFiles: true,
+          });
+          const button = project.getSourceFileOrThrow("/repo/src/components/Button.ts");
+          const app = project.getSourceFileOrThrow("/repo/src/app.ts");
+          button.move("/repo/src/components/ui/Button.ts");
+          expect(app.getFullText()).to.equal(`import { Button } from "@components/ui/Button"; export { Button };`);
+        }
+
+        // tsconfig.json with relative baseUrl and substitution without leading "./"
+        {
+          const fileSystem = new InMemoryFileSystemHost();
+          fileSystem.writeFileSync(
+            "/repo/tsconfig.json",
+            JSON.stringify({
+              compilerOptions: {
+                baseUrl: "./src",
+                paths: { "~/*": ["components/*"] },
+              },
+              include: ["./src/**/*.ts"],
+            }),
+          );
+          fileSystem.writeFileSync("/repo/src/components/Button.ts", "export const Button = 1;");
+          fileSystem.writeFileSync("/repo/src/app.ts", `import { Button } from "~/Button"; export { Button };`);
+
+          const project = new Project({ fileSystem, tsConfigFilePath: "/repo/tsconfig.json", skipLoadingLibFiles: true });
+          const button = project.getSourceFileOrThrow("/repo/src/components/Button.ts");
+          const app = project.getSourceFileOrThrow("/repo/src/app.ts");
+          button.move("/repo/src/components/ui/Button.ts");
+          expect(app.getFullText()).to.equal(`import { Button } from "~/ui/Button"; export { Button };`);
+        }
+
+        // fallback to current working directory when neither baseUrl nor tsconfig is set
+        {
+          const fileSystem = new InMemoryFileSystemHost();
+          fileSystem.getCurrentDirectory = () => "/workspace";
+          const project = new Project({
+            fileSystem,
+            compilerOptions: { paths: { "@components/*": ["./src/components/*"] } },
+            skipLoadingLibFiles: true,
+          });
+          const button = project.createSourceFile("/workspace/src/components/Button.ts", "export const Button = 1;");
+          const app = project.createSourceFile("/workspace/src/app.ts", `import { Button } from "@components/Button"; export { Button };`);
+          button.move("/workspace/src/components/ui/Button.ts");
+          expect(app.getFullText()).to.equal(`import { Button } from "@components/ui/Button"; export { Button };`);
+        }
+      });
+
+      it("should not corrupt unrelated package, baseUrl, or package.json imports/exports even when a catch-all '*' path mapping exists", () => {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: {
+            module: ModuleKind.NodeNext,
+            moduleResolution: ModuleResolutionKind.NodeNext,
+            baseUrl: "/base",
+            paths: {
+              "*": ["../src/*"],
+            },
+          },
+        });
+        const fs = project.getFileSystem();
+        fs.writeFileSync(
+          "/package.json",
+          JSON.stringify({
+            name: "my-pkg",
+            imports: { "#internal": "./src/internal.ts" },
+            exports: { "./public": "./src/public.ts" },
+          }),
+        );
+        fs.writeFileSync("/node_modules/some-npm-pkg/index.d.ts", "export const pkgVal: number;");
+        const npmFile = project.addSourceFileAtPath("/node_modules/some-npm-pkg/index.d.ts");
+        const baseFile = project.createSourceFile("/base/baseUtil.ts", "export const baseVal = 1;");
+        const internalFile = project.createSourceFile("/src/internal.ts", "export const internalVal = 3;");
+        const publicFile = project.createSourceFile("/src/public.ts", "export const publicVal = 4;");
+        const srcFile = project.createSourceFile("/src/local.ts", "export const localVal = 2;");
+        const app = project.createSourceFile(
+          "/src/app.ts",
+          `import React from "react";\n`
+            + `import { pkgVal } from "some-npm-pkg";\n`
+            + `import { baseVal } from "baseUtil";\n`
+            + `import { internalVal } from "#internal";\n`
+            + `import { publicVal } from "my-pkg/public";\n`
+            + `import { localVal } from "local";\n`
+            + `export { React, pkgVal, baseVal, internalVal, publicVal, localVal };`,
+        );
+
+        srcFile.move("/src/nested/local.ts");
+        baseFile.move("/base/nested/baseUtil.ts");
+        internalFile.move("/src/nested/internal.ts");
+        publicFile.move("/src/nested/public.ts");
+        npmFile.move("/node_modules/some-npm-pkg/renamed.d.ts");
+
+        expect(app.getFullText()).to.equal(
+          `import React from "react";\n`
+            + `import { pkgVal } from "some-npm-pkg";\n`
+            + `import { baseVal } from "baseUtil";\n`
+            + `import { internalVal } from "#internal";\n`
+            + `import { publicVal } from "my-pkg/public";\n`
+            + `import { localVal } from "nested/local";\n`
+            + `export { React, pkgVal, baseVal, internalVal, publicVal, localVal };`,
+        );
+      });
+
+      it("should handle exact path aliases when moving to another alias or falling back to relative", () => {
+        // exact alias moving to another matching alias
+        {
+          const project = new Project({
+            useInMemoryFileSystem: true,
+            compilerOptions: {
+              paths: {
+                "@config": ["./src/config.ts"],
+                "@utils": ["./src/utils/index.ts"],
+                "@/*": ["./src/*"],
+              },
+            },
+          });
+          const config = project.createSourceFile("/src/config.ts", "export const cfg = 1;");
+          const utils = project.createSourceFile("/src/utils/index.ts", "export const u = 2;");
+          const app = project.createSourceFile(
+            "/src/app.ts",
+            `import { cfg } from "@config";\nimport { u } from "@utils";\nexport { cfg, u };`,
+          );
+
+          config.move("/src/settings/config.ts");
+          utils.move("/src/shared/utils/index.ts");
+
+          expect(app.getFullText()).to.equal(
+            `import { cfg } from "@/settings/config";\nimport { u } from "@/shared/utils";\nexport { cfg, u };`,
+          );
+          expect(app.getReferencedSourceFiles().map(f => f.getFilePath()).sort())
+            .to.deep.equal(["/src/settings/config.ts", "/src/shared/utils/index.ts"]);
+        }
+
+        // exact alias moving outside all paths aliases -> relative fallback
+        {
+          const project = new Project({
+            useInMemoryFileSystem: true,
+            compilerOptions: {
+              paths: {
+                "@config": ["./src/config.ts"],
+              },
+            },
+          });
+          const config = project.createSourceFile("/src/config.ts", "export const cfg = 1;");
+          const app = project.createSourceFile("/src/app.ts", `import { cfg } from "@config";`);
+
+          config.move("/other/config.ts");
+          expect(app.getFullText()).to.equal(`import { cfg } from "../other/config";`);
+          expect(app.getReferencedSourceFiles()).to.deep.equal([config]);
+        }
+
+        // exact alias to a directory resolving index.ts
+        {
+          const project = new Project({
+            useInMemoryFileSystem: true,
+            compilerOptions: {
+              paths: {
+                "@utils": ["./src/utils"],
+                "@/*": ["./src/*"],
+              },
+            },
+          });
+          const utilsIndex = project.createSourceFile("/src/utils/index.ts", "export const u = 1;");
+          const app = project.createSourceFile("/src/app.ts", `import { u } from "@utils";`);
+
+          utilsIndex.move("/src/utils/main.ts");
+          expect(app.getFullText()).to.equal(`import { u } from "@/utils/main";`);
+          expect(app.getReferencedSourceFiles()).to.deep.equal([utilsIndex]);
+        }
+
+        // moving a file into an exact alias prefers exact alias over wildcard
+        {
+          const project = new Project({
+            useInMemoryFileSystem: true,
+            compilerOptions: {
+              paths: {
+                "@legacy/*": ["./src/legacy/*"],
+                "@/*": ["./src/*"],
+                "@config": ["./src/config.ts"],
+              },
+            },
+          });
+          const legacyConfig = project.createSourceFile("/src/legacy/config.ts", "export const cfg = 1;");
+          const app = project.createSourceFile("/src/app.ts", `import { cfg } from "@legacy/config";`);
+
+          legacyConfig.move("/src/config.ts");
+          expect(app.getFullText()).to.equal(`import { cfg } from "@config";`);
+          expect(app.getReferencedSourceFiles()).to.deep.equal([legacyConfig]);
+        }
+      });
+
+      it("should support prefix/suffix wildcard patterns and substitutions with explicit extensions", () => {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: {
+            paths: {
+              "prefix/*/suffix": ["./src/*/impl"],
+              "@*/utils": ["./packages/*/src/utils/index.ts"],
+              "@typed/*": ["./src/typed/*.ts"],
+              "@/*": ["./src/*"],
+            },
+          },
+        });
+        const impl = project.createSourceFile("/src/foo/impl.ts", "export const impl = 1;");
+        const pkgUtils = project.createSourceFile("/packages/core/src/utils/index.ts", "export const u = 2;");
+        const typed = project.createSourceFile("/src/typed/a.ts", "export const t = 3;");
+        const app = project.createSourceFile(
+          "/src/app.ts",
+          `import { impl } from "prefix/foo/suffix";\n`
+            + `import { u } from "@core/utils";\n`
+            + `import { t } from "@typed/a";\n`
+            + `export { impl, u, t };`,
+        );
+
+        impl.move("/src/bar/impl.ts");
+        pkgUtils.move("/packages/ui/src/utils/index.ts");
+        typed.move("/src/typed/nested/b.ts");
+
+        expect(app.getFullText()).to.equal(
+          `import { impl } from "prefix/bar/suffix";\n`
+            + `import { u } from "@ui/utils";\n`
+            + `import { t } from "@typed/nested/b";\n`
+            + `export { impl, u, t };`,
+        );
+
+        // moving out of the suffix pattern switches to another matching alias
+        impl.move("/src/bar/other.ts");
+        expect(app.getImportDeclarations()[0].getModuleSpecifierValue()).to.equal("@/bar/other");
+      });
+
+      it("should support multiple fallback targets and avoid shadowed substitutions", () => {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: {
+            paths: {
+              "@/*": ["./src/*", "./generated/*"],
+            },
+          },
+        });
+        const existingSrcBar = project.createSourceFile("/src/bar.ts", "export const x = 'src';");
+        const genFoo = project.createSourceFile("/generated/foo.ts", "export const x = 'gen';");
+        const app = project.createSourceFile("/src/app.ts", `import { x } from "@/foo"; export { x };`);
+
+        expect(app.getReferencedSourceFiles()).to.deep.equal([genFoo]);
+
+        // moving within the second fallback target
+        genFoo.move("/generated/nested/foo.ts");
+        expect(app.getFullText()).to.equal(`import { x } from "@/nested/foo"; export { x };`);
+        expect(app.getReferencedSourceFiles()).to.deep.equal([genFoo]);
+
+        // moving to a path shadowed by an earlier fallback target (/src/bar.ts) falls back to relative
+        genFoo.move("/generated/bar.ts");
+        expect(app.getFullText()).to.equal(`import { x } from "../generated/bar"; export { x };`);
+        expect(app.getReferencedSourceFiles()).to.deep.equal([genFoo]);
+        expect(existingSrcBar.getReferencingSourceFiles()).to.deep.equal([]);
+      });
+
+      it("should preserve current alias, pick most specific alias when switching, avoid pattern shadowing, and fall back to relative", () => {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: {
+            paths: {
+              "@/*": ["./src/*"],
+              "@components/*": ["./src/components/*"],
+              "@legacy/*": ["./src/legacy/*"],
+              "@/special/*": ["./other/*"],
+            },
+          },
+        });
+        const comp = project.createSourceFile("/src/components/Button.ts", "export const Button = 1;");
+        const util = project.createSourceFile("/src/utils/util.ts", "export const util = 2;");
+        const legacy = project.createSourceFile("/src/legacy/Card.ts", "export const Card = 3;");
+        const app = project.createSourceFile(
+          "/src/app.ts",
+          `import { Button } from "@components/Button";\n`
+            + `import { util } from "@/utils/util";\n`
+            + `import { Card } from "@legacy/Card";\n`
+            + `export { Button, util, Card };`,
+        );
+
+        // preserves current alias when destination still falls under it
+        comp.move("/src/components/ui/Button.ts");
+        // preserves current "@/*" alias even though "@components/*" also covers /src/components/util.ts
+        util.move("/src/components/util.ts");
+        // switches to most specific matching alias "@components/*" instead of broader "@/*"
+        legacy.move("/src/components/Card.ts");
+
+        expect(app.getFullText()).to.equal(
+          `import { Button } from "@components/ui/Button";\n`
+            + `import { util } from "@/components/util";\n`
+            + `import { Card } from "@components/Card";\n`
+            + `export { Button, util, Card };`,
+        );
+
+        // moving into a path where "@/special/util" would be shadowed by "@/special/*" -> "./other/*" falls back to relative
+        util.move("/src/special/util.ts");
+        expect(app.getImportDeclarations()[1].getModuleSpecifierValue()).to.equal("./special/util");
+        expect(app.getImportDeclarations()[1].getModuleSpecifierSourceFile()).to.equal(util);
+
+        // moving outside all paths aliases falls back to relative
+        comp.move("/outside/Button.ts");
+        expect(app.getImportDeclarations()[0].getModuleSpecifierValue()).to.equal("../outside/Button");
+        expect(app.getImportDeclarations()[0].getModuleSpecifierSourceFile()).to.equal(comp);
+      });
+
+      it("should keep paths-aliased imports inside a moved or copied file while updating relative imports and self-imports", () => {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: {
+            paths: {
+              "@shared/*": ["./src/shared/*"],
+              "@app/*": ["./src/app/*"],
+            },
+          },
+        });
+        const shared = project.createSourceFile("/src/shared/util.ts", "export const util = 1;");
+        const local = project.createSourceFile("/src/app/local.ts", "export const local = 2;");
+        const page = project.createSourceFile(
+          "/src/app/page.ts",
+          `import { util } from "@shared/util";\n`
+            + `import { local } from "./local";\n`
+            + `import "@app/page";\n`
+            + `export const page = util + local;`,
+        );
+
+        // copy should leave paths-aliased imports untouched and update relative imports
+        const copied = page.copy("/src/app/copied/page.ts");
+        expect(copied.getFullText()).to.equal(
+          `import { util } from "@shared/util";\n`
+            + `import { local } from "../local";\n`
+            + `import "@app/page";\n`
+            + `export const page = util + local;`,
+        );
+        copied.delete();
+
+        // moving updates relative imports and self-import via paths, while keeping unchanged target paths import
+        page.move("/src/app/nested/newPage.ts");
+        expect(page.getFullText()).to.equal(
+          `import { util } from "@shared/util";\n`
+            + `import { local } from "../local";\n`
+            + `import "@app/nested/newPage";\n`
+            + `export const page = util + local;`,
+        );
+        expect(shared.getReferencingSourceFiles()).to.deep.equal([page]);
+        expect(local.getReferencingSourceFiles()).to.deep.equal([page]);
+
+        // moving self-importing file out of all paths aliases falls back to relative self-import
+        page.move("/outside/standalone.ts");
+        expect(page.getFullText()).to.equal(
+          `import { util } from "@shared/util";\n`
+            + `import { local } from "../src/app/local";\n`
+            + `import "./standalone";\n`
+            + `export const page = util + local;`,
+        );
+      });
+
+      it("should preserve extensions and index styles across module resolutions and handle moduleSuffixes", () => {
+        // NodeNext ESM with .js/.mjs/.ts extensions and exact alias fallback
+        {
+          const project = new Project({
+            useInMemoryFileSystem: true,
+            compilerOptions: {
+              module: ModuleKind.NodeNext,
+              moduleResolution: ModuleResolutionKind.NodeNext,
+              allowImportingTsExtensions: true,
+              noEmit: true,
+              paths: {
+                "@lib/*": ["./src/lib/*"],
+                "@config": ["./src/config.ts"],
+              },
+            },
+          });
+          project.getFileSystem().writeFileSync("/package.json", `{ "type": "module" }`);
+          const fileA = project.createSourceFile("/src/lib/a.ts", "export const a = 1;");
+          const fileB = project.createSourceFile("/src/lib/b.ts", "export const b = 2;");
+          const indexFile = project.createSourceFile("/src/lib/card/index.ts", "export const card = 3;");
+          const config = project.createSourceFile("/src/config.ts", "export const cfg = 4;");
+          const importer = project.createSourceFile(
+            "/src/main.ts",
+            `import { a } from "@lib/a.js";\n`
+              + `import { b } from "@lib/b.ts";\n`
+              + `import { card } from "@lib/card/index.js";\n`
+              + `import { cfg } from "@config";\n`
+              + `export { a, b, card, cfg };`,
+          );
+
+          fileA.move("/src/lib/moved/a.mts");
+          fileB.move("/src/lib/moved/b.tsx");
+          indexFile.move("/src/lib/ui/card/index.ts");
+          config.move("/src/lib/settings/config.ts");
+
+          expect(importer.getFullText()).to.equal(
+            `import { a } from "@lib/moved/a.mjs";\n`
+              + `import { b } from "@lib/moved/b.tsx";\n`
+              + `import { card } from "@lib/ui/card/index.js";\n`
+              + `import { cfg } from "@lib/settings/config.js";\n`
+              + `export { a, b, card, cfg };`,
+          );
+          const resolutionErrors = importer.getPreEmitDiagnostics()
+            .map(d => d.getCode())
+            .filter(code => code === 2307 || code === 2834 || code === 2835);
+          expect(resolutionErrors).to.deep.equal([]);
+
+          // moving out of all aliases in ESM keeps required extension on relative fallback
+          config.move("/outside/config.ts");
+          expect(importer.getImportDeclarations()[3].getModuleSpecifierValue()).to.equal("../outside/config.js");
+          expect(importer.getImportDeclarations()[3].getModuleSpecifierSourceFile()).to.equal(config);
+        }
+
+        // Bundler index styles, arbitrary extensions, dotted filenames, and root index
+        {
+          const project = new Project({
+            useInMemoryFileSystem: true,
+            compilerOptions: {
+              module: ModuleKind.ESNext,
+              moduleResolution: ModuleResolutionKind.Bundler,
+              allowArbitraryExtensions: true,
+              noEmit: true,
+              paths: {
+                "@lib/*": ["./src/lib/*"],
+              },
+            },
+          });
+          const collapsedIdx = project.createSourceFile("/src/lib/card/index.ts", "export const card = 1;");
+          const explicitIdx = project.createSourceFile("/src/lib/modal/index.ts", "export const modal = 2;");
+          const dottedDirIdx = project.createSourceFile("/src/lib/foo.js/index.ts", "export const dotted = 3;");
+          const dataJsonDts = project.createSourceFile("/src/lib/data.json.d.ts", "export declare const data: number;");
+          const stylesCssDts = project.createSourceFile("/src/lib/styles.d.css.ts", "export declare const cls: string;");
+          const importer = project.createSourceFile(
+            "/src/main.ts",
+            `import { card } from "@lib/card";\n`
+              + `import { modal } from "@lib/modal/index";\n`
+              + `import { dotted } from "@lib/foo.js";\n`
+              + `import { data } from "@lib/data.json";\n`
+              + `import { cls } from "@lib/styles.css";\n`
+              + `export { card, modal, dotted, data, cls };`,
+          );
+
+          collapsedIdx.move("/src/lib/ui/card/index.ts");
+          explicitIdx.move("/src/lib/ui/modal/index.ts");
+          dottedDirIdx.move("/src/lib/ui/bar.js/index.ts");
+          dataJsonDts.move("/src/lib/ui/data.json.d.ts");
+          stylesCssDts.move("/src/lib/ui/styles.d.css.ts");
+
+          expect(importer.getFullText()).to.equal(
+            `import { card } from "@lib/ui/card";\n`
+              + `import { modal } from "@lib/ui/modal/index";\n`
+              + `import { dotted } from "@lib/ui/bar.js";\n`
+              + `import { data } from "@lib/ui/data.json";\n`
+              + `import { cls } from "@lib/ui/styles.css";\n`
+              + `export { card, modal, dotted, data, cls };`,
+          );
+
+          // moving an index file to the alias root produces "@lib/index" rather than "@lib/"
+          collapsedIdx.move("/src/lib/index.ts");
+          expect(importer.getImportDeclarations()[0].getModuleSpecifierValue()).to.equal("@lib/index");
+          expect(importer.getImportDeclarations()[0].getModuleSpecifierSourceFile()).to.equal(collapsedIdx);
+        }
+
+        // Node10 index collapsing, Classic explicit index, and resolveJsonModule
+        {
+          const node10Project = new Project({
+            useInMemoryFileSystem: true,
+            compilerOptions: {
+              module: ModuleKind.CommonJS,
+              moduleResolution: ModuleResolutionKind.Node10,
+              resolveJsonModule: true,
+              paths: {
+                "@lib/*": ["./src/lib/*"],
+                "@data/*": ["./src/data/*"],
+              },
+            },
+          });
+          const card = node10Project.createSourceFile("/src/lib/card.ts", "export const card = 1;");
+          const jsonFile = node10Project.createSourceFile("/src/data/config.json", `{ "a": 1 }`);
+          const app = node10Project.createSourceFile(
+            "/src/app.ts",
+            `import { card } from "@lib/card";\nimport cfg from "@data/config.json";\nexport { card, cfg };`,
+          );
+
+          card.move("/src/lib/ui/card/index.ts");
+          jsonFile.move("/src/data/v2/config.json");
+          expect(app.getFullText()).to.equal(
+            `import { card } from "@lib/ui/card";\nimport cfg from "@data/v2/config.json";\nexport { card, cfg };`,
+          );
+
+          card.move("/outside/card/index.ts");
+          expect(app.getImportDeclarations()[0].getModuleSpecifierValue()).to.equal("../outside/card");
+        }
+
+        {
+          const classicProject = new Project({
+            useInMemoryFileSystem: true,
+            compilerOptions: {
+              module: ModuleKind.ESNext,
+              moduleResolution: ModuleResolutionKind.Classic,
+              paths: {
+                "@lib/*": ["./src/lib/*"],
+              },
+            },
+          });
+          const card = classicProject.createSourceFile("/src/lib/card.ts", "export const card = 1;");
+          const app = classicProject.createSourceFile("/src/app.ts", `import { card } from "@lib/card";`);
+
+          card.move("/src/lib/ui/card/index.ts");
+          expect(app.getFullText()).to.equal(`import { card } from "@lib/ui/card/index";`);
+          expect(app.getReferencedSourceFiles()).to.deep.equal([card]);
+        }
+
+        // moduleSuffixes preserved across paths move and relative fallback
+        {
+          const project = new Project({
+            useInMemoryFileSystem: true,
+            compilerOptions: {
+              module: ModuleKind.ESNext,
+              moduleResolution: ModuleResolutionKind.Bundler,
+              moduleSuffixes: [".ios", ""],
+              paths: {
+                "@components/*": ["./src/components/*"],
+              },
+            },
+          });
+          const button = project.createSourceFile("/src/components/Button.ios.ts", "export const Button = 1;");
+          const app = project.createSourceFile("/src/app.ts", `import { Button } from "@components/Button";`);
+
+          button.move("/src/components/ui/Button.ios.ts");
+          expect(app.getFullText()).to.equal(`import { Button } from "@components/ui/Button";`);
+          expect(app.getReferencedSourceFiles()).to.deep.equal([button]);
+
+          button.move("/src/outside/Button.ios.ts");
+          expect(app.getFullText()).to.equal(`import { Button } from "./outside/Button";`);
+          expect(app.getReferencedSourceFiles()).to.deep.equal([button]);
+        }
+      });
+
+      it("should support Windows backslash paths and case-insensitive file systems", () => {
+        const host = new InMemoryFileSystemHost();
+        host.isCaseSensitive = () => false;
+        host.getCurrentDirectory = () => "C:/Repo";
+        const project = new Project({
+          fileSystem: host,
+          compilerOptions: {
+            baseUrl: ".\\Src",
+            paths: {
+              "@Components/*": [".\\Components\\*"],
+            },
+          },
+        });
+        const button = project.createSourceFile("C:/Repo/src/components/Button.ts", "export const Button = 1;");
+        const app = project.createSourceFile("C:/Repo/src/App.ts", `import { Button } from "@Components/Button";`);
+
+        button.move("C:/Repo/src/components/UI/Button.ts");
+        expect(app.getFullText()).to.equal(`import { Button } from "@Components/UI/Button";`);
+        expect(app.getReferencedSourceFiles()).to.deep.equal([button]);
+      });
+
+      it("should resolve an unresolved paths import when a file moves into place and update it on subsequent moves without redundant rebuilds", () => {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: {
+            paths: {
+              "@components/*": ["./src/components/*"],
+              "@shared/*": ["./src/shared/*"],
+            },
+          },
+        });
+        const app = project.createSourceFile("/src/app.ts", `import { Button } from "@components/Button";`);
+        const pending = project.createSourceFile("/tmp/Button.ts", "export const Button = 1;");
+        expect(app.getReferencedSourceFiles()).to.deep.equal([]);
+
+        // moving into the aliased path resolves the previously unresolved import
+        pending.move("/src/components/Button.ts");
+        expect(app.getReferencedSourceFiles()).to.deep.equal([pending]);
+        expect(pending.getReferencingSourceFiles()).to.deep.equal([app]);
+
+        let programCreateCount = 0;
+        const program = project.getProgram();
+        const origDescriptor = Object.getOwnPropertyDescriptor(Program.prototype, "compilerObject")!;
+        Object.defineProperty(program, "compilerObject", {
+          get() {
+            const wasCreated = this._isCompilerProgramCreated();
+            const result = origDescriptor.get!.call(this);
+            if (!wasCreated)
+              programCreateCount++;
+            return result;
+          },
+          configurable: true,
+        });
+
+        // sequential moves: within alias -> across aliases -> out to relative -> further relative move
+        pending.move("/src/components/ui/Button.ts");
+        expect(app.getFullText()).to.equal(`import { Button } from "@components/ui/Button";`);
+
+        pending.move("/src/shared/Button.ts");
+        expect(app.getFullText()).to.equal(`import { Button } from "@shared/Button";`);
+
+        pending.move("/outside/Button.ts");
+        expect(app.getFullText()).to.equal(`import { Button } from "../outside/Button";`);
+
+        pending.move("/outside/nested/Button.ts");
+        expect(app.getFullText()).to.equal(`import { Button } from "../outside/nested/Button";`);
+
+        expect(app.getReferencedSourceFiles()).to.deep.equal([pending]);
+        expect(pending.getReferencingSourceFiles()).to.deep.equal([app]);
+        expect(programCreateCount).to.equal(0);
+      });
+
+      it("should update paths-aliased specifiers with moveImmediately and moveImmediatelySync", async () => {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: {
+            paths: {
+              "@components/*": ["./src/components/*"],
+            },
+          },
+        });
+        const file1 = project.createSourceFile("/src/components/One.ts", "export const one = 1;");
+        const file2 = project.createSourceFile("/src/components/Two.ts", "export const two = 2;");
+        const app = project.createSourceFile(
+          "/src/app.ts",
+          `import { one } from "@components/One";\nimport { two } from "@components/Two";`,
+        );
+        project.saveSync();
+
+        await file1.moveImmediately("/src/components/ui/One.ts");
+        file2.moveImmediatelySync("/src/components/ui/Two.ts");
+
+        expect(app.getFullText()).to.equal(
+          `import { one } from "@components/ui/One";\nimport { two } from "@components/ui/Two";`,
+        );
+      });
+
+      it("should update paths-aliased specifiers when moving with overwrite", () => {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: {
+            paths: {
+              "@app/*": ["./src/*"],
+            },
+          },
+        });
+        const fileA = project.createSourceFile("/src/a.ts", "export const x = 1;");
+        const fileB = project.createSourceFile("/src/b.ts", "export const x = 2;");
+        const consumer = project.createSourceFile(
+          "/src/consumer.ts",
+          `import { x as a } from "@app/a";\nimport { x as b } from "@app/b";`,
+        );
+
+        fileA.move("/src/b.ts", { overwrite: true });
+        expect(fileB.wasForgotten()).to.be.true;
+        expect(consumer.getFullText()).to.equal(
+          `import { x as a } from "@app/b";\nimport { x as b } from "@app/b";`,
+        );
+        expect(consumer.getReferencedSourceFiles()).to.deep.equal([fileA]);
+        expect(fileA.getReferencingSourceFiles()).to.deep.equal([consumer]);
+      });
+
+      it("should reject empty wildcards, respect blocking empty paths arrays, and preserve trailing-slash directory substitutions", () => {
+        // empty wildcard: "@shared*" does not substitute `*` for "" in TypeScript
+        {
+          const project = new Project({
+            useInMemoryFileSystem: true,
+            compilerOptions: {
+              module: ModuleKind.ESNext,
+              moduleResolution: ModuleResolutionKind.Bundler,
+              paths: {
+                "@shared*": ["./src/shared*"],
+              },
+            },
+          });
+          const fileA = project.createSourceFile("/src/shared/a.ts", "export const a = 1;");
+          const app = project.createSourceFile("/src/app.ts", `import { a } from "@shared/a";`);
+
+          fileA.move("/src/shared/index.ts");
+          expect(app.getFullText()).to.equal(`import { a } from "@shared/index";`);
+          expect(app.getReferencedSourceFiles()).to.deep.equal([fileA]);
+        }
+
+        // blocking empty substitution array shadows broader wildcard
+        {
+          const project = new Project({
+            useInMemoryFileSystem: true,
+            compilerOptions: {
+              module: ModuleKind.ESNext,
+              moduleResolution: ModuleResolutionKind.Bundler,
+              paths: {
+                "@app/blocked/*": [],
+                "@app/*": ["./src/*"],
+              },
+            },
+          });
+          const util = project.createSourceFile("/src/util.ts", "export const u = 1;");
+          const app = project.createSourceFile("/src/app.ts", `import { u } from "@app/util";`);
+
+          util.move("/src/blocked/util.ts");
+          expect(app.getFullText()).to.equal(`import { u } from "./blocked/util";`);
+          expect(app.getReferencedSourceFiles()).to.deep.equal([util]);
+        }
+
+        // trailing-slash substitution only matches directory index files
+        {
+          const project = new Project({
+            useInMemoryFileSystem: true,
+            compilerOptions: {
+              module: ModuleKind.ESNext,
+              moduleResolution: ModuleResolutionKind.Bundler,
+              paths: {
+                "@dirs/*": ["./src/dirs/*/"],
+                "@/*": ["./src/*"],
+              },
+            },
+          });
+          const cardIndex = project.createSourceFile("/src/dirs/card/index.ts", "export const card = 1;");
+          const other = project.createSourceFile("/src/other.ts", "export const other = 2;");
+          const app = project.createSourceFile(
+            "/src/app.ts",
+            `import { card } from "@dirs/card";\nimport { other } from "@/other";\nexport { card, other };`,
+          );
+
+          // stays under @dirs/* when still a directory index
+          cardIndex.move("/src/dirs/ui/index.ts");
+          expect(app.getImportDeclarations()[0].getModuleSpecifierValue()).to.equal("@dirs/ui");
+          expect(app.getImportDeclarations()[0].getModuleSpecifierSourceFile()).to.equal(cardIndex);
+
+          // leaves @dirs/* when no longer a directory index
+          cardIndex.move("/src/dirs/button.ts");
+          expect(app.getImportDeclarations()[0].getModuleSpecifierValue()).to.equal("@/dirs/button");
+          expect(app.getImportDeclarations()[0].getModuleSpecifierSourceFile()).to.equal(cardIndex);
+
+          // moving a regular file into /src/dirs/ does not match trailing-slash @dirs/*
+          other.move("/src/dirs/file.ts");
+          expect(app.getImportDeclarations()[1].getModuleSpecifierValue()).to.equal("@/dirs/file");
+          expect(app.getImportDeclarations()[1].getModuleSpecifierSourceFile()).to.equal(other);
+        }
+
+        // verified relative fallback beats unverified paths candidate (e.g. trailing-slash dir import in NodeNext ESM)
+        {
+          const project = new Project({
+            useInMemoryFileSystem: true,
+            compilerOptions: {
+              module: ModuleKind.NodeNext,
+              moduleResolution: ModuleResolutionKind.NodeNext,
+              paths: {
+                "@old": ["./src/old.ts"],
+                "@dirs/*": ["./src/dirs/*/"],
+              },
+            },
+          });
+          project.getFileSystem().writeFileSync("/package.json", `{ "type": "module" }`);
+          const oldFile = project.createSourceFile("/src/old.ts", "export const x = 1;");
+          const app = project.createSourceFile("/src/app.ts", `import { x } from "@old";`);
+
+          oldFile.move("/src/dirs/card/index.ts");
+          expect(app.getFullText()).to.equal(`import { x } from "./dirs/card/index.js";`);
+          expect(app.getReferencedSourceFiles()).to.deep.equal([oldFile]);
+        }
+      });
+
+      it("should add required extensions when moving to .mts, .cts, .d.mts, .d.cts, or .json files", () => {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: {
+            module: ModuleKind.ESNext,
+            moduleResolution: ModuleResolutionKind.Bundler,
+            resolveJsonModule: true,
+            paths: {
+              "@lib/*": ["./src/lib/*"],
+              "@data": ["./src/data.json"],
+              "@/*": ["./src/*"],
+            },
+          },
+        });
+        const fileA = project.createSourceFile("/src/lib/a.ts", "export const a = 1;");
+        const fileB = project.createSourceFile("/src/lib/b.ts", "export const b = 2;");
+        const fileC = project.createSourceFile("/src/lib/c.ts", "export const c = 3;");
+        const fileD = project.createSourceFile("/src/lib/d.ts", "export const d = 4;");
+        const fileE = project.createSourceFile("/src/lib/e.ts", "export const e = 5;");
+        const exactJson = project.createSourceFile("/src/data.json", `{ "k": 1 }`);
+        const app = project.createSourceFile(
+          "/src/app.ts",
+          `import { a } from "@lib/a";\n`
+            + `import { b } from "@lib/b";\n`
+            + `import { c } from "@lib/c";\n`
+            + `import { d } from "@lib/d";\n`
+            + `import e from "@lib/e";\n`
+            + `import data from "@data";\n`
+            + `export { a, b, c, d, e, data };`,
+        );
+
+        fileA.move("/src/lib/moved/a.mts");
+        fileB.move("/src/lib/moved/b.cts");
+        fileC.move("/src/lib/moved/c.d.mts");
+        fileD.move("/src/lib/moved/d.d.cts");
+        fileE.move("/src/lib/moved/e.json");
+        exactJson.move("/src/moved/data.json");
+
+        expect(app.getFullText()).to.equal(
+          `import { a } from "@lib/moved/a.mjs";\n`
+            + `import { b } from "@lib/moved/b.cjs";\n`
+            + `import { c } from "@lib/moved/c.mjs";\n`
+            + `import { d } from "@lib/moved/d.cjs";\n`
+            + `import e from "@lib/moved/e.json";\n`
+            + `import data from "@/moved/data.json";\n`
+            + `export { a, b, c, d, e, data };`,
+        );
+        expect(app.getReferencedSourceFiles().map(f => f.getFilePath()).sort()).to.deep.equal([
+          "/src/lib/moved/a.mts",
+          "/src/lib/moved/b.cts",
+          "/src/lib/moved/c.d.mts",
+          "/src/lib/moved/d.d.cts",
+          "/src/lib/moved/e.json",
+          "/src/moved/data.json",
+        ]);
+
+        // relative fallback also preserves required extensions
+        fileA.move("/outside/a.mts");
+        exactJson.move("/outside/data.json");
+        expect(app.getImportDeclarations()[0].getModuleSpecifierValue()).to.equal("../outside/a.mjs");
+        expect(app.getImportDeclarations()[5].getModuleSpecifierValue()).to.equal("../outside/data.json");
+        expect(app.getImportDeclarations()[0].getModuleSpecifierSourceFile()).to.equal(fileA);
+        expect(app.getImportDeclarations()[5].getModuleSpecifierSourceFile()).to.equal(exactJson);
+      });
+
+      it("should not rewrite NodeNext ESM package.json exports when an overlapping paths pattern fails ESM resolution", () => {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: {
+            module: ModuleKind.NodeNext,
+            moduleResolution: ModuleResolutionKind.NodeNext,
+            paths: {
+              "my-pkg/*": ["./src/*"],
+            },
+          },
+        });
+        project.getFileSystem().writeFileSync(
+          "/package.json",
+          JSON.stringify({
+            name: "my-pkg",
+            type: "module",
+            exports: {
+              "./foo": "./src/foo.ts",
+            },
+          }),
+        );
+        const foo = project.createSourceFile("/src/foo.ts", "export const foo = 1;");
+        const bar = project.createSourceFile("/src/bar.ts", "export const bar = 2;");
+        const app = project.createSourceFile(
+          "/src/app.ts",
+          `import { foo } from "my-pkg/foo";\nimport { bar } from "my-pkg/bar.js";\nexport { foo, bar };`,
+        );
+
+        expect(app.getReferencedSourceFiles().map(f => f.getFilePath()).sort()).to.deep.equal(["/src/bar.ts", "/src/foo.ts"]);
+
+        foo.move("/src/moved/foo.ts");
+        bar.move("/src/moved/bar.ts");
+
+        // "my-pkg/foo" resolved via package.json exports (not paths), so it must stay untouched
+        expect(app.getFullText()).to.equal(
+          `import { foo } from "my-pkg/foo";\nimport { bar } from "my-pkg/moved/bar.js";\nexport { foo, bar };`,
+        );
+        expect(app.getReferencedSourceFiles()).to.deep.equal([bar]);
+      });
+
+      it("should match explicit-extension substitutions (.js/.jsx) and moduleSuffixes without empty string", () => {
+        // .ts/.tsx imports moving into .js/.jsx explicit-extension substitutions
+        {
+          const project = new Project({
+            useInMemoryFileSystem: true,
+            compilerOptions: {
+              module: ModuleKind.ESNext,
+              moduleResolution: ModuleResolutionKind.Bundler,
+              allowImportingTsExtensions: true,
+              noEmit: true,
+              paths: {
+                "@legacy/*": ["./src/legacy/*"],
+                "@js/*": ["./src/js/*.js"],
+                "@jsx/*": ["./src/jsx/*.jsx"],
+              },
+            },
+          });
+          const fileA = project.createSourceFile("/src/legacy/a.ts", "export const a = 1;");
+          const comp = project.createSourceFile("/src/legacy/comp.tsx", "export const comp = 2;");
+          const app = project.createSourceFile(
+            "/src/app.ts",
+            `import { a } from "@legacy/a.ts";\nimport { comp } from "@legacy/comp.tsx";\nexport { a, comp };`,
+          );
+
+          fileA.move("/src/js/a.ts");
+          comp.move("/src/jsx/comp.tsx");
+
+          expect(app.getFullText()).to.equal(
+            `import { a } from "@js/a";\nimport { comp } from "@jsx/comp";\nexport { a, comp };`,
+          );
+          expect(app.getReferencedSourceFiles().map(f => f.getFilePath()).sort()).to.deep.equal([
+            "/src/js/a.ts",
+            "/src/jsx/comp.tsx",
+          ]);
+        }
+
+        // moduleSuffixes without "" across exact alias, explicit-extension substitution, wildcard alias, and relative fallback
+        {
+          const project = new Project({
+            useInMemoryFileSystem: true,
+            compilerOptions: {
+              module: ModuleKind.ESNext,
+              moduleResolution: ModuleResolutionKind.Bundler,
+              moduleSuffixes: [".ios"],
+              paths: {
+                "@exact": ["./src/old.ts"],
+                "@js/*": ["./src/js/*.js"],
+                "@app/*": ["./src/app/*"],
+              },
+            },
+          });
+          const btn = project.createSourceFile("/src/old.ios.ts", "export const btn = 1;");
+          const app = project.createSourceFile("/src/app.ts", `import { btn } from "@exact";`);
+
+          btn.move("/src/js/btn.ios.ts");
+          expect(app.getFullText()).to.equal(`import { btn } from "@js/btn";`);
+          expect(app.getReferencedSourceFiles()).to.deep.equal([btn]);
+
+          btn.move("/src/app/btn.ios.ts");
+          expect(app.getFullText()).to.equal(`import { btn } from "@app/btn";`);
+          expect(app.getReferencedSourceFiles()).to.deep.equal([btn]);
+
+          btn.move("/outside/btn.ios.ts");
+          expect(app.getFullText()).to.equal(`import { btn } from "../outside/btn";`);
+          expect(app.getReferencedSourceFiles()).to.deep.equal([btn]);
+        }
+      });
+
+      it("should update leading-slash paths aliases while leaving non-aliased absolute paths untouched", () => {
+        // leading-slash paths patterns like "/*" and "/components/*"
+        {
+          const project = new Project({
+            useInMemoryFileSystem: true,
+            compilerOptions: {
+              moduleResolution: ModuleResolutionKind.Bundler,
+              paths: {
+                "/*": ["./src/*"],
+                "/components/*": ["./src/components/*"],
+                "@utils/*": ["./src/utils/*"],
+              },
+            },
+          });
+          const btn = project.createSourceFile("/src/components/btn.ts", "export const btn = 1;");
+          const app = project.createSourceFile("/src/app.ts", `import { btn } from "/components/btn";`);
+
+          btn.move("/src/components/ui/btn.ts");
+          expect(app.getFullText()).to.equal(`import { btn } from "/components/ui/btn";`);
+          expect(app.getReferencedSourceFiles()).to.deep.equal([btn]);
+
+          // switching from a leading-slash alias to a non-leading-slash alias
+          btn.move("/src/utils/btn.ts");
+          expect(app.getFullText()).to.equal(`import { btn } from "@utils/btn";`);
+          expect(app.getReferencedSourceFiles()).to.deep.equal([btn]);
+
+          // switching back to a leading-slash alias and to the root "/*" alias
+          btn.move("/src/components/btn.ts");
+          expect(app.getFullText()).to.equal(`import { btn } from "/components/btn";`);
+          expect(app.getReferencedSourceFiles()).to.deep.equal([btn]);
+
+          btn.move("/src/shared/btn.ts");
+          expect(app.getFullText()).to.equal(`import { btn } from "/shared/btn";`);
+          expect(app.getReferencedSourceFiles()).to.deep.equal([btn]);
+
+          // stays on the current "/*" alias when moving to another directory under ./src/*
+          btn.move("/src/utils/btn.ts");
+          expect(app.getFullText()).to.equal(`import { btn } from "/utils/btn";`);
+          expect(app.getReferencedSourceFiles()).to.deep.equal([btn]);
+
+          btn.move("/outside/btn.ts");
+          expect(app.getFullText()).to.equal(`import { btn } from "../outside/btn";`);
+          expect(app.getReferencedSourceFiles()).to.deep.equal([btn]);
+        }
+
+        // catch-all "*" paths must not rewrite filesystem-absolute imports
+        {
+          const project = new Project({
+            useInMemoryFileSystem: true,
+            compilerOptions: {
+              moduleResolution: ModuleResolutionKind.Node10,
+              paths: {
+                "*": ["./*"],
+              },
+            },
+          });
+          const target = project.createSourceFile("/abs/target.ts", "export const x = 1;");
+          const app = project.createSourceFile("/src/app.ts", `import { x } from "/abs/target";`);
+
+          target.move("/abs/moved.ts");
+          expect(app.getFullText()).to.equal(`import { x } from "/abs/target";`);
+        }
+      });
+
+      it("should fall back to explicit index specifier under Node10 when collapsed directory path is shadowed", () => {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: {
+            moduleResolution: ModuleResolutionKind.Node10,
+            paths: {
+              "@/*": ["./src/*"],
+            },
+          },
+        });
+        const shadowingFile = project.createSourceFile("/outside/sub.ts", "export const x = 0;");
+        const target = project.createSourceFile("/src/old/mod.ts", "export const x = 1;");
+        const explicitTarget = project.createSourceFile("/src/old/index.ts", "export const y = 2;");
+        const app = project.createSourceFile(
+          "/src/app.ts",
+          `import { x } from "@/old/mod";\nimport { y } from "@/old/index";\nexport { x, y };`,
+        );
+
+        target.move("/outside/sub/index.ts");
+        explicitTarget.move("/outside/clean/index.ts");
+
+        expect(app.getFullText()).to.equal(
+          `import { x } from "../outside/sub/index";\nimport { y } from "../outside/clean/index";\nexport { x, y };`,
+        );
+        expect(app.getReferencedSourceFiles().map(f => f.getFilePath()).sort()).to.deep.equal([
+          "/outside/clean/index.ts",
+          "/outside/sub/index.ts",
+        ]);
+        expect(app.getReferencedSourceFiles()).to.not.include(shadowingFile);
+      });
+
+      it("should preserve explicit index and extension style with moduleSuffixes", () => {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: {
+            moduleResolution: ModuleResolutionKind.Bundler,
+            moduleSuffixes: [".ios", ""],
+            paths: {
+              "@/*": ["./src/*"],
+            },
+          },
+        });
+        const mod = project.createSourceFile("/src/foo/index.ios.ts", "export const a = 1, b = 2, c = 3, d = 4;");
+        const dirNamedIndex = project.createSourceFile("/src/index/index.ts", "export const z = 5;");
+        const app = project.createSourceFile(
+          "/src/app.ts",
+          [
+            `import { a } from "@/foo/index.ios.js";`,
+            `import { b } from "@/foo/index.ios";`,
+            `import { c } from "@/foo/index.js";`,
+            `import { d } from "@/foo";`,
+            `import { z } from "@/index";`,
+            `export { a, b, c, d, z };`,
+          ].join("\n"),
+        );
+
+        mod.move("/src/bar/index.ios.ts");
+        dirNamedIndex.move("/src/other/index.ts");
+        expect(app.getFullText()).to.equal([
+          `import { a } from "@/bar/index.ios.js";`,
+          `import { b } from "@/bar/index.ios";`,
+          `import { c } from "@/bar/index.js";`,
+          `import { d } from "@/bar";`,
+          `import { z } from "@/other";`,
+          `export { a, b, c, d, z };`,
+        ].join("\n"));
+        expect(app.getReferencedSourceFiles().map(f => f.getFilePath()).sort()).to.deep.equal([
+          "/src/bar/index.ios.ts",
+          "/src/other/index.ts",
+        ]);
+
+        mod.move("/src/baz/item.ios.ts");
+        expect(app.getFullText()).to.equal([
+          `import { a } from "@/baz/item.ios.js";`,
+          `import { b } from "@/baz/item.ios";`,
+          `import { c } from "@/baz/item.js";`,
+          `import { d } from "@/baz/item";`,
+          `import { z } from "@/other";`,
+          `export { a, b, c, d, z };`,
+        ].join("\n"));
+        expect(app.getReferencedSourceFiles().map(f => f.getFilePath()).sort()).to.deep.equal([
+          "/src/baz/item.ios.ts",
+          "/src/other/index.ts",
+        ]);
+      });
+
+      it("should keep verification caching isolated across CJS and ESM importers referencing the same moved file", () => {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: {
+            module: ModuleKind.NodeNext,
+            moduleResolution: ModuleResolutionKind.NodeNext,
+            paths: {
+              "@/*": ["./src/*"],
+            },
+          },
+        });
+        project.createSourceFile("/src/cjs/package.json", `{ "type": "commonjs" }`);
+        project.createSourceFile("/src/esm/package.json", `{ "type": "module" }`);
+        const target = project.createSourceFile("/src/old/target.ts", "export const x = 1;");
+        const cjsImporter1 = project.createSourceFile("/src/cjs/a.ts", `import { x } from "@/old/target";\nexport { x };`);
+        const cjsImporter2 = project.createSourceFile("/src/cjs/b.ts", `import { x } from "@/old/target";\nexport { x };`);
+        const esmImporter1 = project.createSourceFile("/src/esm/a.ts", `import { x } from "@/old/target.js";\nexport { x };`);
+        const esmImporter2 = project.createSourceFile("/src/esm/b.ts", `import { x } from "@/old/target.js";\nexport { x };`);
+
+        target.move("/src/new/target.ts");
+
+        expect(cjsImporter1.getFullText()).to.equal(`import { x } from "@/new/target";\nexport { x };`);
+        expect(cjsImporter2.getFullText()).to.equal(`import { x } from "@/new/target";\nexport { x };`);
+        expect(esmImporter1.getFullText()).to.equal(`import { x } from "@/new/target.js";\nexport { x };`);
+        expect(esmImporter2.getFullText()).to.equal(`import { x } from "@/new/target.js";\nexport { x };`);
+        expect(cjsImporter1.getReferencedSourceFiles()).to.deep.equal([target]);
+        expect(cjsImporter2.getReferencedSourceFiles()).to.deep.equal([target]);
+        expect(esmImporter1.getReferencedSourceFiles()).to.deep.equal([target]);
+        expect(esmImporter2.getReferencedSourceFiles()).to.deep.equal([target]);
+      });
     });
   });
 
