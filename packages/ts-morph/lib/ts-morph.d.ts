@@ -10564,6 +10564,8 @@ export declare class Type<TType extends ts.Type = ts.Type> {
   isNumberLiteral(): this is Type<ts.NumberLiteralType>;
   /** Gets if this is a string literal type. */
   isStringLiteral(): this is Type<ts.StringLiteralType>;
+  /** Gets if this is a callable type. */
+  isCallable(): boolean;
   /** Gets if this is a class type. */
   isClass(): this is Type<ts.InterfaceType>;
   /** Gets if this is a class or interface type. */
