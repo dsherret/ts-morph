@@ -22,7 +22,7 @@ const tsTypeChecker = typeChecker.compilerObject;
 
 ### Use
 
-Generally you won't need to use the type checker because most of the functionality is exposed as methods on other objects.
+Generally you won't need to use the type checker because most of the functionality is exposed as methods on other objects. For example, calling `node.getType()` or `functionDeclaration.getReturnType()` delegates to the type checker under the hood (see [getType() vs getTypeNode()](../details/types#gettype-vs-gettypenode) for how these compare with AST-only methods like `.getTypeNode()`).
 
 ### Signature Resolution
 

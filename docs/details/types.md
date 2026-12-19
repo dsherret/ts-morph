@@ -4,7 +4,7 @@ title: Types
 
 ## Types
 
-Types are accessed by calling `.getType()` on nodes that are typed. For example:
+Semantic types are accessed by calling `.getType()` on a node. For example:
 
 ```ts
 const type = parameter.getType();
@@ -15,6 +15,24 @@ There are other ways for accessing a type. For example:
 ```ts
 const returnType = functionDeclaration.getReturnType();
 ```
+
+### getType() vs getTypeNode()
+
+A common point of confusion is the difference between `.getType()` and `.getTypeNode()`.
+
+- **`.getTypeNode()` (AST / syntactic)** — Returns the explicit `TypeNode` syntax written in the source code (for example, `MyType` or `string | number`), or `undefined` when no type annotation is written (such as when a type is inferred). It is available on nodes that carry a type annotation (such as variable declarations, parameters, and properties), alongside `.getTypeNodeOrThrow()`, `.setType(...)`, and `.removeType()` (on nodes with optional annotations). Because it only reads the AST without invoking TypeScript's type checker, it is fast and lets you inspect or manipulate the written annotation directly.
+- **`.getType()` (TypeChecker / semantic)** — Asks TypeScript's [Type Checker](../navigation/type-checker) for the resolved semantic `Type` of any node, whether explicitly annotated or inferred. It resolves type inference, type aliases, generics, and contextual typing, and the returned `Type` exposes semantic information such as properties, call signatures, unions and intersections, and assignability.
+
+#### When to use which
+
+- Use **`.getTypeNode()` / `.getReturnTypeNode()`** when you care about what is explicitly written in the source code:
+  - Checking whether an explicit type annotation exists (for example, to add missing annotations).
+  - Reading or modifying the exact written annotation text (`.setType(...)`, `.removeType()`, `.setReturnType(...)`, `.removeReturnType()`, or manipulating `TypeNode` descendants).
+  - Avoiding type checker overhead, or working with AST nodes created without a type checker (such as `createWrappedNode` without a `typeChecker` option).
+- Use **`.getType()` / `.getReturnType()`** when you need semantic type information:
+  - Resolving inferred or contextually typed values where no explicit annotation exists.
+  - Expanding type aliases and generic instantiations to inspect properties, call signatures, union members, or assignability.
+  - Inspecting the type of arbitrary expressions and nodes that do not carry type annotations.
 
 ### Checking type is assignable to another type
 
