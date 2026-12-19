@@ -1,4 +1,4 @@
-import { InMemoryFileSystemHost, nameof, ObjectFlags, SymbolFlags, TypeFlags, TypeFormatFlags } from "@ts-morph/common";
+import { InMemoryFileSystemHost, nameof, ObjectFlags, SymbolFlags, ts, TypeFlags, TypeFormatFlags } from "@ts-morph/common";
 import { expect } from "chai";
 import { FunctionDeclaration, Node, Symbol, Type, TypeAliasDeclaration, VariableStatement } from "../../../compiler";
 import { getInfoFromText } from "../testHelpers";
@@ -1327,6 +1327,358 @@ const objUnionNull = cond ? { a: null } : { b: 2 };
         const initType = getInitializerType("objUnionNull");
         expect(initType.getText()).to.equal("{ a: null; } | { b: number; }");
         expect(initType.getWidenedType().getText()).to.equal("{ a: any; b?: undefined; } | { b: number; a?: undefined; }");
+      });
+    });
+  });
+
+  describe("tuple element labels", () => {
+    const text = `
+const issue1255Fn: (() => [someLabel: 1]) = () => [1];
+let labeledTuple: [first: string, second: number];
+let unlabeledTuple: [string, number];
+let emptyTuple: [];
+let readonlyEmptyTuple: readonly [];
+let readonlyLabeledTuple: readonly [x: number, y: number];
+let optionalLabeledTuple: [a: string, b?: number];
+let restLabeledTuple: [a: string, ...rest: number[]];
+let leadingRestLabeledTuple: [...init: string[], last: number];
+let midRestLabeledTuple: [first: string, ...mid: boolean[], last: number];
+let singleRestTuple: [...rest: string[]];
+type GenericTuple<T> = [a: T, b: number];
+let genericTupleInst: GenericTuple<string>;
+type VariadicTuple<T extends unknown[]> = [first: string, ...rest: T];
+let variadicLabeledInst: VariadicTuple<[a: number, b: boolean]>;
+let variadicUnlabeledInst: VariadicTuple<[number, boolean]>;
+let variadicArrayInst: VariadicTuple<number[]>;
+let variadicEmptyInst: VariadicTuple<[]>;
+let readonlyMappedTuple: Readonly<[a: string, b: number]>;
+let partialMappedTuple: Partial<[a: string, b: number]>;
+let requiredMappedTuple: Required<[a?: string, b?: number]>;
+function paramFn(x: string, y?: number, ...z: boolean[]) {}
+let fnParams: Parameters<typeof paramFn>;
+function mixedParamFn(a: string, { x }: { x: number }, c: boolean) {}
+let mixedFnParams: Parameters<typeof mixedParamFn>;
+function destructuredOnlyFn({ x }: { x: number }) {}
+let destructuredOnlyParams: Parameters<typeof destructuredOnlyFn>;
+function restTupleParamFn(...args: [a: string, b: number]) {}
+let restTupleFnParams: Parameters<typeof restTupleParamFn>;
+class MyCtorClass { constructor(name: string, age: number) {} }
+let ctorParams: ConstructorParameters<typeof MyCtorClass>;
+let parseIntParams: Parameters<typeof parseInt>;
+type RecursiveTuple = [head: string, tail?: RecursiveTuple];
+let recursiveTuple: RecursiveTuple;
+type Tail<T extends unknown[]> = T extends [any, ...infer R] ? R : never;
+let slicedTuple: Tail<[first: string, second: number, third: boolean]>;
+let leadingUnderscoreTuple: [_a: string, __b: number, ___c: boolean];
+function constrainedTupleFn<T extends [first: string, second: number]>(value: T) {}
+let unionOfTuples: [a: string] | [b: number];
+let stringType: string;
+let arrayType: string[];
+let genericArrayType: Array<string>;
+let anyType: any;
+let unknownType: unknown;
+let neverType: never;
+let arrayLikeObject: { 0: string; length: 1 };
+`;
+    const { project, sourceFile } = getInfoFromTextWithTypeChecking(text);
+    const typesByName: { [name: string]: Type } = {};
+    for (const dec of sourceFile.getVariableDeclarations())
+      typesByName[dec.getName()] = dec.getType();
+    typesByName["issue1255Return"] = typesByName["issue1255Fn"].getCallSignatures()[0].getReturnType();
+    typesByName["uninstantiatedVariadic"] = sourceFile.getTypeAliasOrThrow("VariadicTuple").getType();
+    typesByName["labeledTupleTarget"] = typesByName["labeledTuple"].getTargetTypeOrThrow();
+    typesByName["constrainedTupleParam"] = sourceFile.getFunctionOrThrow("constrainedTupleFn").getParameters()[0].getType();
+
+    describe(nameof<Type>("getTupleElementLabels"), () => {
+      function doTest(typeName: string, expected: (string | undefined)[]) {
+        const type = typesByName[typeName];
+        const labels = type.getTupleElementLabels();
+        expect(labels).to.deep.equal(expected);
+        expect(labels.length).to.equal(type.getTupleElements().length);
+      }
+
+      it("should get labels for a labeled tuple returned from a function", () => {
+        doTest("issue1255Return", ["someLabel"]);
+        expect(typesByName["issue1255Return"].getTupleElements().map(t => t.getText())).to.deep.equal(["1"]);
+      });
+
+      it("should get labels for a multi-element labeled tuple", () => {
+        doTest("labeledTuple", ["first", "second"]);
+      });
+
+      it("should get labels for a direct TupleType target", () => {
+        doTest("labeledTupleTarget", ["first", "second"]);
+      });
+
+      it("should return undefined entries for unlabeled tuples", () => {
+        doTest("unlabeledTuple", [undefined, undefined]);
+      });
+
+      it("should return an empty array for empty tuples", () => {
+        doTest("emptyTuple", []);
+        doTest("readonlyEmptyTuple", []);
+      });
+
+      it("should get labels for readonly, optional, and rest labeled tuples", () => {
+        doTest("readonlyLabeledTuple", ["x", "y"]);
+        doTest("optionalLabeledTuple", ["a", "b"]);
+        doTest("restLabeledTuple", ["a", "rest"]);
+        doTest("leadingRestLabeledTuple", ["init", "last"]);
+        doTest("midRestLabeledTuple", ["first", "mid", "last"]);
+      });
+
+      it("should return an empty array for a single rest tuple that collapses to an array type", () => {
+        doTest("singleRestTuple", []);
+      });
+
+      it("should get labels for instantiated generic and variadic tuples", () => {
+        doTest("genericTupleInst", ["a", "b"]);
+        doTest("uninstantiatedVariadic", ["first", "rest"]);
+        doTest("variadicLabeledInst", ["first", "a", "b"]);
+        doTest("variadicUnlabeledInst", ["first", undefined, undefined]);
+        doTest("variadicArrayInst", ["first", "rest"]);
+        doTest("variadicEmptyInst", ["first"]);
+      });
+
+      it("should get labels for mapped tuples", () => {
+        doTest("readonlyMappedTuple", ["a", "b"]);
+        doTest("partialMappedTuple", ["a", "b"]);
+        doTest("requiredMappedTuple", ["a", "b"]);
+      });
+
+      it("should get labels for tuples derived from function and constructor parameters", () => {
+        doTest("fnParams", ["x", "y", "z"]);
+        doTest("mixedFnParams", ["a", undefined, "c"]);
+        doTest("destructuredOnlyParams", [undefined]);
+        doTest("restTupleFnParams", ["a", "b"]);
+        doTest("ctorParams", ["name", "age"]);
+        doTest("parseIntParams", ["string", "radix"]);
+      });
+
+      it("should get labels for recursive and sliced tuples", () => {
+        doTest("recursiveTuple", ["head", "tail"]);
+        doTest("slicedTuple", ["second", "third"]);
+      });
+
+      it("should unescape leading underscores in tuple labels", () => {
+        doTest("leadingUnderscoreTuple", ["_a", "__b", "___c"]);
+      });
+
+      it("should return an empty array for a type parameter constrained to a tuple, while its constraint exposes the labels", () => {
+        const typeParam = typesByName["constrainedTupleParam"];
+        expect(typeParam.isTuple()).to.be.false;
+        doTest("constrainedTupleParam", []);
+
+        const constraint = typeParam.getConstraintOrThrow();
+        expect(constraint.isTuple()).to.be.true;
+        expect(constraint.getTupleElementLabels()).to.deep.equal(["first", "second"]);
+        expect(constraint.getTupleElementLabels().length).to.equal(constraint.getTupleElements().length);
+      });
+
+      it("should return an empty array for non-tuple types", () => {
+        doTest("unionOfTuples", []);
+        doTest("stringType", []);
+        doTest("arrayType", []);
+        doTest("genericArrayType", []);
+        doTest("anyType", []);
+        doTest("unknownType", []);
+        doTest("neverType", []);
+        doTest("arrayLikeObject", []);
+      });
+
+      it("should deterministically return undefined entries for unlabeled readonly tuples regardless of compiler cache order", () => {
+        const { sourceFile: sfConstFirst } = getInfoFromTextWithTypeChecking(`
+const constArr = [1, 2] as const;
+let readonlyUnlabeled: readonly [string, number];
+`);
+        const constFirstType = sfConstFirst.getVariableDeclarationOrThrow("constArr").getType();
+        const readonlyAfterType = sfConstFirst.getVariableDeclarationOrThrow("readonlyUnlabeled").getType();
+        expect(constFirstType.getTupleElementLabels()).to.deep.equal([undefined, undefined]);
+        expect(readonlyAfterType.getTupleElementLabels()).to.deep.equal([undefined, undefined]);
+        expect(constFirstType.getTupleElementLabelDeclarations()).to.deep.equal([undefined, undefined]);
+        expect(readonlyAfterType.getTupleElementLabelDeclarations()).to.deep.equal([undefined, undefined]);
+
+        const { sourceFile: sfTypeFirst } = getInfoFromTextWithTypeChecking(`
+let readonlyUnlabeled: readonly [string, number];
+const constArr = [1, 2] as const;
+`);
+        const readonlyFirstType = sfTypeFirst.getVariableDeclarationOrThrow("readonlyUnlabeled").getType();
+        const constAfterType = sfTypeFirst.getVariableDeclarationOrThrow("constArr").getType();
+        expect(readonlyFirstType.getTupleElementLabels()).to.deep.equal([undefined, undefined]);
+        expect(constAfterType.getTupleElementLabels()).to.deep.equal([undefined, undefined]);
+        expect(readonlyFirstType.getTupleElementLabelDeclarations()).to.deep.equal([undefined, undefined]);
+        expect(constAfterType.getTupleElementLabelDeclarations()).to.deep.equal([undefined, undefined]);
+      });
+    });
+
+    describe(nameof<Type>("getTupleElementLabelDeclarations"), () => {
+      function getDeclarationsChecked(type: Type) {
+        const decls = type.getTupleElementLabelDeclarations();
+        expect(decls.length).to.equal(type.getTupleElements().length);
+        return decls;
+      }
+
+      it("should get NamedTupleMember declarations for labeled tuples", () => {
+        const decls = getDeclarationsChecked(typesByName["optionalLabeledTuple"]);
+        expect(decls.length).to.equal(2);
+        expect(Node.isNamedTupleMember(decls[0])).to.be.true;
+        expect(decls[0]!.getName()).to.equal("a");
+        expect(decls[0]!.hasQuestionToken()).to.be.false;
+        expect(Node.isNamedTupleMember(decls[1])).to.be.true;
+        expect(decls[1]!.getName()).to.equal("b");
+        expect(decls[1]!.hasQuestionToken()).to.be.true;
+      });
+
+      it("should get NamedTupleMember declarations with dotDotDotToken for rest elements", () => {
+        const decls = getDeclarationsChecked(typesByName["restLabeledTuple"]);
+        expect(decls.length).to.equal(2);
+        expect(Node.isNamedTupleMember(decls[0])).to.be.true;
+        expect(decls[0]!.getDotDotDotToken()).to.be.undefined;
+        expect(Node.isNamedTupleMember(decls[1])).to.be.true;
+        expect(decls[1]!.getName()).to.equal("rest");
+        expect(decls[1]!.getDotDotDotToken()).to.not.be.undefined;
+      });
+
+      it("should get NamedTupleMember declarations for instantiated generic tuples and direct targets", () => {
+        const instDecls = getDeclarationsChecked(typesByName["genericTupleInst"]);
+        expect(instDecls.map(d => (Node.isNamedTupleMember(d) ? d.getName() : undefined))).to.deep.equal(["a", "b"]);
+
+        const targetDecls = getDeclarationsChecked(typesByName["labeledTupleTarget"]);
+        expect(targetDecls.map(d => (Node.isNamedTupleMember(d) ? d.getName() : undefined))).to.deep.equal(["first", "second"]);
+      });
+
+      it("should get NamedTupleMember declarations for mapped, recursive, and sliced tuples", () => {
+        for (const name of ["readonlyMappedTuple", "partialMappedTuple", "requiredMappedTuple"]) {
+          const decls = getDeclarationsChecked(typesByName[name]);
+          expect(decls.every(d => Node.isNamedTupleMember(d))).to.be.true;
+          expect(decls.map(d => d!.getName())).to.deep.equal(["a", "b"]);
+        }
+
+        const recursiveDecls = getDeclarationsChecked(typesByName["recursiveTuple"]);
+        expect(recursiveDecls.every(d => Node.isNamedTupleMember(d))).to.be.true;
+        expect(recursiveDecls.map(d => d!.getName())).to.deep.equal(["head", "tail"]);
+
+        const slicedDecls = getDeclarationsChecked(typesByName["slicedTuple"]);
+        expect(slicedDecls.every(d => Node.isNamedTupleMember(d))).to.be.true;
+        expect(slicedDecls.map(d => d!.getName())).to.deep.equal(["second", "third"]);
+      });
+
+      it("should get mixed NamedTupleMember and undefined entries for partially labeled tuples", () => {
+        const decls = getDeclarationsChecked(typesByName["variadicUnlabeledInst"]);
+        expect(decls.length).to.equal(3);
+        expect(Node.isNamedTupleMember(decls[0])).to.be.true;
+        expect(decls[0]!.getName()).to.equal("first");
+        expect(decls[1]).to.be.undefined;
+        expect(decls[2]).to.be.undefined;
+      });
+
+      it("should get ParameterDeclaration nodes for tuples derived from function parameters", () => {
+        const decls = getDeclarationsChecked(typesByName["fnParams"]);
+        expect(decls.length).to.equal(3);
+        expect(decls.every(d => Node.isParameterDeclaration(d))).to.be.true;
+        expect(decls.map(d => d!.getName())).to.deep.equal(["x", "y", "z"]);
+        expect(Node.isParameterDeclaration(decls[1]) && decls[1].hasQuestionToken()).to.be.true;
+        expect(Node.isParameterDeclaration(decls[2]) && decls[2].isRestParameter()).to.be.true;
+      });
+
+      it("should get mixed ParameterDeclaration and undefined entries when a parameter is destructured", () => {
+        const decls = getDeclarationsChecked(typesByName["mixedFnParams"]);
+        expect(decls.length).to.equal(3);
+        expect(Node.isParameterDeclaration(decls[0])).to.be.true;
+        expect(decls[0]!.getName()).to.equal("a");
+        expect(decls[1]).to.be.undefined;
+        expect(Node.isParameterDeclaration(decls[2])).to.be.true;
+        expect(decls[2]!.getName()).to.equal("c");
+      });
+
+      it("should get NamedTupleMember declarations when Parameters unwraps a rest tuple parameter", () => {
+        const decls = getDeclarationsChecked(typesByName["restTupleFnParams"]);
+        expect(decls.length).to.equal(2);
+        expect(decls.every(d => Node.isNamedTupleMember(d))).to.be.true;
+        expect(decls.map(d => d!.getName())).to.deep.equal(["a", "b"]);
+      });
+
+      it("should get ParameterDeclaration nodes from lib.d.ts declarations without adding lib files to the project", () => {
+        const decls = getDeclarationsChecked(typesByName["parseIntParams"]);
+        expect(decls.length).to.equal(2);
+        expect(decls.every(d => Node.isParameterDeclaration(d))).to.be.true;
+        expect(decls.map(d => d!.getName())).to.deep.equal(["string", "radix"]);
+        expect(project.getSourceFiles()).to.deep.equal([sourceFile]);
+        expect(decls[0]!.getSourceFile()._isInProject()).to.be.false;
+      });
+
+      it("should get declarations from another source file in the project", () => {
+        const { project: otherProject, sourceFile: mainFile } = getInfoFromTextWithTypeChecking(
+          `import { OtherTuple } from "./other"; let t: OtherTuple;`,
+        );
+        const otherFile = otherProject.createSourceFile("/other.ts", `export type OtherTuple = [extA: string, extB: number];`);
+        const t = mainFile.getVariableDeclarationOrThrow("t").getType();
+        expect(t.getTupleElementLabels()).to.deep.equal(["extA", "extB"]);
+        const decls = getDeclarationsChecked(t);
+        expect(decls.length).to.equal(2);
+        expect(decls.every(d => Node.isNamedTupleMember(d))).to.be.true;
+        expect(decls[0]!.getSourceFile()).to.equal(otherFile);
+        expect(decls[1]!.getSourceFile()).to.equal(otherFile);
+      });
+
+      it("should return undefined for synthesized, source-file-less, or binding-pattern label declarations", () => {
+        const { sourceFile: isolatedFile } = getInfoFromTextWithTypeChecking(`
+let t: [a: string, b: number, c: boolean, d: symbol, valid: bigint];
+function f({ x }: { x: number }) {}
+`);
+        const t = isolatedFile.getVariableDeclarationOrThrow("t").getType();
+        const tupleTarget = t.getTargetTypeOrThrow().compilerType as ts.TupleType;
+        const originalDecls = tupleTarget.labeledElementDeclarations!;
+        const synthesizedDecl = ts.factory.createNamedTupleMember(
+          undefined,
+          ts.factory.createIdentifier("synth"),
+          undefined,
+          ts.factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
+        );
+        const synthesizedWithParent = ts.factory.createNamedTupleMember(
+          undefined,
+          ts.factory.createIdentifier("synthWithParent"),
+          undefined,
+          ts.factory.createKeywordTypeNode(ts.SyntaxKind.NumberKeyword),
+        );
+        (synthesizedWithParent as { parent?: ts.Node }).parent = isolatedFile.compilerNode;
+        const detachedDecl = Object.assign(Object.create(Object.getPrototypeOf(originalDecls[2])), originalDecls[2], { parent: undefined });
+        const bindingPatternParam = isolatedFile.getFunctionOrThrow("f").getParameters()[0].compilerNode;
+
+        tupleTarget.labeledElementDeclarations = [
+          synthesizedDecl,
+          synthesizedWithParent,
+          detachedDecl,
+          bindingPatternParam,
+          originalDecls[4],
+        ];
+
+        expect(t.getTupleElementLabels()).to.deep.equal(["synth", "synthWithParent", "c", undefined, "valid"]);
+        const decls = getDeclarationsChecked(t);
+        expect(decls[0]).to.be.undefined;
+        expect(decls[1]).to.be.undefined;
+        expect(decls[2]).to.be.undefined;
+        expect(decls[3]).to.be.undefined;
+        expect(Node.isNamedTupleMember(decls[4])).to.be.true;
+        expect(decls[4]!.getName()).to.equal("valid");
+      });
+
+      it("should return an empty array for a type parameter constrained to a tuple, while its constraint exposes the declarations", () => {
+        const typeParam = typesByName["constrainedTupleParam"];
+        expect(getDeclarationsChecked(typeParam)).to.deep.equal([]);
+
+        const constraint = typeParam.getConstraintOrThrow();
+        const decls = getDeclarationsChecked(constraint);
+        expect(decls.every(d => Node.isNamedTupleMember(d))).to.be.true;
+        expect(decls.map(d => d!.getName())).to.deep.equal(["first", "second"]);
+      });
+
+      it("should return undefined entries for unlabeled tuples and an empty array for empty or non-tuple types", () => {
+        expect(getDeclarationsChecked(typesByName["unlabeledTuple"])).to.deep.equal([undefined, undefined]);
+        expect(getDeclarationsChecked(typesByName["emptyTuple"])).to.deep.equal([]);
+        expect(getDeclarationsChecked(typesByName["stringType"])).to.deep.equal([]);
+        expect(getDeclarationsChecked(typesByName["arrayType"])).to.deep.equal([]);
+        expect(getDeclarationsChecked(typesByName["unionOfTuples"])).to.deep.equal([]);
       });
     });
   });

@@ -1,7 +1,7 @@
 import { errors, ObjectFlags, ts, TypeFlags, TypeFormatFlags } from "@ts-morph/common";
 import { ProjectContext } from "../../ProjectContext";
 import { getNotFoundErrorMessageForNameOrFindFunction, getSymbolByNameOrFindFunction } from "../../utils";
-import { Node } from "../ast";
+import { NamedTupleMember, Node, ParameterDeclaration } from "../ast";
 import { Signature, Symbol } from "../symbols";
 import { TypeParameter } from "./TypeParameter";
 
@@ -283,6 +283,47 @@ export class Type<TType extends ts.Type = ts.Type> {
    */
   getTupleElements(): Type[] {
     return this.isTuple() ? this.getTypeArguments() : [];
+  }
+
+  /**
+   * Gets the tuple element labels, with `undefined` for unlabeled elements.
+   *
+   * Returns an empty array if this is not a tuple type.
+   */
+  getTupleElementLabels(): (string | undefined)[] {
+    const tupleTarget = this.#getTupleTargetType();
+    if (tupleTarget == null)
+      return [];
+
+    const declarations = tupleTarget.labeledElementDeclarations;
+    return tupleTarget.elementFlags.map((_, i) => {
+      const decl = declarations?.[i];
+      if (decl == null || !ts.isIdentifier(decl.name))
+        return undefined;
+      return ts.idText(decl.name);
+    });
+  }
+
+  /**
+   * Gets the declarations of labeled tuple elements, with `undefined` for unlabeled elements.
+   *
+   * Returns an empty array if this is not a tuple type.
+   */
+  getTupleElementLabelDeclarations(): (NamedTupleMember | ParameterDeclaration | undefined)[] {
+    const tupleTarget = this.#getTupleTargetType();
+    if (tupleTarget == null)
+      return [];
+
+    const declarations = tupleTarget.labeledElementDeclarations;
+    return tupleTarget.elementFlags.map((_, i) => {
+      const decl = declarations?.[i];
+      if (decl == null || !ts.isIdentifier(decl.name) || (decl.flags & ts.NodeFlags.Synthesized) !== 0)
+        return undefined;
+      const sourceFile = this._context.compilerFactory.getSourceFileForNode(decl);
+      if (sourceFile == null)
+        return undefined;
+      return this._context.compilerFactory.getNodeFromCompilerNode(decl, sourceFile);
+    });
   }
 
   /**
@@ -568,10 +609,7 @@ export class Type<TType extends ts.Type = ts.Type> {
    * Gets if this is a tuple type.
    */
   isTuple(): this is Type<ts.TupleType> {
-    const targetType = this.getTargetType();
-    if (targetType == null)
-      return false;
-    return targetType.#hasObjectFlag(ObjectFlags.Tuple);
+    return this.#getTupleTargetType() != null;
   }
 
   /**
@@ -649,5 +687,13 @@ export class Type<TType extends ts.Type = ts.Type> {
   /** @internal */
   #hasObjectFlag(flag: ObjectFlags) {
     return (this.getObjectFlags() & flag) === flag;
+  }
+
+  /** @internal */
+  #getTupleTargetType(): ts.TupleType | undefined {
+    const targetType = this.getTargetType();
+    if (targetType == null || !targetType.#hasObjectFlag(ObjectFlags.Tuple))
+      return undefined;
+    return targetType.compilerType as ts.TupleType;
   }
 }
