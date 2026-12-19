@@ -300,6 +300,14 @@ export class Program {
     // Read more in sourceFile.isFromExternalLibrary()'s method body.
     return sourceFile.isFromExternalLibrary();
   }
+
+  /**
+   * Gets if the provided source file is a default library.
+   * @param sourceFile - Source file.
+   */
+  isSourceFileDefaultLibrary(sourceFile: SourceFile): boolean {
+    return this.compilerObject.isSourceFileDefaultLibrary(sourceFile.compilerNode);
+  }
 }
 
 function getCompilerOptionsForProgram(

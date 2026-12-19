@@ -7878,6 +7878,8 @@ export declare class SourceFile extends SourceFileBase<ts.SourceFile> {
   isDeclarationFile(): boolean;
   /** Gets if the source file was discovered while loading an external library. */
   isFromExternalLibrary(): boolean;
+  /** Gets if the source file is a default library. */
+  isFromDefaultLibrary(): boolean;
   /** Gets if the source file is a descendant of a node_modules directory. */
   isInNodeModules(): boolean;
   /** Gets if this source file has been saved or if the latest changes have been saved. */
@@ -9744,6 +9746,11 @@ export declare class Program {
    * @param sourceFile - Source file.
    */
   isSourceFileFromExternalLibrary(sourceFile: SourceFile): boolean;
+  /**
+   * Gets if the provided source file is a default library.
+   * @param sourceFile - Source file.
+   */
+  isSourceFileDefaultLibrary(sourceFile: SourceFile): boolean;
 }
 
 /** Represents a code action. */

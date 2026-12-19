@@ -1,6 +1,7 @@
 import {
   CompilerOptions,
   errors,
+  getLibFiles,
   InMemoryFileSystemHost,
   LanguageVariant,
   ModuleKind,
@@ -17,6 +18,7 @@ import { IndentationText, ManipulationSettings } from "../../../../options";
 import { Project } from "../../../../Project";
 import { SourceFileStructure, StructureKind } from "../../../../structures";
 import { MakeRequired } from "../../../../typings";
+import { createWrappedNode } from "../../../../utils/compiler/createWrappedNode";
 import { getFileSystemHostWithFiles } from "../../../testHelpers";
 import { fillStructures, getInfoFromText, OptionalKindAndTrivia } from "../../testHelpers";
 
@@ -1378,6 +1380,131 @@ describe("SourceFile", () => {
       const librarySourceFile = sourceFile.getImportDeclarations()[0].getModuleSpecifierSourceFileOrThrow();
       const referencedSourceFile = project.getSourceFileOrThrow("node_modules/other/referenced-file.d.ts");
       return { sourceFile, librarySourceFile, referencedSourceFile };
+    }
+  });
+
+  describe(nameof<SourceFile>("isFromDefaultLibrary"), () => {
+    it("should not be for a normal user source file", () => {
+      const { sourceFile } = getInfoFromText("const x = 1;", { includeLibDts: true });
+      expect(sourceFile.isFromDefaultLibrary()).to.be.false;
+    });
+
+    it("should be for virtual default library files", () => {
+      const { sourceFile, libSourceFile } = virtualLibSetup();
+      expect(libSourceFile.getFilePath()).to.equal("/node_modules/typescript/lib/lib.es5.d.ts");
+      expect(libSourceFile.isFromDefaultLibrary()).to.be.true;
+      expect(libSourceFile.isFromExternalLibrary()).to.be.false;
+      expect(sourceFile.isFromDefaultLibrary()).to.be.false;
+
+      const es5Project = new Project({ useInMemoryFileSystem: true, compilerOptions: { target: ScriptTarget.ES5 } });
+      const es5SourceFile = es5Project.createSourceFile("file.ts", "const t: String = '';");
+      es5Project.getProgram().compilerObject;
+      expect(es5Project.getSourceFileOrThrow("/node_modules/typescript/lib/lib.d.ts").isFromDefaultLibrary()).to.be.true;
+      expect(es5Project.getSourceFileOrThrow("/node_modules/typescript/lib/lib.es5.d.ts").isFromDefaultLibrary()).to.be.true;
+      expect(es5SourceFile.isFromDefaultLibrary()).to.be.false;
+    });
+
+    it("should be for default library files loaded from a custom libFolderPath", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      for (const file of getLibFiles())
+        fileSystem.writeFileSync(`/other/${file.fileName}`, file.text);
+      const project = new Project({ fileSystem, libFolderPath: "/other" });
+      const sourceFile = project.createSourceFile("/test.ts", "const t: String = '';");
+      const libSourceFile = sourceFile.getVariableDeclarationOrThrow("t").getType().getSymbolOrThrow().getDeclarations()[0].getSourceFile();
+      expect(libSourceFile.getFilePath()).to.equal("/other/lib.es5.d.ts");
+      expect(libSourceFile.isFromDefaultLibrary()).to.be.true;
+      expect(sourceFile.isFromDefaultLibrary()).to.be.false;
+    });
+
+    it("should not be for a user file with a no-default-lib triple-slash directive", () => {
+      const { sourceFile } = getInfoFromText("/// <reference no-default-lib=\"true\"/>\ndeclare const x: number;", {
+        isDefinitionFile: true,
+        includeLibDts: true,
+      });
+      expect(sourceFile.isFromDefaultLibrary()).to.be.false;
+    });
+
+    it("should not be for an external library file", () => {
+      const fileSystem = getFileSystemHostWithFiles([
+        { filePath: "package.json", text: `{ "name": "testing", "version": "0.0.1" }` },
+        {
+          filePath: "node_modules/library/package.json",
+          text: `{ "name": "library", "version": "0.0.1", "main": "index.js", `
+            + `"typings": "index.d.ts", "typescript": { "definition": "index.d.ts" } }`,
+        },
+        { filePath: "node_modules/library/index.js", text: "export class Test {}" },
+        { filePath: "node_modules/library/index.d.ts", text: "export class Test {}" },
+      ], ["node_modules", "node_modules/library"]);
+      const { sourceFile } = getInfoFromText("import { Test } from 'library';", { host: fileSystem, includeLibDts: true });
+      const librarySourceFile = sourceFile.getImportDeclarations()[0].getModuleSpecifierSourceFileOrThrow();
+      expect(librarySourceFile.isFromDefaultLibrary()).to.be.false;
+      expect(librarySourceFile.isFromExternalLibrary()).to.be.true;
+    });
+
+    it("should reflect noLib compiler option", () => {
+      const { project, libSourceFile } = virtualLibSetup();
+      expect(libSourceFile.isFromDefaultLibrary()).to.be.true;
+      project.compilerOptions.set({ noLib: true });
+      expect(libSourceFile.isFromDefaultLibrary()).to.be.false;
+    });
+
+    it("should be after manipulating the default library file", () => {
+      const { libSourceFile } = virtualLibSetup();
+      libSourceFile.addStatements("declare const customGlobal: number;");
+      expect(libSourceFile.isFromDefaultLibrary()).to.be.true;
+    });
+
+    it("should be after manipulating another source file in the project", () => {
+      const { sourceFile, libSourceFile } = virtualLibSetup();
+      sourceFile.addStatements("const y = 1;");
+      expect(libSourceFile.isFromDefaultLibrary()).to.be.true;
+    });
+
+    it("should be when discovered via language service without creating the compiler program and after manipulations", () => {
+      {
+        const { project, libSourceFile } = languageServiceSetup();
+        expect(project.getProgram()._isCompilerProgramCreated()).to.be.false;
+        expect(libSourceFile.isFromDefaultLibrary()).to.be.true;
+        expect(project.getProgram()._isCompilerProgramCreated()).to.be.false;
+      }
+      {
+        const { libSourceFile } = languageServiceSetup();
+        libSourceFile.addStatements("declare const customGlobal: number;");
+        expect(libSourceFile.isFromDefaultLibrary()).to.be.true;
+      }
+      {
+        const { sourceFile, libSourceFile } = languageServiceSetup();
+        sourceFile.addStatements("const y = 1;");
+        expect(libSourceFile.isFromDefaultLibrary()).to.be.true;
+      }
+    });
+
+    it("should be when added directly before any program is created", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const libSourceFile = project.addSourceFileAtPath("/node_modules/typescript/lib/lib.es5.d.ts");
+      expect(project.getProgram()._isCompilerProgramCreated()).to.be.false;
+      expect(libSourceFile.isFromDefaultLibrary()).to.be.true;
+    });
+
+    it("should throw when created via createWrappedNode without a project", () => {
+      const compilerSourceFile = ts.createSourceFile("file.ts", "const x = 1;", ScriptTarget.Latest);
+      const wrappedSourceFile = createWrappedNode(compilerSourceFile) as SourceFile;
+      expect(() => wrappedSourceFile.isFromDefaultLibrary()).to.throw(errors.InvalidOperationError);
+    });
+
+    function virtualLibSetup() {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const sourceFile = project.createSourceFile("file.ts", "const t: String = '';");
+      const libSourceFile = sourceFile.getVariableDeclarationOrThrow("t").getType().getSymbolOrThrow().getDeclarations()[0].getSourceFile();
+      return { project, sourceFile, libSourceFile };
+    }
+
+    function languageServiceSetup() {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const sourceFile = project.createSourceFile("file.ts", "const t: String = '';");
+      const stringIdentifier = sourceFile.getDescendantsOfKind(SyntaxKind.Identifier).find(i => i.getText() === "String")!;
+      const libSourceFile = project.getLanguageService().getDefinitions(stringIdentifier)[0].getSourceFile();
+      return { project, sourceFile, libSourceFile };
     }
   });
 
