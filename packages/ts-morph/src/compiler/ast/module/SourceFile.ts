@@ -365,8 +365,9 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
       return this;
 
     const oldExt = ModuleUtils.getModuleFileExtension(oldFilePath);
-    const oldImpliedNodeFormat = this.compilerNode.impliedNodeFormat;
     const sourceFileReferences = this._getReferencesForMoveInternal();
+    const oldImpliedNodeFormat = this.compilerNode.impliedNodeFormat;
+    const oldPackageJsonScope = (this.compilerNode as { packageJsonScope?: unknown }).packageJsonScope;
 
     if (!this._moveInternal(standardizedNewFilePath, options))
       return this;
@@ -379,6 +380,7 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
       oldDirPath,
       oldExt,
       oldImpliedNodeFormat,
+      oldPackageJsonScope,
       references: sourceFileReferences,
     }]);
     this._context.lazyReferenceCoordinator.finalizeMovedSourceFile({
@@ -443,6 +445,7 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
       oldDirPath,
       oldExt: ModuleUtils.getModuleFileExtension(this.getFilePath()),
       oldImpliedNodeFormat: this.compilerNode.impliedNodeFormat,
+      oldPackageJsonScope: (this.compilerNode as { packageJsonScope?: unknown }).packageJsonScope,
       references: sourceFileReferences,
     }]);
   }
@@ -455,6 +458,7 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
       oldDirPath: string;
       oldExt: string;
       oldImpliedNodeFormat: ts.ResolutionMode;
+      oldPackageJsonScope?: unknown;
       references: SourceFileReferences;
     }>,
   ) {
@@ -474,7 +478,11 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
           return null;
         }
         const movedFileOldInfos = new Map(
-          entries.map(e => [e.sourceFile, { oldFilePath: e.oldFilePath, oldImpliedNodeFormat: e.oldImpliedNodeFormat }]),
+          entries.map(e => [e.sourceFile, {
+            oldFilePath: e.oldFilePath,
+            oldImpliedNodeFormat: e.oldImpliedNodeFormat,
+            oldPackageJsonScope: e.oldPackageJsonScope,
+          }]),
         );
         const updater = new PathsModuleSpecifierUpdater(context, movedFileOldInfos);
         pathsUpdater = updater.hasEntries() ? updater : null;

@@ -1319,6 +1319,81 @@ describe("Directory", () => {
       expect(importer.getReferencedSourceFiles()).to.deep.equal([target]);
     });
 
+    it("should respect pre-move and post-move packageJsonScope when moving across CJS and ESM boundaries under module ESNext/CommonJS with NodeNext resolution", async () => {
+      // module: ESNext + moduleResolution: NodeNext (move)
+      {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: {
+            module: ModuleKind.ESNext,
+            moduleResolution: ModuleResolutionKind.NodeNext,
+            paths: {
+              "@/*": ["./src/*"],
+            },
+          },
+        });
+        project.getFileSystem().writeFileSync("/src/cjs/package.json", `{ "type": "commonjs" }`);
+        project.getFileSystem().writeFileSync("/src/esm/package.json", `{ "type": "module" }`);
+        const fileB = project.createSourceFile("/src/cjs/dir/b.ts", "export const b = 1;");
+        const fileA = project.createSourceFile("/src/cjs/dir/a.ts", `import { b } from "@/cjs/dir/b";\nexport { b };`);
+
+        project.getDirectoryOrThrow("/src/cjs/dir").move("/src/esm/dir");
+
+        expect(fileA.getFullText()).to.equal(`import { b } from "@/esm/dir/b.js";\nexport { b };`);
+        expect(fileA.getReferencedSourceFiles()).to.deep.equal([fileB]);
+        expect(project.getProgram().getSemanticDiagnostics(fileA)).to.deep.equal([]);
+      }
+
+      // module: ESNext + moduleResolution: NodeNext (moveImmediately)
+      {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: {
+            module: ModuleKind.ESNext,
+            moduleResolution: ModuleResolutionKind.NodeNext,
+            paths: {
+              "@/*": ["./src/*"],
+            },
+          },
+        });
+        project.getFileSystem().writeFileSync("/src/cjs/package.json", `{ "type": "commonjs" }`);
+        project.getFileSystem().writeFileSync("/src/esm/package.json", `{ "type": "module" }`);
+        const fileB = project.createSourceFile("/src/cjs/dir/b.ts", "export const b = 1;");
+        const fileA = project.createSourceFile("/src/cjs/dir/a.ts", `import { b } from "@/cjs/dir/b";\nexport { b };`);
+        project.saveSync();
+
+        await project.getDirectoryOrThrow("/src/cjs/dir").moveImmediately("/src/esm/dir");
+
+        expect(fileA.getFullText()).to.equal(`import { b } from "@/esm/dir/b.js";\nexport { b };`);
+        expect(fileA.getReferencedSourceFiles()).to.deep.equal([fileB]);
+        expect(project.getProgram().getSemanticDiagnostics(fileA)).to.deep.equal([]);
+      }
+
+      // module: CommonJS + moduleResolution: NodeNext (post-move ESM packageJsonScope requires explicit extension)
+      {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: {
+            module: ModuleKind.CommonJS,
+            moduleResolution: ModuleResolutionKind.NodeNext,
+            paths: {
+              "@/*": ["./src/*"],
+            },
+          },
+        });
+        project.getFileSystem().writeFileSync("/src/cjs/package.json", `{ "type": "commonjs" }`);
+        project.getFileSystem().writeFileSync("/src/esm/package.json", `{ "type": "module" }`);
+        const fileB = project.createSourceFile("/src/cjs/dir/b.ts", "export const b = 1;");
+        const fileA = project.createSourceFile("/src/cjs/dir/a.ts", `import { b } from "@/cjs/dir/b";\nexport { b };`);
+
+        project.getDirectoryOrThrow("/src/cjs/dir").move("/src/esm/dir");
+
+        expect(fileA.getFullText()).to.equal(`import { b } from "@/esm/dir/b.js";\nexport { b };`);
+        expect(fileA.getReferencedSourceFiles()).to.deep.equal([fileB]);
+        expect(project.getProgram().getSemanticDiagnostics(fileA)).to.deep.equal([]);
+      }
+    });
+
     it("should update references for intra-directory baseUrl imports when moving a directory", () => {
       const project = new Project({
         useInMemoryFileSystem: true,

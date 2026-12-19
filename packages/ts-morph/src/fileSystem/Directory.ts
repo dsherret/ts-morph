@@ -711,15 +711,19 @@ export class Directory {
       oldPath: directory.getPath(),
       newDirPath: directory === this ? newPath : fileSystem.getStandardizedAbsolutePath(this.getRelativePathTo(directory), newPath),
     }));
-    const movingSourceFiles = this.getDescendantSourceFiles().map(sourceFile => ({
-      sourceFile,
-      oldFilePath: sourceFile.getFilePath(),
-      oldDirPath: sourceFile.getDirectoryPath(),
-      oldExt: ModuleUtils.getModuleFileExtension(sourceFile.getFilePath()),
-      oldImpliedNodeFormat: sourceFile.compilerNode.impliedNodeFormat,
-      newFilePath: fileSystem.getStandardizedAbsolutePath(this.getRelativePathTo(sourceFile), newPath),
-      references: this.#getReferencesForMove(sourceFile),
-    }));
+    const movingSourceFiles = this.getDescendantSourceFiles().map(sourceFile => {
+      const references = this.#getReferencesForMove(sourceFile);
+      return {
+        sourceFile,
+        oldFilePath: sourceFile.getFilePath(),
+        oldDirPath: sourceFile.getDirectoryPath(),
+        oldExt: ModuleUtils.getModuleFileExtension(sourceFile.getFilePath()),
+        oldImpliedNodeFormat: sourceFile.compilerNode.impliedNodeFormat,
+        oldPackageJsonScope: (sourceFile.compilerNode as { packageJsonScope?: unknown }).packageJsonScope,
+        newFilePath: fileSystem.getStandardizedAbsolutePath(this.getRelativePathTo(sourceFile), newPath),
+        references,
+      };
+    });
 
     // detect merging into a non-empty destination directory so shadowed relative imports refresh
     const existingMergeDestFiles = new Set<SourceFile>();

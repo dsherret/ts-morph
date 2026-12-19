@@ -2129,6 +2129,187 @@ describe("SourceFile", () => {
           expect(app.getReferencedSourceFiles()).to.deep.equal([btn]);
         }
       });
+
+      it("should update leading-slash paths aliases while leaving non-aliased absolute paths untouched", () => {
+        // leading-slash paths patterns like "/*" and "/components/*"
+        {
+          const project = new Project({
+            useInMemoryFileSystem: true,
+            compilerOptions: {
+              moduleResolution: ModuleResolutionKind.Bundler,
+              paths: {
+                "/*": ["./src/*"],
+                "/components/*": ["./src/components/*"],
+                "@utils/*": ["./src/utils/*"],
+              },
+            },
+          });
+          const btn = project.createSourceFile("/src/components/btn.ts", "export const btn = 1;");
+          const app = project.createSourceFile("/src/app.ts", `import { btn } from "/components/btn";`);
+
+          btn.move("/src/components/ui/btn.ts");
+          expect(app.getFullText()).to.equal(`import { btn } from "/components/ui/btn";`);
+          expect(app.getReferencedSourceFiles()).to.deep.equal([btn]);
+
+          // switching from a leading-slash alias to a non-leading-slash alias
+          btn.move("/src/utils/btn.ts");
+          expect(app.getFullText()).to.equal(`import { btn } from "@utils/btn";`);
+          expect(app.getReferencedSourceFiles()).to.deep.equal([btn]);
+
+          // switching back to a leading-slash alias and to the root "/*" alias
+          btn.move("/src/components/btn.ts");
+          expect(app.getFullText()).to.equal(`import { btn } from "/components/btn";`);
+          expect(app.getReferencedSourceFiles()).to.deep.equal([btn]);
+
+          btn.move("/src/shared/btn.ts");
+          expect(app.getFullText()).to.equal(`import { btn } from "/shared/btn";`);
+          expect(app.getReferencedSourceFiles()).to.deep.equal([btn]);
+
+          // stays on the current "/*" alias when moving to another directory under ./src/*
+          btn.move("/src/utils/btn.ts");
+          expect(app.getFullText()).to.equal(`import { btn } from "/utils/btn";`);
+          expect(app.getReferencedSourceFiles()).to.deep.equal([btn]);
+
+          btn.move("/outside/btn.ts");
+          expect(app.getFullText()).to.equal(`import { btn } from "../outside/btn";`);
+          expect(app.getReferencedSourceFiles()).to.deep.equal([btn]);
+        }
+
+        // catch-all "*" paths must not rewrite filesystem-absolute imports
+        {
+          const project = new Project({
+            useInMemoryFileSystem: true,
+            compilerOptions: {
+              moduleResolution: ModuleResolutionKind.Node10,
+              paths: {
+                "*": ["./*"],
+              },
+            },
+          });
+          const target = project.createSourceFile("/abs/target.ts", "export const x = 1;");
+          const app = project.createSourceFile("/src/app.ts", `import { x } from "/abs/target";`);
+
+          target.move("/abs/moved.ts");
+          expect(app.getFullText()).to.equal(`import { x } from "/abs/target";`);
+        }
+      });
+
+      it("should fall back to explicit index specifier under Node10 when collapsed directory path is shadowed", () => {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: {
+            moduleResolution: ModuleResolutionKind.Node10,
+            paths: {
+              "@/*": ["./src/*"],
+            },
+          },
+        });
+        const shadowingFile = project.createSourceFile("/outside/sub.ts", "export const x = 0;");
+        const target = project.createSourceFile("/src/old/mod.ts", "export const x = 1;");
+        const explicitTarget = project.createSourceFile("/src/old/index.ts", "export const y = 2;");
+        const app = project.createSourceFile(
+          "/src/app.ts",
+          `import { x } from "@/old/mod";\nimport { y } from "@/old/index";\nexport { x, y };`,
+        );
+
+        target.move("/outside/sub/index.ts");
+        explicitTarget.move("/outside/clean/index.ts");
+
+        expect(app.getFullText()).to.equal(
+          `import { x } from "../outside/sub/index";\nimport { y } from "../outside/clean/index";\nexport { x, y };`,
+        );
+        expect(app.getReferencedSourceFiles().map(f => f.getFilePath()).sort()).to.deep.equal([
+          "/outside/clean/index.ts",
+          "/outside/sub/index.ts",
+        ]);
+        expect(app.getReferencedSourceFiles()).to.not.include(shadowingFile);
+      });
+
+      it("should preserve explicit index and extension style with moduleSuffixes", () => {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: {
+            moduleResolution: ModuleResolutionKind.Bundler,
+            moduleSuffixes: [".ios", ""],
+            paths: {
+              "@/*": ["./src/*"],
+            },
+          },
+        });
+        const mod = project.createSourceFile("/src/foo/index.ios.ts", "export const a = 1, b = 2, c = 3, d = 4;");
+        const dirNamedIndex = project.createSourceFile("/src/index/index.ts", "export const z = 5;");
+        const app = project.createSourceFile(
+          "/src/app.ts",
+          [
+            `import { a } from "@/foo/index.ios.js";`,
+            `import { b } from "@/foo/index.ios";`,
+            `import { c } from "@/foo/index.js";`,
+            `import { d } from "@/foo";`,
+            `import { z } from "@/index";`,
+            `export { a, b, c, d, z };`,
+          ].join("\n"),
+        );
+
+        mod.move("/src/bar/index.ios.ts");
+        dirNamedIndex.move("/src/other/index.ts");
+        expect(app.getFullText()).to.equal([
+          `import { a } from "@/bar/index.ios.js";`,
+          `import { b } from "@/bar/index.ios";`,
+          `import { c } from "@/bar/index.js";`,
+          `import { d } from "@/bar";`,
+          `import { z } from "@/other";`,
+          `export { a, b, c, d, z };`,
+        ].join("\n"));
+        expect(app.getReferencedSourceFiles().map(f => f.getFilePath()).sort()).to.deep.equal([
+          "/src/bar/index.ios.ts",
+          "/src/other/index.ts",
+        ]);
+
+        mod.move("/src/baz/item.ios.ts");
+        expect(app.getFullText()).to.equal([
+          `import { a } from "@/baz/item.ios.js";`,
+          `import { b } from "@/baz/item.ios";`,
+          `import { c } from "@/baz/item.js";`,
+          `import { d } from "@/baz/item";`,
+          `import { z } from "@/other";`,
+          `export { a, b, c, d, z };`,
+        ].join("\n"));
+        expect(app.getReferencedSourceFiles().map(f => f.getFilePath()).sort()).to.deep.equal([
+          "/src/baz/item.ios.ts",
+          "/src/other/index.ts",
+        ]);
+      });
+
+      it("should keep verification caching isolated across CJS and ESM importers referencing the same moved file", () => {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: {
+            module: ModuleKind.NodeNext,
+            moduleResolution: ModuleResolutionKind.NodeNext,
+            paths: {
+              "@/*": ["./src/*"],
+            },
+          },
+        });
+        project.createSourceFile("/src/cjs/package.json", `{ "type": "commonjs" }`);
+        project.createSourceFile("/src/esm/package.json", `{ "type": "module" }`);
+        const target = project.createSourceFile("/src/old/target.ts", "export const x = 1;");
+        const cjsImporter1 = project.createSourceFile("/src/cjs/a.ts", `import { x } from "@/old/target";\nexport { x };`);
+        const cjsImporter2 = project.createSourceFile("/src/cjs/b.ts", `import { x } from "@/old/target";\nexport { x };`);
+        const esmImporter1 = project.createSourceFile("/src/esm/a.ts", `import { x } from "@/old/target.js";\nexport { x };`);
+        const esmImporter2 = project.createSourceFile("/src/esm/b.ts", `import { x } from "@/old/target.js";\nexport { x };`);
+
+        target.move("/src/new/target.ts");
+
+        expect(cjsImporter1.getFullText()).to.equal(`import { x } from "@/new/target";\nexport { x };`);
+        expect(cjsImporter2.getFullText()).to.equal(`import { x } from "@/new/target";\nexport { x };`);
+        expect(esmImporter1.getFullText()).to.equal(`import { x } from "@/new/target.js";\nexport { x };`);
+        expect(esmImporter2.getFullText()).to.equal(`import { x } from "@/new/target.js";\nexport { x };`);
+        expect(cjsImporter1.getReferencedSourceFiles()).to.deep.equal([target]);
+        expect(cjsImporter2.getReferencedSourceFiles()).to.deep.equal([target]);
+        expect(esmImporter1.getReferencedSourceFiles()).to.deep.equal([target]);
+        expect(esmImporter2.getReferencedSourceFiles()).to.deep.equal([target]);
+      });
     });
   });
 

@@ -20,6 +20,7 @@ export interface PathsModuleSpecifierUpdateResult {
 export interface MovedFileOldInfo {
   oldFilePath: StandardizedFilePath;
   oldImpliedNodeFormat: ts.ResolutionMode;
+  oldPackageJsonScope?: unknown;
 }
 
 interface ParsedPathSubstitution {
@@ -46,6 +47,14 @@ interface OldPathsMatch {
   entry: ParsedPathEntry;
   matchedSubstitution: ParsedPathSubstitution;
   matchedWildcard: string | undefined;
+  matchedCandidateBasePath: StandardizedFilePath;
+}
+
+interface PackageJsonScope {
+  packageDirectory: StandardizedFilePath;
+  contents: {
+    packageJsonContent: Record<string, unknown>;
+  };
 }
 
 interface OldSpecifierStyle {
@@ -78,8 +87,14 @@ export class PathsModuleSpecifierUpdater {
   readonly #pathsBasePath: StandardizedFilePath | undefined;
   readonly #isCaseSensitive: boolean;
   readonly #entries: ReadonlyArray<ParsedPathEntry>;
+  readonly #hasEntries: boolean;
   readonly #movedFileOldInfos: ReadonlyMap<SourceFile, MovedFileOldInfo>;
   readonly #moduleResolutionHost: ts.ModuleResolutionHost | undefined;
+  readonly #moduleResolutionCache: ts.ModuleResolutionCache | undefined;
+  readonly #singleFileHosts = new Map<string, ts.ModuleResolutionHost>();
+  readonly #oldPathsVerificationCache = new Map<string, boolean>();
+  readonly #postMovePackageJsonScopeCache = new Map<string, PackageJsonScope | null>();
+  readonly #oldPackageJsonScopeCache = new Map<string, PackageJsonScope | null>();
 
   constructor(context: ProjectContext, movedFileOldInfos: ReadonlyMap<SourceFile, MovedFileOldInfo>) {
     this.#context = context;
@@ -90,13 +105,21 @@ export class PathsModuleSpecifierUpdater {
     this.#entries = this.#pathsBasePath != null
       ? parsePathEntries(this.#compilerOptions.paths, this.#pathsBasePath, context.fileSystemWrapper, this.#isCaseSensitive)
       : [];
-    this.#moduleResolutionHost = this.hasEntries()
+    this.#hasEntries = this.#entries.some(e => e.substitutions.length > 0);
+    this.#moduleResolutionHost = this.#hasEntries
       ? createMoveAwareModuleResolutionHost(context, movedFileOldInfos, this.#isCaseSensitive)
+      : undefined;
+    this.#moduleResolutionCache = this.#hasEntries
+      ? ts.createModuleResolutionCache(
+        context.fileSystemWrapper.getCurrentDirectory(),
+        fileName => canonicalizePath(fileName, this.#isCaseSensitive),
+        this.#compilerOptions,
+      )
       : undefined;
   }
 
   hasEntries() {
-    return this.#entries.some(e => e.substitutions.length > 0);
+    return this.#hasEntries;
   }
 
   getUpdatedSpecifier(
@@ -105,20 +128,38 @@ export class PathsModuleSpecifierUpdater {
     target: SourceFile,
     oldTargetFilePath: StandardizedFilePath,
   ): PathsModuleSpecifierUpdateResult | undefined {
-    if (this.#pathsBasePath == null || this.#moduleResolutionHost == null || !this.hasEntries())
+    if (this.#pathsBasePath == null || this.#moduleResolutionHost == null || !this.#hasEntries)
       return undefined;
 
     const moduleResolutionHost = this.#moduleResolutionHost;
     const hasCustomResolutionHost = this.#context.hasCustomResolutionHost();
     const literalText = literal.getLiteralText();
-    const resolutionMode = getResolutionModeForLiteral(importer, literal, this.#compilerOptions, moduleResolutionHost);
+    const resolutionMode = getResolutionModeForLiteral(
+      importer,
+      literal,
+      this.#compilerOptions,
+      moduleResolutionHost,
+      this.#isCaseSensitive,
+      this.#postMovePackageJsonScopeCache,
+      this.#moduleResolutionCache?.getPackageJsonInfoCache(),
+    );
     const oldImporterInfo = this.#movedFileOldInfos.get(importer);
     const oldImporterFilePath = oldImporterInfo?.oldFilePath ?? importer.getFilePath();
     const oldResolutionMode = oldImporterInfo != null
-      ? getResolutionModeForLiteral(importer, literal, this.#compilerOptions, this.#context.getModuleResolutionHost(), {
-        filePath: oldImporterInfo.oldFilePath,
-        impliedNodeFormat: oldImporterInfo.oldImpliedNodeFormat,
-      })
+      ? getResolutionModeForLiteral(
+        importer,
+        literal,
+        this.#compilerOptions,
+        this.#context.getModuleResolutionHost(),
+        this.#isCaseSensitive,
+        this.#oldPackageJsonScopeCache,
+        undefined,
+        {
+          filePath: oldImporterInfo.oldFilePath,
+          impliedNodeFormat: oldImporterInfo.oldImpliedNodeFormat,
+          packageJsonScope: oldImporterInfo.oldPackageJsonScope,
+        },
+      )
       : resolutionMode;
 
     const oldMatch = matchOldPathsEntry(
@@ -132,6 +173,8 @@ export class PathsModuleSpecifierUpdater {
       this.#context.fileSystemWrapper,
       this.#isCaseSensitive,
       hasCustomResolutionHost,
+      this.#singleFileHosts,
+      this.#oldPathsVerificationCache,
     );
     if (oldMatch == null)
       return undefined;
@@ -152,6 +195,7 @@ export class PathsModuleSpecifierUpdater {
         moduleResolutionHost,
         this.#context.fileSystemWrapper,
         resolutionMode,
+        this.#moduleResolutionCache,
       );
 
     // prefer preserving the current alias prefix when the moved destination still falls under it
@@ -354,18 +398,22 @@ function matchOldPathsEntry(
   fileSystemWrapper: TransactionalFileSystem,
   isCaseSensitive: boolean,
   hasCustomResolutionHost: boolean,
+  singleFileHosts: Map<string, ts.ModuleResolutionHost>,
+  verificationCache: Map<string, boolean>,
 ): OldPathsMatch | undefined {
-  if (isRelativeModuleSpecifier(literalText) || FileUtils.pathIsAbsolute(literalText))
+  if (isRelativeModuleSpecifier(literalText))
     return undefined;
 
   const entry = findBestMatchingPathsEntry(entries, literalText);
-  if (entry == null)
+  // keep filesystem-absolute specifiers untouched unless matched by an explicit leading-slash paths pattern
+  if (entry == null || (FileUtils.pathIsAbsolute(literalText) && !entry.pattern.startsWith("/")))
     return undefined;
 
   const matchedWildcard = entry.hasWildcard
     ? literalText.slice(entry.prefix.length, literalText.length - entry.suffix.length)
     : undefined;
 
+  const canonicalOldTarget = canonicalizePath(oldTargetFilePath, isCaseSensitive);
   let singleFileHost: ts.ModuleResolutionHost | undefined;
 
   for (const sub of entry.substitutions) {
@@ -378,13 +426,20 @@ function matchOldPathsEntry(
       continue;
 
     if (!hasCustomResolutionHost) {
-      singleFileHost ??= createSingleFileModuleResolutionHost(oldTargetFilePath, fileSystemWrapper, isCaseSensitive);
+      if (singleFileHost == null) {
+        singleFileHost = singleFileHosts.get(canonicalOldTarget);
+        if (singleFileHost == null) {
+          singleFileHost = createSingleFileModuleResolutionHost(oldTargetFilePath, fileSystemWrapper, isCaseSensitive);
+          singleFileHosts.set(canonicalOldTarget, singleFileHost);
+        }
+      }
       if (
         !verifyOldPathsSubstitution(
           literalText,
           entry.pattern,
           sub.raw,
           oldTargetFilePath,
+          canonicalOldTarget,
           oldImporterFilePath,
           oldResolutionMode,
           pathsBasePath,
@@ -392,13 +447,14 @@ function matchOldPathsEntry(
           singleFileHost,
           fileSystemWrapper,
           isCaseSensitive,
+          verificationCache,
         )
       ) {
         continue;
       }
     }
 
-    return { entry, matchedSubstitution: sub, matchedWildcard };
+    return { entry, matchedSubstitution: sub, matchedWildcard, matchedCandidateBasePath: candidateBasePath };
   }
 
   return undefined;
@@ -510,6 +566,7 @@ function verifyOldPathsSubstitution(
   pattern: string,
   rawSubstitution: string,
   oldTargetFilePath: StandardizedFilePath,
+  canonicalOldTarget: string,
   oldImporterFilePath: StandardizedFilePath,
   oldResolutionMode: ts.ResolutionMode,
   pathsBasePath: StandardizedFilePath,
@@ -517,7 +574,18 @@ function verifyOldPathsSubstitution(
   singleFileHost: ts.ModuleResolutionHost,
   fileSystemWrapper: TransactionalFileSystem,
   isCaseSensitive: boolean,
+  verificationCache: Map<string, boolean>,
 ) {
+  const moduleResolution = getEmitModuleResolutionKind(compilerOptions);
+  const includeImporterDir = moduleResolution === ModuleResolutionKind.Classic
+    || /(?:^|\/)node_modules(?:\/|$)/i.test(oldTargetFilePath);
+  const cacheKey = `${oldResolutionMode ?? ""}\0${pattern}\0${rawSubstitution}\0${literalText}\0${canonicalOldTarget}${
+    includeImporterDir ? `\0${canonicalizePath(FileUtils.getDirPath(oldImporterFilePath), isCaseSensitive)}` : ""
+  }`;
+  const cached = verificationCache.get(cacheKey);
+  if (cached !== undefined)
+    return cached;
+
   const singlePathOptions: CompilerOptions = {
     ...compilerOptions,
     baseUrl: undefined,
@@ -531,8 +599,11 @@ function verifyOldPathsSubstitution(
     singleFileHost,
     fileSystemWrapper,
     oldResolutionMode,
+    undefined,
   );
-  return resolved != null && arePathsEqual(resolved, oldTargetFilePath, isCaseSensitive);
+  const result = resolved != null && arePathsEqual(resolved, oldTargetFilePath, isCaseSensitive);
+  verificationCache.set(cacheKey, result);
+  return result;
 }
 
 function createSingleFileModuleResolutionHost(
@@ -567,17 +638,24 @@ function analyzeOldSpecifierStyle(
   isCaseSensitive: boolean,
 ): OldSpecifierStyle {
   const wildcardText = oldMatch.matchedWildcard;
-  const wasIndexFile = getIndexFileDirPath(oldTargetFilePath, moduleSuffixes, isCaseSensitive) != null;
+  const oldIndexDirPath = getIndexFileDirPath(oldTargetFilePath, moduleSuffixes, isCaseSensitive);
+  const wasIndexFile = oldIndexDirPath != null;
+  const wasCollapsedIndexDir = oldIndexDirPath != null
+    && arePathsEqual(oldMatch.matchedCandidateBasePath, oldIndexDirPath, isCaseSensitive);
   const oldLiteralExt = wildcardText != null ? /\.([cm]?[jt]sx?|json)$/i.exec(wildcardText)?.[0] : undefined;
   const wildcardBeforeExt = oldLiteralExt != null && wildcardText != null
     ? wildcardText.slice(0, wildcardText.length - oldLiteralExt.length)
     : undefined;
+  const oldStem = ModuleUtils.removeFileExtension(FileUtils.getBaseName(oldTargetFilePath));
+  const canonOldStem = canonicalizePath(oldStem, isCaseSensitive);
   const isExplicitIndexPath = (text: string) => {
-    const lower = text.toLowerCase();
-    return lower === "index" || lower.endsWith("/index");
+    const lastSlash = text.lastIndexOf("/");
+    const lastSegment = lastSlash === -1 ? text : text.slice(lastSlash + 1);
+    return lastSegment.toLowerCase() === "index"
+      || canonicalizePath(lastSegment, isCaseSensitive) === canonOldStem;
   };
   // collapsed directory index specifiers cannot have an explicit file extension (ex. `foo.js` -> `foo.js/index.ts`)
-  const isIndexDirExtension = wasIndexFile && wildcardBeforeExt != null && !isExplicitIndexPath(wildcardBeforeExt);
+  const isIndexDirExtension = wasCollapsedIndexDir && wildcardBeforeExt != null;
   const hadExplicitExtension = oldLiteralExt != null
     && !isIndexDirExtension
     && !isExtensionPartOfFilePath(oldTargetFilePath, wildcardText!, oldLiteralExt);
@@ -588,11 +666,9 @@ function analyzeOldSpecifierStyle(
 
   if (wildcardText != null) {
     const wildcardWithoutExt = hadExplicitExtension ? wildcardBeforeExt! : wildcardText;
-    includedExplicitIndex = wasIndexFile && isExplicitIndexPath(wildcardWithoutExt);
+    includedExplicitIndex = wasIndexFile && !wasCollapsedIndexDir && isExplicitIndexPath(wildcardWithoutExt);
 
     if (moduleSuffixes != null && moduleSuffixes.length > 0) {
-      const oldStem = ModuleUtils.removeFileExtension(FileUtils.getBaseName(oldTargetFilePath));
-      const canonOldStem = canonicalizePath(oldStem, isCaseSensitive);
       const canonWildcardWithoutExt = canonicalizePath(wildcardWithoutExt, isCaseSensitive);
       for (const suffix of moduleSuffixes) {
         if (suffix.length === 0)
@@ -754,11 +830,12 @@ function matchSubstitutionToSpecifier(
   fallbackLiteralTextForFixedSub: string | undefined,
   isCaseSensitive: boolean,
 ): { specifier: string; matchedStarLength: number } | undefined {
+  const allowLeadingSlash = entry.pattern.startsWith("/");
   if (!sub.hasWildcard) {
     if (!arePathsEqual(candidatePath, sub.prefix, isCaseSensitive))
       return undefined;
     const specifier = entry.hasWildcard ? fallbackLiteralTextForFixedSub : entry.pattern;
-    return isValidPathsModuleSpecifier(specifier) ? { specifier, matchedStarLength: 0 } : undefined;
+    return isValidPathsModuleSpecifier(specifier, allowLeadingSlash) ? { specifier, matchedStarLength: 0 } : undefined;
   }
 
   if (candidatePath.length < sub.prefix.length + sub.suffix.length)
@@ -779,14 +856,15 @@ function matchSubstitutionToSpecifier(
     return undefined;
 
   const specifier = entry.prefix + matchedStar + entry.suffix;
-  return isValidPathsModuleSpecifier(specifier) ? { specifier, matchedStarLength: matchedStar.length } : undefined;
+  return isValidPathsModuleSpecifier(specifier, allowLeadingSlash) ? { specifier, matchedStarLength: matchedStar.length } : undefined;
 }
 
-function isValidPathsModuleSpecifier(specifier: string | undefined): specifier is string {
-  return specifier != null
-    && specifier.length > 0
-    && !isRelativeModuleSpecifier(specifier)
-    && !FileUtils.pathIsAbsolute(specifier);
+function isValidPathsModuleSpecifier(specifier: string | undefined, allowLeadingSlash: boolean): specifier is string {
+  if (specifier == null || specifier.length === 0 || isRelativeModuleSpecifier(specifier))
+    return false;
+  if (FileUtils.pathIsAbsolute(specifier))
+    return allowLeadingSlash && specifier.startsWith("/");
+  return true;
 }
 
 function compareCandidateGroups(a: RankedCandidateGroup, b: RankedCandidateGroup) {
@@ -941,31 +1019,40 @@ function getRelativeFallbackSpecifiers(
   const directory = importer.getDirectory();
   const baseSpecifier = directory.getRelativePathAsModuleSpecifierTo(target);
   const targetPath = target.getFilePath();
-  const isCollapsedNode10Index = !baseSpecifier.endsWith(ModuleUtils.removeFileExtension(directory.getRelativePathTo(target)));
+  const rawRelativeNoExt = ModuleUtils.removeFileExtension(directory.getRelativePathTo(target));
+  const explicitSpecifier = rawRelativeNoExt.startsWith("../") ? rawRelativeNoExt : `./${rawRelativeNoExt}`;
+  const isCollapsedNode10Index = baseSpecifier !== explicitSpecifier;
 
-  const strippedSpecifiers = !isCollapsedNode10Index
-    ? getSuffixStrippedPaths(baseSpecifier, compilerOptions.moduleSuffixes, isCaseSensitive)
-    : [];
+  const strippedSpecifiers = getSuffixStrippedPaths(explicitSpecifier, compilerOptions.moduleSuffixes, isCaseSensitive);
   const preferStripped = oldStyle.omittedModuleSuffix != null
     || (compilerOptions.moduleSuffixes != null && compilerOptions.moduleSuffixes.length > 0 && !compilerOptions.moduleSuffixes.includes(""));
-  const baseForms = preferStripped
-    ? [...strippedSpecifiers, baseSpecifier]
-    : [baseSpecifier, ...strippedSpecifiers];
+  const explicitBaseForms = preferStripped
+    ? [...strippedSpecifiers, explicitSpecifier]
+    : [explicitSpecifier, ...strippedSpecifiers];
 
-  const outputExtension = !isCollapsedNode10Index
-    ? ModuleUtils.getModuleSpecifierExtension(targetPath, compilerOptions)
-    : undefined;
+  const outputExtension = ModuleUtils.getModuleSpecifierExtension(targetPath, compilerOptions);
   const isDeclarationFile = /\.d\.[cm]?ts$/i.test(targetPath);
   const actualExtension = targetPath.slice(ModuleUtils.removeFileExtension(targetPath).length);
   const extToAppend = outputExtension != null
     ? (oldStyle.usedTsExtension && !isDeclarationFile ? actualExtension : outputExtension)
     : undefined;
 
-  const withExtForms = extToAppend != null ? baseForms.map(spec => spec + extToAppend) : baseForms;
+  const explicitWithExtForms = extToAppend != null ? explicitBaseForms.map(spec => spec + extToAppend) : explicitBaseForms;
   const preferExtension = oldStyle.hadExplicitExtension || extensionRequired || doesTargetExtensionRequireExplicitSpecifier(targetPath);
-  const ordered = preferExtension
-    ? [...withExtForms, ...baseForms]
-    : [...baseForms, ...withExtForms];
+  const orderedExplicitForms = preferExtension
+    ? [...explicitWithExtForms, ...explicitBaseForms]
+    : [...explicitBaseForms, ...explicitWithExtForms];
+
+  let ordered: string[];
+  if (isCollapsedNode10Index) {
+    // keep explicit index candidates available so shadowed directory indexes still resolve to the target
+    const preferCollapsedIndex = !preferExtension && !(oldStyle.wasIndexFile && oldStyle.includedExplicitIndex);
+    ordered = preferCollapsedIndex
+      ? [baseSpecifier, ...orderedExplicitForms]
+      : [...orderedExplicitForms, baseSpecifier];
+  } else {
+    ordered = orderedExplicitForms;
+  }
 
   const result: string[] = [];
   for (const spec of ordered) {
@@ -1032,13 +1119,14 @@ function resolveModuleSpecifierToFilePath(
   moduleResolutionHost: ts.ModuleResolutionHost,
   fileSystemWrapper: TransactionalFileSystem,
   resolutionMode: ts.ResolutionMode,
+  moduleResolutionCache: ts.ModuleResolutionCache | undefined,
 ): StandardizedFilePath | undefined {
   const resolved = ts.resolveModuleName(
     specifier,
     containingFile,
     compilerOptions,
     moduleResolutionHost,
-    undefined,
+    moduleResolutionCache,
     undefined,
     resolutionMode,
   ).resolvedModule;
@@ -1052,12 +1140,32 @@ function getResolutionModeForLiteral(
   literal: StringLiteral,
   compilerOptions: CompilerOptions,
   moduleResolutionHost: ts.ModuleResolutionHost,
-  overrideFileInfo?: { filePath: StandardizedFilePath; impliedNodeFormat: ts.ResolutionMode },
+  isCaseSensitive: boolean,
+  packageJsonScopeCache: Map<string, PackageJsonScope | null>,
+  packageJsonInfoCache: ts.PackageJsonInfoCache | undefined,
+  overrideFileInfo?: { filePath: StandardizedFilePath; impliedNodeFormat: ts.ResolutionMode; packageJsonScope?: unknown },
 ): ts.ResolutionMode {
-  const compilerFile = overrideFileInfo != null && overrideFileInfo.impliedNodeFormat !== sourceFile.compilerNode.impliedNodeFormat
+  const currentPackageJsonScope = (sourceFile.compilerNode as { packageJsonScope?: unknown }).packageJsonScope;
+  const effectiveFilePath = overrideFileInfo?.filePath ?? sourceFile.getFilePath();
+  const effectiveImpliedNodeFormat = overrideFileInfo != null
+    ? overrideFileInfo.impliedNodeFormat
+    : sourceFile.compilerNode.impliedNodeFormat;
+  let effectivePackageJsonScope = overrideFileInfo != null
+    ? overrideFileInfo.packageJsonScope
+    : currentPackageJsonScope;
+
+  // freshly moved compiler source files do not have packageJsonScope populated until the next program build
+  if (effectivePackageJsonScope === undefined && shouldResolvePackageJsonScope(effectiveFilePath, effectiveImpliedNodeFormat, compilerOptions))
+    effectivePackageJsonScope = lookupPackageJsonScope(effectiveFilePath, moduleResolutionHost, isCaseSensitive, packageJsonScopeCache);
+
+  const needsProxy = effectiveFilePath !== sourceFile.getFilePath()
+    || effectiveImpliedNodeFormat !== sourceFile.compilerNode.impliedNodeFormat
+    || effectivePackageJsonScope !== currentPackageJsonScope;
+  const compilerFile = needsProxy
     ? Object.create(sourceFile.compilerNode, {
-      fileName: { value: overrideFileInfo.filePath },
-      impliedNodeFormat: { value: overrideFileInfo.impliedNodeFormat },
+      fileName: { value: effectiveFilePath },
+      impliedNodeFormat: { value: effectiveImpliedNodeFormat },
+      packageJsonScope: { value: effectivePackageJsonScope },
     }) as ts.SourceFile
     : sourceFile.compilerNode;
 
@@ -1073,13 +1181,80 @@ function getResolutionModeForLiteral(
   const moduleResolution = getEmitModuleResolutionKind(compilerOptions);
   if (moduleResolution === ModuleResolutionKind.Node16 || moduleResolution === ModuleResolutionKind.NodeNext) {
     return ts.getImpliedNodeFormatForFile(
-      overrideFileInfo?.filePath ?? sourceFile.getFilePath(),
-      undefined,
+      effectiveFilePath,
+      packageJsonInfoCache,
       moduleResolutionHost,
       compilerOptions,
     );
   }
   return undefined;
+}
+
+function shouldResolvePackageJsonScope(
+  filePath: StandardizedFilePath,
+  impliedNodeFormat: ts.ResolutionMode,
+  compilerOptions: CompilerOptions,
+) {
+  if (impliedNodeFormat == null)
+    return false;
+  const moduleKind = compilerOptions.module;
+  if (moduleKind != null && moduleKind >= ts.ModuleKind.Node16 && moduleKind <= ts.ModuleKind.NodeNext)
+    return false;
+  const moduleResolution = getEmitModuleResolutionKind(compilerOptions);
+  const affectsResolution = moduleResolution === ModuleResolutionKind.Node16
+    || moduleResolution === ModuleResolutionKind.NodeNext
+    || moduleResolution === ModuleResolutionKind.Bundler
+    || compilerOptions.resolvePackageJsonExports === true
+    || compilerOptions.resolvePackageJsonImports === true;
+  if (!affectsResolution)
+    return false;
+  return /\.(d\.ts|[jt]sx?)$/i.test(filePath);
+}
+
+function lookupPackageJsonScope(
+  filePath: StandardizedFilePath,
+  moduleResolutionHost: ts.ModuleResolutionHost,
+  isCaseSensitive: boolean,
+  cache: Map<string, PackageJsonScope | null>,
+): PackageJsonScope | undefined {
+  let dir = FileUtils.getDirPath(filePath);
+  const visited: string[] = [];
+  let found: PackageJsonScope | null = null;
+
+  while (true) {
+    const canonDir = canonicalizePath(dir, isCaseSensitive);
+    if (cache.has(canonDir)) {
+      found = cache.get(canonDir)!;
+      break;
+    }
+    visited.push(canonDir);
+
+    const pkgPath = FileUtils.pathJoin(dir, "package.json") as StandardizedFilePath;
+    if (moduleResolutionHost.fileExists(pkgPath)) {
+      const text = moduleResolutionHost.readFile(pkgPath);
+      let packageJsonContent: Record<string, unknown> = {};
+      if (text != null) {
+        try {
+          const parsed = JSON.parse(text);
+          if (parsed != null && typeof parsed === "object")
+            packageJsonContent = parsed as Record<string, unknown>;
+        } catch {
+          // malformed package.json stops the scope search with empty content, matching typescript
+        }
+      }
+      found = { packageDirectory: dir, contents: { packageJsonContent } };
+      break;
+    }
+
+    const parent = FileUtils.getDirPath(dir);
+    if (parent === dir)
+      break;
+    dir = parent;
+  }
+
+  for (const canonDir of visited)
+    cache.set(canonDir, found);
+  return found ?? undefined;
 }
 
 function isModuleSpecifierExtensionRequired(
