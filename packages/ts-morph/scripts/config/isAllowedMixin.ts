@@ -5,6 +5,7 @@ export function isAllowedMixin(name: string) {
     case "PropertyNamedNode":
     case "BindingNamedNode":
     case "HeritageClauseableNode":
+    case "ImportOrExportSpecifierBase":
     case "ModuleChildableNode":
     case "OverloadableNode":
     case "TextInsertableNode":
