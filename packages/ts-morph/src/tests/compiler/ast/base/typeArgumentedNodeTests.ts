@@ -225,6 +225,25 @@ describe("TypeArgumentedNode", () => {
           expect(sourceFile.getFullText()).to.equal(expected);
         }
       });
+
+      it("should insert on tagged template expressions", () => {
+        for (
+          const [code, expected] of [
+            ["tag`hello`;", "tag<string>`hello`;"],
+            ["styled.div`color: red;`;", "styled.div<string>`color: red;`;"],
+            [`styled["div"]\`color: red;\`;`, `styled["div"]<string>\`color: red;\`;`],
+            ["styled(Button)`color: red;`;", "styled(Button)<string>`color: red;`;"],
+            ["(x + 1)`hello`;", "(x + 1)<string>`hello`;"],
+            ["tag /* c */ `hello`;", "tag<string> /* c */ `hello`;"],
+          ]
+        ) {
+          const { sourceFile } = getInfoFromText(code);
+          const taggedTemplate = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.TaggedTemplateExpression);
+          const result = taggedTemplate.addTypeArgument("string");
+          expect(result.getText()).to.equal("string");
+          expect(sourceFile.getFullText()).to.equal(expected);
+        }
+      });
     });
   });
 

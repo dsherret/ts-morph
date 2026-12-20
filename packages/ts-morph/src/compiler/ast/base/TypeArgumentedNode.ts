@@ -147,5 +147,7 @@ function getInsertPos(node: TypeArgumentedNode & Node) {
     return (node.getQualifier() ?? node.getFirstChildByKindOrThrow(SyntaxKind.CloseParenToken)).getEnd();
   if (Node.isJsxOpeningElement(node) || Node.isJsxSelfClosingElement(node))
     return node.getTagNameNode().getEnd();
+  if (Node.isTaggedTemplateExpression(node))
+    return node.getTag().getEnd();
   return errors.throwNotImplementedForSyntaxKindError(node.compilerNode.kind, node);
 }
