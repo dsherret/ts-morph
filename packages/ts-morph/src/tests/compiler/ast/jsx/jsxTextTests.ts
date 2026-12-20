@@ -1,6 +1,6 @@
 import { nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
-import { JsxElement, JsxFragment, JsxText } from "../../../../compiler";
+import { JsxElement, JsxFragment, JsxText, Node } from "../../../../compiler";
 import { getInfoFromTextWithDescendant } from "../../testHelpers";
 
 function getInfo(text: string) {
