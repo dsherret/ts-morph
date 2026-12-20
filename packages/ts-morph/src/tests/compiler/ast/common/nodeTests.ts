@@ -425,24 +425,13 @@ describe("Node", () => {
   });
 
   describe(nameof<Node>("getDescendantStatements"), () => {
-    function doTest(text: string, expectedStatements: string[]) {
+    function doTest(text: string, expectedStatements: string[], order?: TreeOrder) {
       const { sourceFile } = getInfoFromText(text);
-      expect(sourceFile.getDescendantStatements().map(s => s.getText())).to.deep.equal(expectedStatements);
+      const statements = order == null ? sourceFile.getDescendantStatements() : sourceFile.getDescendantStatements(order);
+      expect(statements.map(s => s.getText())).to.deep.equal(expectedStatements);
     }
 
-    it("should get the descendant statements not including comment nodes", () => {
-      const expected = [
-        `const a = () => {\n    const b = "";\n};`,
-        `const b = "";`,
-        `const c = 5;`,
-        `function d() {\n    function e() {\n        //3\n        const f = "";\n    }\n}`,
-        `function e() {\n        //3\n        const f = "";\n    }`,
-        `const f = "";`,
-        `class MyClass {\n    prop = () => console.log("here");\n}`,
-        `console.log("here")`,
-      ];
-      doTest(
-        `//1
+    const nestedText = `//1
 /*2*/
 const a = () => {
     const b = "";
@@ -457,9 +446,221 @@ function d() {
 class MyClass {
     prop = () => console.log("here");
 }
-`,
-        expected,
+`;
+
+    const expectedPreOrder = [
+      `const a = () => {\n    const b = "";\n};`,
+      `const b = "";`,
+      `const c = 5;`,
+      `function d() {\n    function e() {\n        //3\n        const f = "";\n    }\n}`,
+      `function e() {\n        //3\n        const f = "";\n    }`,
+      `const f = "";`,
+      `class MyClass {\n    prop = () => console.log("here");\n}`,
+      `console.log("here")`,
+    ];
+
+    it("should get the descendant statements not including comment nodes", () => {
+      doTest(nestedText, expectedPreOrder);
+    });
+
+    it("should support TreeOrder.Pre explicitly", () => {
+      doTest(nestedText, expectedPreOrder, TreeOrder.Pre);
+    });
+
+    it("should get descendant statements in post-order when TreeOrder.Post is passed", () => {
+      doTest(
+        nestedText,
+        [
+          `const b = "";`,
+          `const a = () => {\n    const b = "";\n};`,
+          `const c = 5;`,
+          `const f = "";`,
+          `function e() {\n        //3\n        const f = "";\n    }`,
+          `function d() {\n    function e() {\n        //3\n        const f = "";\n    }\n}`,
+          `console.log("here")`,
+          `class MyClass {\n    prop = () => console.log("here");\n}`,
+        ],
+        TreeOrder.Post,
       );
+    });
+
+    it("should get nested control-flow and namespace statements in post-order", () => {
+      doTest(
+        `if (a) {
+    if (b) {
+        c();
+    }
+} else {
+    d();
+}
+try {
+    e();
+} catch {
+    f();
+} finally {
+    g();
+}
+switch (x) {
+    case 1:
+        h();
+        break;
+    default:
+        i();
+}
+namespace N {
+    const j = 1;
+}
+`,
+        [
+          `c();`,
+          `if (b) {\n        c();\n    }`,
+          `d();`,
+          `if (a) {\n    if (b) {\n        c();\n    }\n} else {\n    d();\n}`,
+          `e();`,
+          `f();`,
+          `g();`,
+          `try {\n    e();\n} catch {\n    f();\n} finally {\n    g();\n}`,
+          `h();`,
+          `break;`,
+          `i();`,
+          `switch (x) {\n    case 1:\n        h();\n        break;\n    default:\n        i();\n}`,
+          `const j = 1;`,
+          `namespace N {\n    const j = 1;\n}`,
+        ],
+        TreeOrder.Post,
+      );
+    });
+
+    it("should get nested expression-bodied arrows, nested statements in expression bodies, and arrow parameter initializers in both orders", () => {
+      const nestedArrows = `const f = () => () => 1;`;
+      doTest(nestedArrows, [`const f = () => () => 1;`, `() => 1`, `1`], TreeOrder.Pre);
+      doTest(nestedArrows, [`1`, `() => 1`, `const f = () => () => 1;`], TreeOrder.Post);
+
+      const statementsInExprBody = `const f = () => items.map(x => {\n    const y = 1;\n    return y;\n});`;
+      doTest(
+        statementsInExprBody,
+        [
+          statementsInExprBody,
+          `items.map(x => {\n    const y = 1;\n    return y;\n})`,
+          `const y = 1;`,
+          `return y;`,
+        ],
+        TreeOrder.Pre,
+      );
+      doTest(
+        statementsInExprBody,
+        [
+          `const y = 1;`,
+          `return y;`,
+          `items.map(x => {\n    const y = 1;\n    return y;\n})`,
+          statementsInExprBody,
+        ],
+        TreeOrder.Post,
+      );
+
+      const arrowParamInitializer = `const f = (x = () => {\n    const a = 1;\n}) => {\n    const b = 2;\n};`;
+      doTest(
+        arrowParamInitializer,
+        [
+          arrowParamInitializer,
+          `const a = 1;`,
+          `const b = 2;`,
+        ],
+        TreeOrder.Pre,
+      );
+      doTest(
+        arrowParamInitializer,
+        [
+          `const a = 1;`,
+          `const b = 2;`,
+          arrowParamInitializer,
+        ],
+        TreeOrder.Post,
+      );
+
+      const conciseArrowParamAndBody = `const f = (x = () => 1) => () => 2;`;
+      doTest(conciseArrowParamAndBody, [conciseArrowParamAndBody, `1`, `() => 2`, `2`], TreeOrder.Pre);
+      doTest(conciseArrowParamAndBody, [`1`, `2`, `() => 2`, conciseArrowParamAndBody], TreeOrder.Post);
+    });
+
+    it("should get direct child statements of nested Block statements and block-scoped switch clauses in both orders", () => {
+      const blockSwitch = `switch (x) {\n    case 1: {\n        const a = 1;\n        break;\n    }\n    default: {\n        const b = 2;\n    }\n}`;
+      doTest(
+        blockSwitch,
+        [
+          blockSwitch,
+          `{\n        const a = 1;\n        break;\n    }`,
+          `const a = 1;`,
+          `break;`,
+          `{\n        const b = 2;\n    }`,
+          `const b = 2;`,
+        ],
+        TreeOrder.Pre,
+      );
+      doTest(
+        blockSwitch,
+        [
+          `const a = 1;`,
+          `break;`,
+          `{\n        const a = 1;\n        break;\n    }`,
+          `const b = 2;`,
+          `{\n        const b = 2;\n    }`,
+          blockSwitch,
+        ],
+        TreeOrder.Post,
+      );
+
+      const nestedBlocks = `function f() {\n    {\n        const a = 1;\n    }\n}\n{\n    const b = 2;\n}`;
+      doTest(
+        nestedBlocks,
+        [
+          `function f() {\n    {\n        const a = 1;\n    }\n}`,
+          `{\n        const a = 1;\n    }`,
+          `const a = 1;`,
+          `{\n    const b = 2;\n}`,
+          `const b = 2;`,
+        ],
+        TreeOrder.Pre,
+      );
+      doTest(
+        nestedBlocks,
+        [
+          `const a = 1;`,
+          `{\n        const a = 1;\n    }`,
+          `function f() {\n    {\n        const a = 1;\n    }\n}`,
+          `const b = 2;`,
+          `{\n    const b = 2;\n}`,
+        ],
+        TreeOrder.Post,
+      );
+    });
+
+    it("should get descendant statements in post-order from a non-source-file node", () => {
+      const { sourceFile } = getInfoFromText(`function outer() {\n    function inner() {\n        const x = 1;\n    }\n}`);
+      const outer = sourceFile.getFunctionOrThrow("outer");
+      expect(outer.getDescendantStatements(TreeOrder.Post).map(s => s.getText())).to.deep.equal([
+        `const x = 1;`,
+        `function inner() {\n        const x = 1;\n    }`,
+      ]);
+    });
+
+    it("should allow safely removing nested statements while iterating in TreeOrder.Post", () => {
+      const { sourceFile } = getInfoFromText(`function outer() {\n    function inner() {\n        const x = 1;\n    }\n}\nconst keep = 2;`);
+      for (const stmt of sourceFile.getDescendantStatements(TreeOrder.Post)) {
+        if (Node.isFunctionDeclaration(stmt))
+          stmt.remove();
+      }
+      expect(sourceFile.getFullText()).to.equal("const keep = 2;");
+    });
+
+    it("should return an empty array for an empty source file in both orders", () => {
+      doTest("", [], TreeOrder.Pre);
+      doTest("", [], TreeOrder.Post);
+    });
+
+    it("should throw NotImplementedError for an invalid TreeOrder", () => {
+      const { sourceFile } = getInfoFromText("");
+      expect(() => sourceFile.getDescendantStatements("invalid" as TreeOrder)).to.throw(errors.NotImplementedError);
     });
   });
 
@@ -1416,6 +1617,46 @@ class MyClass {
       assert<IsExact<typeof asUnknown, Node<ts.Token<SyntaxKind.UnknownKeyword>> | undefined>>(true);
       expect(asUnknown?.getText()).to.equal("unknown");
     });
+
+    it("should support TreeOrder.Pre explicitly", () => {
+      const { sourceFile } = getInfoFromText("outer(inner(leaf()));");
+      const call = sourceFile.getFirstDescendantByKind(SyntaxKind.CallExpression, TreeOrder.Pre);
+      assert<IsExact<typeof call, CallExpression | undefined>>(true);
+      expect(call?.getText()).to.equal("outer(inner(leaf()))");
+    });
+
+    it("should get the first descendant in post-order when TreeOrder.Post is passed", () => {
+      const { sourceFile } = getInfoFromText("outer(inner(leaf()), sibling());");
+      const call = sourceFile.getFirstDescendantByKind(SyntaxKind.CallExpression, TreeOrder.Post);
+      assert<IsExact<typeof call, CallExpression | undefined>>(true);
+      expect(call?.getText()).to.equal("leaf()");
+    });
+
+    it("should get the innermost nested class in TreeOrder.Post", () => {
+      const { sourceFile } = getInfoFromText("class Outer { m() { class Inner {} } }");
+      expect(sourceFile.getFirstDescendantByKind(SyntaxKind.ClassDeclaration, TreeOrder.Pre)?.getName()).to.equal("Outer");
+      expect(sourceFile.getFirstDescendantByKind(SyntaxKind.ClassDeclaration, TreeOrder.Post)?.getName()).to.equal("Inner");
+      expect(sourceFile.getChildSyntaxListOrThrow().getFirstDescendantByKind(SyntaxKind.ClassDeclaration, TreeOrder.Post)?.getName()).to.equal("Inner");
+    });
+
+    it("should get token and SyntaxList descendants in TreeOrder.Post", () => {
+      const { sourceFile } = getInfoFromText("class Outer { m() { class Inner {} } }");
+      const firstSyntaxListPre = sourceFile.getFirstDescendantByKind(SyntaxKind.SyntaxList, TreeOrder.Pre);
+      const firstSyntaxListPost = sourceFile.getFirstDescendantByKind(SyntaxKind.SyntaxList, TreeOrder.Post);
+      expect(firstSyntaxListPre).to.equal(sourceFile.getChildSyntaxListOrThrow());
+      expect(firstSyntaxListPost).to.not.equal(firstSyntaxListPre);
+      expect(sourceFile.getFirstDescendantByKind(SyntaxKind.OpenBraceToken, TreeOrder.Post)?.getText()).to.equal("{");
+    });
+
+    it("should return undefined when not found in TreeOrder.Post", () => {
+      const { sourceFile } = getInfoFromText("const a = 1;");
+      expect(sourceFile.getFirstDescendantByKind(SyntaxKind.ClassDeclaration, TreeOrder.Post)).to.be.undefined;
+    });
+
+    it("should throw NotImplementedError for an invalid TreeOrder", () => {
+      const { sourceFile } = getInfoFromText("const a = 1;");
+      expect(() => sourceFile.getFirstDescendantByKind(SyntaxKind.Identifier, "invalid" as TreeOrder)).to.throw(errors.NotImplementedError);
+    });
   });
 
   describe(nameof<Node>("getFirstDescendantByKindOrThrow"), () => {
@@ -1427,8 +1668,71 @@ class MyClass {
       expect((prop as PropertySignature).getName()).to.equal("prop");
     });
 
-    it("should return undefined when it can't find it", () => {
-      expect(() => sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.PrivateKeyword)).to.throw();
+    it("should throw when it can't find it", () => {
+      expect(() => sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.PrivateKeyword))
+        .to.throw(errors.InvalidOperationError, "A descendant of kind PrivateKeyword was expected to be found.");
+    });
+
+    it("should throw with a custom string or function message when not found", () => {
+      expect(() => sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.PrivateKeyword, "Custom error"))
+        .to.throw(errors.InvalidOperationError, "Custom error");
+      expect(() => sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.PrivateKeyword, () => "Lazy error"))
+        .to.throw(errors.InvalidOperationError, "Lazy error");
+
+      let called = false;
+      const prop = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.PropertySignature, () => {
+        called = true;
+        return "Should not be called";
+      });
+      expect(prop.getName()).to.equal("prop");
+      expect(called).to.be.false;
+    });
+
+    it("should support TreeOrder.Pre and TreeOrder.Post", () => {
+      const { sourceFile: nestedFile } = getInfoFromText("outer(inner(leaf()));");
+
+      const preCall = nestedFile.getFirstDescendantByKindOrThrow(SyntaxKind.CallExpression, TreeOrder.Pre);
+      assert<IsExact<typeof preCall, CallExpression>>(true);
+      expect(preCall.getText()).to.equal("outer(inner(leaf()))");
+
+      const postCall = nestedFile.getFirstDescendantByKindOrThrow(SyntaxKind.CallExpression, TreeOrder.Post);
+      assert<IsExact<typeof postCall, CallExpression>>(true);
+      expect(postCall.getText()).to.equal("leaf()");
+    });
+
+    it("should throw with default or custom message when not found in TreeOrder.Post", () => {
+      expect(() => sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.PrivateKeyword, TreeOrder.Post))
+        .to.throw(errors.InvalidOperationError, "A descendant of kind PrivateKeyword was expected to be found.");
+      expect(() => sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.PrivateKeyword, TreeOrder.Post, "Missing in post-order"))
+        .to.throw(errors.InvalidOperationError, "Missing in post-order");
+      expect(() => sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.PrivateKeyword, TreeOrder.Post, () => "Lazy post-order error"))
+        .to.throw(errors.InvalidOperationError, "Lazy post-order error");
+
+      let called = false;
+      const { sourceFile: nestedFile } = getInfoFromText("outer(inner());");
+      const postCall = nestedFile.getFirstDescendantByKindOrThrow(SyntaxKind.CallExpression, TreeOrder.Post, () => {
+        called = true;
+        return "Should not be called";
+      });
+      expect(postCall.getText()).to.equal("inner()");
+      expect(called).to.be.false;
+    });
+
+    it("should allow undefined order with an explicit error message including 'pre' or 'post'", () => {
+      const { sourceFile: nestedFile } = getInfoFromText("outer(inner());");
+      const maybeOrder: TreeOrder | undefined = undefined;
+      expect(nestedFile.getFirstDescendantByKindOrThrow(SyntaxKind.CallExpression, maybeOrder).getText()).to.equal("outer(inner())");
+      expect(() => sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.PrivateKeyword, undefined, "post"))
+        .to.throw(errors.InvalidOperationError, "post");
+      expect(() => sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.PrivateKeyword, TreeOrder.Pre, "pre"))
+        .to.throw(errors.InvalidOperationError, "pre");
+    });
+
+    it("should throw NotImplementedError for an invalid TreeOrder passed with a message argument", () => {
+      expect(() => sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.Identifier, "invalid" as TreeOrder, "Custom error"))
+        .to.throw(errors.NotImplementedError);
+      expect(() => sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.Identifier, "invalid" as TreeOrder, undefined))
+        .to.throw(errors.NotImplementedError);
     });
   });
 

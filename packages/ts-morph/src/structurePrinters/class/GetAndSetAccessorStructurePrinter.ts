@@ -17,25 +17,27 @@ export class GetAndSetAccessorStructurePrinter {
     getAccessors: OptionalKind<GetAccessorDeclarationStructure>[] | undefined,
     setAccessors: OptionalKind<SetAccessorDeclarationStructure>[] | undefined,
     isAmbient: boolean,
+    separator?: () => void,
   ) {
     getAccessors = [...getAccessors ?? []];
     setAccessors = [...setAccessors ?? []];
+    const writeSeparator = separator ?? (() => this.#conditionalSeparator(writer, isAmbient));
 
     for (const getAccessor of getAccessors) {
-      this.#conditionalSeparator(writer, isAmbient);
+      writeSeparator();
       this.#getAccessorPrinter.printText(writer, getAccessor);
 
       // write the corresponding set accessor beside the get accessor
       const setAccessorIndex = setAccessors.findIndex(item => item.name === getAccessor.name);
       if (setAccessorIndex >= 0) {
-        this.#conditionalSeparator(writer, isAmbient);
+        writeSeparator();
         this.#setAccessorPrinter.printText(writer, setAccessors[setAccessorIndex]);
         setAccessors.splice(setAccessorIndex, 1);
       }
     }
 
     for (const setAccessor of setAccessors) {
-      this.#conditionalSeparator(writer, isAmbient);
+      writeSeparator();
       this.#setAccessorPrinter.printText(writer, setAccessor);
     }
   }

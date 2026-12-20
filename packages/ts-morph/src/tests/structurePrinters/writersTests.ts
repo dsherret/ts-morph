@@ -216,8 +216,8 @@ describe("Writers", () => {
   });
 
   describe(nameof(Writers, "objectType"), () => {
-    function doTest(obj: TypeElementMemberedNodeStructure, expected: string) {
-      doWriterTest((writer, { objectType }) => objectType(obj)(writer), expected);
+    function doTest(obj: TypeElementMemberedNodeStructure, expected: string, options?: { useNewLines?: boolean }) {
+      doWriterTest((writer, { objectType }) => objectType(obj, options)(writer), expected);
     }
 
     it("should write an object type with only properties", () => {
@@ -346,6 +346,278 @@ describe("Writers", () => {
     "method-1"(): void;
     [Symbol.iterator](): Iterator<string>;
 }`,
+      );
+    });
+
+    it("should write an object type on multiple lines when useNewLines is true", () => {
+      doTest(
+        {
+          properties: [
+            { name: "a", type: "string" },
+            { name: "b", type: "number" },
+          ],
+        },
+        `{
+    a: string;
+    b: number;
+}`,
+        { useNewLines: true },
+      );
+    });
+
+    it("should write an object type on a single line when useNewLines is false", () => {
+      doTest(
+        {
+          properties: [
+            { name: "a", type: "string" },
+            { name: "b", type: "number", isReadonly: true, hasQuestionToken: true },
+            { name: "quote-key", type: "boolean" },
+          ],
+        },
+        `{ a: string; readonly b?: number; "quote-key": boolean; }`,
+        { useNewLines: false },
+      );
+    });
+
+    it("should write a single-property object type on a single line when useNewLines is false", () => {
+      doTest({ properties: [{ name: "prop", type: "string" }] }, `{ prop: string; }`, { useNewLines: false });
+    });
+
+    it("should write an empty object type on the same line when useNewLines is false", () => {
+      doTest({}, `{}`, { useNewLines: false });
+      doTest({ properties: [], methods: [], callSignatures: [] }, `{}`, { useNewLines: false });
+    });
+
+    it("should write empty object type as {} when structure has only unrelated properties", () => {
+      const extraProps = { name: "Foo", properties: [] } as TypeElementMemberedNodeStructure;
+      doTest(extraProps, `{}`);
+      doTest(extraProps, `{}`, { useNewLines: false });
+    });
+
+    it("should write all member kinds on a single line when useNewLines is false", () => {
+      const structure: MakeRequired<TypeElementMemberedNodeStructure> = {
+        callSignatures: [{ returnType: "void" }, { parameters: [{ name: "x", type: "string" }], returnType: "number" }],
+        constructSignatures: [{}, { parameters: [{ name: "x", type: "number" }], returnType: "Foo" }],
+        indexSignatures: [{ returnType: "any" }, { keyName: "i", keyType: "number", returnType: "string" }],
+        getAccessors: [{ name: "a", returnType: "string" }, { name: "#b", returnType: "number" }],
+        setAccessors: [{ name: "a", parameters: [{ name: "v", type: "string" }] }, { name: "c", parameters: [{ name: "v", type: "boolean" }] }],
+        properties: [{ name: "prop1", type: "string" }, { name: "prop2" }],
+        methods: [{ name: "m1" }, { name: "m2", returnType: "void" }],
+      };
+
+      doTest(
+        structure,
+        `{ (): void; (x: string): number; new(); new(x: number): Foo; [key: string]: any; [i: number]: string; `
+          + `get a(): string; set a(v: string); get "#b"(): number; set c(v: boolean); prop1: string; prop2; m1(); m2(): void; }`,
+        { useNewLines: false },
+      );
+    });
+
+    it("should write nested inline object types when useNewLines is false", () => {
+      doTest(
+        {
+          properties: [
+            { name: "a", type: "string" },
+            {
+              name: "nested",
+              type: Writers.objectType(
+                {
+                  properties: [
+                    { name: "b", type: "number" },
+                    { name: "c", type: "boolean" },
+                  ],
+                },
+                { useNewLines: false },
+              ),
+            },
+          ],
+        },
+        `{ a: string; nested: { b: number; c: boolean; }; }`,
+        { useNewLines: false },
+      );
+    });
+
+    it("should write an inline nested object type inside a multi-line object type", () => {
+      doTest(
+        {
+          properties: [
+            { name: "a", type: "string" },
+            {
+              name: "nested",
+              type: Writers.objectType(
+                {
+                  properties: [
+                    { name: "b", type: "number" },
+                    { name: "c", type: "boolean" },
+                  ],
+                },
+                { useNewLines: false },
+              ),
+            },
+          ],
+        },
+        `{
+    a: string;
+    nested: { b: number; c: boolean; };
+}`,
+      );
+    });
+
+    it("should write a multi-line nested object type inside an inline object type", () => {
+      doTest(
+        {
+          properties: [
+            { name: "a", type: "string" },
+            {
+              name: "nested",
+              type: Writers.objectType({
+                properties: [
+                  { name: "b", type: "number" },
+                  { name: "c", type: "boolean" },
+                ],
+              }),
+            },
+          ],
+        },
+        `{ a: string; nested: {
+        b: number;
+        c: boolean;
+    }; }`,
+        { useNewLines: false },
+      );
+    });
+
+    it("should respect single quote writer setting when quoting keys with useNewLines false", () => {
+      const writer = new CodeBlockWriter({ useSingleQuote: true });
+      Writers.objectType({ properties: [{ name: "quote-key", type: "string" }] }, { useNewLines: false })(writer);
+      expect(writer.toString()).to.equal(`{ 'quote-key': string; }`);
+    });
+
+    it("should not emit a stray space before the closing brace when trailing trivia ends with a newline", () => {
+      doTest(
+        {
+          properties: [{ name: "a", type: "string", trailingTrivia: "\n" }],
+        },
+        `{ a: string;\n}`,
+        { useNewLines: false },
+      );
+    });
+
+    it("should terminate single-line trailing comments before the next member and closing brace", () => {
+      doTest(
+        {
+          properties: [
+            { name: "a", type: "string", trailingTrivia: " // first" },
+            { name: "b", type: "number", trailingTrivia: " // second" },
+          ],
+        },
+        `{ a: string; // first\nb: number; // second\n}`,
+        { useNewLines: false },
+      );
+    });
+
+    it("should close unclosed block comments in trailing trivia before the next member and closing brace", () => {
+      doTest(
+        {
+          properties: [
+            { name: "a", type: "string", trailingTrivia: " /* first" },
+            { name: "b", type: "number", trailingTrivia: " /* second" },
+          ],
+        },
+        `{ a: string; /* first */ b: number; /* second */ }`,
+        { useNewLines: false },
+      );
+    });
+
+    it("should write docs and leading trivia cleanly when useNewLines is false", () => {
+      doTest(
+        {
+          properties: [
+            { docs: ["My doc"], name: "a", type: "string" },
+            { leadingTrivia: "// leading comment", name: "b", type: "number" },
+            { leadingTrivia: "/* block */ ", name: "c", type: "boolean" },
+          ],
+        },
+        `{ /** My doc */\na: string; // leading comment\nb: number; /* block */ c: boolean; }`,
+        { useNewLines: false },
+      );
+    });
+
+    it("should write standalone unpaired and paired accessors cleanly when useNewLines is false", () => {
+      doTest(
+        {
+          getAccessors: [{ name: "a", returnType: "string" }, { name: "b", returnType: "number" }],
+        },
+        `{ get a(): string; get b(): number; }`,
+        { useNewLines: false },
+      );
+      doTest(
+        {
+          setAccessors: [
+            { name: "a", parameters: [{ name: "v", type: "string" }] },
+            { name: "b", parameters: [{ name: "v", type: "number" }] },
+          ],
+        },
+        `{ set a(v: string); set b(v: number); }`,
+        { useNewLines: false },
+      );
+      doTest(
+        {
+          getAccessors: [{ name: "a", returnType: "string" }],
+          setAccessors: [{ name: "a", parameters: [{ name: "v", type: "string" }] }],
+        },
+        `{ get a(): string; set a(v: string); }`,
+        { useNewLines: false },
+      );
+    });
+
+    it("should handle empty preceding member arrays before later member kinds when useNewLines is false", () => {
+      doTest(
+        {
+          callSignatures: [],
+          constructSignatures: [],
+          indexSignatures: [],
+          getAccessors: [],
+          setAccessors: [],
+          properties: [{ name: "a", type: "string" }],
+          methods: [{ name: "m", returnType: "void" }],
+        },
+        `{ a: string; m(): void; }`,
+        { useNewLines: false },
+      );
+      doTest(
+        {
+          callSignatures: [],
+          constructSignatures: [],
+          indexSignatures: [],
+          getAccessors: [],
+          setAccessors: [],
+          properties: [],
+          methods: [{ name: "m", returnType: "void" }],
+        },
+        `{ m(): void; }`,
+        { useNewLines: false },
+      );
+    });
+
+    it("should write an inline object type cleanly inside an indented context", () => {
+      doWriterTest(
+        (writer, { objectType }) => {
+          writer.write("function foo() ").inlineBlock(() => {
+            writer.write("type T = ");
+            objectType(
+              {
+                properties: [
+                  { name: "a", type: "string" },
+                  { name: "b", type: "number" },
+                ],
+              },
+              { useNewLines: false },
+            )(writer);
+            writer.write(";");
+          });
+        },
+        `function foo() {\n    type T = { a: string; b: number; };\n}`,
       );
     });
   });

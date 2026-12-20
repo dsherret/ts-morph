@@ -961,8 +961,14 @@ export declare class Writers {
     }, options?: {
         useNewLines?: boolean;
     }): WriterFunction;
-  /** Gets a writer function for writing an object type. */
-  static objectType(structure: TypeElementMemberedNodeStructure): WriterFunction;
+  /**
+   * Gets a writer function for writing an object type.
+   * @param structure - Structure to write.
+   * @param options - Options.
+   */
+  static objectType(structure: TypeElementMemberedNodeStructure, options?: {
+        useNewLines?: boolean;
+    }): WriterFunction;
   /** Gets a writer function for writing a union type (ex. `FirstType | SecondType`). */
   static unionType(firstType: WriterFunctionOrValue, secondType: WriterFunctionOrValue, ...additionalTypes: WriterFunctionOrValue[]): (writer: CodeBlockWriter) => void;
   /** Gets a writer function for writing an intersection type (ex. `FirstType & SecondType`). */
@@ -3995,8 +4001,11 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
    * @param order - Order to traverse the tree (defaults to `TreeOrder.Pre`).
    */
   getDescendants(order?: TreeOrder): Node[];
-  /** Gets the node's descendant statements and any arrow function statement-like expressions (ex. returns the expression `5` in `() => 5`). */
-  getDescendantStatements(): (Statement | Expression)[];
+  /**
+   * Gets the node's descendant statements and any arrow function statement-like expressions (ex. returns the expression `5` in `() => 5`).
+   * @param order - Order to traverse the tree (defaults to `TreeOrder.Pre`).
+   */
+  getDescendantStatements(order?: TreeOrder): (Statement | Expression)[];
   /** Gets the number of children the node has. */
   getChildCount(): number;
   /**
@@ -4364,13 +4373,22 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   /**
    * Gets the first descendant by syntax kind or throws.
    * @param kind - Syntax kind.
+   * @param order - Order to traverse the tree (defaults to `TreeOrder.Pre`).
+   * @param message - Optional error message.
+   */
+  getFirstDescendantByKindOrThrow<TKind extends SyntaxKind>(kind: TKind, order: TreeOrder | undefined, message?: string | (() => string)): KindToNodeMappings[TKind];
+  /**
+   * Gets the first descendant by syntax kind or throws.
+   * @param kind - Syntax kind.
+   * @param message - Optional error message.
    */
   getFirstDescendantByKindOrThrow<TKind extends SyntaxKind>(kind: TKind, message?: string | (() => string)): KindToNodeMappings[TKind];
   /**
    * Gets the first descendant by syntax kind.
    * @param kind - Syntax kind.
+   * @param order - Order to traverse the tree (defaults to `TreeOrder.Pre`).
    */
-  getFirstDescendantByKind<TKind extends SyntaxKind>(kind: TKind): KindToNodeMappings[TKind] | undefined;
+  getFirstDescendantByKind<TKind extends SyntaxKind>(kind: TKind, order?: TreeOrder): KindToNodeMappings[TKind] | undefined;
   /**
    * Gets if the node has an expression.
    * @param node - Node to check.

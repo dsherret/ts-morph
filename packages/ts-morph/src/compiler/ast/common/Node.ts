@@ -979,8 +979,12 @@ export class Node<NodeType extends ts.Node = ts.Node> {
 
   /**
    * Gets the node's descendant statements and any arrow function statement-like expressions (ex. returns the expression `5` in `() => 5`).
+   * @param order - Order to traverse the tree (defaults to `TreeOrder.Pre`).
    */
-  getDescendantStatements(): (Statement | Expression)[] {
+  getDescendantStatements(order: TreeOrder = TreeOrder.Pre): (Statement | Expression)[] {
+    if (order !== TreeOrder.Pre && order !== TreeOrder.Post)
+      return errors.throwNotImplementedForNeverValueError(order);
+
     type NodeWithStatements = ts.Node & { statements: ts.NodeArray<ts.Statement> };
     const statements: (Statement | Expression)[] = [];
 
@@ -993,10 +997,17 @@ export class Node<NodeType extends ts.Node = ts.Node> {
         return;
       else if (node.kind === SyntaxKind.ArrowFunction) {
         const arrowFunction = node as ts.ArrowFunction;
-        if (arrowFunction.body.kind !== SyntaxKind.Block)
-          statements.push(thisNode._getNodeFromCompilerNode(arrowFunction.body));
-        else
+        for (const param of arrowFunction.parameters)
+          handleNode(thisNode, param);
+        if (arrowFunction.body.kind !== SyntaxKind.Block) {
+          if (order === TreeOrder.Pre)
+            statements.push(thisNode._getNodeFromCompilerNode(arrowFunction.body));
           handleNode(thisNode, arrowFunction.body);
+          if (order === TreeOrder.Post)
+            statements.push(thisNode._getNodeFromCompilerNode(arrowFunction.body));
+        } else {
+          handleNode(thisNode, arrowFunction.body);
+        }
       } else {
         handleChildren(thisNode, node);
       }
@@ -1007,8 +1018,11 @@ export class Node<NodeType extends ts.Node = ts.Node> {
         return false;
       const statementedNode = thisNode._getNodeFromCompilerNode(node) as Node & StatementedNode;
       for (const statement of statementedNode.getStatements()) {
-        statements.push(statement);
-        handleChildren(thisNode, statement.compilerNode);
+        if (order === TreeOrder.Pre)
+          statements.push(statement);
+        handleNode(thisNode, statement.compilerNode);
+        if (order === TreeOrder.Post)
+          statements.push(statement);
       }
       return true;
     }
@@ -1997,11 +2011,41 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   /**
    * Gets the first descendant by syntax kind or throws.
    * @param kind - Syntax kind.
+   * @param order - Order to traverse the tree (defaults to `TreeOrder.Pre`).
+   * @param message - Optional error message.
    */
-  getFirstDescendantByKindOrThrow<TKind extends SyntaxKind>(kind: TKind, message?: string | (() => string)) {
+  getFirstDescendantByKindOrThrow<TKind extends SyntaxKind>(
+    kind: TKind,
+    order: TreeOrder | undefined,
+    message?: string | (() => string),
+  ): KindToNodeMappings[TKind];
+  /**
+   * Gets the first descendant by syntax kind or throws.
+   * @param kind - Syntax kind.
+   * @param message - Optional error message.
+   */
+  getFirstDescendantByKindOrThrow<TKind extends SyntaxKind>(kind: TKind, message?: string | (() => string)): KindToNodeMappings[TKind];
+  getFirstDescendantByKindOrThrow<TKind extends SyntaxKind>(
+    kind: TKind,
+    orderOrMessage?: TreeOrder | string | (() => string),
+    message?: string | (() => string),
+  ): KindToNodeMappings[TKind] {
+    let order: TreeOrder;
+    let errorMessage: string | (() => string) | undefined;
+
+    if (arguments.length >= 3) {
+      order = (orderOrMessage as TreeOrder | undefined) ?? TreeOrder.Pre;
+      errorMessage = message;
+    } else if (orderOrMessage === TreeOrder.Pre || orderOrMessage === TreeOrder.Post) {
+      order = orderOrMessage;
+    } else {
+      order = TreeOrder.Pre;
+      errorMessage = orderOrMessage;
+    }
+
     return errors.throwIfNullOrUndefined(
-      this.getFirstDescendantByKind(kind),
-      message ?? (() => `A descendant of kind ${getSyntaxKindName(kind)} was expected to be found.`),
+      this.getFirstDescendantByKind(kind, order),
+      errorMessage ?? (() => `A descendant of kind ${getSyntaxKindName(kind)} was expected to be found.`),
       this,
     );
   }
@@ -2009,9 +2053,10 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   /**
    * Gets the first descendant by syntax kind.
    * @param kind - Syntax kind.
+   * @param order - Order to traverse the tree (defaults to `TreeOrder.Pre`).
    */
-  getFirstDescendantByKind<TKind extends SyntaxKind>(kind: TKind): KindToNodeMappings[TKind] | undefined {
-    for (const descendant of this._getCompilerDescendantsOfKindIterator(kind))
+  getFirstDescendantByKind<TKind extends SyntaxKind>(kind: TKind, order: TreeOrder = TreeOrder.Pre): KindToNodeMappings[TKind] | undefined {
+    for (const descendant of this._getCompilerDescendantsOfKindIterator(kind, order))
       return this._getNodeFromCompilerNode(descendant) as KindToNodeMappings[TKind];
     return undefined;
   }
