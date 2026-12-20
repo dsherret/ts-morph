@@ -10,6 +10,42 @@ function getInfo(text: string) {
 }
 
 describe("JsxSelfClosingElement", () => {
+  describe(nameof<JsxSelfClosingElement>("getTagName"), () => {
+    function doTest(text: string, expected: string) {
+      const { descendant } = getInfo(text);
+      expect(descendant.getTagName()).to.equal(expected);
+    }
+
+    it("should get the tag name", () => {
+      doTest(`var t = (<jsx />);`, "jsx");
+      doTest(`var t = (<Foo.Bar />);`, "Foo.Bar");
+      doTest(`var t = (<svg:path />);`, "svg:path");
+    });
+  });
+
+  describe(nameof<JsxSelfClosingElement>("setTagName"), () => {
+    function doTest(text: string, name: string, expected: string) {
+      const { descendant, sourceFile } = getInfo(text);
+      const result = descendant.setTagName(name);
+      expect(result).to.equal(descendant);
+      expect(descendant.getTagName()).to.equal(name);
+      expect(sourceFile.getFullText()).to.equal(expected);
+    }
+
+    it("should set the tag name", () => {
+      doTest(`var t = (<jsx />);`, "span", `var t = (<span />);`);
+      doTest(`var t = (<Select<string> a={1} />);`, "Foo.Select", `var t = (<Foo.Select<string> a={1} />);`);
+      doTest(`var t = (<Foo.Bar a />);`, "svg:rect", `var t = (<svg:rect a />);`);
+    });
+
+    it("should throw for empty or whitespace tag name", () => {
+      const { descendant, sourceFile } = getInfo(`var t = (<jsx />);`);
+      expect(() => descendant.setTagName("")).to.throw(errors.ArgumentError);
+      expect(() => descendant.setTagName("  ")).to.throw(errors.ArgumentError);
+      expect(sourceFile.getFullText()).to.equal(`var t = (<jsx />);`);
+    });
+  });
+
   describe(nameof<JsxSelfClosingElement>("getTagNameNode"), () => {
     function doTest(text: string, expected: string) {
       const { descendant } = getInfo(text);
@@ -48,16 +84,32 @@ describe("JsxSelfClosingElement", () => {
       const structure: OptionalKindAndTrivia<MakeRequired<JsxSelfClosingElementStructure>> = {
         attributes: [{ name: "attr" }],
         name: "newName",
+        typeArguments: ["string", "number"],
       };
-      doTest("const v = <div a1 a2 />", structure, "const v = <newName attr />");
+      doTest("const v = <div a1 a2 />", structure, "const v = <newName<string, number> attr />");
     });
 
-    it("should preserve type arguments when updating name and attributes", () => {
-      const structure: OptionalKindAndTrivia<MakeRequired<JsxSelfClosingElementStructure>> = {
-        attributes: [{ name: "attr" }],
-        name: "NewSelect",
-      };
-      doTest("const v = <Select<string> a1 a2 />", structure, "const v = <NewSelect<string> attr />");
+    it("should preserve type arguments when updating name and attributes without specifying typeArguments", () => {
+      doTest(
+        "const v = <Select<string> a1 a2 />",
+        {
+          attributes: [{ name: "attr" }],
+          name: "NewSelect",
+        },
+        "const v = <NewSelect<string> attr />",
+      );
+    });
+
+    it("should set, replace, and clear typeArguments", () => {
+      doTest("const v = <Select a1 />", { typeArguments: ["string"] }, "const v = <Select<string> a1 />");
+      doTest("const v = <Select<string> a1 />", { typeArguments: ["number", "boolean"] }, "const v = <Select<number, boolean> a1 />");
+      doTest("const v = <Select<string> a1 />", { typeArguments: [] }, "const v = <Select a1 />");
+      doTest("const v = <Select<string> a1 />", { typeArguments: undefined }, "const v = <Select a1 />");
+      doTest("const v = <Select />", { typeArguments: undefined }, "const v = <Select />");
+
+      const { descendant, sourceFile } = getInfo("const v = <Select<string, number> a={1} />;");
+      descendant.set(descendant.getStructure());
+      expect(sourceFile.getFullText()).to.equal("const v = <Select<string, number> a={1} />;");
     });
   });
 
@@ -69,11 +121,21 @@ describe("JsxSelfClosingElement", () => {
       expect(structure).to.deep.equal(expectedStructure);
     }
 
-    it("should get the structure", () => {
+    it("should get the structure without type arguments", () => {
       doTest(`var t = (<jsx attrib1 />);`, {
         kind: StructureKind.JsxSelfClosingElement,
         attributes: [{ name: "attrib1" }],
         name: "jsx",
+        typeArguments: undefined,
+      });
+    });
+
+    it("should get the structure with type arguments", () => {
+      doTest(`var t = (<Select<string, number> attrib1 />);`, {
+        kind: StructureKind.JsxSelfClosingElement,
+        attributes: [{ name: "attrib1" }],
+        name: "Select",
+        typeArguments: ["string", "number"],
       });
     });
   });

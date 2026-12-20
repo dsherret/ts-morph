@@ -29,14 +29,16 @@ const fragments = sourceFile.getDescendantsOfKind(SyntaxKind.JsxFragment);
 
 ### Opening, Closing, and Tag Names
 
-Access the opening and closing tags and tag name node:
+Access or update the tag name directly with `getTagName()` and `setTagName()`, or inspect the opening and closing elements:
 
 ```ts
 const openingElement = jsxElement.getOpeningElement();
 const closingElement = jsxElement.getClosingElement();
-const tagName = openingElement.getTagNameNode().getText();
+const tagName = jsxElement.getTagName();
+jsxElement.setTagName("section"); // updates both opening and closing tags
 
-const selfClosingTagName = jsxSelfClosingElement.getTagNameNode().getText();
+const selfClosingTagName = jsxSelfClosingElement.getTagName();
+jsxSelfClosingElement.setTagName("CustomHeader");
 ```
 
 ### Attributes
@@ -53,10 +55,14 @@ opening.addAttribute({ kind: StructureKind.JsxSpreadAttribute, expression: "prop
 opening.insertAttributes(0, [{ name: "data-active" }]);
 
 if (classNameAttr && Node.isJsxAttribute(classNameAttr)) {
-  classNameAttr.setInitializer(`"updated"`);
+  const name = classNameAttr.getName();
+  if (classNameAttr.hasInitializer())
+    classNameAttr.setInitializer(`"updated"`);
   classNameAttr.remove();
 }
 ```
+
+For namespaced names (`xmlns:xlink`, `svg:path`), `JsxNamespacedName` provides `getNamespace()`, `setNamespace()`, `getName()`, and `setName()`.
 
 ### Children
 
@@ -90,15 +96,18 @@ Formatting defaults to multi-line for empty or multi-line containers and inline 
 
 ```ts
 jsxElement.addJsxChild("<span>inline</span>", { useNewLines: false });
+jsxElement.removeJsxChild(0);
 ```
 
-Replace the entire body with `setBodyText`, `setBodyTextInline`, or `set`:
+Read or replace the entire body with `getBodyText`, `setBodyText`, `setBodyTextInline`, or `set` (including `typeArguments`):
 
 ```ts
+const bodyText = jsxElement.getBodyText();
 jsxElement.setBodyText("<p>Hello</p>");
 jsxElement.setBodyTextInline("Hello");
 jsxElement.set({
-  name: "section",
+  name: "Select",
+  typeArguments: ["string"],
   attributes: [{ name: "id", initializer: `"content"` }],
   children: [
     { kind: StructureKind.JsxSelfClosingElement, name: "Header" },
@@ -107,27 +116,46 @@ jsxElement.set({
 });
 ```
 
+### JSX Text and Expressions
+
+Update `JsxText` content with `setLiteralValue` while preserving surrounding newline indentation, and manipulate `JsxExpression` nodes with `setExpression`, `removeExpression`, `isSpread`, and `setIsSpread`:
+
+```ts
+const jsxText = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JsxText);
+jsxText.setLiteralValue("Updated text");
+
+const jsxExpression = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JsxExpression);
+jsxExpression.setExpression("items");
+jsxExpression.setIsSpread(true);
+const spread = jsxExpression.isSpread();
+jsxExpression.removeExpression();
+```
+
 ### Fragments
 
-`JsxFragment` supports the same child access, child insertion, body text, `set`, and `getStructure` methods as `JsxElement`:
+`JsxFragment` supports the same child access, child insertion and removal, body text, `set`, and `getStructure` methods as `JsxElement`:
 
 ```ts
 const children = jsxFragment.getJsxChildren({ includeTriviaWhiteSpaces: false });
 jsxFragment.addJsxChild({ kind: StructureKind.JsxSelfClosingElement, name: "Item" });
 jsxFragment.insertJsxChildren(0, ["<span>First</span>"]);
+jsxFragment.removeJsxChild(0);
+const fragmentBody = jsxFragment.getBodyText();
 jsxFragment.setBodyText("<p>Content</p>");
 const fragmentStructure = jsxFragment.getStructure();
 ```
 
-### Converting Between Elements and Self-Closing Elements
+### Converting Between Elements, Self-Closing Elements, and Fragments
 
-Convert a `JsxSelfClosingElement` to a `JsxElement` with `toJsxElement()`, or convert a `JsxElement` to a `JsxSelfClosingElement` with `toJsxSelfClosingElement()`. Both preserve the tag name, type arguments, and attributes, and forget the original node:
+Convert between `JsxSelfClosingElement`, `JsxElement`, and `JsxFragment` using `toJsxElement()`, `toJsxSelfClosingElement()`, and `toJsxFragment()`. Each conversion returns the new node and forgets the original node:
 
 ```ts
 const element = jsxSelfClosingElement.toJsxElement();
 element.addJsxChild("<span>Child</span>");
 
-const selfClosing = element.toJsxSelfClosingElement();
+const fragment = element.toJsxFragment();
+const wrapped = fragment.toJsxElement("section");
+const selfClosing = wrapped.toJsxSelfClosingElement();
 ```
 
 ### Removing JSX Nodes
@@ -150,7 +178,8 @@ import { printStructure, StructureKind } from "ts-morph";
 
 const jsxCode = printStructure({
   kind: StructureKind.JsxElement,
-  name: "div",
+  name: "Card",
+  typeArguments: ["string"],
   attributes: [{ name: "className", initializer: `"card"` }],
   children: [
     {

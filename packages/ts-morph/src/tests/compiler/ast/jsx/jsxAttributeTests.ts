@@ -1,6 +1,6 @@
 import { nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
-import { Identifier, JsxAttribute, JsxSelfClosingElement } from "../../../../compiler";
+import { Identifier, JsxAttribute, JsxSelfClosingElement, Node } from "../../../../compiler";
 import { JsxAttributeStructure, StructureKind } from "../../../../structures";
 import { WriterFunction } from "../../../../types";
 import { MakeRequired } from "../../../../typings";
@@ -15,6 +15,19 @@ function getInfoForSelfClosingElement(text: string) {
 }
 
 describe("JsxAttribute", () => {
+  describe(nameof<JsxAttribute>("getName"), () => {
+    function doTest(text: string, expected: string) {
+      const { descendant } = getInfo(text);
+      expect(descendant.getName()).to.equal(expected);
+      expect(Node.hasName(descendant)).to.be.true;
+    }
+
+    it("should get the attribute name", () => {
+      doTest(`var t = (<jsx attribute="4" />);`, "attribute");
+      doTest(`var t = (<jsx xmlns:xlink="http://example.com" />);`, "xmlns:xlink");
+    });
+  });
+
   describe(nameof<JsxAttribute>("getNameNode"), () => {
     function doTest(text: string, expected: string) {
       const { descendant } = getInfo(text);
@@ -35,6 +48,24 @@ describe("JsxAttribute", () => {
 
     it("should get the name", () => {
       doTest(`var t = (<jsx attribute="4" />);`, "newName", `var t = (<jsx newName="4" />);`);
+    });
+  });
+
+  describe(nameof<JsxAttribute>("hasInitializer"), () => {
+    function doTest(text: string, expected: boolean) {
+      const { descendant } = getInfo(text);
+      expect(descendant.hasInitializer()).to.equal(expected);
+    }
+
+    it("should return true when an initializer exists", () => {
+      doTest(`var t = (<jsx attribute="4" />);`, true);
+      doTest(`var t = (<jsx attribute={4} />);`, true);
+      doTest(`var t = (<jsx attribute=<span /> />);`, true);
+      doTest(`var t = (<jsx attribute=<>hi</> />);`, true);
+    });
+
+    it("should return false when no initializer exists", () => {
+      doTest(`var t = (<jsx attribute />);`, false);
     });
   });
 

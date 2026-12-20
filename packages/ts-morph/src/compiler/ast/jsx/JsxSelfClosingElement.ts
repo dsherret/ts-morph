@@ -1,4 +1,4 @@
-import { SyntaxKind, ts } from "@ts-morph/common";
+import { nameof, SyntaxKind, ts } from "@ts-morph/common";
 import { insertIntoParentTextRange, removeJsxElement } from "../../../manipulation";
 import { JsxSelfClosingElementSpecificStructure, JsxSelfClosingElementStructure, StructureKind } from "../../../structures";
 import { CharCodes } from "../../../utils";
@@ -54,6 +54,14 @@ export class JsxSelfClosingElement extends JsxSelfClosingElementBase<ts.JsxSelfC
    */
   set(structure: Partial<JsxSelfClosingElementStructure>) {
     callBaseSet(JsxSelfClosingElementBase.prototype, this, structure);
+
+    if (structure.typeArguments != null) {
+      this.getTypeArguments().forEach(a => this.removeTypeArgument(a));
+      this.addTypeArguments(structure.typeArguments);
+    } else if (Object.prototype.hasOwnProperty.call(structure, nameof(structure, "typeArguments"))) {
+      this.getTypeArguments().forEach(a => this.removeTypeArgument(a));
+    }
+
     return this;
   }
 
@@ -61,8 +69,10 @@ export class JsxSelfClosingElement extends JsxSelfClosingElementBase<ts.JsxSelfC
    * Gets the structure equivalent to this node.
    */
   getStructure(): JsxSelfClosingElementStructure {
+    const typeArguments = this.getTypeArguments();
     return callBaseGetStructure<JsxSelfClosingElementSpecificStructure>(JsxSelfClosingElementBase.prototype, this, {
       kind: StructureKind.JsxSelfClosingElement,
+      typeArguments: typeArguments.length > 0 ? typeArguments.map(t => t.getText()) : undefined,
     });
   }
 }

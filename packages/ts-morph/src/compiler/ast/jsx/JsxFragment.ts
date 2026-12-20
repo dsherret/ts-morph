@@ -1,5 +1,5 @@
-import { ts } from "@ts-morph/common";
-import { removeJsxElement } from "../../../manipulation";
+import { errors, SyntaxKind, ts } from "@ts-morph/common";
+import { insertIntoParentTextRange, removeJsxElement } from "../../../manipulation";
 import { JsxChildStructure, JsxFragmentSpecificStructure, JsxFragmentStructure, StructureKind } from "../../../structures";
 import { WriterFunction } from "../../../types";
 import { JsxChild } from "../aliases";
@@ -13,11 +13,13 @@ import {
   getJsxChildren,
   insertJsxChild,
   insertJsxChildren,
+  removeJsxChild,
   setJsxBodyFromStructure,
   setJsxBodyText,
   setJsxBodyTextInline,
 } from "./helpers/jsxChildHelpers";
 import { JsxClosingFragment } from "./JsxClosingFragment";
+import type { JsxElement } from "./JsxElement";
 import { JsxOpeningFragment } from "./JsxOpeningFragment";
 
 export const JsxFragmentBase = PrimaryExpression;
@@ -71,6 +73,21 @@ export class JsxFragment extends JsxFragmentBase<ts.JsxFragment> {
   }
 
   /**
+   * Removes a JSX child at the specified index among non-trivia-whitespace children.
+   * @param index - Zero-based index among non-trivia-whitespace children (`getJsxChildren({ includeTriviaWhiteSpaces: false })`).
+   */
+  removeJsxChild(index: number): this;
+  /**
+   * Removes the specified JSX child from this fragment.
+   * @param child - Child node to remove.
+   */
+  removeJsxChild(child: JsxChild): this;
+  removeJsxChild(childOrIndex: JsxChild | number): this {
+    removeJsxChild(this, childOrIndex);
+    return this;
+  }
+
+  /**
    * Gets the opening fragment.
    */
   getOpeningFragment(): JsxOpeningFragment {
@@ -82,6 +99,13 @@ export class JsxFragment extends JsxFragmentBase<ts.JsxFragment> {
    */
   getClosingFragment(): JsxClosingFragment {
     return this._getNodeFromCompilerNode(this.compilerNode.closingFragment);
+  }
+
+  /**
+   * Gets the body text without leading whitespace, leading indentation, or trailing whitespace.
+   */
+  getBodyText(): string {
+    return getBodyTextWithoutLeadingIndentation(this);
   }
 
   /**
@@ -100,6 +124,30 @@ export class JsxFragment extends JsxFragmentBase<ts.JsxFragment> {
   setBodyTextInline(textOrWriterFunction: string | WriterFunction) {
     setJsxBodyTextInline(this, textOrWriterFunction);
     return this;
+  }
+
+  /**
+   * Converts this JSX fragment to a JSX element with the specified tag name, preserving its children.
+   *
+   * Note: The current node will be forgotten.
+   * @param tagName - Tag name for the new JSX element.
+   */
+  toJsxElement(tagName: string): JsxElement {
+    errors.throwIfWhitespaceOrNotString(tagName, "tagName");
+    const parent = this.getParentSyntaxList() || this.getParentOrThrow();
+    const childIndex = this.getChildIndex();
+    const bodyText = this._sourceFile.getFullText().slice(this.getOpeningFragment().getEnd(), this.getClosingFragment().getStart());
+
+    insertIntoParentTextRange({
+      insertPos: this.getStart(),
+      newText: `<${tagName}>${bodyText}</${tagName}>`,
+      parent,
+      replacing: {
+        textLength: this.getWidth(),
+      },
+    });
+
+    return parent.getChildAtIndexIfKindOrThrow(childIndex, SyntaxKind.JsxElement);
   }
 
   /**
@@ -127,7 +175,7 @@ export class JsxFragment extends JsxFragmentBase<ts.JsxFragment> {
     const structure = callBaseGetStructure<JsxFragmentSpecificStructure>(JsxFragmentBase.prototype, this, {
       kind: StructureKind.JsxFragment,
       children: undefined,
-      bodyText: getBodyTextWithoutLeadingIndentation(this),
+      bodyText: this.getBodyText(),
     });
     delete structure.children;
     return structure;

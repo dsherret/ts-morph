@@ -36,6 +36,20 @@ describe("JsxElementStructurePrinter", () => {
       );
     });
 
+    it("should write an element with type arguments", () => {
+      doTest({ name: "Select", typeArguments: [] }, "<Select></Select>");
+      doTest({ name: "Select", typeArguments: ["string"] }, "<Select<string>></Select>");
+      doTest(
+        {
+          name: "Select",
+          typeArguments: ["string", "number"],
+          attributes: [{ name: "value", initializer: "{v}" }],
+          children: [{ kind: StructureKind.JsxSelfClosingElement, name: "Option" }],
+        },
+        "<Select<string, number> value={v}>\n    <Option />\n</Select>",
+      );
+    });
+
     it("should write an empty element when children is empty array", () => {
       doTest({ name: "div", children: [] }, "<div></div>");
       doTest({ name: "div", children: [], bodyText: "ignored" }, "<div></div>");

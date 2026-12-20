@@ -1,7 +1,13 @@
-import { StandardizedFilePath, ts } from "@ts-morph/common";
-import { ModuleDeclaration, Node, RenameLocation, SourceFile } from "../../compiler";
+import { getSyntaxKindName, StandardizedFilePath, ts } from "@ts-morph/common";
+import { JsxElement, ModuleDeclaration, Node, RenameLocation, SourceFile } from "../../compiler";
 import { NodeHandler, NodeHandlerFactory, NodeHandlerHelper, ParentFinderReplacementNodeHandler, StraightReplacementNodeHandler } from "../nodeHandlers";
-import { FullReplacementTextManipulator, InsertionTextManipulator, RenameLocationTextManipulator, UnchangedTextManipulator } from "../textManipulators";
+import {
+  FullReplacementTextManipulator,
+  getTextForError,
+  InsertionTextManipulator,
+  RenameLocationTextManipulator,
+  UnchangedTextManipulator,
+} from "../textManipulators";
 import { doManipulation } from "./doManipulation";
 
 export interface ReplaceNodeTextOptions {
@@ -188,6 +194,106 @@ export function replaceModuleDeclarationName(opts: ReplaceModuleDeclarationNameO
     }),
     new ParentFinderReplacementNodeHandler(compilerFactory, handler, moduleDeclaration),
   );
+}
+
+/**
+ * Replaces both opening and closing tag names of a JSX element in a single pass so nested same-tag elements stay balanced.
+ */
+export function replaceJsxElementTagName(jsxElement: JsxElement, newName: string) {
+  const sourceFile = jsxElement._sourceFile;
+  const compilerSourceFile = sourceFile.compilerNode;
+  const openTagName = jsxElement.compilerNode.openingElement.tagName;
+  const closeTagName = jsxElement.compilerNode.closingElement.tagName;
+  const openStart = openTagName.getStart(compilerSourceFile);
+  const openEnd = openTagName.end;
+  const closeStart = closeTagName.getStart(compilerSourceFile);
+  const closeEnd = closeTagName.end;
+
+  const compilerFactory = jsxElement._context.compilerFactory;
+  const straightHandler = new StraightReplacementNodeHandler(compilerFactory);
+  const helper = new NodeHandlerHelper(compilerFactory);
+
+  const handler: NodeHandler = {
+    handleNode(currentNode: Node, newNode: ts.Node, newSourceFile: ts.SourceFile) {
+      if (currentNode.getKind() !== newNode.kind) {
+        throw new Error(
+          `Error replacing tree: Expected ${currentNode.getKindName()} but got ${getSyntaxKindName(newNode.kind)}.`,
+        );
+      }
+
+      if (currentNode._hasWrappedChildren()) {
+        const currentJsx = currentNode.compilerNode as ts.JsxElement;
+        const [currentChildren, newChildren] = helper.getChildrenFast(currentNode, newNode, newSourceFile);
+        if (currentChildren.length !== newChildren.length) {
+          throw new Error(
+            `Error replacing tree: The children of the old and new trees were expected to have the same count (${currentChildren.length}:${newChildren.length}).`,
+          );
+        }
+
+        for (let i = 0; i < currentChildren.length; i++) {
+          if (currentChildren[i] === currentJsx.openingElement)
+            handleTagNamedChild(currentChildren[i], newChildren[i], currentJsx.openingElement.tagName, newSourceFile);
+          else if (currentChildren[i] === currentJsx.closingElement)
+            handleTagNamedChild(currentChildren[i], newChildren[i], currentJsx.closingElement.tagName, newSourceFile);
+          else
+            helper.handleForValues(straightHandler, currentChildren[i], newChildren[i], newSourceFile);
+        }
+      }
+
+      compilerFactory.replaceCompilerNode(currentNode, newNode);
+    },
+  };
+
+  doManipulation(
+    sourceFile,
+    {
+      getNewText(inputText: string) {
+        return inputText.slice(0, openStart) + newName + inputText.slice(openEnd, closeStart) + newName + inputText.slice(closeEnd);
+      },
+      getTextForError(newText: string) {
+        return getTextForError(newText, openStart, newName.length);
+      },
+    },
+    new ParentFinderReplacementNodeHandler(compilerFactory, handler, jsxElement),
+  );
+
+  function handleTagNamedChild(currentChild: ts.Node, newChild: ts.Node, currentTagName: ts.Node, newSourceFile: ts.SourceFile) {
+    const wrappedChild = compilerFactory.getExistingNodeFromCompilerNode(currentChild);
+    if (wrappedChild == null)
+      return;
+    if (wrappedChild.getKind() !== newChild.kind) {
+      throw new Error(
+        `Error replacing tree: Expected ${wrappedChild.getKindName()} but got ${getSyntaxKindName(newChild.kind)}.`,
+      );
+    }
+
+    if (wrappedChild._hasWrappedChildren()) {
+      const [currentChildren, newChildren] = helper.getChildrenFast(wrappedChild, newChild, newSourceFile);
+      if (currentChildren.length !== newChildren.length) {
+        throw new Error(
+          `Error replacing tree: The children of the old and new trees were expected to have the same count (${currentChildren.length}:${newChildren.length}).`,
+        );
+      }
+
+      for (let i = 0; i < currentChildren.length; i++) {
+        if (currentChildren[i] === currentTagName) {
+          if (currentChildren[i].kind === newChildren[i].kind) {
+            const wrappedTagName = compilerFactory.getExistingNodeFromCompilerNode(currentChildren[i]);
+            if (wrappedTagName != null) {
+              wrappedTagName.forgetDescendants();
+              compilerFactory.replaceCompilerNode(currentChildren[i], newChildren[i]);
+            }
+          } else {
+            helper.forgetNodeIfNecessary(currentChildren[i]);
+          }
+        } else {
+          helper.handleForValues(straightHandler, currentChildren[i], newChildren[i], newSourceFile);
+        }
+      }
+    }
+
+    compilerFactory.replaceCompilerNode(wrappedChild, newChild);
+  }
 }
 
 function getCompilerInnerBody(moduleDec: ts.ModuleDeclaration) {

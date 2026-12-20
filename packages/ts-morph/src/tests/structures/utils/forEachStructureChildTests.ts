@@ -6,8 +6,10 @@ import {
   DefaultClauseStructure,
   forEachStructureChild,
   InterfaceDeclarationStructure,
+  JsxAttributeStructure,
   JsxElementStructure,
   JsxFragmentStructure,
+  JsxSelfClosingElementStructure,
   PropertyAssignmentStructure,
   PropertySignatureStructure,
   Structure,
@@ -127,5 +129,90 @@ describe("forEachStructureChild", () => {
       fragmentVisitedKinds.push(child.kind);
     });
     expect(fragmentVisitedKinds).to.deep.equal([StructureKind.JsxElement, StructureKind.JsxSelfClosingElement]);
+  });
+
+  it("should assign default kinds to kindless JSX attributes and children", () => {
+    const elementStructure: JsxElementStructure = {
+      kind: StructureKind.JsxElement,
+      name: "div",
+      attributes: [
+        { name: "id", initializer: `"main"` },
+        { kind: StructureKind.JsxSpreadAttribute, expression: "props" },
+      ],
+      children: [
+        "text",
+        writer => writer.write("{expr}"),
+        { name: "span", bodyText: "hi" },
+        { kind: StructureKind.JsxSelfClosingElement, name: "hr" },
+        { kind: StructureKind.JsxFragment, children: [{ name: "em" }] },
+      ],
+    };
+
+    const visited: Structures[] = [];
+    forEachStructureChild(elementStructure, child => {
+      visited.push(child);
+    });
+
+    expect(visited.map(c => c.kind)).to.deep.equal([
+      StructureKind.JsxAttribute,
+      StructureKind.JsxSpreadAttribute,
+      StructureKind.JsxElement,
+      StructureKind.JsxSelfClosingElement,
+      StructureKind.JsxFragment,
+    ]);
+    // same object references with kind populated in place
+    expect(visited[0]).to.equal(elementStructure.attributes![0]);
+    expect((elementStructure.attributes![0] as JsxAttributeStructure).kind).to.equal(StructureKind.JsxAttribute);
+    expect(visited[2]).to.equal(elementStructure.children![2]);
+    expect((elementStructure.children![2] as JsxElementStructure).kind).to.equal(StructureKind.JsxElement);
+
+    const selfClosingStructure: JsxSelfClosingElementStructure = {
+      kind: StructureKind.JsxSelfClosingElement,
+      name: "Input",
+      attributes: [
+        { name: "type", initializer: `"text"` },
+        { kind: StructureKind.JsxSpreadAttribute, expression: "rest" },
+      ],
+    };
+    const selfClosingVisited: Structures[] = [];
+    forEachStructureChild(selfClosingStructure, child => {
+      selfClosingVisited.push(child);
+    });
+    expect(selfClosingVisited.map(c => c.kind)).to.deep.equal([
+      StructureKind.JsxAttribute,
+      StructureKind.JsxSpreadAttribute,
+    ]);
+    expect(selfClosingVisited[0]).to.equal(selfClosingStructure.attributes![0]);
+
+    const fragmentStructure: JsxFragmentStructure = {
+      kind: StructureKind.JsxFragment,
+      children: [
+        "hello",
+        { name: "p", bodyText: "text" },
+        { kind: StructureKind.JsxSelfClosingElement, name: "br" },
+      ],
+    };
+    const fragmentVisited: Structures[] = [];
+    forEachStructureChild(fragmentStructure, child => {
+      fragmentVisited.push(child);
+    });
+    expect(fragmentVisited.map(c => c.kind)).to.deep.equal([
+      StructureKind.JsxElement,
+      StructureKind.JsxSelfClosingElement,
+    ]);
+    expect(fragmentVisited[0]).to.equal(fragmentStructure.children![1]);
+  });
+
+  it("should visit kindless docs in forAllIfStructure", () => {
+    const structure: PropertyAssignmentStructure = {
+      kind: StructureKind.PropertyAssignment,
+      name: "a",
+      initializer: "1",
+      docs: ["string doc", { description: "Kindless doc" }],
+    };
+    const jsDoc = forEachStructureChild(structure, child => child.kind === StructureKind.JSDoc ? child : undefined);
+    expect(jsDoc).to.not.be.undefined;
+    expect(jsDoc!.description).to.equal("Kindless doc");
+    expect(jsDoc).to.equal(structure.docs![1]);
   });
 });

@@ -11,6 +11,132 @@ function getInfo(text: string) {
 }
 
 describe("JsxElement", () => {
+  describe(nameof<JsxElement>("getTagName"), () => {
+    function doTest(text: string, expected: string) {
+      const { descendant } = getInfo(text);
+      expect(descendant.getTagName()).to.equal(expected);
+    }
+
+    it("should get the tag name", () => {
+      doTest("var t = (<jsx></jsx>);", "jsx");
+      doTest("var t = (<Foo.Bar></Foo.Bar>);", "Foo.Bar");
+      doTest("var t = (<svg:g></svg:g>);", "svg:g");
+      doTest("var t = (<this></this>);", "this");
+    });
+  });
+
+  describe(nameof<JsxElement>("setTagName"), () => {
+    function doTest(text: string, newName: string, expected: string) {
+      const { descendant, sourceFile } = getInfo(text);
+      const result = descendant.setTagName(newName);
+      expect(result).to.equal(descendant);
+      expect(descendant.wasForgotten()).to.be.false;
+      expect(descendant.getTagName()).to.equal(newName);
+      expect(sourceFile.getFullText()).to.equal(expected);
+    }
+
+    it("should update both opening and closing tag names", () => {
+      doTest("const v = <div>hello</div>;", "section", "const v = <section>hello</section>;");
+      doTest("const v = <div>hello</div>;", "Foo.Bar", "const v = <Foo.Bar>hello</Foo.Bar>;");
+      doTest("const v = <Foo.Bar>hello</Foo.Bar>;", "div", "const v = <div>hello</div>;");
+      doTest("const v = <div>hello</div>;", "svg:g", "const v = <svg:g>hello</svg:g>;");
+      doTest("const v = <Select<string> a={1}><span>x</span></Select>;", "ns.Dropdown", "const v = <ns.Dropdown<string> a={1}><span>x</span></ns.Dropdown>;");
+    });
+
+    it("should handle nested same-tag elements and keep attributes, type arguments, and children valid", () => {
+      {
+        const { sourceFile } = getInfo("const v = <div><div>hello</div></div>;");
+        const [outer, inner] = sourceFile.getDescendantsOfKind(SyntaxKind.JsxElement);
+        const text = inner.getJsxChildren({ includeTriviaWhiteSpaces: false })[0];
+        inner.setTagName("span");
+        expect(outer.wasForgotten()).to.be.false;
+        expect(inner.wasForgotten()).to.be.false;
+        expect(text.wasForgotten()).to.be.false;
+        expect(sourceFile.getFullText()).to.equal("const v = <div><span>hello</span></div>;");
+      }
+      {
+        const { sourceFile } = getInfo("const v = <div><div>hello</div></div>;");
+        const [outer, inner] = sourceFile.getDescendantsOfKind(SyntaxKind.JsxElement);
+        outer.setTagName("section");
+        expect(outer.wasForgotten()).to.be.false;
+        expect(inner.wasForgotten()).to.be.false;
+        expect(sourceFile.getFullText()).to.equal("const v = <section><div>hello</div></section>;");
+      }
+      {
+        const { descendant, sourceFile } = getInfo("const v = <Select<string> a={1}><span>x</span></Select>;");
+        const opening = descendant.getOpeningElement();
+        const closing = descendant.getClosingElement();
+        const openTag = opening.getTagNameNode();
+        const closeTag = closing.getTagNameNode();
+        const attr = opening.getAttributeOrThrow("a");
+        const typeArg = opening.getTypeArguments()[0];
+        const child = descendant.getJsxChildren({ includeTriviaWhiteSpaces: false })[0];
+
+        descendant.setTagName("Foo.Bar");
+
+        expect(openTag.wasForgotten()).to.be.true;
+        expect(closeTag.wasForgotten()).to.be.true;
+        expect(opening.wasForgotten()).to.be.false;
+        expect(closing.wasForgotten()).to.be.false;
+        expect(attr.wasForgotten()).to.be.false;
+        expect(typeArg.wasForgotten()).to.be.false;
+        expect(child.wasForgotten()).to.be.false;
+        expect(sourceFile.getFullText()).to.equal("const v = <Foo.Bar<string> a={1}><span>x</span></Foo.Bar>;");
+      }
+    });
+
+    it("should handle same-kind replacements with wrapped tag-name nodes, descendants, and parsed tokens", () => {
+      {
+        const { descendant, sourceFile } = getInfo("const v = <div><span>x</span></div>;");
+        const opening = descendant.getOpeningElement();
+        opening.getChildren(); // parse tokens before manipulation
+        const openTag = opening.getTagNameNode();
+        const closeTag = descendant.getClosingElement().getTagNameNode();
+        const child = descendant.getJsxChildren({ includeTriviaWhiteSpaces: false })[0];
+
+        descendant.setTagName("section");
+
+        expect(openTag.wasForgotten()).to.be.false;
+        expect(closeTag.wasForgotten()).to.be.false;
+        expect(openTag.getText()).to.equal("section");
+        expect(closeTag.getText()).to.equal("section");
+        expect(child.wasForgotten()).to.be.false;
+        expect(sourceFile.getFullText()).to.equal("const v = <section><span>x</span></section>;");
+      }
+      {
+        const { descendant, sourceFile } = getInfo("const v = <Foo.Bar>hi</Foo.Bar>;");
+        const openTag = descendant.getOpeningElement().getTagNameNode();
+        const openTagDescendant = openTag.getFirstDescendantByKindOrThrow(SyntaxKind.Identifier);
+
+        descendant.setTagName("Baz.Qux");
+
+        expect(openTag.wasForgotten()).to.be.false;
+        expect(openTag.getText()).to.equal("Baz.Qux");
+        expect(openTagDescendant.wasForgotten()).to.be.true;
+        expect(sourceFile.getFullText()).to.equal("const v = <Baz.Qux>hi</Baz.Qux>;");
+      }
+      {
+        const { descendant, sourceFile } = getInfo("const v = <svg:g><path /></svg:g>;");
+        const openTag = descendant.getOpeningElement().getTagNameNode();
+        const openNs = openTag.getFirstDescendantByKindOrThrow(SyntaxKind.Identifier);
+
+        descendant.setTagName("svg:path");
+
+        expect(openTag.wasForgotten()).to.be.false;
+        expect(openTag.getText()).to.equal("svg:path");
+        expect(openNs.wasForgotten()).to.be.true;
+        expect(sourceFile.getFullText()).to.equal("const v = <svg:path><path /></svg:path>;");
+      }
+    });
+
+    it("should throw for empty or whitespace tag names", () => {
+      const { descendant, sourceFile } = getInfo("const v = <div>hello</div>;");
+      expect(() => descendant.setTagName("")).to.throw(errors.ArgumentError);
+      expect(() => descendant.setTagName("   ")).to.throw(errors.ArgumentError);
+      expect(sourceFile.getFullText()).to.equal("const v = <div>hello</div>;");
+    });
+  });
+
   describe(nameof<JsxElement>("getOpeningElement"), () => {
     function doTest(text: string, expected: string) {
       const { descendant } = getInfo(text);
@@ -733,6 +859,90 @@ describe("JsxElement", () => {
     });
   });
 
+  describe(nameof<JsxElement>("removeJsxChild"), () => {
+    it("should remove a child by index among non-trivia-whitespace children", () => {
+      {
+        const { descendant, sourceFile } = getInfo("const v = <div>\n    <a />\n    <b />\n    <c />\n</div>;");
+        const [a, b, c] = descendant.getJsxChildren({ includeTriviaWhiteSpaces: false });
+        const result = descendant.removeJsxChild(1);
+        expect(result).to.equal(descendant);
+        expect(b.wasForgotten()).to.be.true;
+        expect(a.wasForgotten()).to.be.false;
+        expect(c.wasForgotten()).to.be.false;
+        expect(sourceFile.getFullText()).to.equal("const v = <div>\n    <a />\n    <c />\n</div>;");
+      }
+      {
+        const { descendant, sourceFile } = getInfo("const v = <div>\n    <a />\n    <b />\n</div>;");
+        descendant.removeJsxChild(-1);
+        expect(sourceFile.getFullText()).to.equal("const v = <div>\n    <a />\n</div>;");
+      }
+      {
+        const { descendant, sourceFile } = getInfo("const v = <div><a /><b /></div>;");
+        descendant.removeJsxChild(0).removeJsxChild(0);
+        expect(sourceFile.getFullText()).to.equal("const v = <div></div>;");
+      }
+    });
+
+    it("should remove a child by node", () => {
+      const { descendant, sourceFile } = getInfo("const v = <div>\n    hello\n    <span />\n    {value}\n    <><a /></>\n</div>;");
+      const [text, span, expr, fragment] = descendant.getJsxChildren({ includeTriviaWhiteSpaces: false });
+      descendant.removeJsxChild(text).removeJsxChild(span).removeJsxChild(expr).removeJsxChild(fragment);
+      expect(text.wasForgotten()).to.be.true;
+      expect(span.wasForgotten()).to.be.true;
+      expect(expr.wasForgotten()).to.be.true;
+      expect(fragment.wasForgotten()).to.be.true;
+      expect(sourceFile.getFullText()).to.equal("const v = <div>\n</div>;");
+    });
+
+    it("should remove a whitespace-only JsxText direct child node", () => {
+      {
+        const { descendant, sourceFile } = getInfo("const v = <div><a /> <b /></div>;");
+        const [a, space, b] = descendant.getJsxChildren({ includeTriviaWhiteSpaces: false });
+        descendant.removeJsxChild(space);
+        expect(space.wasForgotten()).to.be.true;
+        expect(a.wasForgotten()).to.be.false;
+        expect(b.wasForgotten()).to.be.false;
+        expect(sourceFile.getFullText()).to.equal("const v = <div><a /><b /></div>;");
+      }
+      {
+        const { descendant, sourceFile } = getInfo("const v = <div>\n    <span />\n</div>;");
+        const leadingTriviaText = descendant.getJsxChildren()[0];
+        descendant.removeJsxChild(leadingTriviaText);
+        expect(leadingTriviaText.wasForgotten()).to.be.true;
+        expect(sourceFile.getFullText()).to.equal("const v = <div><span />\n</div>;");
+      }
+    });
+
+    it("should throw when empty, out of range, forgotten, or not a direct child", () => {
+      {
+        const { descendant } = getInfo("const v = <div></div>;");
+        expect(() => descendant.removeJsxChild(0)).to.throw(errors.InvalidOperationError);
+      }
+      {
+        const { descendant } = getInfo("const v = <div>\n</div>;");
+        expect(() => descendant.removeJsxChild(0)).to.throw(errors.InvalidOperationError);
+      }
+      {
+        const { descendant } = getInfo("const v = <div><a /></div>;");
+        expect(() => descendant.removeJsxChild(1)).to.throw(errors.InvalidOperationError);
+        expect(() => descendant.removeJsxChild(-2)).to.throw(errors.InvalidOperationError);
+      }
+      {
+        const { descendant } = getInfo("const v = <div><section><span /></section></div>;");
+        const section = descendant.getJsxChildren({ includeTriviaWhiteSpaces: false })[0] as JsxElement;
+        const grandchild = section.getJsxChildren({ includeTriviaWhiteSpaces: false })[0];
+        expect(() => descendant.removeJsxChild(grandchild)).to.throw(errors.InvalidOperationError);
+        expect(grandchild.wasForgotten()).to.be.false;
+      }
+      {
+        const { descendant } = getInfo("const v = <div><a /></div>;");
+        const a = descendant.getJsxChildren({ includeTriviaWhiteSpaces: false })[0];
+        a.remove();
+        expect(() => descendant.removeJsxChild(a)).to.throw(errors.InvalidOperationError);
+      }
+    });
+  });
+
   describe(nameof<JsxElement>("toJsxSelfClosingElement"), () => {
     function doTest(text: string, expected: string) {
       const { descendant, sourceFile } = getInfo(text);
@@ -799,6 +1009,83 @@ describe("JsxElement", () => {
       expect(descendant.wasForgotten()).to.be.false;
       expect(selfClosing.getText()).to.equal("<span />");
       expect(sourceFile.getFullText()).to.equal("const v = <div>\n    <a />\n    <span />\n    <b />\n</div>;");
+    });
+  });
+
+  describe(nameof<JsxElement>("toJsxFragment"), () => {
+    function doTest(text: string, expected: string) {
+      const { descendant, sourceFile } = getInfo(text);
+      const result = descendant.toJsxFragment();
+      expect(descendant.wasForgotten()).to.be.true;
+      expect(result.wasForgotten()).to.be.false;
+      expect(Node.isJsxFragment(result)).to.be.true;
+      expect(sourceFile.getFullText()).to.equal(expected);
+      return { result, sourceFile };
+    }
+
+    it("should convert an empty element", () => {
+      doTest("const v = <div></div>;", "const v = <></>;");
+    });
+
+    it("should remove tag name, type arguments, and attributes while preserving body", () => {
+      doTest(`const v = <div className="a" {...props}>hello</div>;`, "const v = <>hello</>;");
+      doTest("const v = <Select<string, number> a={1}><span>x</span></Select>;", "const v = <><span>x</span></>;");
+      doTest("const v = <Foo.Bar><span>x</span></Foo.Bar>;", "const v = <><span>x</span></>;");
+      doTest("const v = <svg:g><path /></svg:g>;", "const v = <><path /></>;");
+    });
+
+    it("should preserve multiline body indentation and comments and forget old descendants", () => {
+      const { descendant, sourceFile } = getInfo(
+        "function f() {\n    return (\n        <div className=\"a\">\n            {/* comment */}\n            <span>hello</span>\n        </div>\n    );\n}",
+      );
+      const opening = descendant.getOpeningElement();
+      const closing = descendant.getClosingElement();
+      const span = descendant.getJsxChildren({ includeTriviaWhiteSpaces: false })[1];
+
+      const fragment = descendant.toJsxFragment();
+
+      expect(descendant.wasForgotten()).to.be.true;
+      expect(opening.wasForgotten()).to.be.true;
+      expect(closing.wasForgotten()).to.be.true;
+      expect(span.wasForgotten()).to.be.true;
+      expect(fragment.wasForgotten()).to.be.false;
+      expect(sourceFile.getFullText()).to.equal(
+        "function f() {\n    return (\n        <>\n            {/* comment */}\n            <span>hello</span>\n        </>\n    );\n}",
+      );
+    });
+
+    it("should convert in expression contexts and keep siblings valid", () => {
+      doTest("const f = () => <div>x</div>;", "const f = () => <>x</>;");
+      doTest("const v = /* lead */ <div>x</div> /* trail */;", "const v = /* lead */ <>x</> /* trail */;");
+      doTest("const v = <A b=<div>x</div> />;", "const v = <A b=<>x</> />;");
+
+      const { descendant, sourceFile } = getInfo("const v = <div>\n    <a />\n    <section><span>x</span></section>\n    <b />\n</div>;");
+      const [a, section, b] = descendant.getJsxChildren({ includeTriviaWhiteSpaces: false });
+      const fragment = (section as JsxElement).toJsxFragment();
+      expect(section.wasForgotten()).to.be.true;
+      expect(a.wasForgotten()).to.be.false;
+      expect(b.wasForgotten()).to.be.false;
+      expect(descendant.wasForgotten()).to.be.false;
+      expect(fragment.getText()).to.equal("<><span>x</span></>");
+      expect(sourceFile.getFullText()).to.equal("const v = <div>\n    <a />\n    <><span>x</span></>\n    <b />\n</div>;");
+    });
+  });
+
+  describe(nameof<JsxElement>("getBodyText"), () => {
+    function doTest(text: string, expected: string) {
+      const { descendant } = getInfo(text);
+      expect(descendant.getBodyText()).to.equal(expected);
+    }
+
+    it("should get the body text without leading indentation", () => {
+      doTest("const v = <div></div>;", "");
+      doTest("const v = <div>   </div>;", "");
+      doTest("const v = <div><Inner /></div>;", "<Inner />");
+      doTest("const v = <div>\n    <Inner />\n    <span>hello</span>\n</div>;", "<Inner />\n<span>hello</span>");
+      doTest(
+        "function f() {\n    return (\n        <div>\n            <Inner />\n            <span>\n                hi\n            </span>\n        </div>\n    );\n}",
+        "<Inner />\n<span>\n    hi\n</span>",
+      );
     });
   });
 
@@ -890,18 +1177,38 @@ describe("JsxElement", () => {
         bodyText: "<newElement />",
         children: undefined,
         name: "newName",
+        typeArguments: ["string", "number"],
       };
-      doTest("const v = <div a1 a2><inner /></div>", structure, "const v = <newName attr>\n    <newElement />\n</newName>");
+      doTest("const v = <div a1 a2><inner /></div>", structure, "const v = <newName<string, number> attr>\n    <newElement />\n</newName>");
     });
 
-    it("should preserve type arguments when updating name and attributes", () => {
-      const structure: OptionalKindAndTrivia<MakeRequired<JsxElementStructure>> = {
-        attributes: [{ name: "attr" }],
-        bodyText: "<newElement />",
-        children: undefined,
-        name: "NewSelect",
-      };
-      doTest("const v = <Select<string> a1 a2><inner /></Select>", structure, "const v = <NewSelect<string> attr>\n    <newElement />\n</NewSelect>");
+    it("should preserve type arguments when updating name and attributes without specifying typeArguments", () => {
+      doTest(
+        "const v = <Select<string> a1 a2><inner /></Select>",
+        {
+          attributes: [{ name: "attr" }],
+          bodyText: "<newElement />",
+          children: undefined,
+          name: "NewSelect",
+        },
+        "const v = <NewSelect<string> attr>\n    <newElement />\n</NewSelect>",
+      );
+    });
+
+    it("should set, replace, and clear typeArguments", () => {
+      doTest("const v = <Select a1><inner /></Select>", { typeArguments: ["string"] }, "const v = <Select<string> a1><inner /></Select>");
+      doTest(
+        "const v = <Select<string> a1><inner /></Select>",
+        { typeArguments: ["number", "boolean"] },
+        "const v = <Select<number, boolean> a1><inner /></Select>",
+      );
+      doTest("const v = <Select<string> a1><inner /></Select>", { typeArguments: [] }, "const v = <Select a1><inner /></Select>");
+      doTest("const v = <Select<string> a1><inner /></Select>", { typeArguments: undefined }, "const v = <Select a1><inner /></Select>");
+      doTest("const v = <Select><inner /></Select>", { typeArguments: undefined }, "const v = <Select><inner /></Select>");
+
+      const { descendant, sourceFile } = getInfo("const v = <Select<string, number> a={1}><inner /></Select>;");
+      descendant.set(descendant.getStructure());
+      expect(sourceFile.getFullText()).to.equal("const v = <Select<string, number> a={1}>\n    <inner />\n</Select>;");
     });
 
     it("should set children from structures, strings, and writer functions", () => {
@@ -1011,16 +1318,18 @@ describe("JsxElement", () => {
         children: undefined,
         bodyText: "",
         name: "div",
+        typeArguments: undefined,
       });
     });
 
     it("should get when has everything", () => {
-      doTest("const v = <div a><Inner /></div>", {
+      doTest("const v = <div<string, number> a><Inner /></div>", {
         kind: StructureKind.JsxElement,
         attributes: [{ name: "a" }],
         children: undefined,
         bodyText: "<Inner />",
         name: "div",
+        typeArguments: ["string", "number"],
       });
     });
 
@@ -1036,6 +1345,7 @@ const v = <div>
         children: undefined,
         bodyText: "<Inner />\n<div></div>",
         name: "div",
+        typeArguments: undefined,
       });
     });
   });

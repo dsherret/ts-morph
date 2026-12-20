@@ -309,13 +309,13 @@ function forJSDoc<TStructure>(structure: JSDocStructure, callback: (structure: S
 
 /** @generated */
 function forJsxElement<TStructure>(structure: JsxElementStructure, callback: (structure: Structures) => TStructure | void): TStructure | undefined {
-  return forAllUnknownKindIfStructure(structure.attributes, callback)
-    || forAllUnknownKindIfStructure(structure.children, callback);
+  return forAllUnknownKindIfStructure(structure.attributes, callback, StructureKind.JsxAttribute)
+    || forAllUnknownKindIfStructure(structure.children, callback, StructureKind.JsxElement);
 }
 
 /** @generated */
 function forJsxFragment<TStructure>(structure: JsxFragmentStructure, callback: (structure: Structures) => TStructure | void): TStructure | undefined {
-  return forAllUnknownKindIfStructure(structure.children, callback);
+  return forAllUnknownKindIfStructure(structure.children, callback, StructureKind.JsxElement);
 }
 
 /** @generated */
@@ -325,7 +325,7 @@ function forJsxSelfClosingElement<TStructure>(structure: JsxSelfClosingElementSt
 
 /** @generated */
 function forJsxAttributedNode<TStructure>(structure: JsxAttributedNodeStructure, callback: (structure: Structures) => TStructure | void): TStructure | undefined {
-  return forAllUnknownKindIfStructure(structure.attributes, callback);
+  return forAllUnknownKindIfStructure(structure.attributes, callback, StructureKind.JsxAttribute);
 }
 
 /** @generated */
@@ -442,7 +442,11 @@ function forAllIfStructure<T extends OptionalKind<Structures>, TStructure>(
 
     for (const value of values) {
         if (isStructure(value)) {
-            const result = callback(ensureKind(value, kind));
+            const result = callback(value);
+            if (result)
+                return result;
+        } else if (isStructureObject(value) && value.kind == null) {
+            const result = callback(ensureKind(value, kind) as Structures);
             if (result)
                 return result;
         }
@@ -451,13 +455,21 @@ function forAllIfStructure<T extends OptionalKind<Structures>, TStructure>(
     return undefined;
 }
 
-function forAllUnknownKindIfStructure<TStructure>(values: unknown, callback: (structure: Structures) => TStructure | void): TStructure | undefined {
+function forAllUnknownKindIfStructure<TStructure>(
+    values: unknown,
+    callback: (structure: Structures) => TStructure | void,
+    defaultKind?: StructureKind
+): TStructure | undefined {
     if (values == null || !(values instanceof Array))
         return;
 
     for (const value of values) {
         if (isStructure(value)) {
             const result = callback(value);
+            if (result)
+                return result;
+        } else if (defaultKind != null && isStructureObject(value) && value.kind == null) {
+            const result = callback(ensureKind(value, defaultKind) as Structures);
             if (result)
                 return result;
         }
@@ -474,4 +486,8 @@ function ensureKind<T extends OptionalKind<Structures>>(structure: T, kind: Excl
 
 function isStructure(value: any): value is Structures {
     return value != null && typeof value.kind === "number";
+}
+
+function isStructureObject(value: unknown): value is OptionalKind<Structures> {
+    return typeof value === "object" && value != null && !Array.isArray(value);
 }

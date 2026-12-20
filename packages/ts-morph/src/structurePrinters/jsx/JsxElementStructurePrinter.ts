@@ -7,6 +7,8 @@ export class JsxElementStructurePrinter extends NodePrinter<OptionalKind<JsxElem
   protected printTextInternal(writer: CodeBlockWriter, structure: OptionalKind<JsxElementStructure>) {
     writer.hangingIndent(() => {
       writer.write(`<${structure.name}`);
+      if (structure.typeArguments != null && structure.typeArguments.length > 0)
+        writer.write(`<${structure.typeArguments.join(", ")}>`);
       if (structure.attributes)
         this.#printAttributes(writer, structure.attributes);
       writer.write(">");
