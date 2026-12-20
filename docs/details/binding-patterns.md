@@ -157,6 +157,18 @@ const references = bindingElement.findReferences();
 const referenceNodes = bindingElement.findReferencesAsNodes();
 ```
 
+When a `VariableDeclaration`, `ParameterDeclaration`, or `BindingElement` has an `ObjectBindingPattern` or `ArrayBindingPattern` as its name node, calling `.rename("newName")` replaces the binding pattern with that identifier and rewrites references to each bound identifier into property or element accesses on it:
+
+```ts
+// const { a, b: c } = { a: 1, b: 2 };
+// console.log(a, c);
+variableDeclaration.rename("d");
+// const d = { a: 1, b: 2 };
+// console.log(d.a, d.b);
+```
+
+Binding patterns containing rest elements (`...rest`) or default initializers (`{ a = 1 }`) throw a `NotImplementedError`.
+
 #### Removing
 
 Remove a binding element from an object or array binding pattern by calling `.remove()`:

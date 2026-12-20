@@ -3,9 +3,15 @@ import { replaceSourceFileTextForRename } from "../../../../manipulation";
 import { RenameLocation, RenameOptions } from "../../../tools";
 import { Node } from "../../common";
 import { SourceFile } from "../../module";
+import { renameBindingPattern } from "./renameBindingPattern";
 
 export function renameNode(node: Node, newName: string, options?: RenameOptions) {
   errors.throwIfWhitespaceOrNotString(newName, "newName");
+
+  if (Node.isObjectBindingPattern(node) || Node.isArrayBindingPattern(node)) {
+    renameBindingPattern(node, newName, options);
+    return;
+  }
 
   if (node.getText() === newName)
     return;
