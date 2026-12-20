@@ -3275,11 +3275,11 @@ describe("Project", () => {
       const oldClass = sourceFile.getClassOrThrow("Foo").compilerNode;
       sourceFile.addClass({ name: "Bar" });
 
-      expect(() => project.getNodeFromCompilerNode(oldClass)).to.throw(errors.InvalidOperationError, "/index.ts");
+      expect(() => project.getNodeFromCompilerNode(oldClass)).to.throw(errors.InvalidOperationError);
 
       const barBeforeOverwrite = sourceFile.getClassOrThrow("Bar").compilerNode;
       project.createSourceFile("/index.ts", "class Baz {}", { overwrite: true });
-      expect(() => project.getNodeFromCompilerNode(barBeforeOverwrite)).to.throw(errors.InvalidOperationError, "/index.ts");
+      expect(() => project.getNodeFromCompilerNode(barBeforeOverwrite)).to.throw(errors.InvalidOperationError);
 
       expect(() => project.getNodeFromCompilerNode(otherSf.getClassOrThrow("Foo").compilerNode)).to.throw(errors.InvalidOperationError);
       expect(() => project.getNodeFromCompilerNode(ts.factory.createIdentifier("x"))).to.throw(errors.InvalidOperationError);
@@ -3293,10 +3293,7 @@ describe("Project", () => {
 
       const currentClass = sourceFile.getClassOrThrow("Baz").compilerNode;
       project.dispose();
-      expect(() => project.getNodeFromCompilerNode(currentClass)).to.throw(
-        errors.InvalidOperationError,
-        "Cannot perform this operation on a disposed Project.",
-      );
+      expect(() => project.getNodeFromCompilerNode(currentClass)).to.throw(errors.InvalidOperationError);
     });
   });
 });

@@ -348,34 +348,36 @@ export class CompilerFactory {
   getValidatedNodeFromCompilerNode<NodeType extends ts.Node>(compilerNode: NodeType): CompilerNodeToWrappedType<NodeType> {
     if (compilerNode == null)
       throw new errors.InvalidOperationError("The provided compiler node cannot be null or undefined.");
-    if (
-      typeof compilerNode !== "object"
-      || typeof compilerNode.kind !== "number"
-      || typeof compilerNode.pos !== "number"
-      || typeof compilerNode.end !== "number"
-    ) {
-      throw new errors.InvalidOperationError("The provided value is not a valid compiler node.");
-    }
+
+    const cachedNode = this.#nodeCache.get(compilerNode);
+    if (cachedNode != null)
+      return cachedNode as CompilerNodeToWrappedType<NodeType>;
+
+    if (compilerNode.kind === SyntaxKind.SourceFile)
+      throw new errors.InvalidOperationError("The provided compiler node does not belong to a source file in this project or is out of date.");
+
     if ((compilerNode.flags & ts.NodeFlags.Synthesized) !== 0 || !(compilerNode.pos >= 0) || !(compilerNode.end >= compilerNode.pos))
-      throw new errors.InvalidOperationError("Cannot get a wrapped node from a synthesized compiler node.");
+      throw new errors.InvalidOperationError("Cannot get a wrapped node from a synthesized or invalid compiler node.");
 
-    const { rootSourceFile, chainToRoot } = getRootSourceFileAndChain(compilerNode);
-    const wrappedSourceFile = this.#getValidatedSourceFile(rootSourceFile);
-
-    if ((compilerNode as ts.Node) === rootSourceFile)
-      return wrappedSourceFile as Node as CompilerNodeToWrappedType<NodeType>;
-
-    const existingNode = this.#nodeCache.get(compilerNode);
-    if (
-      existingNode != null
-      && !existingNode.wasForgotten()
-      && existingNode._sourceFile === wrappedSourceFile
-      && existingNode.compilerNode === compilerNode
-    ) {
-      return existingNode as CompilerNodeToWrappedType<NodeType>;
+    let current: ts.Node | undefined = compilerNode.parent;
+    let wrappedSourceFile: SourceFile | undefined;
+    while (current != null) {
+      const cachedAncestor = this.#nodeCache.get(current);
+      if (cachedAncestor != null) {
+        wrappedSourceFile = cachedAncestor._sourceFile;
+        break;
+      }
+      current = current.parent;
     }
 
-    this.#verifyNodeInSourceFileAst(chainToRoot, rootSourceFile, wrappedSourceFile);
+    if (wrappedSourceFile == null)
+      throw new errors.InvalidOperationError("The provided compiler node does not belong to a source file in this project or is out of date.");
+
+    // track parent tokens in ExtendedParser so wrapped tokens, syntax lists, and JSDoc nodes stay synced across manipulations and forget()
+    const tokenHost = getTokenTrackingHost(compilerNode);
+    if (tokenHost != null && !ExtendedParser.hasParsedTokens(tokenHost))
+      ExtendedParser.getCompilerChildren(tokenHost, wrappedSourceFile.compilerNode);
+
     return this.getNodeFromCompilerNode(compilerNode, wrappedSourceFile);
   }
 
@@ -877,51 +879,6 @@ export class CompilerFactory {
     }
   }
 
-  #getValidatedSourceFile(rootSourceFile: ts.SourceFile): SourceFile {
-    const cachedNode = this.#nodeCache.get(rootSourceFile);
-    if (cachedNode != null && !cachedNode.wasForgotten() && cachedNode.getKind() === SyntaxKind.SourceFile && cachedNode.compilerNode === rootSourceFile)
-      return cachedNode as SourceFile;
-
-    const existingAtPath = typeof rootSourceFile.fileName === "string" && rootSourceFile.fileName.length > 0
-      ? this.#sourceFileCacheByFilePath.get(rootSourceFile.fileName as StandardizedFilePath)
-        ?? this.getSourceFileFromCacheFromFilePath(rootSourceFile.fileName as StandardizedFilePath)
-      : undefined;
-    if (existingAtPath != null) {
-      throw new errors.InvalidOperationError(
-        `The provided compiler node is out of date or does not belong to this project's current source file: ${existingAtPath.getFilePath()}`,
-      );
-    }
-
-    throw new errors.InvalidOperationError(
-      "The provided compiler node does not belong to a source file in this project or is out of date.",
-    );
-  }
-
-  #verifyNodeInSourceFileAst(chainToRoot: ts.Node[], rootSourceFile: ts.SourceFile, wrappedSourceFile: SourceFile) {
-    // cached ancestors for this source file are already verified in the AST, so only check links below the closest one
-    let startIndex = chainToRoot.length - 1;
-    for (let i = 1; i < chainToRoot.length; i++) {
-      const ancestor = chainToRoot[i];
-      const cachedAncestor = this.#nodeCache.get(ancestor);
-      if (
-        cachedAncestor != null
-        && !cachedAncestor.wasForgotten()
-        && cachedAncestor._sourceFile === wrappedSourceFile
-        && cachedAncestor.compilerNode === ancestor
-      ) {
-        startIndex = i - 1;
-        break;
-      }
-    }
-
-    for (let i = startIndex; i >= 0; i--) {
-      const child = chainToRoot[i];
-      const parent = i === chainToRoot.length - 1 ? rootSourceFile : chainToRoot[i + 1];
-      if (!isValidChildOfParent(parent, child, rootSourceFile))
-        throw new errors.InvalidOperationError("The provided compiler node is not part of the current source file's AST.");
-    }
-  }
-
   #isUnaddedTsConfigSourceFile(file: ts.SourceFile | undefined) {
     return file != null
       && "configFileSpecs" in file
@@ -929,67 +886,23 @@ export class CompilerFactory {
   }
 }
 
-function getRootSourceFileAndChain(compilerNode: ts.Node) {
-  const chainToRoot: ts.Node[] = [];
-  const visited = new Set<ts.Node>();
-  let current: ts.Node = compilerNode;
-
-  while (current.kind !== SyntaxKind.SourceFile) {
-    if (visited.has(current))
-      throw new errors.InvalidOperationError("The provided compiler node has a circular parent reference.");
-    visited.add(current);
-    chainToRoot.push(current);
-
-    const parent = current.parent;
-    if (parent == null || typeof parent !== "object" || typeof parent.kind !== "number")
-      throw new errors.InvalidOperationError("The provided compiler node is not attached to a source file.");
-    current = parent;
-  }
-
-  return {
-    rootSourceFile: current as ts.SourceFile,
-    chainToRoot,
-  };
+function getTokenTrackingHost(compilerNode: ts.Node): ts.Node | undefined {
+  if (compilerNode.kind === SyntaxKind.SyntaxList || compilerNode.kind === SyntaxKind.JSDoc)
+    return compilerNode.parent;
+  if (compilerNode.kind >= SyntaxKind.FirstJSDocTagNode && compilerNode.kind <= SyntaxKind.LastJSDocTagNode)
+    return compilerNode.parent.kind === SyntaxKind.JSDoc ? compilerNode.parent.parent : undefined;
+  if (isPunctuationOrKeywordToken(compilerNode.kind) && !isDirectForEachChild(compilerNode.parent, compilerNode))
+    return compilerNode.parent;
+  return undefined;
 }
 
-function isValidChildOfParent(parent: ts.Node, child: ts.Node, sourceFile: ts.SourceFile): boolean {
-  if (isCommentNode(child)) {
-    return CommentNodeParser.shouldParseChildren(parent)
-      && CommentNodeParser.hasParsedChildren(parent)
-      && CommentNodeParser.getOrParseChildren(parent, sourceFile).includes(child);
-  }
+function isPunctuationOrKeywordToken(kind: SyntaxKind) {
+  return (kind >= SyntaxKind.FirstPunctuation && kind <= SyntaxKind.LastPunctuation)
+    || (kind >= SyntaxKind.FirstKeyword && kind <= SyntaxKind.LastKeyword);
+}
 
-  let found = false;
-  parent.forEachChild(c => {
-    if (c === child) {
-      found = true;
-      return true;
-    }
-    return undefined;
-  });
-  if (found)
-    return true;
-
-  if (!(child.pos >= parent.pos && child.end <= parent.end))
-    return false;
-
-  // use ExtendedParser so token and JSDoc parsing stays tracked for subsequent manipulations and forget()
-  const children = ExtendedParser.getCompilerChildren(parent, sourceFile);
-  if (children.includes(child))
-    return true;
-
-  for (const directChild of children) {
-    if (
-      directChild.kind === SyntaxKind.SyntaxList
-      && child.pos >= directChild.pos
-      && child.end <= directChild.end
-      && ExtendedParser.getCompilerChildren(directChild, sourceFile).includes(child)
-    ) {
-      return true;
-    }
-  }
-
-  return false;
+function isDirectForEachChild(parent: ts.Node, child: ts.Node) {
+  return parent.forEachChild(c => c === child ? true : undefined) === true;
 }
 
 function isCommentNode(node: ts.Node): node is CompilerCommentNode {

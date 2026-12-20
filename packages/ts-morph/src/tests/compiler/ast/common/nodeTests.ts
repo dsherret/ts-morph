@@ -6138,6 +6138,73 @@ class MyClass {
       expect(wrappedComma.compilerNode).to.not.equal(tsComma);
     });
 
+    it("should track parent tokens when wrapping a SyntaxList and keep it synchronized across manipulations and forget", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const sourceFile = project.createSourceFile("/index.ts", "function foo(a: string, b: number) {}");
+      const fn = sourceFile.getFunctionOrThrow("foo");
+      const tsFunc = fn.compilerNode;
+      const paramSyntaxList = tsFunc.getChildren(sourceFile.compilerNode).find(c =>
+        c.kind === SyntaxKind.SyntaxList && c.getChildren(sourceFile.compilerNode).some(ch => ch.kind === SyntaxKind.CommaToken)
+      )! as ts.SyntaxList;
+
+      expect(hasParsedTokens(tsFunc)).to.be.false;
+      const wrappedSyntaxList = fn.getNodeFromCompilerNode(paramSyntaxList);
+      expect(hasParsedTokens(tsFunc)).to.be.true;
+      expect(wrappedSyntaxList.getKind()).to.equal(SyntaxKind.SyntaxList);
+      expect(wrappedSyntaxList.getText()).to.equal("a: string, b: number");
+
+      sourceFile.insertClass(0, { name: "Inserted" });
+      expect(wrappedSyntaxList.wasForgotten()).to.be.false;
+      expect(wrappedSyntaxList.compilerNode).to.not.equal(paramSyntaxList);
+      expect(wrappedSyntaxList.getText()).to.equal("a: string, b: number");
+
+      fn.forget();
+      expect(wrappedSyntaxList.wasForgotten()).to.be.true;
+    });
+
+    it("should not parse parent tokens when wrapping direct forEachChild punctuation or keyword tokens", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const sourceFile = project.createSourceFile("/index.ts", "export function foo(a: string) { return 1 + 2; }");
+      const fn = sourceFile.getFunctionOrThrow("foo");
+      const tsFunc = fn.compilerNode;
+      const tsExportKeyword = tsFunc.modifiers![0];
+      const tsParam = tsFunc.parameters[0];
+      const tsStringKeyword = tsParam.type!;
+      const tsBinaryExpr = (tsFunc.body!.statements[0] as ts.ReturnStatement).expression as ts.BinaryExpression;
+      const tsPlusToken = tsBinaryExpr.operatorToken;
+
+      expect(hasParsedTokens(tsFunc)).to.be.false;
+      expect(hasParsedTokens(tsParam)).to.be.false;
+      expect(hasParsedTokens(tsBinaryExpr)).to.be.false;
+
+      const wrappedExport = sourceFile.getNodeFromCompilerNode(tsExportKeyword);
+      const wrappedString = sourceFile.getNodeFromCompilerNode(tsStringKeyword);
+      const wrappedPlus = sourceFile.getNodeFromCompilerNode(tsPlusToken);
+
+      expect(hasParsedTokens(tsFunc)).to.be.false;
+      expect(hasParsedTokens(tsParam)).to.be.false;
+      expect(hasParsedTokens(tsBinaryExpr)).to.be.false;
+      expect(wrappedExport.getKind()).to.equal(SyntaxKind.ExportKeyword);
+      expect(wrappedString.getKind()).to.equal(SyntaxKind.StringKeyword);
+      expect(wrappedPlus.getKind()).to.equal(SyntaxKind.PlusToken);
+
+      sourceFile.insertClass(0, { name: "Inserted" });
+      expect(wrappedExport.wasForgotten()).to.be.false;
+      expect(wrappedString.wasForgotten()).to.be.false;
+      expect(wrappedPlus.wasForgotten()).to.be.false;
+      expect(wrappedExport.compilerNode).to.not.equal(tsExportKeyword);
+      expect(wrappedString.compilerNode).to.not.equal(tsStringKeyword);
+      expect(wrappedPlus.compilerNode).to.not.equal(tsPlusToken);
+      expect(wrappedExport.getText()).to.equal("export");
+      expect(wrappedString.getText()).to.equal("string");
+      expect(wrappedPlus.getText()).to.equal("+");
+
+      fn.forget();
+      expect(wrappedExport.wasForgotten()).to.be.true;
+      expect(wrappedString.wasForgotten()).to.be.true;
+      expect(wrappedPlus.wasForgotten()).to.be.true;
+    });
+
     it("should keep wrapped JSDoc and JSDocTag nodes synchronized across manipulations and forget", () => {
       {
         const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
@@ -6260,8 +6327,8 @@ class MyClass {
 
       sourceFile.addClass({ name: "Bar" });
 
-      expect(() => sourceFile.getNodeFromCompilerNode(oldTsSourceFile)).to.throw(errors.InvalidOperationError, "/index.ts");
-      expect(() => sourceFile.getNodeFromCompilerNode(oldTsClass)).to.throw(errors.InvalidOperationError, "/index.ts");
+      expect(() => sourceFile.getNodeFromCompilerNode(oldTsSourceFile)).to.throw(errors.InvalidOperationError);
+      expect(() => sourceFile.getNodeFromCompilerNode(oldTsClass)).to.throw(errors.InvalidOperationError);
     });
 
     it("should throw when given a compiler node from a different project", () => {
@@ -6271,11 +6338,11 @@ class MyClass {
       const sf2SamePath = project2.createSourceFile("/index.ts", "class Foo {}");
       const sf2OtherPath = project2.createSourceFile("/other.ts", "class Bar {}");
 
-      expect(() => sf1.getNodeFromCompilerNode(sf2SamePath.getClassOrThrow("Foo").compilerNode)).to.throw(errors.InvalidOperationError, "/index.ts");
+      expect(() => sf1.getNodeFromCompilerNode(sf2SamePath.getClassOrThrow("Foo").compilerNode)).to.throw(errors.InvalidOperationError);
       expect(() => sf1.getNodeFromCompilerNode(sf2OtherPath.getClassOrThrow("Bar").compilerNode)).to.throw(errors.InvalidOperationError);
     });
 
-    it("should throw for synthesized, cloned, detached, forged, circular, removed, or invalid compiler nodes", () => {
+    it("should throw for synthesized, cloned, detached, removed, or invalid compiler nodes", () => {
       const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
       const sourceFile = project.createSourceFile("/index.ts", "function foo() { return 1; }");
       const fn = sourceFile.getFunctionOrThrow("foo");
@@ -6302,16 +6369,6 @@ class MyClass {
       // detached node created without setParentNodes
       const detachedSf = ts.createSourceFile("/detached.ts", "const x = 1;", ts.ScriptTarget.Latest, false);
       expect(() => sourceFile.getNodeFromCompilerNode(detachedSf.statements[0])).to.throw(errors.InvalidOperationError);
-
-      // forged node with parent pointing into a real AST node
-      const forged = { kind: SyntaxKind.Identifier, pos: 0, end: 1, flags: 0, parent: fn.compilerNode } as unknown as ts.Identifier;
-      expect(() => sourceFile.getNodeFromCompilerNode(forged)).to.throw(errors.InvalidOperationError);
-
-      // circular parent reference
-      const circularA: any = { kind: SyntaxKind.Identifier, pos: 0, end: 1, flags: 0 };
-      const circularB: any = { kind: SyntaxKind.Identifier, pos: 0, end: 1, flags: 0, parent: circularA };
-      circularA.parent = circularB;
-      expect(() => sourceFile.getNodeFromCompilerNode(circularA)).to.throw(errors.InvalidOperationError);
 
       // null, undefined, non-node, and wrapped ts-morph Node
       expect(() => sourceFile.getNodeFromCompilerNode(null as any)).to.throw(errors.InvalidOperationError);

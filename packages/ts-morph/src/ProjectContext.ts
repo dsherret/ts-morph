@@ -147,13 +147,6 @@ export class ProjectContext {
   }
 
   /**
-   * Gets if the project context has been disposed.
-   */
-  isDisposed() {
-    return this.#isDisposed;
-  }
-
-  /**
    * Gets if a custom resolution host was provided.
    */
   hasCustomResolutionHost() {

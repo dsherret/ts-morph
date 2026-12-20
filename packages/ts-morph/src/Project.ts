@@ -763,8 +763,6 @@ export class Project {
    * @param compilerNode - Compiler node to get the wrapped node for.
    */
   getNodeFromCompilerNode<NodeType extends ts.Node = ts.Node>(compilerNode: NodeType): CompilerNodeToWrappedType<NodeType> {
-    if (this._context.isDisposed())
-      throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Project.");
     return this._context.compilerFactory.getValidatedNodeFromCompilerNode(compilerNode);
   }
 
