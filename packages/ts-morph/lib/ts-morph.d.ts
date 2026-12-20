@@ -10486,6 +10486,12 @@ export declare class TypeChecker {
    */
   getIndexInfoOfTypeOrThrow(type: Type, kind: IndexKind, message?: string | (() => string)): IndexInfo;
   /**
+   * Gets the index type of a type for the specified index kind.
+   * @param type - Type.
+   * @param kind - Index kind.
+   */
+  getIndexTypeOfType(type: Type, kind: IndexKind): Type | undefined;
+  /**
    * Gets the type text
    * @param type - Type to get the text of.
    * @param enclosingNode - Enclosing node.
@@ -10731,6 +10737,11 @@ export declare class Type<TType extends ts.Type = ts.Type> {
   getStringIndexType(): Type | undefined;
   /** Gets the symbol index type. */
   getSymbolIndexType(): Type | undefined;
+  /**
+   * Gets the index type for the specified index kind.
+   * @param kind - Index kind.
+   */
+  getIndexTypeOfType(kind: IndexKind): Type | undefined;
   /** Gets the index infos of the type. */
   getIndexInfos(): IndexInfo[];
   /**

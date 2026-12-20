@@ -26,6 +26,7 @@ import {
   ImportDeclaration,
   ImportSpecifier,
   IndentationText,
+  IndexKind,
   IndexSignatureDeclaration,
   InterfaceDeclaration,
   JSDoc,

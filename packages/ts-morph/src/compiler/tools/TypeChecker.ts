@@ -198,6 +198,16 @@ export class TypeChecker {
   }
 
   /**
+   * Gets the index type of a type for the specified index kind.
+   * @param type - Type.
+   * @param kind - Index kind.
+   */
+  getIndexTypeOfType(type: Type, kind: IndexKind): Type | undefined {
+    const indexType = this.compilerObject.getIndexTypeOfType(type.compilerType, kind);
+    return indexType == null ? undefined : this.#context.compilerFactory.getType(indexType);
+  }
+
+  /**
    * Gets the type text
    * @param type - Type to get the text of.
    * @param enclosingNode - Enclosing node.

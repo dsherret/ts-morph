@@ -167,6 +167,12 @@ const numberIndexType = type.getNumberIndexType();
 const symbolIndexType = type.getSymbolIndexType();
 ```
 
+Or get the string or number index type by `IndexKind`:
+
+```ts
+const indexType = type.getIndexTypeOfType(IndexKind.String);
+```
+
 ### Tuple element types
 
 ```ts

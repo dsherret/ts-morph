@@ -252,6 +252,14 @@ export class Type<TType extends ts.Type = ts.Type> {
   }
 
   /**
+   * Gets the index type for the specified index kind.
+   * @param kind - Index kind.
+   */
+  getIndexTypeOfType(kind: IndexKind): Type | undefined {
+    return this._context.typeChecker.getIndexTypeOfType(this, kind);
+  }
+
+  /**
    * Gets the index infos of the type.
    */
   getIndexInfos(): IndexInfo[] {
