@@ -4,7 +4,9 @@ import { CallLikeExpression } from "../ast/aliases";
 import { Node } from "../ast/common";
 import { EnumMember } from "../ast/enum";
 import { Expression } from "../ast/expression";
+import { ParameterDeclaration } from "../ast/function";
 import { ExportSpecifier } from "../ast/module";
+import { TypeNode } from "../ast/type";
 import { Signature, Symbol } from "../symbols";
 import { IndexInfo, Type, TypePredicate } from "../types";
 
@@ -125,6 +127,14 @@ export class TypeChecker {
   }
 
   /**
+   * Gets the type from a type node.
+   * @param node - Type node to get the type from.
+   */
+  getTypeFromTypeNode(node: TypeNode): Type {
+    return this.#context.compilerFactory.getType(this.compilerObject.getTypeFromTypeNode(node.compilerNode));
+  }
+
+  /**
    * Gets the contextual type of an expression.
    * @param expression - Expression.
    */
@@ -197,11 +207,46 @@ export class TypeChecker {
   }
 
   /**
+   * Gets the root symbols of a symbol (for example, the underlying property symbols of a synthetic union, intersection, spread, or mapped property).
+   * @param symbol - Symbol to get the root symbols of.
+   */
+  getRootSymbols(symbol: Symbol): Symbol[] {
+    return this.compilerObject.getRootSymbols(symbol.compilerSymbol).map(s => this.#context.compilerFactory.getSymbol(s));
+  }
+
+  /**
    * Gets the properties of a type.
    * @param type - Type.
    */
   getPropertiesOfType(type: Type) {
     return this.compilerObject.getPropertiesOfType(type.compilerType).map(p => this.#context.compilerFactory.getSymbol(p));
+  }
+
+  /**
+   * Gets the private identifier property symbol of a type (ex. `#secret`) as resolved at the specified location,
+   * or returns undefined if it does not exist or is not accessible at that location.
+   * @param leftType - Type to look up the private identifier property on.
+   * @param name - Name of the private identifier property (including the leading `#`).
+   * @param location - Lexical location used to resolve private identifier scope.
+   */
+  getPrivateIdentifierPropertyOfType(leftType: Type, name: string, location: Node): Symbol | undefined {
+    const symbol = this.compilerObject.getPrivateIdentifierPropertyOfType(leftType.compilerType, name, location.compilerNode);
+    return symbol == null ? undefined : this.#context.compilerFactory.getSymbol(symbol);
+  }
+
+  /**
+   * Gets the private identifier property symbol of a type (ex. `#secret`) as resolved at the specified location,
+   * or throws if it does not exist or is not accessible at that location.
+   * @param leftType - Type to look up the private identifier property on.
+   * @param name - Name of the private identifier property (including the leading `#`).
+   * @param location - Lexical location used to resolve private identifier scope.
+   * @param message - Optional error message.
+   */
+  getPrivateIdentifierPropertyOfTypeOrThrow(leftType: Type, name: string, location: Node, message?: string | (() => string)): Symbol {
+    return errors.throwIfNullOrUndefined(
+      this.getPrivateIdentifierPropertyOfType(leftType, name, location),
+      message ?? (() => `Expected to find private identifier property '${name}'.`),
+    );
   }
 
   /**
@@ -319,6 +364,17 @@ export class TypeChecker {
   }
 
   /**
+   * Gets the text of a symbol.
+   * @param symbol - Symbol to get the text of.
+   * @param enclosingDeclaration - Enclosing declaration used to determine the scope.
+   * @param meaning - Meaning of the symbol.
+   * @param flags - Format flags for the symbol text.
+   */
+  symbolToString(symbol: Symbol, enclosingDeclaration?: Node, meaning?: SymbolFlags, flags?: ts.SymbolFormatFlags): string {
+    return this.compilerObject.symbolToString(symbol.compilerSymbol, enclosingDeclaration?.compilerNode, meaning, flags);
+  }
+
+  /**
    * Gets a signature from a node.
    * @param node - Node to get the signature from.
    */
@@ -375,6 +431,46 @@ export class TypeChecker {
   }
 
   /**
+   * Gets the base constraint of a type, or returns undefined if it does not have one.
+   * @param type - Type to get the base constraint of.
+   */
+  getBaseConstraintOfType(type: Type): Type | undefined {
+    const constraint = this.compilerObject.getBaseConstraintOfType(type.compilerType);
+    return constraint == null ? undefined : this.#context.compilerFactory.getType(constraint);
+  }
+
+  /**
+   * Gets the base constraint of a type, or throws if it does not have one.
+   * @param type - Type to get the base constraint of.
+   * @param message - Optional error message.
+   */
+  getBaseConstraintOfTypeOrThrow(type: Type, message?: string | (() => string)): Type {
+    return errors.throwIfNullOrUndefined(this.getBaseConstraintOfType(type), message ?? "Expected to find a base constraint.");
+  }
+
+  /**
+   * Gets the default type of a type parameter, or returns undefined if it does not have one or is not a type parameter.
+   * @param type - Type parameter to get the default type of.
+   */
+  getDefaultFromTypeParameter(type: Type): Type | undefined {
+    const compilerObject = this.compilerObject;
+    if (!type.isTypeParameter())
+      return undefined;
+
+    const defaultType = compilerObject.getDefaultFromTypeParameter(type.compilerType);
+    return defaultType == null ? undefined : this.#context.compilerFactory.getType(defaultType);
+  }
+
+  /**
+   * Gets the default type of a type parameter, or throws if it does not have one or is not a type parameter.
+   * @param type - Type parameter to get the default type of.
+   * @param message - Optional error message.
+   */
+  getDefaultFromTypeParameterOrThrow(type: Type, message?: string | (() => string)): Type {
+    return errors.throwIfNullOrUndefined(this.getDefaultFromTypeParameter(type), message ?? "Expected to find a default type.");
+  }
+
+  /**
    * Gets the widened type of a type.
    * @param type - Type to get the widened type of.
    */
@@ -407,6 +503,38 @@ export class TypeChecker {
   /** Checks if a type is assignable to another type. */
   isTypeAssignableTo(sourceType: Type, targetType: Type) {
     return this.compilerObject.isTypeAssignableTo(sourceType.compilerType, targetType.compilerType);
+  }
+
+  /**
+   * Checks if the provided type is the `Array` or `ReadonlyArray` type from lib.d.ts.
+   * @param type - Type to check.
+   */
+  isArrayType(type: Type): boolean {
+    return this.compilerObject.isArrayType(type.compilerType);
+  }
+
+  /**
+   * Checks if the provided type is assignable to `ReadonlyArray<any>`.
+   * @param type - Type to check.
+   */
+  isArrayLikeType(type: Type): boolean {
+    return this.compilerObject.isArrayLikeType(type.compilerType);
+  }
+
+  /**
+   * Checks if the provided type is a tuple type.
+   * @param type - Type to check.
+   */
+  isTupleType(type: Type): boolean {
+    return this.compilerObject.isTupleType(type.compilerType);
+  }
+
+  /**
+   * Checks if a parameter declaration is semantically optional according to the type checker.
+   * @param node - Parameter declaration to check.
+   */
+  isOptionalParameter(node: ParameterDeclaration): boolean {
+    return this.compilerObject.isOptionalParameter(node.compilerNode);
   }
 
   /**

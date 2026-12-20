@@ -11087,6 +11087,11 @@ export declare class TypeChecker {
    */
   getTypeAtLocation(node: Node): Type;
   /**
+   * Gets the type from a type node.
+   * @param node - Type node to get the type from.
+   */
+  getTypeFromTypeNode(node: TypeNode): Type;
+  /**
    * Gets the contextual type of an expression.
    * @param expression - Expression.
    */
@@ -11131,10 +11136,32 @@ export declare class TypeChecker {
    */
   getExportSymbolOfSymbol(symbol: Symbol): Symbol;
   /**
+   * Gets the root symbols of a symbol (for example, the underlying property symbols of a synthetic union, intersection, spread, or mapped property).
+   * @param symbol - Symbol to get the root symbols of.
+   */
+  getRootSymbols(symbol: Symbol): Symbol[];
+  /**
    * Gets the properties of a type.
    * @param type - Type.
    */
   getPropertiesOfType(type: Type): Symbol[];
+  /**
+   * Gets the private identifier property symbol of a type (ex. `#secret`) as resolved at the specified location,
+   * or returns undefined if it does not exist or is not accessible at that location.
+   * @param leftType - Type to look up the private identifier property on.
+   * @param name - Name of the private identifier property (including the leading `#`).
+   * @param location - Lexical location used to resolve private identifier scope.
+   */
+  getPrivateIdentifierPropertyOfType(leftType: Type, name: string, location: Node): Symbol | undefined;
+  /**
+   * Gets the private identifier property symbol of a type (ex. `#secret`) as resolved at the specified location,
+   * or throws if it does not exist or is not accessible at that location.
+   * @param leftType - Type to look up the private identifier property on.
+   * @param name - Name of the private identifier property (including the leading `#`).
+   * @param location - Lexical location used to resolve private identifier scope.
+   * @param message - Optional error message.
+   */
+  getPrivateIdentifierPropertyOfTypeOrThrow(leftType: Type, name: string, location: Node, message?: string | (() => string)): Symbol;
   /**
    * Gets the index infos of a type.
    * @param type - Type.
@@ -11204,6 +11231,14 @@ export declare class TypeChecker {
    */
   typePredicateToString(typePredicate: TypePredicate, enclosingNode?: Node, flags?: TypeFormatFlags): string;
   /**
+   * Gets the text of a symbol.
+   * @param symbol - Symbol to get the text of.
+   * @param enclosingDeclaration - Enclosing declaration used to determine the scope.
+   * @param meaning - Meaning of the symbol.
+   * @param flags - Format flags for the symbol text.
+   */
+  symbolToString(symbol: Symbol, enclosingDeclaration?: Node, meaning?: SymbolFlags, flags?: ts.SymbolFormatFlags): string;
+  /**
    * Gets a signature from a node.
    * @param node - Node to get the signature from.
    */
@@ -11236,6 +11271,28 @@ export declare class TypeChecker {
    */
   getBaseTypeOfLiteralType(type: Type): Type<ts.Type>;
   /**
+   * Gets the base constraint of a type, or returns undefined if it does not have one.
+   * @param type - Type to get the base constraint of.
+   */
+  getBaseConstraintOfType(type: Type): Type | undefined;
+  /**
+   * Gets the base constraint of a type, or throws if it does not have one.
+   * @param type - Type to get the base constraint of.
+   * @param message - Optional error message.
+   */
+  getBaseConstraintOfTypeOrThrow(type: Type, message?: string | (() => string)): Type;
+  /**
+   * Gets the default type of a type parameter, or returns undefined if it does not have one or is not a type parameter.
+   * @param type - Type parameter to get the default type of.
+   */
+  getDefaultFromTypeParameter(type: Type): Type | undefined;
+  /**
+   * Gets the default type of a type parameter, or throws if it does not have one or is not a type parameter.
+   * @param type - Type parameter to get the default type of.
+   * @param message - Optional error message.
+   */
+  getDefaultFromTypeParameterOrThrow(type: Type, message?: string | (() => string)): Type;
+  /**
    * Gets the widened type of a type.
    * @param type - Type to get the widened type of.
    */
@@ -11256,6 +11313,26 @@ export declare class TypeChecker {
   getTypeArguments(typeReference: Type): Type<ts.Type>[];
   /** Checks if a type is assignable to another type. */
   isTypeAssignableTo(sourceType: Type, targetType: Type): boolean;
+  /**
+   * Checks if the provided type is the `Array` or `ReadonlyArray` type from lib.d.ts.
+   * @param type - Type to check.
+   */
+  isArrayType(type: Type): boolean;
+  /**
+   * Checks if the provided type is assignable to `ReadonlyArray<any>`.
+   * @param type - Type to check.
+   */
+  isArrayLikeType(type: Type): boolean;
+  /**
+   * Checks if the provided type is a tuple type.
+   * @param type - Type to check.
+   */
+  isTupleType(type: Type): boolean;
+  /**
+   * Checks if a parameter declaration is semantically optional according to the type checker.
+   * @param node - Parameter declaration to check.
+   */
+  isOptionalParameter(node: ParameterDeclaration): boolean;
   /**
    * Runs the provided callback with the specified cancellation token.
    * @param token - Cancellation token.
@@ -11397,6 +11474,17 @@ export declare class Type<TType extends ts.Type = ts.Type> {
   getConstraintOrThrow(message?: string | (() => string)): Type<ts.Type>;
   /** Gets the constraint or returns undefined if it doesn't exist. */
   getConstraint(): Type<ts.Type> | undefined;
+  /**
+   * Gets the base constraint or throws if it doesn't exist.
+   * @param message - Optional error message.
+   */
+  getBaseConstraintOrThrow(message?: string | (() => string)): Type;
+  /**
+   * Gets the base constraint or returns undefined if it doesn't exist.
+   *
+   * Resolves chained type parameter constraints and returns undefined for circular constraints.
+   */
+  getBaseConstraint(): Type | undefined;
   /** Gets the default type or throws if it doesn't exist. */
   getDefaultOrThrow(message?: string | (() => string)): Type<ts.Type>;
   /** Gets the default type or returns undefined if it doesn't exist. */
@@ -11526,6 +11614,18 @@ export declare class Type<TType extends ts.Type = ts.Type> {
   getUnionTypes(): Type[];
   /** Gets the intersection types (ex. for `T & U` it returns the array `[T, U]`). */
   getIntersectionTypes(): Type[];
+  /**
+   * Gets the literal text segments of a template literal type (ex. for `` `prefix-${string}-suffix` `` it returns `["prefix-", "-suffix"]`).
+   *
+   * Returns an empty array if this is not a template literal type.
+   */
+  getTemplateLiteralTexts(): string[];
+  /**
+   * Gets the interpolated types of a template literal type (ex. for `` `prefix-${string}-${number}` `` it returns `[string, number]`).
+   *
+   * Returns an empty array if this is not a template literal type.
+   */
+  getTemplateLiteralTypes(): Type[];
   /** Gets the value of a literal or returns undefined if this is not a literal type. */
   getLiteralValue(): string | number | ts.PseudoBigInt | undefined;
   /** Gets the value of the literal or throws if this is not a literal type. */
@@ -11568,10 +11668,12 @@ export declare class Type<TType extends ts.Type = ts.Type> {
   isAny(): boolean;
   /** Gets if this is a never type. */
   isNever(): boolean;
-  /** Gets if this is an array type. */
+  /** Gets if this is an array type (`Array<T>` or `ReadonlyArray<T>`). */
   isArray(): boolean;
-  /** Gets if this is a readonly array type. */
+  /** Gets if this is a readonly array type (`ReadonlyArray<T>`). */
   isReadonlyArray(): boolean;
+  /** Gets if this is an array-like type (assignable to `ReadonlyArray<any>`). */
+  isArrayLike(): boolean;
   /** Gets if this is a template literal type. */
   isTemplateLiteral(): this is Type<ts.TemplateLiteralType>;
   /** Gets if this is a boolean type. */
@@ -11582,6 +11684,10 @@ export declare class Type<TType extends ts.Type = ts.Type> {
   isNumber(): boolean;
   /** Gets if this is a BigInt. */
   isBigInt(): boolean;
+  /** Gets if this is the `symbol` type. */
+  isESSymbol(): boolean;
+  /** Gets if this is a `unique symbol` type. */
+  isUniqueESSymbol(): this is Type<ts.UniqueESSymbolType>;
   /** Gets if this is a literal type. */
   isLiteral(): boolean;
   /** Gets if this is a boolean literal type. */
@@ -11606,6 +11712,8 @@ export declare class Type<TType extends ts.Type = ts.Type> {
   isInterface(): this is Type<ts.InterfaceType>;
   /** Gets if this is an object type. */
   isObject(): this is Type<ts.ObjectType>;
+  /** Gets if this is the non-primitive `object` type. */
+  isNonPrimitive(): boolean;
   /** Gets if this is a type parameter. */
   isTypeParameter(): this is TypeParameter;
   /** Gets if this is a tuple type. */
