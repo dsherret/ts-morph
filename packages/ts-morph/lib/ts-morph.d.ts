@@ -3318,9 +3318,15 @@ export declare class CompilerCommentEnumMember extends CompilerCommentNode imple
 export interface ForEachDescendantTraversalControl {
   /** Stops traversal. */
   stop(): void;
-  /** Skips traversal of the current node's descendants. */
+  /**
+   * Skips traversal of the current node's descendants.
+   * @remarks Has no effect when traversing in post-order because descendants are visited before the current node.
+   */
   skip(): void;
-  /** Skips traversal of the current node, siblings, and all their descendants. */
+  /**
+   * Skips traversal of the current node, siblings, and all their descendants.
+   * @remarks In post-order, skips remaining siblings and their descendants and continues to the parent node.
+   */
   up(): void;
 }
 
@@ -3945,12 +3951,30 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
    * @param cbNodeArray - Callback invoked for each array of nodes.
    */
   forEachDescendant<T>(cbNode: (node: Node, traversal: ForEachDescendantTraversalControl) => T | undefined, cbNodeArray?: (nodes: Node[], traversal: ForEachDescendantTraversalControl) => T | undefined): T | undefined;
+  /**
+   * Invokes the `cbNode` callback for each descendant and the `cbNodeArray` for every array of nodes stored in properties of the node and descendant nodes
+   * in the specified tree order.
+   * If `cbNodeArray` is not defined, then it will pass every element of the array to `cbNode`.
+   *
+   * @returns The first truthy value returned by a callback.
+   * @remarks There exists a `traversal` object on the second parameter that allows various control of iteration.
+   * @param order - Order to traverse the tree.
+   * @param cbNode - Callback invoked for each descendant.
+   * @param cbNodeArray - Callback invoked for each array of nodes.
+   */
+  forEachDescendant<T>(order: TreeOrder, cbNode: (node: Node, traversal: ForEachDescendantTraversalControl) => T | undefined, cbNodeArray?: (nodes: Node[], traversal: ForEachDescendantTraversalControl) => T | undefined): T | undefined;
   /** Gets the child nodes passed to the delegate of `node.forEachChild(child => {})` as an array. */
   forEachChildAsArray(): Node<ts.Node>[];
-  /** Gets the descendant nodes passed to the delegate of `node.forEachDescendant(descendant => {})` as an array. */
-  forEachDescendantAsArray(): Node<ts.Node>[];
-  /** Gets the node's descendants. */
-  getDescendants(): Node[];
+  /**
+   * Gets the descendant nodes passed to the delegate of `node.forEachDescendant(descendant => {})` as an array.
+   * @param order - Order to traverse the tree (defaults to `TreeOrder.Pre`).
+   */
+  forEachDescendantAsArray(order?: TreeOrder): Node<ts.Node>[];
+  /**
+   * Gets the node's descendants.
+   * @param order - Order to traverse the tree (defaults to `TreeOrder.Pre`).
+   */
+  getDescendants(order?: TreeOrder): Node[];
   /** Gets the node's descendant statements and any arrow function statement-like expressions (ex. returns the expression `5` in `() => 5`). */
   getDescendantStatements(): (Statement | Expression)[];
   /** Gets the number of children the node has. */
@@ -4294,8 +4318,9 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   /**
    * Gets the descendants that match a specified syntax kind.
    * @param kind - Kind to check.
+   * @param order - Order to traverse the tree (defaults to `TreeOrder.Pre`).
    */
-  getDescendantsOfKind<TKind extends SyntaxKind>(kind: TKind): KindToNodeMappings[TKind][];
+  getDescendantsOfKind<TKind extends SyntaxKind>(kind: TKind, order?: TreeOrder): KindToNodeMappings[TKind][];
   /**
    * Gets the first descendant by syntax kind or throws.
    * @param kind - Syntax kind.
@@ -4656,6 +4681,14 @@ export declare class TextRange<TRange extends ts.TextRange = ts.TextRange> {
    * This will be true after any manipulations have occured to the source file this text range was generated from.
    */
   wasForgotten(): boolean;
+}
+
+/** Order to traverse a tree. */
+export declare enum TreeOrder {
+  /** Visits a node before its descendants (parent before children). */
+  Pre = "pre",
+  /** Visits a node after its descendants (children before parent). */
+  Post = "post"
 }
 
 export type CompilerNodeToWrappedType<T extends ts.Node> = T extends ts.ObjectDestructuringAssignment ? ObjectDestructuringAssignment : T extends ts.ArrayDestructuringAssignment ? ArrayDestructuringAssignment : T extends ts.SuperElementAccessExpression ? SuperElementAccessExpression : T extends ts.SuperPropertyAccessExpression ? SuperPropertyAccessExpression : T extends ts.AssignmentExpression<infer U> ? AssignmentExpression<ts.AssignmentExpression<U>> : T["kind"] extends keyof ImplementedKindToNodeMappings ? ImplementedKindToNodeMappings[T["kind"]] : T extends ts.SyntaxList ? SyntaxList : T extends ts.JSDocTypeExpression ? JSDocTypeExpression : T extends ts.JSDocType ? JSDocType : T extends ts.NodeWithTypeArguments ? NodeWithTypeArguments : T extends ts.TypeNode ? TypeNode : T extends ts.JSDocTag ? JSDocTag : T extends ts.LiteralExpression ? LiteralExpression : T extends ts.PrimaryExpression ? PrimaryExpression : T extends ts.MemberExpression ? MemberExpression : T extends ts.LeftHandSideExpression ? LeftHandSideExpression : T extends ts.UpdateExpression ? UpdateExpression : T extends ts.UnaryExpression ? UnaryExpression : T extends ts.Expression ? Expression : T extends ts.IterationStatement ? IterationStatement : T extends CompilerCommentStatement ? CommentStatement : T extends CompilerCommentClassElement ? CommentClassElement : T extends CompilerCommentTypeElement ? CommentTypeElement : T extends CompilerCommentObjectLiteralElement ? CommentObjectLiteralElement : T extends CompilerCommentEnumMember ? CommentEnumMember : T extends ts.TypeElement ? TypeElement : T extends ts.Statement ? Statement : T extends ts.ClassElement ? ClassElement : T extends ts.ObjectLiteralElement ? ObjectLiteralElement : Node<T>;

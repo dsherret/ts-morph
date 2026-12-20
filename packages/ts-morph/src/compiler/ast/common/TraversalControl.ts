@@ -7,10 +7,12 @@ export interface ForEachDescendantTraversalControl {
   stop(): void;
   /**
    * Skips traversal of the current node's descendants.
+   * @remarks Has no effect when traversing in post-order because descendants are visited before the current node.
    */
   skip(): void;
   /**
    * Skips traversal of the current node, siblings, and all their descendants.
+   * @remarks In post-order, skips remaining siblings and their descendants and continues to the parent node.
    */
   up(): void;
 }

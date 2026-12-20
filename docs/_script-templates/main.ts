@@ -57,6 +57,7 @@ import {
   Structures,
   Symbol,
   SyntaxKind,
+  TreeOrder,
   ts,
   Type,
   TypeAliasDeclaration,
