@@ -38,7 +38,7 @@ import {
   Type,
   TypeParameter,
 } from "../compiler";
-import { CommentNodeParser } from "../compiler/ast/utils";
+import { CommentNodeParser, ExtendedParser } from "../compiler/ast/utils";
 import { Directory } from "../fileSystem";
 import { ForgetChangedNodeHandler, replaceSourceFileForCacheUpdate } from "../manipulation";
 import { SourceFileCreateOptions } from "../Project";
@@ -342,6 +342,46 @@ export class CompilerFactory {
   }
 
   /**
+   * Validates that a compiler node belongs to a current source file in this factory and returns its wrapped node.
+   * @param compilerNode - Compiler node to validate and wrap.
+   */
+  getValidatedNodeFromCompilerNode<NodeType extends ts.Node>(compilerNode: NodeType): CompilerNodeToWrappedType<NodeType> {
+    if (compilerNode == null)
+      throw new errors.InvalidOperationError("The provided compiler node cannot be null or undefined.");
+
+    const cachedNode = this.#nodeCache.get(compilerNode);
+    if (cachedNode != null)
+      return cachedNode as CompilerNodeToWrappedType<NodeType>;
+
+    if (compilerNode.kind === SyntaxKind.SourceFile)
+      throw new errors.InvalidOperationError("The provided compiler node does not belong to a source file in this project or is out of date.");
+
+    if ((compilerNode.flags & ts.NodeFlags.Synthesized) !== 0 || !(compilerNode.pos >= 0) || !(compilerNode.end >= compilerNode.pos))
+      throw new errors.InvalidOperationError("Cannot get a wrapped node from a synthesized or invalid compiler node.");
+
+    let current: ts.Node | undefined = compilerNode.parent;
+    let wrappedSourceFile: SourceFile | undefined;
+    while (current != null) {
+      const cachedAncestor = this.#nodeCache.get(current);
+      if (cachedAncestor != null) {
+        wrappedSourceFile = cachedAncestor._sourceFile;
+        break;
+      }
+      current = current.parent;
+    }
+
+    if (wrappedSourceFile == null)
+      throw new errors.InvalidOperationError("The provided compiler node does not belong to a source file in this project or is out of date.");
+
+    // track parent tokens in ExtendedParser so wrapped tokens, syntax lists, and JSDoc nodes stay synced across manipulations and forget()
+    const tokenHost = getTokenTrackingHost(compilerNode);
+    if (tokenHost != null && !ExtendedParser.hasParsedTokens(tokenHost))
+      ExtendedParser.getCompilerChildren(tokenHost, wrappedSourceFile.compilerNode);
+
+    return this.getNodeFromCompilerNode(compilerNode, wrappedSourceFile);
+  }
+
+  /**
    * Gets a wrapped compiler type based on the node's kind.
    * @param node - Node to get the wrapped object from.
    */
@@ -373,10 +413,6 @@ export class CompilerFactory {
 
       const ctor = kindToWrapperMappings[compilerNode.kind] || Node as any;
       return new ctor(this.#context, compilerNode, sourceFile) as Node<NodeType>;
-    }
-
-    function isCommentNode(node: ts.Node): node is CompilerCommentNode {
-      return (node as CompilerCommentNode)._commentKind != null;
     }
 
     function initializeNode(this: CompilerFactory, node: Node<NodeType>) {
@@ -848,6 +884,29 @@ export class CompilerFactory {
       && "configFileSpecs" in file
       && !this.containsSourceFileAtPath(file.fileName as StandardizedFilePath);
   }
+}
+
+function getTokenTrackingHost(compilerNode: ts.Node): ts.Node | undefined {
+  if (compilerNode.kind === SyntaxKind.SyntaxList || compilerNode.kind === SyntaxKind.JSDoc)
+    return compilerNode.parent;
+  if (compilerNode.kind >= SyntaxKind.FirstJSDocTagNode && compilerNode.kind <= SyntaxKind.LastJSDocTagNode)
+    return compilerNode.parent.kind === SyntaxKind.JSDoc ? compilerNode.parent.parent : undefined;
+  if (isPunctuationOrKeywordToken(compilerNode.kind) && !isDirectForEachChild(compilerNode.parent, compilerNode))
+    return compilerNode.parent;
+  return undefined;
+}
+
+function isPunctuationOrKeywordToken(kind: SyntaxKind) {
+  return (kind >= SyntaxKind.FirstPunctuation && kind <= SyntaxKind.LastPunctuation)
+    || (kind >= SyntaxKind.FirstKeyword && kind <= SyntaxKind.LastKeyword);
+}
+
+function isDirectForEachChild(parent: ts.Node, child: ts.Node) {
+  return parent.forEachChild(c => c === child ? true : undefined) === true;
+}
+
+function isCommentNode(node: ts.Node): node is CompilerCommentNode {
+  return (node as CompilerCommentNode)._commentKind != null;
 }
 
 function getImpliedNodeFormatOption(
