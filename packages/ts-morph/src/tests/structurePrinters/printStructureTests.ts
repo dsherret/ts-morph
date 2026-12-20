@@ -1,3 +1,4 @@
+import { errors } from "@ts-morph/common";
 import { expect } from "chai";
 import { printStructure, Scope, StructureKind } from "../../main";
 
@@ -65,6 +66,35 @@ describe("printStructure", () => {
       namedImports: ["Bar", "Baz"],
     });
     expect(result).to.equal(`import { Bar, Baz } from "./foo";`);
+  });
+
+  it("should print a deferred import declaration", () => {
+    const result = printStructure({
+      kind: StructureKind.ImportDeclaration,
+      isDeferred: true,
+      namespaceImport: "ns",
+      moduleSpecifier: "./foo",
+    });
+    expect(result).to.equal(`import defer * as ns from "./foo";`);
+  });
+
+  it("should throw when printing an invalid deferred import declaration", () => {
+    expect(() =>
+      printStructure({
+        kind: StructureKind.ImportDeclaration,
+        isTypeOnly: true,
+        isDeferred: true,
+        namespaceImport: "ns",
+        moduleSpecifier: "./foo",
+      })
+    ).to.throw(errors.InvalidOperationError, "An import declaration cannot be both type-only and deferred.");
+    expect(() =>
+      printStructure({
+        kind: StructureKind.ImportDeclaration,
+        isDeferred: true,
+        moduleSpecifier: "./foo",
+      })
+    ).to.throw(errors.InvalidOperationError, "A deferred import declaration must have a namespace import.");
   });
 
   it("should print an export declaration", () => {

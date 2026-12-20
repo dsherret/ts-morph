@@ -7863,13 +7863,16 @@ export declare class ImportClause extends ImportClauseBase<ts.ImportClause> {
   getPhaseModifier(): ImportPhaseModifierSyntaxKind | undefined;
   /** Gets if this import clause is type only. */
   isTypeOnly(): boolean;
-  /** Sets if this import declaration is type only. */
+  /**
+   * Sets if this import declaration is type only.
+   * @throws InvalidOperationError when removing the type-only modifier from a JSDoc import tag.
+   */
   setIsTypeOnly(value: boolean): this;
   /** Gets if this import clause has a defer phase modifier. */
   isDeferred(): boolean;
   /**
    * Sets if this import declaration should have a defer keyword.
-   * @throws When not a namespace import.
+   * @throws InvalidOperationError when on a JSDoc import tag, not a namespace import, or a default import exists.
    */
   setIsDeferred(value: boolean): this;
   /** Gets the default import or throws if it doesn't exit. */
@@ -7903,7 +7906,7 @@ export declare class ImportDeclaration extends ImportDeclarationBase<ts.ImportDe
   isDeferred(): boolean;
   /**
    * Sets if this import declaration is a deferred import.
-   * @throws When the import is not a namespace import.
+   * @throws When the import is not a namespace import or has a default import.
    */
   setIsDeferred(value: boolean): this;
   /** Gets the phase modifier of the import declaration. */
@@ -7931,6 +7934,7 @@ export declare class ImportDeclaration extends ImportDeclarationBase<ts.ImportDe
   /**
    * Sets the default import.
    * @param text - Text to set as the default import.
+   * @throws InvalidOperationError if the import declaration is deferred.
    * @remarks Use renameDefaultImport to rename.
    */
   setDefaultImport(text: string): this;
@@ -11845,6 +11849,7 @@ export interface ImportDeclarationStructure extends Structure, ImportDeclaration
 
 interface ImportDeclarationSpecificStructure extends KindedStructure<StructureKind.ImportDeclaration> {
   isTypeOnly?: boolean;
+  isDeferred?: boolean;
   defaultImport?: string;
   namespaceImport?: string;
   namedImports?: (OptionalKind<ImportSpecifierStructure> | string | WriterFunction)[] | WriterFunction;

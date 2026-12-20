@@ -1,4 +1,4 @@
-import { errors } from "@ts-morph/common";
+import { errors, StringUtils } from "@ts-morph/common";
 import { CodeBlockWriter } from "../../codeBlockWriter";
 import { ImportDeclarationStructure, OptionalKind } from "../../structures";
 import { NewLineFormattingStructuresPrinter } from "../formatting";
@@ -12,17 +12,27 @@ export class ImportDeclarationStructurePrinter extends NodePrinter<OptionalKind<
   }
 
   protected printTextInternal(writer: CodeBlockWriter, structure: OptionalKind<ImportDeclarationStructure>) {
-    const hasNamedImport = structure.namedImports != null && structure.namedImports.length > 0;
+    const hasNamedImport = structure.namedImports != null && (structure.namedImports instanceof Function || structure.namedImports.length > 0);
     // validation
+    if (structure.isTypeOnly && structure.isDeferred)
+      throw new errors.InvalidOperationError("An import declaration cannot be both type-only and deferred.");
     if (hasNamedImport && structure.namespaceImport != null)
       throw new errors.InvalidOperationError("An import declaration cannot have both a namespace import and a named import.");
+    if (structure.isDeferred) {
+      if (StringUtils.isNullOrWhitespace(structure.namespaceImport))
+        throw new errors.InvalidOperationError("A deferred import declaration must have a namespace import.");
+      if (structure.defaultImport != null)
+        throw new errors.InvalidOperationError("A deferred import declaration cannot have a default import.");
+    }
 
     this.factory.forJSDoc().printDocs(writer, structure.docs);
     writer.write("import");
 
-    // type only
+    // phase modifier
     if (structure.isTypeOnly)
       writer.write(" type");
+    else if (structure.isDeferred)
+      writer.write(" defer");
     // default import
     if (structure.defaultImport != null) {
       writer.write(` ${structure.defaultImport}`);
@@ -32,9 +42,9 @@ export class ImportDeclarationStructurePrinter extends NodePrinter<OptionalKind<
     if (structure.namespaceImport != null)
       writer.write(` * as ${structure.namespaceImport}`);
     // named imports
-    if (structure.namedImports != null && structure.namedImports.length > 0) {
+    if (hasNamedImport) {
       writer.space();
-      this.factory.forNamedImportExportSpecifier().printTextsWithBraces(writer, structure.namedImports);
+      this.factory.forNamedImportExportSpecifier().printTextsWithBraces(writer, structure.namedImports!);
     }
     // from keyword
     writer.conditionalWrite(structure.defaultImport != null || hasNamedImport || structure.namespaceImport != null, " from");

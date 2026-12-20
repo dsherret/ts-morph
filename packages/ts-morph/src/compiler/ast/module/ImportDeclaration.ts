@@ -47,7 +47,7 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
 
   /**
    * Sets if this import declaration is a deferred import.
-   * @throws When the import is not a namespace import.
+   * @throws When the import is not a namespace import or has a default import.
    */
   setIsDeferred(value: boolean) {
     const importClause = this.getImportClause();
@@ -128,11 +128,15 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
   /**
    * Sets the default import.
    * @param text - Text to set as the default import.
+   * @throws InvalidOperationError if the import declaration is deferred.
    * @remarks Use renameDefaultImport to rename.
    */
   setDefaultImport(text: string) {
     if (StringUtils.isNullOrWhitespace(text))
       return this.removeDefaultImport();
+
+    if (this.isDeferred())
+      throw new errors.InvalidOperationError("Cannot set a default import on a deferred import declaration.");
 
     const defaultImport = this.getDefaultImport();
     if (defaultImport != null) {
@@ -375,6 +379,9 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
     if (!(namedImports instanceof Function) && ArrayUtils.isNullOrEmpty(namedImports))
       return [];
 
+    if (this.isDeferred())
+      throw new errors.InvalidOperationError("Cannot add a named import to a deferred import declaration.");
+
     const originalNamedImports = this.getNamedImports();
     const writer = this._getWriterWithQueuedIndentation();
     const namedImportStructurePrinter = this._context.structurePrinterFactory.forNamedImportExportSpecifier();
@@ -560,10 +567,17 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
    * @param structure - Structure to set the node with.
    */
   set(structure: Partial<ImportDeclarationStructure>) {
+    const willBeDeferred = validateSetStructure(this, structure);
+
     callBaseSet(ImportDeclarationBase.prototype, this, structure);
 
-    if (structure.isTypeOnly === false)
+    if (structure.isTypeOnly === false && !structure.isDeferred)
       this.setIsTypeOnly(false);
+
+    if (structure.isTypeOnly && this.isDeferred())
+      this.setIsTypeOnly(true);
+    else if (structure.isDeferred === false)
+      this.setIsDeferred(false);
 
     if (structure.defaultImport != null)
       this.setDefaultImport(structure.defaultImport);
@@ -578,7 +592,7 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
     else if (structure.hasOwnProperty(nameof(structure, "namespaceImport")))
       this.removeNamespaceImport();
 
-    if (structure.namedImports != null) {
+    if (hasNamedImportStructures(structure.namedImports)) {
       setEmptyNamedImport(this);
       this.addNamedImports(structure.namedImports);
     }
@@ -588,6 +602,8 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
 
     if (structure.isTypeOnly)
       this.setIsTypeOnly(true);
+    if (willBeDeferred)
+      this.setIsDeferred(true);
 
     if (structure.hasOwnProperty(nameof(structure, "attributes")))
       this.setAttributes(structure.attributes);
@@ -606,6 +622,7 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
     return callBaseGetStructure<ImportDeclarationSpecificStructure>(ImportDeclarationBase.prototype, this, {
       kind: StructureKind.ImportDeclaration,
       isTypeOnly: this.isTypeOnly(),
+      isDeferred: this.isDeferred(),
       defaultImport: defaultImport ? defaultImport.getText() : undefined,
       moduleSpecifier: this.getModuleSpecifier().getLiteralText(),
       namedImports: this.getNamedImports().map(node => node.getStructure()),
@@ -613,6 +630,52 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
       attributes: attributes ? attributes.getElements().map(e => e.getStructure()) : undefined,
     });
   }
+}
+
+function validateSetStructure(node: ImportDeclaration, structure: Partial<ImportDeclarationStructure>) {
+  if (structure.isTypeOnly && structure.isDeferred)
+    throw new errors.InvalidOperationError("An import declaration cannot be both type-only and deferred.");
+
+  const willBeDeferred = structure.isDeferred === true
+    || (node.isDeferred() && structure.isDeferred !== false && !structure.isTypeOnly);
+  if (!willBeDeferred)
+    return false;
+
+  const hasNamespaceImport = structure.namespaceImport != null
+    ? !StringUtils.isNullOrWhitespace(structure.namespaceImport)
+    : structure.hasOwnProperty(nameof(structure, "namespaceImport"))
+    ? false
+    : node.getNamespaceImport() != null;
+  const hasDefaultImport = structure.defaultImport != null
+    ? !StringUtils.isNullOrWhitespace(structure.defaultImport)
+    : structure.hasOwnProperty(nameof(structure, "defaultImport"))
+    ? false
+    : node.getDefaultImport() != null;
+  const hasNamedImports = hasNamedImportStructures(structure.namedImports)
+    ? true
+    : structure.hasOwnProperty(nameof(structure, "namedImports"))
+    ? false
+    : node.getNamedImports().length > 0;
+
+  if (!hasNamespaceImport) {
+    if (!hasDefaultImport && !hasNamedImports && node.getImportClause() == null)
+      throw new errors.InvalidOperationError("Cannot set an import as deferred when there is no import clause.");
+    throw new errors.InvalidOperationError("Cannot set an import as deferred when not a namespace import.");
+  }
+
+  if (hasDefaultImport)
+    throw new errors.InvalidOperationError("Cannot set an import as deferred when a default import exists.");
+
+  if (hasNamedImports)
+    throw getErrorWhenNamespaceImportsExist();
+
+  return true;
+}
+
+function hasNamedImportStructures(
+  namedImports: ImportDeclarationStructure["namedImports"],
+): namedImports is NonNullable<ImportDeclarationStructure["namedImports"]> {
+  return namedImports != null && (namedImports instanceof Function || namedImports.length > 0);
 }
 
 function setEmptyNamedImport(node: ImportDeclaration) {
@@ -624,6 +687,8 @@ function setEmptyNamedImport(node: ImportDeclaration) {
 
   if (node.getNamespaceImport() != null)
     throw getErrorWhenNamespaceImportsExist();
+  if (node.isDeferred())
+    throw new errors.InvalidOperationError("Cannot add a named import to a deferred import declaration.");
 
   if (importClause == null) {
     insertIntoParentTextRange({
