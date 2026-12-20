@@ -1,15 +1,45 @@
-import { ts } from "@ts-morph/common";
-import { removeJsxElement } from "../../../manipulation";
+import { SyntaxKind, ts } from "@ts-morph/common";
+import { insertIntoParentTextRange, removeJsxElement } from "../../../manipulation";
 import { JsxSelfClosingElementSpecificStructure, JsxSelfClosingElementStructure, StructureKind } from "../../../structures";
+import { CharCodes } from "../../../utils";
 import { TypeArgumentedNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { PrimaryExpression } from "../expression";
 import { JsxAttributedNode, JsxTagNamedNode } from "./base";
+import type { JsxElement } from "./JsxElement";
 
 const createBase = <T extends typeof PrimaryExpression>(ctor: T) => TypeArgumentedNode(JsxAttributedNode(JsxTagNamedNode(ctor)));
 export const JsxSelfClosingElementBase = createBase(PrimaryExpression);
 export class JsxSelfClosingElement extends JsxSelfClosingElementBase<ts.JsxSelfClosingElement> {
+  /**
+   * Converts this self-closing JSX element to an element with separate opening and closing tags.
+   *
+   * Note: The current node will be forgotten.
+   */
+  toJsxElement(): JsxElement {
+    const parent = this.getParentSyntaxList() || this.getParentOrThrow();
+    const childIndex = this.getChildIndex();
+    const fullText = this._sourceFile.getFullText();
+    const greaterThanToken = this.getLastToken();
+    const slashToken = greaterThanToken.getPreviousSiblingIfKindOrThrow(SyntaxKind.SlashToken);
+    const textBeforeSlash = trimTrailingInlineSpaces(fullText.slice(this.getStart(), slashToken.getStart()));
+    const textAfterSlash = fullText.slice(slashToken.getEnd(), greaterThanToken.getStart());
+    const tagName = this.getTagNameNode().getText();
+    const newText = `${textBeforeSlash}${textAfterSlash}></${tagName}>`;
+
+    insertIntoParentTextRange({
+      insertPos: this.getStart(),
+      newText,
+      parent,
+      replacing: {
+        textLength: this.getWidth(),
+      },
+    });
+
+    return parent.getChildAtIndexIfKindOrThrow(childIndex, SyntaxKind.JsxElement);
+  }
+
   /**
    * Removes this JSX self-closing element.
    * @throws InvalidOperationError when the parent does not allow removing this node.
@@ -35,4 +65,14 @@ export class JsxSelfClosingElement extends JsxSelfClosingElementBase<ts.JsxSelfC
       kind: StructureKind.JsxSelfClosingElement,
     });
   }
+}
+
+function trimTrailingInlineSpaces(text: string): string {
+  let end = text.length;
+  while (end > 0 && (text.charCodeAt(end - 1) === CharCodes.SPACE || text.charCodeAt(end - 1) === CharCodes.TAB))
+    end--;
+  // preserve indentation when spaces sit at the start of a line
+  if (end === 0 || text.charCodeAt(end - 1) === CharCodes.NEWLINE || text.charCodeAt(end - 1) === CharCodes.CARRIAGE_RETURN)
+    return text;
+  return text.slice(0, end);
 }

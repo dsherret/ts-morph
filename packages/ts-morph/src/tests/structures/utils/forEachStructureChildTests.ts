@@ -6,6 +6,8 @@ import {
   DefaultClauseStructure,
   forEachStructureChild,
   InterfaceDeclarationStructure,
+  JsxElementStructure,
+  JsxFragmentStructure,
   PropertyAssignmentStructure,
   PropertySignatureStructure,
   Structure,
@@ -93,5 +95,37 @@ describe("forEachStructureChild", () => {
     };
     const defaultVarStmt = forEachStructureChild(defaultStructure, child => child.kind === StructureKind.VariableStatement ? child : undefined);
     expect(defaultVarStmt?.declarations[0].name).to.equal("b");
+  });
+
+  it("should visit children of JsxElementStructure and JsxFragmentStructure", () => {
+    const elementStructure: JsxElementStructure = {
+      kind: StructureKind.JsxElement,
+      name: "div",
+      children: [
+        "text",
+        writer => writer.write("{expr}"),
+        { kind: StructureKind.JsxSelfClosingElement, name: "hr" },
+        { kind: StructureKind.JsxFragment, children: [{ kind: StructureKind.JsxElement, name: "span" }] },
+      ],
+    };
+    const elementVisitedKinds: StructureKind[] = [];
+    forEachStructureChild(elementStructure, child => {
+      elementVisitedKinds.push(child.kind);
+    });
+    expect(elementVisitedKinds).to.deep.equal([StructureKind.JsxSelfClosingElement, StructureKind.JsxFragment]);
+
+    const fragmentStructure: JsxFragmentStructure = {
+      kind: StructureKind.JsxFragment,
+      children: [
+        "hello",
+        { kind: StructureKind.JsxElement, name: "p" },
+        { kind: StructureKind.JsxSelfClosingElement, name: "br" },
+      ],
+    };
+    const fragmentVisitedKinds: StructureKind[] = [];
+    forEachStructureChild(fragmentStructure, child => {
+      fragmentVisitedKinds.push(child.kind);
+    });
+    expect(fragmentVisitedKinds).to.deep.equal([StructureKind.JsxElement, StructureKind.JsxSelfClosingElement]);
   });
 });

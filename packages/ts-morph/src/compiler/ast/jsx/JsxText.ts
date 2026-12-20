@@ -1,4 +1,5 @@
 import { ts } from "@ts-morph/common";
+import { removeJsxText } from "../../../manipulation";
 import { LiteralLikeNode } from "../base";
 import { Node } from "../common";
 
@@ -14,5 +15,13 @@ export class JsxText extends JsxTextBase<ts.JsxText> {
       return oldCompilerNode.containsOnlyWhiteSpaces;
 
     return this.compilerNode.containsOnlyTriviaWhiteSpaces;
+  }
+
+  /**
+   * Removes this JSX text node.
+   * @throws InvalidOperationError when the parent does not allow removing this node.
+   */
+  remove() {
+    removeJsxText(this);
   }
 }

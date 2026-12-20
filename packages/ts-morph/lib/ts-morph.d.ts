@@ -6818,8 +6818,49 @@ export declare class JsxClosingFragment extends Expression<ts.JsxClosingFragment
 declare const JsxElementBase: typeof PrimaryExpression;
 
 export declare class JsxElement extends JsxElementBase<ts.JsxElement> {
-  /** Gets the children of the JSX element. */
-  getJsxChildren(): JsxChild[];
+  /**
+   * Gets the children of the JSX element.
+   * @param options - Options for getting the children.
+   */
+  getJsxChildren(options?: {
+        includeTriviaWhiteSpaces?: boolean;
+    }): JsxChild[];
+  /**
+   * Adds a JSX child at the end of the element.
+   * @param child - Child text, writer function, or structure to add.
+   * @param options - Formatting options.
+   * @throws InvalidOperationError when the input does not produce a non-trivia JSX child.
+   */
+  addJsxChild(child: JsxChildStructure, options?: {
+        useNewLines?: boolean;
+    }): JsxChild;
+  /**
+   * Adds JSX children at the end of the element.
+   * @param children - Child texts, writer functions, or structures to add.
+   * @param options - Formatting options.
+   */
+  addJsxChildren(children: ReadonlyArray<JsxChildStructure>, options?: {
+        useNewLines?: boolean;
+    }): JsxChild[];
+  /**
+   * Inserts a JSX child at the specified index among non-trivia-whitespace children.
+   * @param index - Zero-based index among non-trivia-whitespace children (`getJsxChildren({ includeTriviaWhiteSpaces: false })`).
+   * @param child - Child text, writer function, or structure to insert.
+   * @param options - Formatting options.
+   * @throws InvalidOperationError when the input does not produce a non-trivia JSX child.
+   */
+  insertJsxChild(index: number, child: JsxChildStructure, options?: {
+        useNewLines?: boolean;
+    }): JsxChild;
+  /**
+   * Inserts JSX children at the specified index among non-trivia-whitespace children.
+   * @param index - Zero-based index among non-trivia-whitespace children (`getJsxChildren({ includeTriviaWhiteSpaces: false })`).
+   * @param children - Child texts, writer functions, or structures to insert.
+   * @param options - Formatting options.
+   */
+  insertJsxChildren(index: number, children: ReadonlyArray<JsxChildStructure>, options?: {
+        useNewLines?: boolean;
+    }): JsxChild[];
   /** Gets the opening element. */
   getOpeningElement(): JsxOpeningElement;
   /** Gets the closing element. */
@@ -6834,6 +6875,12 @@ export declare class JsxElement extends JsxElementBase<ts.JsxElement> {
    * @param textOrWriterFunction - Text to set as the body.
    */
   setBodyTextInline(textOrWriterFunction: string | WriterFunction): this;
+  /**
+   * Converts this JSX element to a self-closing element, removing any children.
+   *
+   * Note: The current node will be forgotten.
+   */
+  toJsxSelfClosingElement(): JsxSelfClosingElement;
   /**
    * Removes this JSX element.
    * @throws InvalidOperationError when the parent does not allow removing this node.
@@ -6855,24 +6902,89 @@ export declare class JsxElement extends JsxElementBase<ts.JsxElement> {
 declare const JsxExpressionBase: Constructor<ExpressionableNode> & Constructor<DotDotDotTokenableNode> & typeof Expression;
 
 export declare class JsxExpression extends JsxExpressionBase<ts.JsxExpression> {
+  /**
+   * Removes this JSX expression.
+   * @throws InvalidOperationError when the parent does not allow removing this node.
+   */
+  remove(): void;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JsxExpression>;
   /** @inheritdoc **/
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.JsxExpression>>;
 }
 
-export declare class JsxFragment extends PrimaryExpression<ts.JsxFragment> {
-  /** Gets the children of the JSX fragment. */
-  getJsxChildren(): JsxChild[];
+declare const JsxFragmentBase: typeof PrimaryExpression;
+
+export declare class JsxFragment extends JsxFragmentBase<ts.JsxFragment> {
+  /**
+   * Gets the children of the JSX fragment.
+   * @param options - Options for getting the children.
+   */
+  getJsxChildren(options?: {
+        includeTriviaWhiteSpaces?: boolean;
+    }): JsxChild[];
+  /**
+   * Adds a JSX child at the end of the fragment.
+   * @param child - Child text, writer function, or structure to add.
+   * @param options - Formatting options.
+   * @throws InvalidOperationError when the input does not produce a non-trivia JSX child.
+   */
+  addJsxChild(child: JsxChildStructure, options?: {
+        useNewLines?: boolean;
+    }): JsxChild;
+  /**
+   * Adds JSX children at the end of the fragment.
+   * @param children - Child texts, writer functions, or structures to add.
+   * @param options - Formatting options.
+   */
+  addJsxChildren(children: ReadonlyArray<JsxChildStructure>, options?: {
+        useNewLines?: boolean;
+    }): JsxChild[];
+  /**
+   * Inserts a JSX child at the specified index among non-trivia-whitespace children.
+   * @param index - Zero-based index among non-trivia-whitespace children (`getJsxChildren({ includeTriviaWhiteSpaces: false })`).
+   * @param child - Child text, writer function, or structure to insert.
+   * @param options - Formatting options.
+   * @throws InvalidOperationError when the input does not produce a non-trivia JSX child.
+   */
+  insertJsxChild(index: number, child: JsxChildStructure, options?: {
+        useNewLines?: boolean;
+    }): JsxChild;
+  /**
+   * Inserts JSX children at the specified index among non-trivia-whitespace children.
+   * @param index - Zero-based index among non-trivia-whitespace children (`getJsxChildren({ includeTriviaWhiteSpaces: false })`).
+   * @param children - Child texts, writer functions, or structures to insert.
+   * @param options - Formatting options.
+   */
+  insertJsxChildren(index: number, children: ReadonlyArray<JsxChildStructure>, options?: {
+        useNewLines?: boolean;
+    }): JsxChild[];
   /** Gets the opening fragment. */
   getOpeningFragment(): JsxOpeningFragment;
   /** Gets the closing fragment. */
   getClosingFragment(): JsxClosingFragment;
   /**
+   * Sets the body text.
+   * @param textOrWriterFunction - Text or writer function to set as the body.
+   */
+  setBodyText(textOrWriterFunction: string | WriterFunction): this;
+  /**
+   * Sets the body text without surrounding new lines.
+   * @param textOrWriterFunction - Text or writer function to set as the body.
+   */
+  setBodyTextInline(textOrWriterFunction: string | WriterFunction): this;
+  /**
    * Removes this JSX fragment.
    * @throws InvalidOperationError when the parent does not allow removing this node.
    */
   remove(): void;
+  /**
+   * Sets the node from a structure.
+   * @param structure - Structure to set the node with.
+   */
+  set(structure: Partial<JsxFragmentStructure>): this;
+  /** Gets the structure equivalent to this node. */
+  getStructure(): JsxFragmentStructure;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JsxFragment>;
   /** @inheritdoc **/
@@ -6914,6 +7026,12 @@ declare const JsxSelfClosingElementBase: Constructor<TypeArgumentedNode> & Const
 
 export declare class JsxSelfClosingElement extends JsxSelfClosingElementBase<ts.JsxSelfClosingElement> {
   /**
+   * Converts this self-closing JSX element to an element with separate opening and closing tags.
+   *
+   * Note: The current node will be forgotten.
+   */
+  toJsxElement(): JsxElement;
+  /**
    * Removes this JSX self-closing element.
    * @throws InvalidOperationError when the parent does not allow removing this node.
    */
@@ -6954,6 +7072,11 @@ declare const JsxTextBase: Constructor<LiteralLikeNode> & typeof Node;
 export declare class JsxText extends JsxTextBase<ts.JsxText> {
   /** Gets if the JSX text contains only white spaces. */
   containsOnlyTriviaWhiteSpaces(): boolean;
+  /**
+   * Removes this JSX text node.
+   * @throws InvalidOperationError when the parent does not allow removing this node.
+   */
+  remove(): void;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JsxText>;
   /** @inheritdoc **/
@@ -11246,7 +11369,8 @@ export type TypeElementMemberStructures = CallSignatureDeclarationStructure | Co
 export type InterfaceMemberStructures = TypeElementMemberStructures;
 export type ObjectLiteralExpressionPropertyStructures = PropertyAssignmentStructure | ShorthandPropertyAssignmentStructure | SpreadAssignmentStructure | GetAccessorDeclarationStructure | SetAccessorDeclarationStructure | MethodDeclarationStructure;
 export type CaseOrDefaultClauseStructures = CaseClauseStructure | DefaultClauseStructure;
-export type JsxStructures = JsxAttributeStructure | JsxSpreadAttributeStructure | JsxElementStructure | JsxSelfClosingElementStructure;
+export type JsxChildStructure = string | WriterFunction | OptionalKind<JsxElementStructure> | JsxSelfClosingElementStructure | JsxFragmentStructure;
+export type JsxStructures = JsxAttributeStructure | JsxSpreadAttributeStructure | JsxElementStructure | JsxSelfClosingElementStructure | JsxFragmentStructure;
 export type Structures = BindingElementStructure | ImportAttributeStructure | StatementStructures | CaseOrDefaultClauseStructures | ClassMemberStructures | EnumMemberStructure | InterfaceMemberStructures | ObjectLiteralExpressionPropertyStructures | JsxStructures | FunctionDeclarationOverloadStructure | MethodDeclarationOverloadStructure | ConstructorDeclarationOverloadStructure | ParameterDeclarationStructure | TypeParameterDeclarationStructure | SourceFileStructure | ExportSpecifierStructure | ImportSpecifierStructure | VariableDeclarationStructure | JSDocStructure | JSDocTagStructure | DecoratorStructure;
 
 export interface AbstractableNodeStructure {
@@ -11627,8 +11751,16 @@ export interface JsxElementStructure extends Structure, JsxElementSpecificStruct
 interface JsxElementSpecificStructure extends KindedStructure<StructureKind.JsxElement> {
   name: string;
   attributes?: (OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure)[];
-  children?: (OptionalKind<JsxElementStructure> | JsxSelfClosingElementStructure)[];
-  bodyText?: string;
+  children?: JsxChildStructure[];
+  bodyText?: string | WriterFunction;
+}
+
+export interface JsxFragmentStructure extends Structure, JsxFragmentSpecificStructure {
+}
+
+interface JsxFragmentSpecificStructure extends KindedStructure<StructureKind.JsxFragment> {
+  children?: JsxChildStructure[];
+  bodyText?: string | WriterFunction;
 }
 
 export interface JsxNamespacedNameStructure {
@@ -11878,6 +12010,8 @@ export declare const Structure: {
       readonly isJsxAttribute: (structure: unknown) => structure is JsxAttributeStructure;
       /** Gets if the provided structure is a JsxElementStructure. */
       readonly isJsxElement: (structure: unknown) => structure is JsxElementStructure;
+      /** Gets if the provided structure is a JsxFragmentStructure. */
+      readonly isJsxFragment: (structure: unknown) => structure is JsxFragmentStructure;
       /** Gets if the provided structure is a JsxSelfClosingElementStructure. */
       readonly isJsxSelfClosingElement: (structure: unknown) => structure is JsxSelfClosingElementStructure;
       /** Gets if the provided structure is a JsxTagNamedNodeStructure. */
@@ -11981,7 +12115,8 @@ export declare enum StructureKind {
   VariableStatement = 41,
   BindingElement = 42,
   CaseClause = 43,
-  DefaultClause = 44
+  DefaultClause = 44,
+  JsxFragment = 45
 }
 
 export interface TypeAliasDeclarationStructure extends Structure, TypeAliasDeclarationSpecificStructure, NamedNodeStructure, TypedNodeStructure, TypeParameteredNodeStructure, JSDocableNodeStructure, AmbientableNodeStructure, ExportableNodeStructure {

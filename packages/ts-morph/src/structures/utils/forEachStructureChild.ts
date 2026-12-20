@@ -11,7 +11,7 @@ import { EnumDeclarationStructure, EnumMemberStructure } from "../enum";
 import { FunctionDeclarationStructure, FunctionLikeDeclarationStructure, FunctionDeclarationOverloadStructure, ParameterDeclarationStructure } from "../function";
 import { InterfaceDeclarationStructure, CallSignatureDeclarationStructure, ConstructSignatureDeclarationStructure, MethodSignatureStructure,
     IndexSignatureDeclarationStructure, PropertySignatureStructure } from "../interface";
-import { JsxElementStructure, JsxSelfClosingElementStructure, JsxAttributedNodeStructure } from "../jsx";
+import { JsxElementStructure, JsxSelfClosingElementStructure, JsxAttributedNodeStructure, JsxFragmentStructure } from "../jsx";
 import { ExportAssignmentStructure, ExportDeclarationStructure, ExportSpecifierStructure, ImportDeclarationStructure, ModuleDeclarationStructure, SourceFileStructure } from "../module";
 import { VariableStatementStructure, StatementedNodeStructure, VariableDeclarationStructure, CaseClauseStructure, DefaultClauseStructure } from "../statement";
 import { TypeAliasDeclarationStructure } from "../type";
@@ -85,6 +85,8 @@ export function forEachStructureChild<TStructure>(structure: Structures | Readon
       return forJSDoc(structure, callback);
     case StructureKind.JsxElement:
       return forJsxElement(structure, callback);
+    case StructureKind.JsxFragment:
+      return forJsxFragment(structure, callback);
     case StructureKind.JsxSelfClosingElement:
       return forJsxSelfClosingElement(structure, callback);
     case StructureKind.MethodOverload:
@@ -309,6 +311,11 @@ function forJSDoc<TStructure>(structure: JSDocStructure, callback: (structure: S
 function forJsxElement<TStructure>(structure: JsxElementStructure, callback: (structure: Structures) => TStructure | void): TStructure | undefined {
   return forAllUnknownKindIfStructure(structure.attributes, callback)
     || forAllUnknownKindIfStructure(structure.children, callback);
+}
+
+/** @generated */
+function forJsxFragment<TStructure>(structure: JsxFragmentStructure, callback: (structure: Structures) => TStructure | void): TStructure | undefined {
+  return forAllUnknownKindIfStructure(structure.children, callback);
 }
 
 /** @generated */

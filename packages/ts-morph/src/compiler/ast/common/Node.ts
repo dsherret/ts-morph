@@ -657,6 +657,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       || Node.isCaseClause(this)
       || Node.isDefaultClause(this)
       || Node.isJsxElement(this)
+      || Node.isJsxFragment(this)
       || Node.isUnionTypeNode(this)
     ) {
       return node.getFirstChildByKind(SyntaxKind.SyntaxList);
@@ -2407,6 +2408,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       case SyntaxKind.JSDocTypeTag:
       case SyntaxKind.JsxAttribute:
       case SyntaxKind.JsxElement:
+      case SyntaxKind.JsxFragment:
       case SyntaxKind.JsxSelfClosingElement:
       case SyntaxKind.JsxSpreadAttribute:
       case SyntaxKind.MethodDeclaration:

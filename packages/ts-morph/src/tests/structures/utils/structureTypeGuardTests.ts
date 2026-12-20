@@ -1,7 +1,14 @@
 import { nameof } from "@ts-morph/common";
 import { expect } from "chai";
 import { assert, IsExact } from "conditional-type-checks";
-import { AbstractableNodeStructure, BindingElementStructure, ClassDeclarationStructure, Structure, StructureKind } from "../../../structures";
+import {
+  AbstractableNodeStructure,
+  BindingElementStructure,
+  ClassDeclarationStructure,
+  JsxFragmentStructure,
+  Structure,
+  StructureKind,
+} from "../../../structures";
 
 // most of this code is not worth testing because it's auto generated
 
@@ -57,6 +64,14 @@ describe("Structure", () => {
       expect(Structure.isStatemented(defaultStructure)).to.be.true;
       expect(Structure.isJSDocable(defaultStructure)).to.be.false;
       expect(Structure.isExpressioned(defaultStructure)).to.be.false;
+    });
+
+    it("should identify JsxFragment structures", () => {
+      const structure: Structure & { kind: StructureKind } = { kind: StructureKind.JsxFragment };
+      if (Structure.isJsxFragment(structure))
+        assert<IsExact<typeof structure, JsxFragmentStructure>>(true);
+      expect(Structure.isJsxFragment(structure)).to.be.true;
+      expect(Structure.isJsxElement(structure)).to.be.false;
     });
   });
 });
