@@ -1,6 +1,7 @@
 import { nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
-import { JSDoc } from "../../../../compiler";
+import { assert, IsExact } from "conditional-type-checks";
+import { JSDoc, JSDocLink, JSDocLinkCode, JSDocLinkPlain, JSDocTag, JSDocText, Node } from "../../../../compiler";
 import { JSDocStructure, JSDocTagStructure, OptionalKind, StructureKind } from "../../../../structures";
 import { MakeRequired } from "../../../../typings";
 import { fillStructures, getInfoFromText, OptionalTrivia } from "../../testHelpers";
@@ -170,6 +171,64 @@ describe("JSDoc", () => {
     });
   });
 
+  describe(nameof<JSDoc>("getTag"), () => {
+    it("should get a tag by tag name", () => {
+      const { sourceFile } = getInfoFromText("/**\n * @param a - first\n * @param b - second\n * @returns result\n */\nfunction f(a: string, b: number) {}");
+      const jsDoc = sourceFile.getFunctions()[0].getJsDocs()[0];
+      const paramTag = jsDoc.getTag("param");
+      assert<IsExact<typeof paramTag, JSDocTag | undefined>>(true);
+      expect(paramTag?.getText()).to.equal("@param a - first\n * ");
+      expect(jsDoc.getTag("returns")?.getTagName()).to.equal("returns");
+    });
+
+    it("should get a tag by find function", () => {
+      const { sourceFile } = getInfoFromText("/**\n * @param a - first\n * @param b - second\n */\nfunction f(a: string, b: number) {}");
+      const jsDoc = sourceFile.getFunctions()[0].getJsDocs()[0];
+      const secondParam = jsDoc.getTag(t => Node.isJSDocParameterTag(t) && t.getName() === "b");
+      assert<IsExact<typeof secondParam, JSDocTag | undefined>>(true);
+      expect(secondParam?.getCommentText()).to.equal("- second");
+    });
+
+    it("should return undefined when not found or no tags exist", () => {
+      const { sourceFile } = getInfoFromText("/** Description */\nfunction f() {}\n/** @param a */\nfunction g(a: string) {}");
+      const emptyJsDoc = sourceFile.getFunctions()[0].getJsDocs()[0];
+      expect(emptyJsDoc.getTag("param")).to.be.undefined;
+      expect(emptyJsDoc.getTag(() => true)).to.be.undefined;
+
+      const jsDoc = sourceFile.getFunctions()[1].getJsDocs()[0];
+      expect(jsDoc.getTag("returns")).to.be.undefined;
+      expect(jsDoc.getTag(t => t.getTagName() === "returns")).to.be.undefined;
+    });
+  });
+
+  describe(nameof<JSDoc>("getTagOrThrow"), () => {
+    it("should get a tag by tag name", () => {
+      const { sourceFile } = getInfoFromText("/**\n * @param a - first\n * @returns result\n */\nfunction f(a: string) {}");
+      const jsDoc = sourceFile.getFunctions()[0].getJsDocs()[0];
+      const tag = jsDoc.getTagOrThrow("returns");
+      assert<IsExact<typeof tag, JSDocTag>>(true);
+      expect(tag.getTagName()).to.equal("returns");
+    });
+
+    it("should get a tag by find function", () => {
+      const { sourceFile } = getInfoFromText("/**\n * @param a - first\n * @param b - second\n */\nfunction f(a: string, b: number) {}");
+      const jsDoc = sourceFile.getFunctions()[0].getJsDocs()[0];
+      const tag = jsDoc.getTagOrThrow(t => Node.isJSDocParameterTag(t) && t.getName() === "b");
+      assert<IsExact<typeof tag, JSDocTag>>(true);
+      expect(tag.getCommentText()).to.equal("- second");
+    });
+
+    it("should throw when not found", () => {
+      const { sourceFile } = getInfoFromText("/** @param a */\nfunction f(a: string) {}");
+      const jsDoc = sourceFile.getFunctions()[0].getJsDocs()[0];
+      expect(() => jsDoc.getTagOrThrow("returns")).to.throw("Expected to find JS doc tag named 'returns'.");
+      expect(() => jsDoc.getTagOrThrow("returns", "custom message")).to.throw("custom message");
+      expect(() => jsDoc.getTagOrThrow("returns", () => "lazy message")).to.throw("lazy message");
+      expect(() => jsDoc.getTagOrThrow(t => t.getTagName() === "returns")).to.throw("Expected to find JS doc tag that matched the provided condition.");
+      expect(() => jsDoc.getTagOrThrow(t => t.getTagName() === "returns", "custom fn message")).to.throw("custom fn message");
+    });
+  });
+
   describe(nameof<JSDoc>("getTags"), () => {
     function doTest(text: string, expectedTags: string[]) {
       const { sourceFile } = getInfoFromText(text);
@@ -184,6 +243,51 @@ describe("JSDoc", () => {
     it("should return the tags when they exist", () => {
       const text = "/**\n * Description\n * @param test - Test\n * @returns A value\n */function identifier() {}";
       doTest(text, ["@param test - Test\n * ", "@returns A value\n "]);
+    });
+  });
+
+  describe(nameof<JSDoc>("getComment"), () => {
+    it("should return undefined when there is no comment", () => {
+      const { sourceFile } = getInfoFromText("/** @param a */\nfunction f(a: string) {}");
+      const comment = sourceFile.getFunctions()[0].getJsDocs()[0].getComment();
+      assert<IsExact<typeof comment, string | (JSDocText | JSDocLink | JSDocLinkCode | JSDocLinkPlain)[] | undefined>>(true);
+      expect(comment).to.be.undefined;
+    });
+
+    it("should return a string for a plain comment", () => {
+      const { sourceFile } = getInfoFromText("/** Some description. */\nfunction f() {}");
+      const comment = sourceFile.getFunctions()[0].getJsDocs()[0].getComment();
+      expect(comment).to.equal("Some description.");
+    });
+
+    it("should return an array of JSDoc comment nodes without undefined when inline links exist", () => {
+      const { sourceFile } = getInfoFromText("/** See {@link Foo}, {@linkcode Bar}, and {@linkplain Baz}. */\nfunction f() {}");
+      const comment = sourceFile.getFunctions()[0].getJsDocs()[0].getComment();
+      assert<IsExact<typeof comment, string | (JSDocText | JSDocLink | JSDocLinkCode | JSDocLinkPlain)[] | undefined>>(true);
+      expect(Array.isArray(comment)).to.be.true;
+      const nodes = comment as (JSDocText | JSDocLink | JSDocLinkCode | JSDocLinkPlain)[];
+      expect(nodes.map(n => n.getKindName())).to.deep.equal([
+        "JSDocText",
+        "JSDocLink",
+        "JSDocText",
+        "JSDocLinkCode",
+        "JSDocText",
+        "JSDocLinkPlain",
+        "JSDocText",
+      ]);
+    });
+  });
+
+  describe(nameof<JSDoc>("getCommentText"), () => {
+    it("should return undefined when there is no comment", () => {
+      const { sourceFile } = getInfoFromText("/** @param a */\nfunction f(a: string) {}");
+      expect(sourceFile.getFunctions()[0].getJsDocs()[0].getCommentText()).to.be.undefined;
+    });
+
+    it("should return the comment text for plain and inline-link comments", () => {
+      const { sourceFile } = getInfoFromText("/** Plain text. */\nfunction f() {}\n/** See {@link Foo}. */\nfunction g() {}");
+      expect(sourceFile.getFunctions()[0].getJsDocs()[0].getCommentText()).to.equal("Plain text.");
+      expect(sourceFile.getFunctions()[1].getJsDocs()[0].getCommentText()).to.equal("See {@link Foo}.");
     });
   });
 

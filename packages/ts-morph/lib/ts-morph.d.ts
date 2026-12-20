@@ -4882,12 +4882,34 @@ declare const JSDocBase: typeof Node;
 export declare class JSDoc extends JSDocBase<ts.JSDoc> {
   /** Gets if this JS doc spans multiple lines. */
   isMultiLine(): boolean;
+  /**
+   * Gets a tag by tag name or returns undefined if it doesn't exist.
+   * @param tagName - Name of the tag (ex. `"param"` for `&#64;param`).
+   */
+  getTag(tagName: string): JSDocTag | undefined;
+  /**
+   * Gets a tag by a find function or returns undefined if it doesn't exist.
+   * @param findFunction - Function to use to find the tag.
+   */
+  getTag(findFunction: (tag: JSDocTag) => boolean): JSDocTag | undefined;
+  /**
+   * Gets a tag by tag name or throws if it doesn't exist.
+   * @param tagName - Name of the tag (ex. `"param"` for `&#64;param`).
+   * @param message - Optional error message.
+   */
+  getTagOrThrow(tagName: string, message?: string | (() => string)): JSDocTag;
+  /**
+   * Gets a tag by a find function or throws if it doesn't exist.
+   * @param findFunction - Function to use to find the tag.
+   * @param message - Optional error message.
+   */
+  getTagOrThrow(findFunction: (tag: JSDocTag) => boolean, message?: string | (() => string)): JSDocTag;
   /** Gets the tags of the JSDoc. */
   getTags(): JSDocTag[];
   /** Gets the JSDoc's text without the surrounding slashes and stars. */
   getInnerText(): string;
   /** Gets the comment property. Use `#getCommentText()` to get the text of the JS doc comment if necessary. */
-  getComment(): string | (JSDocText | JSDocLink | JSDocLinkCode | JSDocLinkPlain | undefined)[] | undefined;
+  getComment(): string | (JSDocText | JSDocLink | JSDocLinkCode | JSDocLinkPlain)[] | undefined;
   /** Gets the text of the JS doc comment. */
   getCommentText(): string | undefined;
   /**
@@ -5277,6 +5299,13 @@ export declare class JSDocSeeTag extends JSDocTag<ts.JSDocSeeTag> {
 
 /** JS doc signature node. */
 export declare class JSDocSignature extends JSDocType<ts.JSDocSignature> {
+  /** Gets the return tag of the JS doc signature if it exists. */
+  getReturnTag(): JSDocReturnTag | undefined;
+  /**
+   * Gets the return tag of the JS doc signature or throws if it doesn't exist.
+   * @param message - Optional error message.
+   */
+  getReturnTagOrThrow(message?: string | (() => string)): JSDocReturnTag;
   /** Gets the type node of the JS doc signature if it exists. */
   getTypeNode(): JSDocReturnTag | undefined;
   /** Gets the type node of the JS doc signature or throws if it doesn't exist. */
@@ -5307,7 +5336,7 @@ export declare class JSDocTag<NodeType extends ts.JSDocTag = ts.JSDocTag> extend
    */
   setTagName(tagName: string): Node<ts.Node>;
   /** Gets the tag's comment property. Use `#getCommentText()` to get the text of the JS doc tag comment if necessary. */
-  getComment(): string | (JSDocText | JSDocLink | JSDocLinkCode | JSDocLinkPlain | undefined)[] | undefined;
+  getComment(): string | (JSDocText | JSDocLink | JSDocLinkCode | JSDocLinkPlain)[] | undefined;
   /** Gets the text of the JS doc tag comment (ex. `"Some description."` for `&#64;param value Some description.`). */
   getCommentText(): string | undefined;
   /** Removes the JS doc comment. */
@@ -5426,6 +5455,28 @@ export declare class JSDocTypeExpression extends TypeNode<ts.JSDocTypeExpression
 export declare class JSDocTypeLiteral extends JSDocType<ts.JSDocTypeLiteral> {
   /** Gets if it's an array type. */
   isArrayType(): boolean;
+  /**
+   * Gets a JS doc property tag by name or returns undefined if it doesn't exist.
+   * @param name - Name of the property tag.
+   */
+  getPropertyTag(name: string): JSDocPropertyTag | JSDocParameterTag | undefined;
+  /**
+   * Gets a JS doc property tag by a find function or returns undefined if it doesn't exist.
+   * @param findFunction - Function to use to find the property tag.
+   */
+  getPropertyTag(findFunction: (tag: JSDocPropertyTag | JSDocParameterTag) => boolean): JSDocPropertyTag | JSDocParameterTag | undefined;
+  /**
+   * Gets a JS doc property tag by name or throws if it doesn't exist.
+   * @param name - Name of the property tag.
+   * @param message - Optional error message.
+   */
+  getPropertyTagOrThrow(name: string, message?: string | (() => string)): JSDocPropertyTag | JSDocParameterTag;
+  /**
+   * Gets a JS doc property tag by a find function or throws if it doesn't exist.
+   * @param findFunction - Function to use to find the property tag.
+   * @param message - Optional error message.
+   */
+  getPropertyTagOrThrow(findFunction: (tag: JSDocPropertyTag | JSDocParameterTag) => boolean, message?: string | (() => string)): JSDocPropertyTag | JSDocParameterTag;
   /** Gets the JS doc property tags if they exist. */
   getPropertyTags(): (JSDocParameterTag | JSDocPropertyTag)[] | undefined;
   /** Gets the JS doc property tags or throws if they don't exist. */
