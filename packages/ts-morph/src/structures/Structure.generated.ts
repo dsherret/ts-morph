@@ -22,7 +22,8 @@ import { JsxAttributeStructure, JsxElementStructure, JsxSelfClosingElementStruct
     JsxSpreadAttributeStructure, 
     JsxFragmentStructure} from "./jsx";
 import { ImportAttributeStructure, ExportAssignmentStructure, ExportDeclarationStructure, ExportSpecifierStructure, ImportDeclarationStructure, ImportSpecifierStructure,
-    ModuleDeclarationStructure, SourceFileStructure } from "./module";
+    ModuleDeclarationStructure, SourceFileStructure, 
+    ImportEqualsDeclarationStructure} from "./module";
 import { VariableDeclarationStructure, StatementedNodeStructure, VariableStatementStructure, CaseClauseStructure, DefaultClauseStructure } from "./statement";
 import { TypeAliasDeclarationStructure, TypeParameterDeclarationStructure } from "./type";
 import { StructureKind } from "./StructureKind";
@@ -101,6 +102,7 @@ export const Structure = {
       case StructureKind.Function:
       case StructureKind.GetAccessor:
       case StructureKind.ImportDeclaration:
+      case StructureKind.ImportEquals:
       case StructureKind.IndexSignature:
       case StructureKind.Interface:
       case StructureKind.MethodOverload:
@@ -308,6 +310,7 @@ export const Structure = {
       case StructureKind.Enum:
       case StructureKind.FunctionOverload:
       case StructureKind.Function:
+      case StructureKind.ImportEquals:
       case StructureKind.Interface:
       case StructureKind.Module:
       case StructureKind.TypeAlias:
@@ -377,6 +380,7 @@ export const Structure = {
   isNamed<T>(structure: T): structure is T & NamedNodeStructure {
     switch ((structure as any)?.kind) {
       case StructureKind.Enum:
+      case StructureKind.ImportEquals:
       case StructureKind.Interface:
       case StructureKind.ShorthandPropertyAssignment:
       case StructureKind.TypeAlias:
@@ -493,6 +497,10 @@ export const Structure = {
   /** Gets if the provided structure is a ImportDeclarationStructure. */
   isImportDeclaration(structure: unknown): structure is ImportDeclarationStructure {
     return (structure as any)?.kind === StructureKind.ImportDeclaration;
+  },
+  /** Gets if the provided structure is a ImportEqualsDeclarationStructure. */
+  isImportEquals(structure: unknown): structure is ImportEqualsDeclarationStructure {
+    return (structure as any)?.kind === StructureKind.ImportEquals;
   },
   /** Gets if the provided structure is a ImportSpecifierStructure. */
   isImportSpecifier(structure: unknown): structure is ImportSpecifierStructure {

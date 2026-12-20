@@ -1,5 +1,6 @@
-import { errors, SyntaxKind } from "@ts-morph/common";
+import { errors, SymbolFlags, SyntaxKind } from "@ts-morph/common";
 import { Constructor } from "../../../../types";
+import { Symbol } from "../../../symbols";
 import { Node } from "../../common";
 import { ModifierableNode } from "../ModifierableNode";
 
@@ -91,7 +92,7 @@ export function ExportGetableNode<T extends Constructor<ExportGetableNodeExtensi
       if (thisSymbol == null || sourceFileSymbol == null)
         return false;
 
-      return sourceFileSymbol.getExports().some(e => e === thisSymbol || e.getAliasedSymbol() === thisSymbol);
+      return sourceFileSymbol.getExports().some(e => exportSymbolReferences(e, thisSymbol));
     }
 
     isDefaultExport() {
@@ -106,11 +107,7 @@ export function ExportGetableNode<T extends Constructor<ExportGetableNodeExtensi
       if (defaultExportSymbol == null)
         return false;
 
-      if (thisSymbol === defaultExportSymbol)
-        return true;
-
-      const aliasedSymbol = defaultExportSymbol.getAliasedSymbol();
-      return thisSymbol === aliasedSymbol;
+      return exportSymbolReferences(defaultExportSymbol, thisSymbol);
     }
 
     isNamedExport() {
@@ -119,16 +116,24 @@ export function ExportGetableNode<T extends Constructor<ExportGetableNodeExtensi
       if (thisSymbol == null || sourceFileSymbol == null)
         return false;
 
-      return !isDefaultExport() && sourceFileSymbol.getExports().some(e => e === thisSymbol || e.getAliasedSymbol() === thisSymbol);
+      return !isDefaultExport() && sourceFileSymbol.getExports().some(e => exportSymbolReferences(e, thisSymbol));
 
       function isDefaultExport() {
         const defaultExportSymbol = sourceFileSymbol!.getExport("default");
         if (defaultExportSymbol == null)
           return false;
-        return thisSymbol === defaultExportSymbol || thisSymbol === defaultExportSymbol.getAliasedSymbol();
+        return exportSymbolReferences(defaultExportSymbol, thisSymbol!);
       }
     }
   };
+}
+
+function exportSymbolReferences(exportSymbol: Symbol, targetSymbol: Symbol) {
+  if (exportSymbol === targetSymbol)
+    return true;
+  if (!exportSymbol.hasFlags(SymbolFlags.Alias))
+    return false;
+  return exportSymbol.getImmediatelyAliasedSymbol() === targetSymbol || exportSymbol.getAliasedSymbol() === targetSymbol;
 }
 
 function throwForNotModifierableNode(): never {

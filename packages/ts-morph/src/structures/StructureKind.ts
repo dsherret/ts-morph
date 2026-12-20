@@ -45,4 +45,5 @@ export enum StructureKind {
   CaseClause,
   DefaultClause,
   JsxFragment,
+  ImportEquals,
 }

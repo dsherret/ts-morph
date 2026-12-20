@@ -5,6 +5,7 @@ import {
   ClassDeclarationStructure,
   DefaultClauseStructure,
   forEachStructureChild,
+  ImportEqualsDeclarationStructure,
   InterfaceDeclarationStructure,
   JsxAttributeStructure,
   JsxElementStructure,
@@ -214,5 +215,24 @@ describe("forEachStructureChild", () => {
     expect(jsDoc).to.not.be.undefined;
     expect(jsDoc!.description).to.equal("Kindless doc");
     expect(jsDoc).to.equal(structure.docs![1]);
+  });
+
+  it("should visit docs on ImportEqualsDeclarationStructure and visit ImportEquals inside SourceFileStructure", () => {
+    const importEquals: ImportEqualsDeclarationStructure = {
+      kind: StructureKind.ImportEquals,
+      name: "foo",
+      moduleReference: `require("./foo")`,
+      docs: [{ description: "Import equals doc" }],
+    };
+    const jsDoc = forEachStructureChild(importEquals, child => child.kind === StructureKind.JSDoc ? child : undefined);
+    expect(jsDoc).to.not.be.undefined;
+    expect(jsDoc!.description).to.equal("Import equals doc");
+    expect(jsDoc).to.equal(importEquals.docs![0]);
+
+    const sourceFileStructure = getInfoFromText(`import foo = require("./foo");`).sourceFile.getStructure();
+    const found = forEachStructureChild(sourceFileStructure, child => child.kind === StructureKind.ImportEquals ? child : undefined);
+    assert<IsExact<typeof found, ImportEqualsDeclarationStructure | undefined>>(true);
+    expect(found).to.not.be.undefined;
+    expect(found!.name).to.equal("foo");
   });
 });

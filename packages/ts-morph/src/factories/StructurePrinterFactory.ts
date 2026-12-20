@@ -233,6 +233,11 @@ export class StructurePrinterFactory {
   }
 
   @Memoize
+  forImportEqualsDeclaration(): structurePrinters.ImportEqualsDeclarationStructurePrinter {
+    return new structurePrinters.ImportEqualsDeclarationStructurePrinter(this);
+  }
+
+  @Memoize
   forModuleDeclaration(options: { isAmbient: boolean }): structurePrinters.ModuleDeclarationStructurePrinter {
     return new structurePrinters.ModuleDeclarationStructurePrinter(this, options);
   }

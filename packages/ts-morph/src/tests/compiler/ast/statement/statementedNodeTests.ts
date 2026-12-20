@@ -799,6 +799,39 @@ const b = 2;
         ],
       });
     });
+
+    it("should return import equals declaration structures in statements and round-trip via set", () => {
+      const code = `import a = require("./a");\nexport import type b = Ns.B;\n`;
+      const { sourceFile } = getInfoFromText(code);
+      const structure = sourceFile.getStructure();
+
+      expect(structure).to.deep.equal({
+        kind: StructureKind.SourceFile,
+        statements: [
+          {
+            kind: StructureKind.ImportEquals,
+            docs: [],
+            isExported: false,
+            isDefaultExport: false,
+            isTypeOnly: false,
+            name: "a",
+            moduleReference: `require("./a")`,
+          },
+          {
+            kind: StructureKind.ImportEquals,
+            docs: [],
+            isExported: true,
+            isDefaultExport: false,
+            isTypeOnly: true,
+            name: "b",
+            moduleReference: "Ns.B",
+          },
+        ],
+      });
+
+      sourceFile.set(structure);
+      expect(sourceFile.getFullText()).to.equal(code);
+    });
   });
 
   describe(nameof<FunctionDeclaration>("getStructure"), () => {
@@ -855,6 +888,11 @@ const b = 2;
       const code = "function myFunction() {\n}";
       doTest(code, {
         statements: [
+          {
+            kind: StructureKind.ImportEquals,
+            name: "dep",
+            moduleReference: `require("./dep")`,
+          },
           "var myVar;",
           writer => writer.writeLine("console.log;"),
           {
@@ -862,7 +900,7 @@ const b = 2;
             name: "MyClass",
           },
         ],
-      }, `var myVar;\nconsole.log;\n\nclass MyClass {\n}\n`);
+      }, `import dep = require("./dep");\nvar myVar;\nconsole.log;\n\nclass MyClass {\n}\n`);
     });
 
     it("should support providing just a string", () => {

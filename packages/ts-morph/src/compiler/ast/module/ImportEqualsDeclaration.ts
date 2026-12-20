@@ -1,7 +1,11 @@
 import { errors, ts } from "@ts-morph/common";
 import { insertIntoParentTextRange, removeChildren } from "../../../manipulation";
+import { ImportEqualsDeclarationSpecificStructure, ImportEqualsDeclarationStructure, StructureKind } from "../../../structures";
+import { WriterFunction } from "../../../types";
 import { ModuleReference } from "../aliases";
 import { ExportableNode, JSDocableNode, ModifierableNode, NamedNode } from "../base";
+import { callBaseGetStructure } from "../callBaseGetStructure";
+import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
 import { Statement } from "../statement";
 import { SourceFile } from "./SourceFile";
@@ -41,6 +45,15 @@ export class ImportEqualsDeclaration extends ImportEqualsDeclarationBase<ts.Impo
    */
   getModuleReference(): ModuleReference {
     return this._getNodeFromCompilerNode(this.compilerNode.moduleReference);
+  }
+
+  /**
+   * Sets the module reference.
+   * @param textOrWriterFunction - Text or writer function to set the module reference with.
+   */
+  setModuleReference(textOrWriterFunction: string | WriterFunction) {
+    this.getModuleReference().replaceWithText(textOrWriterFunction, this._getWriterWithQueuedChildIndentation());
+    return this;
   }
 
   /**
@@ -93,5 +106,31 @@ export class ImportEqualsDeclaration extends ImportEqualsDeclarationBase<ts.Impo
     if (!Node.isExternalModuleReference(moduleReference))
       return undefined;
     return moduleReference.getReferencedSourceFile();
+  }
+
+  /**
+   * Sets the node from a structure.
+   * @param structure - Structure to set the node with.
+   */
+  set(structure: Partial<ImportEqualsDeclarationStructure>) {
+    callBaseSet(ImportEqualsDeclarationBase.prototype, this, structure);
+
+    if (structure.isTypeOnly != null)
+      this.setIsTypeOnly(structure.isTypeOnly);
+    if (structure.moduleReference != null)
+      this.setModuleReference(structure.moduleReference);
+
+    return this;
+  }
+
+  /**
+   * Gets the structure equivalent to this node.
+   */
+  getStructure(): ImportEqualsDeclarationStructure {
+    return callBaseGetStructure<ImportEqualsDeclarationSpecificStructure>(ImportEqualsDeclarationBase.prototype, this, {
+      kind: StructureKind.ImportEquals,
+      isTypeOnly: this.isTypeOnly(),
+      moduleReference: this.getModuleReference().getText({ trimLeadingIndentation: true }),
+    });
   }
 }

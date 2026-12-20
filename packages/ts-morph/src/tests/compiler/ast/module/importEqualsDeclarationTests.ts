@@ -1,8 +1,11 @@
 import { nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
-import { ImportEqualsDeclaration } from "../../../../compiler";
+import { ImportEqualsDeclaration, ModuleDeclaration, QuoteKind } from "../../../../compiler";
 import { Project } from "../../../../Project";
-import { getInfoFromText } from "../../testHelpers";
+import { ImportEqualsDeclarationStructure, StructureKind } from "../../../../structures";
+import { WriterFunction } from "../../../../types";
+import { MakeRequired } from "../../../../typings";
+import { getInfoFromText, OptionalKindAndTrivia, OptionalTrivia } from "../../testHelpers";
 
 describe("ImportEqualsDeclaration", () => {
   describe(nameof<ImportEqualsDeclaration>("getName"), () => {
@@ -81,6 +84,43 @@ describe("ImportEqualsDeclaration", () => {
 
     it("should get the module specifier when importing a require", () => {
       doTest(`import test = require("testing");`, `require("testing")`);
+    });
+  });
+
+  describe(nameof<ImportEqualsDeclaration>("setModuleReference"), () => {
+    function doTest(text: string, textOrWriterFunction: string | WriterFunction, expected: string, useSingleQuotes = false) {
+      const { firstChild, sourceFile, project } = getInfoFromText<ImportEqualsDeclaration>(text);
+      if (useSingleQuotes)
+        project.manipulationSettings.set({ quoteKind: QuoteKind.Single });
+      const result = firstChild.setModuleReference(textOrWriterFunction);
+      expect(result).to.equal(firstChild);
+      expect(sourceFile.getFullText()).to.equal(expected);
+    }
+
+    it("should set an entity name from an entity name", () => {
+      doTest("import test = Namespace.Test;", "Other.Value", "import test = Other.Value;");
+    });
+
+    it("should set an external module reference from an entity name", () => {
+      doTest("import test = Namespace.Test;", `require("./test")`, `import test = require("./test");`);
+    });
+
+    it("should set an entity name from an external module reference", () => {
+      doTest(`import test = require("./test");`, "Namespace.Test", "import test = Namespace.Test;");
+    });
+
+    it("should set using a writer function with queued child indentation and quote settings", () => {
+      doTest(
+        "import test = Namespace.Test;",
+        writer => writer.write("require(").quote("./test").write(")"),
+        `import test = require('./test');`,
+        true,
+      );
+      doTest(
+        "import test = Namespace.Test;",
+        writer => writer.writeLine("Other.").write("Value"),
+        "import test = Other.\n    Value;",
+      );
     });
   });
 
@@ -227,6 +267,149 @@ describe("ImportEqualsDeclaration", () => {
     it("should add and remove", () => {
       doTest("import test = Namespace.Test;", true, "export import test = Namespace.Test;");
       doTest("export import test = Namespace.Test;", false, "import test = Namespace.Test;");
+    });
+  });
+
+  describe(nameof<ImportEqualsDeclaration>("set"), () => {
+    function doTest(text: string, structure: Partial<ImportEqualsDeclarationStructure>, expected: string) {
+      const { firstChild, sourceFile } = getInfoFromText<ImportEqualsDeclaration>(text);
+      const result = firstChild.set(structure);
+      expect(result).to.equal(firstChild);
+      expect(sourceFile.getFullText()).to.equal(expected);
+    }
+
+    it("should do nothing when empty", () => {
+      doTest("import test = Namespace.Test;", {}, "import test = Namespace.Test;");
+    });
+
+    it("should set everything when specified", () => {
+      const structure: OptionalKindAndTrivia<MakeRequired<ImportEqualsDeclarationStructure>> = {
+        docs: [{ description: "Test" }],
+        isExported: true,
+        isDefaultExport: false,
+        isTypeOnly: true,
+        name: "other",
+        moduleReference: `require("./other")`,
+      };
+      doTest("import test = Namespace.Test;", structure, `/** Test */\nexport import type other = require("./other");`);
+    });
+
+    it("should clear modifiers and docs when set to false or empty", () => {
+      doTest(
+        `/** Test */\nexport import type other = require("./other");`,
+        {
+          docs: [],
+          isExported: false,
+          isTypeOnly: false,
+          name: "test",
+          moduleReference: writer => writer.write("Namespace.Test"),
+        },
+        "import test = Namespace.Test;",
+      );
+    });
+
+    it("should add and remove a separate default export statement when toggling isDefaultExport", () => {
+      const { firstChild, sourceFile } = getInfoFromText<ImportEqualsDeclaration>("import test = Namespace.Test;");
+      firstChild.set({ name: "renamed", isDefaultExport: true, isTypeOnly: true, moduleReference: "Other.Ref" });
+      expect(sourceFile.getFullText()).to.equal("import type renamed = Other.Ref;\n\nexport default renamed;");
+      expect(firstChild.isDefaultExport()).to.equal(true);
+
+      // setting isDefaultExport: true again should be idempotent
+      firstChild.set({ isDefaultExport: true });
+      expect(sourceFile.getFullText()).to.equal("import type renamed = Other.Ref;\n\nexport default renamed;");
+
+      firstChild.set({ isDefaultExport: false });
+      expect(sourceFile.getFullText()).to.equal("import type renamed = Other.Ref;");
+      expect(firstChild.isDefaultExport()).to.equal(false);
+    });
+  });
+
+  describe(nameof<ImportEqualsDeclaration>("getStructure"), () => {
+    function doTest(text: string, expected: OptionalTrivia<MakeRequired<ImportEqualsDeclarationStructure>>) {
+      const structure = getInfoFromText<ImportEqualsDeclaration>(text).firstChild.getStructure();
+      expect(structure).to.deep.equal(expected);
+    }
+
+    it("should get structure for an entity name reference", () => {
+      doTest("import test = Namespace.Test;", {
+        kind: StructureKind.ImportEquals,
+        docs: [],
+        isExported: false,
+        isDefaultExport: false,
+        isTypeOnly: false,
+        name: "test",
+        moduleReference: "Namespace.Test",
+      });
+    });
+
+    it("should get structure for an exported type-only external module reference with docs", () => {
+      doTest(`/** Test */\nexport import type test = require("./test");`, {
+        kind: StructureKind.ImportEquals,
+        docs: [{ kind: StructureKind.JSDoc, description: "Test", tags: [] }],
+        isExported: true,
+        isDefaultExport: false,
+        isTypeOnly: true,
+        name: "test",
+        moduleReference: `require("./test")`,
+      });
+    });
+
+    it("should trim leading indentation for multiline module references inside a namespace", () => {
+      const code = "namespace N {\n    import test = Namespace.\n        Test;\n}\n";
+      const { firstChild, sourceFile } = getInfoFromText<ModuleDeclaration>(code);
+      const importEquals = firstChild.getImportEqualsDeclarations()[0];
+      expect(importEquals.getStructure()).to.deep.equal({
+        kind: StructureKind.ImportEquals,
+        docs: [],
+        isExported: false,
+        isDefaultExport: false,
+        isTypeOnly: false,
+        name: "test",
+        moduleReference: "Namespace.\nTest",
+      });
+
+      sourceFile.set(sourceFile.getStructure());
+      expect(sourceFile.getFullText()).to.equal(code);
+    });
+
+    it("should report isDefaultExport false and round-trip with a separate default export statement", () => {
+      const code = "import test = Namespace.Test;\nexport default test;\n";
+      const { firstChild, sourceFile } = getInfoFromText<ImportEqualsDeclaration>(code);
+      expect(firstChild.isDefaultExport()).to.equal(true);
+      expect(firstChild.getStructure()).to.deep.equal({
+        kind: StructureKind.ImportEquals,
+        docs: [],
+        isExported: false,
+        isDefaultExport: false,
+        isTypeOnly: false,
+        name: "test",
+        moduleReference: "Namespace.Test",
+      });
+
+      const fileStructure = sourceFile.getStructure();
+      expect(fileStructure).to.deep.equal({
+        kind: StructureKind.SourceFile,
+        statements: [
+          {
+            kind: StructureKind.ImportEquals,
+            docs: [],
+            isExported: false,
+            isDefaultExport: false,
+            isTypeOnly: false,
+            name: "test",
+            moduleReference: "Namespace.Test",
+          },
+          {
+            kind: StructureKind.ExportAssignment,
+            docs: [],
+            isExportEquals: false,
+            expression: "test",
+          },
+        ],
+      });
+
+      sourceFile.set(fileStructure);
+      expect(sourceFile.getFullText()).to.equal(code);
     });
   });
 });

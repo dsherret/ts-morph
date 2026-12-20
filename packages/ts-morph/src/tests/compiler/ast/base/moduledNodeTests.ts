@@ -5,6 +5,7 @@ import {
   ExportDeclaration,
   ExportedDeclarations,
   ImportDeclaration,
+  ImportEqualsDeclaration,
   ModuleDeclaration,
   ModuledNode,
   Node,
@@ -14,7 +15,13 @@ import {
 } from "../../../../compiler";
 import { Project } from "../../../../Project";
 import { Writers } from "../../../../structurePrinters/Writers";
-import { ExportAssignmentStructure, ExportDeclarationStructure, ImportDeclarationStructure, OptionalKind } from "../../../../structures";
+import {
+  ExportAssignmentStructure,
+  ExportDeclarationStructure,
+  ImportDeclarationStructure,
+  ImportEqualsDeclarationStructure,
+  OptionalKind,
+} from "../../../../structures";
 import { getInfoFromText } from "../../testHelpers";
 
 describe("ModuledNode", () => {
@@ -226,6 +233,275 @@ describe("ModuledNode", () => {
 
     it("should throw when not exists", () => {
       doTest("import myImport from 'test';", "asdfasdf", undefined);
+    });
+  });
+
+  describe(nameof<ModuledNode>("insertImportEqualsDeclarations"), () => {
+    function doTest(
+      startCode: string,
+      index: number,
+      structures: ReadonlyArray<OptionalKind<ImportEqualsDeclarationStructure>>,
+      expectedCode: string,
+      useSingleQuotes = false,
+    ) {
+      const { sourceFile, project } = getInfoFromText(startCode);
+      if (useSingleQuotes)
+        project.manipulationSettings.set({ quoteKind: QuoteKind.Single });
+      const result = sourceFile.insertImportEqualsDeclarations(index, structures);
+      expect(result.length).to.equal(structures.length);
+      expect(sourceFile.getFullText()).to.equal(expectedCode);
+    }
+
+    it("should insert different kinds of import equals declarations", () => {
+      doTest(
+        "",
+        0,
+        [
+          { name: "a", moduleReference: `require("./a")` },
+          { name: "b", moduleReference: "Namespace.B" },
+          { isExported: true, name: "c", moduleReference: "Namespace.C" },
+          { isTypeOnly: true, name: "d", moduleReference: `require("./d")` },
+          {
+            docs: [{ description: "Doc" }],
+            isExported: true,
+            isTypeOnly: true,
+            name: "e",
+            moduleReference: writer => writer.write("require(").quote("./e").write(")"),
+          },
+        ],
+        [
+          `import a = require("./a");`,
+          `import b = Namespace.B;`,
+          `export import c = Namespace.C;`,
+          `import type d = require("./d");`,
+          `/** Doc */`,
+          `export import type e = require("./e");`,
+        ].join("\n") + "\n",
+      );
+    });
+
+    it("should return an empty array when inserting empty structures", () => {
+      doTest("export class Class {}\n", 0, [], "export class Class {}\n");
+    });
+
+    it("should throw when specifying isDefaultExport as true", () => {
+      const { sourceFile } = getInfoFromText("");
+      expect(() => sourceFile.insertImportEqualsDeclarations(0, [{ name: "a", moduleReference: "Ns.A", isDefaultExport: true }])).to.throw();
+    });
+
+    it("should insert if the file was read with a utf-8 bom", () => {
+      doTest("\uFEFF", 0, [{ name: "a", moduleReference: `require("./a")` }], `import a = require("./a");\n`);
+    });
+
+    it("should insert at the beginning and respect single quote setting with writer", () => {
+      doTest(
+        `export class Class {}\n`,
+        0,
+        [{ name: "a", moduleReference: writer => writer.write("require(").quote("./a").write(")") }],
+        `import a = require('./a');\n\nexport class Class {}\n`,
+        true,
+      );
+    });
+
+    it("should insert in the middle", () => {
+      doTest(
+        `import a = require("./a");\nimport c = require("./c");\n`,
+        1,
+        [{ name: "b", moduleReference: `require("./b")` }],
+        `import a = require("./a");\nimport b = require("./b");\nimport c = require("./c");\n`,
+      );
+    });
+
+    it("should insert adjacent to regular import declarations with single newlines", () => {
+      doTest(
+        `import { a } from "./a";\nimport { c } from "./c";\n`,
+        1,
+        [{ name: "b", moduleReference: `require("./b")` }],
+        `import { a } from "./a";\nimport b = require("./b");\nimport { c } from "./c";\n`,
+      );
+    });
+
+    it("should insert at the end", () => {
+      doTest(`export class Class {}\n`, 1, [{ name: "a", moduleReference: "Ns.A" }], `export class Class {}\n\nimport a = Ns.A;\n`);
+    });
+
+    it("should insert into a namespace", () => {
+      const { sourceFile } = getInfoFromText(`declare module N {\n}`);
+      const result = sourceFile.getModules()[0].insertImportEqualsDeclarations(0, [{ name: "a", moduleReference: "Ns.A" }]);
+      expect(result.length).to.equal(1);
+      expect(sourceFile.getFullText()).to.equal(`declare module N {\n    import a = Ns.A;\n}`);
+    });
+
+    it("should not mutate a bodyless ambient module when inserting or adding an empty array", () => {
+      const { sourceFile } = getInfoFromText(`declare module "foo";`);
+      const mod = sourceFile.getModuleOrThrow(`"foo"`);
+      expect(mod.insertImportEqualsDeclarations(0, [])).to.deep.equal([]);
+      expect(mod.addImportEqualsDeclarations([])).to.deep.equal([]);
+      expect(sourceFile.getFullText()).to.equal(`declare module "foo";`);
+    });
+
+    it("should add a body when inserting into a bodyless ambient module", () => {
+      const { sourceFile } = getInfoFromText(`declare module "foo";`);
+      const mod = sourceFile.getModuleOrThrow(`"foo"`);
+      const result = mod.insertImportEqualsDeclarations(0, [{ name: "a", moduleReference: "Ns.A" }]);
+      expect(result.length).to.equal(1);
+      expect(sourceFile.getFullText()).to.equal(`declare module "foo" {\n    import a = Ns.A;\n}`);
+    });
+
+    it("should insert into a dotted namespace", () => {
+      const { sourceFile } = getInfoFromText(`namespace A.B {\n}`);
+      const mod = sourceFile.getModuleOrThrow("A.B");
+      const result = mod.insertImportEqualsDeclarations(0, [{ name: "a", moduleReference: "Ns.A" }]);
+      expect(result.length).to.equal(1);
+      expect(sourceFile.getFullText()).to.equal(`namespace A.B {\n    import a = Ns.A;\n}`);
+    });
+  });
+
+  describe(nameof<ModuledNode>("insertImportEqualsDeclaration"), () => {
+    function doTest(startCode: string, index: number, structure: OptionalKind<ImportEqualsDeclarationStructure>, expectedCode: string) {
+      const { sourceFile } = getInfoFromText(startCode);
+      const result = sourceFile.insertImportEqualsDeclaration(index, structure);
+      expect(result).to.be.instanceOf(ImportEqualsDeclaration);
+      expect(sourceFile.getText()).to.equal(expectedCode);
+    }
+
+    it("should insert at the specified position", () => {
+      doTest(
+        `import a = require("./a");\nimport c = require("./c");\n`,
+        1,
+        { name: "b", moduleReference: `require("./b")` },
+        `import a = require("./a");\nimport b = require("./b");\nimport c = require("./c");\n`,
+      );
+    });
+  });
+
+  describe(nameof<ModuledNode>("addImportEqualsDeclaration"), () => {
+    function doTest(startCode: string, structure: OptionalKind<ImportEqualsDeclarationStructure>, expectedCode: string) {
+      const { sourceFile } = getInfoFromText(startCode);
+      const result = sourceFile.addImportEqualsDeclaration(structure);
+      expect(result).to.be.instanceOf(ImportEqualsDeclaration);
+      expect(sourceFile.getFullText()).to.equal(expectedCode);
+    }
+
+    it("should add after the last import equals declaration if one exists", () => {
+      doTest(
+        `import a = require("./a");\nimport b = require("./b");\n\nexport class MyClass {}\n`,
+        { name: "c", moduleReference: `require("./c")` },
+        `import a = require("./a");\nimport b = require("./b");\nimport c = require("./c");\n\nexport class MyClass {}\n`,
+      );
+    });
+
+    it("should add after existing import declarations", () => {
+      doTest(
+        `import { a } from "./a";\n\nexport class MyClass {}\n`,
+        { name: "b", moduleReference: `require("./b")` },
+        `import { a } from "./a";\nimport b = require("./b");\n\nexport class MyClass {}\n`,
+      );
+    });
+
+    it("should add at the start if no imports exist", () => {
+      doTest(`export class MyClass {}\n`, { name: "a", moduleReference: `require("./a")` }, `import a = require("./a");\n\nexport class MyClass {}\n`);
+    });
+
+    it("should insert after multiline header comments at the start of a file", () => {
+      doTest(`/* test */`, { name: "a", moduleReference: `require("./a")` }, `/* test */\nimport a = require("./a");\n`);
+    });
+
+    it("should insert before single-line comments at the start of a file", () => {
+      doTest(`// test`, { name: "a", moduleReference: `require("./a")` }, `import a = require("./a");\n\n// test`);
+    });
+
+    it("should add into a namespace", () => {
+      const { sourceFile } = getInfoFromText(`namespace N {\n    export class C {}\n}\n`);
+      const result = sourceFile.getModuleOrThrow("N").addImportEqualsDeclaration({ name: "a", moduleReference: "Other.A" });
+      expect(result).to.be.instanceOf(ImportEqualsDeclaration);
+      expect(sourceFile.getFullText()).to.equal(`namespace N {\n    import a = Other.A;\n\n    export class C {}\n}\n`);
+    });
+  });
+
+  describe(nameof<ModuledNode>("addImportEqualsDeclarations"), () => {
+    function doTest(startCode: string, structures: ReadonlyArray<OptionalKind<ImportEqualsDeclarationStructure>>, expectedCode: string) {
+      const { sourceFile } = getInfoFromText(startCode);
+      const result = sourceFile.addImportEqualsDeclarations(structures);
+      expect(result.length).to.equal(structures.length);
+      expect(sourceFile.getText()).to.equal(expectedCode);
+    }
+
+    it("should add after the last import equals declaration if one exists", () => {
+      doTest(
+        `import a = require("./a");\n\nexport class MyClass {}\n`,
+        [{ name: "b", moduleReference: `require("./b")` }, { name: "c", moduleReference: "Ns.C" }],
+        `import a = require("./a");\nimport b = require("./b");\nimport c = Ns.C;\n\nexport class MyClass {}\n`,
+      );
+    });
+
+    it("should add at the start if no imports exist", () => {
+      doTest(
+        `export class MyClass {}\n`,
+        [{ name: "a", moduleReference: `require("./a")` }, { name: "b", moduleReference: "Ns.B" }],
+        `import a = require("./a");\nimport b = Ns.B;\n\nexport class MyClass {}\n`,
+      );
+    });
+  });
+
+  describe(nameof<ModuledNode>("getImportEqualsDeclarations"), () => {
+    it("should get in a source file", () => {
+      const { sourceFile } = getInfoFromText(`import a = require("./a"); import b = Ns.B; import c from "./c";`);
+      const result = sourceFile.getImportEqualsDeclarations();
+      expect(result.length).to.equal(2);
+      expect(result[0]).to.be.instanceOf(ImportEqualsDeclaration);
+      expect(result.map(d => d.getName())).to.deep.equal(["a", "b"]);
+    });
+
+    it("should get in a namespace", () => {
+      const { firstChild } = getInfoFromText<ModuleDeclaration>(`namespace N { import a = Other.A; }`);
+      const result = firstChild.getImportEqualsDeclarations();
+      expect(result.length).to.equal(1);
+      expect(result[0]).to.be.instanceOf(ImportEqualsDeclaration);
+    });
+  });
+
+  describe(nameof<ModuledNode>("getImportEqualsDeclaration"), () => {
+    const code = `import a = require("./a"); export import type b = Ns.B;`;
+
+    it("should get by name", () => {
+      const { sourceFile } = getInfoFromText(code);
+      expect(sourceFile.getImportEqualsDeclaration("b")?.getText()).to.equal("export import type b = Ns.B;");
+    });
+
+    it("should get by condition", () => {
+      const { sourceFile } = getInfoFromText(code);
+      expect(sourceFile.getImportEqualsDeclaration(d => d.isTypeOnly())?.getName()).to.equal("b");
+    });
+
+    it("should return undefined when not exists", () => {
+      const { sourceFile } = getInfoFromText(code);
+      expect(sourceFile.getImportEqualsDeclaration("missing")).to.be.undefined;
+      expect(sourceFile.getImportEqualsDeclaration(() => false)).to.be.undefined;
+    });
+  });
+
+  describe(nameof<ModuledNode>("getImportEqualsDeclarationOrThrow"), () => {
+    const code = `import a = require("./a"); export import type b = Ns.B;`;
+
+    it("should get by name", () => {
+      const { sourceFile } = getInfoFromText(code);
+      expect(sourceFile.getImportEqualsDeclarationOrThrow("a").getText()).to.equal(`import a = require("./a");`);
+    });
+
+    it("should get by condition", () => {
+      const { sourceFile } = getInfoFromText(code);
+      expect(sourceFile.getImportEqualsDeclarationOrThrow(d => d.isExported()).getName()).to.equal("b");
+    });
+
+    it("should throw when not exists", () => {
+      const { sourceFile } = getInfoFromText(code);
+      expect(() => sourceFile.getImportEqualsDeclarationOrThrow("missing")).to.throw("Expected to find import equals declaration named 'missing'.");
+      expect(() => sourceFile.getImportEqualsDeclarationOrThrow(() => false)).to.throw(
+        "Expected to find import equals declaration that matched the provided condition.",
+      );
+      expect(() => sourceFile.getImportEqualsDeclarationOrThrow("missing", "Custom message")).to.throw("Custom message");
+      expect(() => sourceFile.getImportEqualsDeclarationOrThrow(() => false, () => "Lazy message")).to.throw("Lazy message");
     });
   });
 
