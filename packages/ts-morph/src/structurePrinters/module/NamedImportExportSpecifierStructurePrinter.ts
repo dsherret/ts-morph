@@ -1,7 +1,9 @@
 import { StringUtils } from "@ts-morph/common";
 import { CodeBlockWriter } from "../../codeBlockWriter";
-import { ExportSpecifierStructure, ImportSpecifierStructure, OptionalKind } from "../../structures";
+import { StructurePrinterFactory } from "../../factories";
+import { ExportSpecifierStructure, ImportSpecifierStructure, OptionalKind, StructureKind } from "../../structures";
 import { WriterFunction } from "../../types";
+import { WriterUtils } from "../../utils";
 import { CommaSeparatedStructuresPrinter } from "../formatting";
 import { NodePrinter } from "../NodePrinter";
 
@@ -13,6 +15,12 @@ export type NamedImportExportSpecifierStructureToTextItem =
 
 export class NamedImportExportSpecifierStructurePrinter extends NodePrinter<NamedImportExportSpecifierStructureToTextItem> {
   readonly #multipleWriter = new CommaSeparatedStructuresPrinter(this);
+  readonly #options: { allowStringLiteralAlias?: boolean };
+
+  constructor(factory: StructurePrinterFactory, options?: { allowStringLiteralAlias?: boolean }) {
+    super(factory);
+    this.#options = options ?? {};
+  }
 
   printTextsWithBraces(writer: CodeBlockWriter, structures: ReadonlyArray<NamedImportExportSpecifierStructureToTextItem> | WriterFunction) {
     const formatSettings = this.factory.getFormatCodeSettings();
@@ -46,12 +54,15 @@ export class NamedImportExportSpecifierStructurePrinter extends NodePrinter<Name
         this.factory.forJSDoc().printDocs(specifierWriter, structure.docs);
       if (structure.isTypeOnly)
         specifierWriter.write("type ");
-      specifierWriter.write(structure.name);
+      WriterUtils.writeModuleExportName(specifierWriter, structure.name);
 
       if (!StringUtils.isNullOrWhitespace(structure.alias)) {
-        if (!specifierWriter.isLastNewLine())
-          specifierWriter.space();
-        specifierWriter.write(`as ${structure.alias}`);
+        specifierWriter.write(" as ");
+        const allowStringLiteralAlias = this.#options.allowStringLiteralAlias ?? structure.kind !== StructureKind.ImportSpecifier;
+        if (allowStringLiteralAlias)
+          WriterUtils.writeModuleExportName(specifierWriter, structure.alias!);
+        else
+          specifierWriter.write(structure.alias!);
       }
     }
     writer.write(specifierWriter.toString());

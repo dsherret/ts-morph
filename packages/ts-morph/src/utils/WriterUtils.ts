@@ -45,6 +45,26 @@ export class WriterUtils {
   static isValidStringLiteral(text: string): boolean {
     return isValidStringLiteralRange(text, 0, text.length);
   }
+
+  /**
+   * Writes a module export name, quoting it if it is not already a valid identifier name or string literal.
+   */
+  static writeModuleExportName(writer: CodeBlockWriter, text: string) {
+    if (isValidModuleExportName(text))
+      writer.write(text);
+    else
+      writer.quote(text);
+  }
+
+  /**
+   * Writes an enum member name, quoting it if it is not already a valid identifier, contextual keyword, or string literal.
+   */
+  static writeEnumMemberName(writer: CodeBlockWriter, text: string) {
+    if (isValidEnumMemberName(text))
+      writer.write(text);
+    else
+      writer.quote(text);
+  }
 }
 
 function isValidPropertyName(text: string, options?: WritePropertyNameOptions): boolean {
@@ -68,6 +88,96 @@ function isValidPropertyName(text: string, options?: WritePropertyNameOptions): 
     return isValidNumericLiteralRange(text, 0, text.length);
 
   return isValidIdentifierRange(text, 0, text.length);
+}
+
+function isValidModuleExportName(text: string): boolean {
+  if (text.length === 0)
+    return false;
+
+  if (isAsciiIdentifier(text))
+    return true;
+
+  const firstChar = text.charCodeAt(0);
+  if (firstChar === CharCodes.DOUBLE_QUOTE || firstChar === CharCodes.SINGLE_QUOTE)
+    return isValidStringLiteralRange(text, 0, text.length);
+
+  return isValidIdentifierRange(text, 0, text.length);
+}
+
+function isValidEnumMemberName(text: string): boolean {
+  if (text.length === 0)
+    return false;
+
+  if (isAsciiIdentifier(text))
+    return !RESERVED_WORDS.has(text);
+
+  const firstChar = text.charCodeAt(0);
+  if (firstChar === CharCodes.DOUBLE_QUOTE || firstChar === CharCodes.SINGLE_QUOTE)
+    return isValidStringLiteralRange(text, 0, text.length);
+
+  if (!isValidIdentifierRange(text, 0, text.length))
+    return false;
+
+  // only identifiers with unicode escapes can decode to an ASCII reserved word here
+  return text.indexOf("\\") === -1 || !matchesReservedWordWithEscapes(text);
+}
+
+function matchesReservedWordWithEscapes(text: string): boolean {
+  const firstCodePoint = text.charCodeAt(0) === BACKSLASH
+    ? decodeValidIdentifierEscape(text, 0)
+    : text.charCodeAt(0);
+  const candidates = RESERVED_WORDS_BY_FIRST_CHAR[firstCodePoint];
+  if (candidates == null)
+    return false;
+
+  for (let i = 0; i < candidates.length; i++) {
+    if (matchesEscapedIdentifierWord(text, candidates[i]))
+      return true;
+  }
+  return false;
+}
+
+function matchesEscapedIdentifierWord(text: string, word: string): boolean {
+  let pos = 0;
+  const len = text.length;
+  for (let j = 0; j < word.length; j++) {
+    if (pos >= len)
+      return false;
+
+    const ch = text.charCodeAt(pos);
+    let codePoint: number;
+    if (ch === BACKSLASH) {
+      codePoint = decodeValidIdentifierEscape(text, pos);
+      pos = text.charCodeAt(pos + 2) === CharCodes.OPEN_BRACE
+        ? text.indexOf("}", pos + 3) + 1
+        : pos + 6;
+    } else {
+      codePoint = ch;
+      pos++;
+    }
+
+    if (codePoint !== word.charCodeAt(j))
+      return false;
+  }
+
+  return pos === len;
+}
+
+function decodeValidIdentifierEscape(text: string, pos: number): number {
+  if (text.charCodeAt(pos + 2) === CharCodes.OPEN_BRACE) {
+    let i = pos + 3;
+    let value = 0;
+    while (text.charCodeAt(i) !== CharCodes.CLOSE_BRACE) {
+      value = (value << 4) | hexDigitValue(text.charCodeAt(i));
+      i++;
+    }
+    return value;
+  }
+
+  return (hexDigitValue(text.charCodeAt(pos + 2)) << 12)
+    | (hexDigitValue(text.charCodeAt(pos + 3)) << 8)
+    | (hexDigitValue(text.charCodeAt(pos + 4)) << 4)
+    | hexDigitValue(text.charCodeAt(pos + 5));
 }
 
 function isValidStringLiteralRange(text: string, start: number, end: number): boolean {

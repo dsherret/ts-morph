@@ -1,6 +1,6 @@
 import { errors, nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
-import { ExportDeclaration } from "../../../../compiler";
+import { ExportDeclaration, QuoteKind } from "../../../../compiler";
 import { Project } from "../../../../Project";
 import { ExportDeclarationStructure, ExportSpecifierStructure, ImportAttributeStructure, OptionalKind, StructureKind } from "../../../../structures";
 import { WriterFunction } from "../../../../types";
@@ -102,6 +102,22 @@ describe("ExportDeclaration", () => {
 
     it("should change named export to * when setting empty", () => {
       doTest("export { test } from 'test';", "", "export * from 'test';");
+    });
+
+    it("should quote invalid namespace export names, allow keywords, and respect quoteKind", () => {
+      doTest("export * from 'test';", "a-b", `export * as "a-b" from 'test';`);
+      doTest("export * as ns from 'test';", "a-b", `export * as "a-b" from 'test';`);
+      doTest("export { test } from 'test';", "a-b", `export * as "a-b" from 'test';`);
+      doTest("export * from 'test';", "123", `export * as "123" from 'test';`);
+      doTest("export * from 'test';", "default", `export * as default from 'test';`);
+      doTest("export * from 'test';", `"a-b"`, `export * as "a-b" from 'test';`);
+
+      const { firstChild, sourceFile, project } = getInfoFromText<ExportDeclaration>("export * from 'test';");
+      project.manipulationSettings.set({ quoteKind: QuoteKind.Single });
+      firstChild.setNamespaceExport("a-b");
+      expect(sourceFile.getFullText()).to.equal(`export * as 'a-b' from 'test';`);
+      firstChild.setNamespaceExport("c-d");
+      expect(sourceFile.getFullText()).to.equal(`export * as 'c-d' from 'test';`);
     });
   });
 
@@ -734,6 +750,25 @@ describe("ExportDeclaration", () => {
       doTest("export {};", { namespaceExport: "ns", moduleSpecifier: "test" }, `export * as ns from "test";`);
     });
 
+    it("should round-trip string literal namespace exports, specifiers, and attributes", () => {
+      for (
+        const code of [
+          `export * as "a-b" from "./test";`,
+          `export * as 'a-b' from "./test";`,
+          `export * as "" from "./test";`,
+          `export * as " " from "./test";`,
+          `export * as "\\"a\\"" from "./test";`,
+          `export * as default from "./test";`,
+          `export { "a-b" as "c-d" } from "./test";`,
+          `export { "a-b" as "c-d" } from "./test" with {\n    "my-attr": "val"\n};`,
+        ]
+      ) {
+        const { firstChild, sourceFile } = getInfoFromText<ExportDeclaration>(code);
+        firstChild.set(firstChild.getStructure());
+        expect(sourceFile.getFullText()).to.equal(code);
+      }
+    });
+
     it("should set everything when specified", () => {
       const structure: OptionalKindAndTrivia<MakeRequired<ExportDeclarationStructure>> = {
         docs: [{ description: "Test" }],
@@ -871,6 +906,36 @@ describe("ExportDeclaration", () => {
         moduleSpecifier: "./test",
         namedExports: [],
         namespaceExport: "ns",
+        attributes: undefined,
+      });
+    });
+
+    it("should preserve string literal text for namespace export declarations", () => {
+      doTest(`export * as "a-b" from "./test";`, {
+        kind: StructureKind.ExportDeclaration,
+        docs: [],
+        isTypeOnly: false,
+        moduleSpecifier: "./test",
+        namedExports: [],
+        namespaceExport: `"a-b"`,
+        attributes: undefined,
+      });
+      doTest(`export * as "" from "./test";`, {
+        kind: StructureKind.ExportDeclaration,
+        docs: [],
+        isTypeOnly: false,
+        moduleSpecifier: "./test",
+        namedExports: [],
+        namespaceExport: `""`,
+        attributes: undefined,
+      });
+      doTest(`export * as 'a-b' from "./test";`, {
+        kind: StructureKind.ExportDeclaration,
+        docs: [],
+        isTypeOnly: false,
+        moduleSpecifier: "./test",
+        namedExports: [],
+        namespaceExport: `'a-b'`,
         attributes: undefined,
       });
     });

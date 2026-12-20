@@ -1,8 +1,9 @@
-import { nameof, SyntaxKind } from "@ts-morph/common";
+import { errors, nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
 import { assert, IsExact } from "conditional-type-checks";
-import { Identifier, ImportDeclaration, ImportSpecifier, JSDocImportTag, StringLiteral } from "../../../../compiler";
+import { Identifier, ImportDeclaration, ImportSpecifier, JSDocImportTag, QuoteKind, StringLiteral } from "../../../../compiler";
 import { ExtendedParser } from "../../../../compiler/ast/utils";
+import { ManipulationError } from "../../../../manipulation";
 import { ImportSpecifierStructure, StructureKind } from "../../../../structures";
 import { MakeRequired } from "../../../../typings";
 import { getInfoFromText, OptionalTrivia } from "../../testHelpers";
@@ -31,6 +32,25 @@ describe("ImportSpecifier", () => {
       namedImport.setName("newName");
       expect(sourceFile.getText()).to.equal("import {newName as alias} from './file'; const t = alias;");
       expect(otherSourceFile.getText()).to.equal("export class name {}\nexport class newName {}");
+    });
+
+    it("should allow keywords unquoted and quote invalid names respecting quoteKind", () => {
+      const { firstChild, sourceFile, project } = getInfoFromText<ImportDeclaration>("import { name as alias } from './file';");
+      const namedImport = firstChild.getNamedImports()[0];
+      namedImport.setName("default");
+      expect(sourceFile.getText()).to.equal("import { default as alias } from './file';");
+      namedImport.setName("123");
+      expect(sourceFile.getText()).to.equal(`import { "123" as alias } from './file';`);
+      namedImport.setName("#foo");
+      expect(sourceFile.getText()).to.equal(`import { "#foo" as alias } from './file';`);
+      namedImport.setName("[x]");
+      expect(sourceFile.getText()).to.equal(`import { "[x]" as alias } from './file';`);
+      namedImport.setName(`"a-b"`);
+      expect(sourceFile.getText()).to.equal(`import { "a-b" as alias } from './file';`);
+
+      project.manipulationSettings.set({ quoteKind: QuoteKind.Single });
+      namedImport.setName("c-d");
+      expect(sourceFile.getText()).to.equal(`import { 'c-d' as alias } from './file';`);
     });
   });
 
@@ -128,6 +148,14 @@ describe("ImportSpecifier", () => {
     it("should be remove and not update the usages when specifying an empty string", () => {
       doTest("import {name as alias} from './file'; const t = alias;", "", "import {name} from './file'; const t = alias;");
     });
+
+    it("should not quote import aliases into string literals", () => {
+      for (const code of ["import { name } from './file';", "import { name as alias } from './file';"]) {
+        const { firstChild } = getInfoFromText<ImportDeclaration>(code);
+        expect(() => firstChild.getNamedImports()[0].setAlias("a-b"))
+          .to.throw(ManipulationError, `Text: "import { name as a-b } from './file';"`);
+      }
+    });
   });
 
   describe(nameof<ImportSpecifier>("removeAlias"), () => {
@@ -168,6 +196,45 @@ describe("ImportSpecifier", () => {
     });
   });
 
+  describe(nameof<ImportSpecifier>("getAlias"), () => {
+    function doTest(text: string, expected: string | undefined) {
+      const { firstChild } = getInfoFromText<ImportDeclaration>(text);
+      const namedImport = firstChild.getNamedImports()[0];
+      const alias = namedImport.getAlias();
+      assert<IsExact<typeof alias, string | undefined>>(true);
+      expect(alias).to.equal(expected);
+    }
+
+    it("should be undefined when there is no alias", () => {
+      doTest(`import {name} from "./test";`, undefined);
+    });
+
+    it("should get the alias when there is an alias", () => {
+      doTest(`import {name as alias} from "./test";`, "alias");
+    });
+
+    it("should get the alias when name is a string literal", () => {
+      doTest(`import {"a-b" as alias} from "./test";`, "alias");
+    });
+  });
+
+  describe(nameof<ImportSpecifier>("getAliasOrThrow"), () => {
+    it("should get the alias when it exists", () => {
+      const { firstChild } = getInfoFromText<ImportDeclaration>(`import {name as alias} from "./test";`);
+      const alias = firstChild.getNamedImports()[0].getAliasOrThrow();
+      assert<IsExact<typeof alias, string>>(true);
+      expect(alias).to.equal("alias");
+    });
+
+    it("should throw when there is no alias", () => {
+      const { firstChild } = getInfoFromText<ImportDeclaration>(`import {name} from "./test";`);
+      const namedImport = firstChild.getNamedImports()[0];
+      expect(() => namedImport.getAliasOrThrow()).to.throw(errors.InvalidOperationError, "Expected to find an alias.");
+      expect(() => namedImport.getAliasOrThrow("Custom message")).to.throw(errors.InvalidOperationError, "Custom message");
+      expect(() => namedImport.getAliasOrThrow(() => "Lazy message")).to.throw(errors.InvalidOperationError, "Lazy message");
+    });
+  });
+
   describe(nameof<ImportSpecifier>("getAliasNode"), () => {
     function doTest(text: string, alias: string | undefined) {
       const { firstChild } = getInfoFromText<ImportDeclaration>(text);
@@ -194,6 +261,23 @@ describe("ImportSpecifier", () => {
       assert<IsExact<typeof aliasNode, Identifier | undefined>>(true);
       const chained = namedImport.setName("name").setAlias("alias").setIsTypeOnly(false);
       assert<IsExact<typeof chained, ImportSpecifier>>(true);
+    });
+  });
+
+  describe(nameof<ImportSpecifier>("getAliasNodeOrThrow"), () => {
+    it("should get the alias node when it exists", () => {
+      const { firstChild } = getInfoFromText<ImportDeclaration>(`import {name as alias} from "./test";`);
+      const aliasNode = firstChild.getNamedImports()[0].getAliasNodeOrThrow();
+      assert<IsExact<typeof aliasNode, Identifier>>(true);
+      expect(aliasNode.getText()).to.equal("alias");
+    });
+
+    it("should throw when there is no alias", () => {
+      const { firstChild } = getInfoFromText<ImportDeclaration>(`import {name} from "./test";`);
+      const namedImport = firstChild.getNamedImports()[0];
+      expect(() => namedImport.getAliasNodeOrThrow()).to.throw(errors.InvalidOperationError, "Expected to find an alias node.");
+      expect(() => namedImport.getAliasNodeOrThrow("Custom message")).to.throw(errors.InvalidOperationError, "Custom message");
+      expect(() => namedImport.getAliasNodeOrThrow(() => "Lazy message")).to.throw(errors.InvalidOperationError, "Lazy message");
     });
   });
 
@@ -410,6 +494,34 @@ describe("ImportSpecifier", () => {
         { isTypeOnly: true },
         `import { type name as alias } from './file';`,
       );
+    });
+
+    it("should set string literal and keyword names together with an alias", () => {
+      doTest(
+        `import { name } from './file';`,
+        { name: "a-b", alias: "myAlias" },
+        `import { "a-b" as myAlias } from './file';`,
+      );
+      doTest(
+        `import { name } from './file';`,
+        { name: "default", alias: "def" },
+        `import { default as def } from './file';`,
+      );
+      doTest(
+        `import { "a-b" as myAlias } from './file';`,
+        { name: "name", alias: undefined },
+        `import { name } from './file';`,
+      );
+    });
+
+    it("should round-trip getStructure with string literal names without double-quoting", () => {
+      const { firstChild, sourceFile } = getInfoFromText<ImportDeclaration>(`import { "a-b" as alias, x } from './file';`);
+      const [first, second] = firstChild.getNamedImports();
+      first.set(first.getStructure());
+      expect(sourceFile.getFullText()).to.equal(`import { "a-b" as alias, x } from './file';`);
+
+      second.set(first.getStructure());
+      expect(sourceFile.getFullText()).to.equal(`import { "a-b" as alias, "a-b" as alias } from './file';`);
     });
   });
 

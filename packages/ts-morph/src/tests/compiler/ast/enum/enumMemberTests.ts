@@ -1,6 +1,6 @@
 import { nameof } from "@ts-morph/common";
 import { expect } from "chai";
-import { EnumDeclaration, EnumMember } from "../../../../compiler";
+import { EnumDeclaration, EnumMember, QuoteKind } from "../../../../compiler";
 import { EnumMemberSpecificStructure, EnumMemberStructure, OptionalKind, StructureKind } from "../../../../structures";
 import { MakeRequired } from "../../../../typings";
 import { fillStructures, getInfoFromText, OptionalTrivia } from "../../testHelpers";
@@ -109,6 +109,25 @@ describe("EnumMember", () => {
         value: 5,
       };
       doTest("enum Identifier { member }", structure, "enum Identifier { member = 5 }");
+    });
+
+    it("should auto-quote invalid member names and respect quoteKind", () => {
+      doTest("enum Identifier { member = 5 }", { name: "a-b" }, `enum Identifier { "a-b" = 5 }`);
+      doTest("enum Identifier { member = 5 }", { name: "123" }, `enum Identifier { "123" = 5 }`);
+      doTest("enum Identifier { member = 5 }", { name: "#foo" }, `enum Identifier { "#foo" = 5 }`);
+      doTest("enum Identifier { member = 5 }", { name: "[x]" }, `enum Identifier { "[x]" = 5 }`);
+      doTest("enum Identifier { member = 5 }", { name: "do" }, `enum Identifier { "do" = 5 }`);
+      doTest("enum Identifier { member = 5 }", { name: "type" }, "enum Identifier { type = 5 }");
+      doTest("enum Identifier { member = 5 }", { name: "𐐀" }, "enum Identifier { 𐐀 = 5 }");
+      doTest("enum Identifier { member = 5 }", { name: "'str'" }, "enum Identifier { 'str' = 5 }");
+
+      const { firstEnumMember, sourceFile, project } = getInfoFromTextWithFirstMember("enum Identifier { 'str' = 5 }");
+      firstEnumMember.set(firstEnumMember.getStructure());
+      expect(sourceFile.getFullText()).to.equal("enum Identifier { 'str' = 5 }");
+
+      project.manipulationSettings.set({ quoteKind: QuoteKind.Single });
+      firstEnumMember.set({ name: "a-b" });
+      expect(sourceFile.getFullText()).to.equal("enum Identifier { 'a-b' = 5 }");
     });
   });
 

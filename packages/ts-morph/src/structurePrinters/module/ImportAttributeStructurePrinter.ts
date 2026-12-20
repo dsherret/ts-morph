@@ -1,5 +1,6 @@
 import { CodeBlockWriter } from "../../codeBlockWriter";
 import { ImportAttributeStructure, OptionalKind } from "../../structures";
+import { WriterUtils } from "../../utils";
 import { CommaNewLineSeparatedStructuresPrinter } from "../formatting";
 import { NodePrinter } from "../NodePrinter";
 
@@ -21,7 +22,7 @@ export class ImportAttributeStructurePrinter extends NodePrinter<OptionalKind<Im
   }
 
   protected printTextInternal(writer: CodeBlockWriter, structure: OptionalKind<ImportAttributeStructure>) {
-    writer.write(structure.name);
+    WriterUtils.writeModuleExportName(writer, structure.name);
     writer.write(": ");
     writer.write(structure.value);
   }
