@@ -9,12 +9,13 @@ import {
   nameof,
   NewLineKind,
   ResolutionHosts,
+  ResolutionMode,
   ScriptTarget,
   SyntaxKind,
   ts,
 } from "@ts-morph/common";
 import { expect } from "chai";
-import { assert, Has } from "conditional-type-checks";
+import { assert, Has, IsExact } from "conditional-type-checks";
 import {
   EmitResult,
   FileSystemRefreshResult,
@@ -27,6 +28,7 @@ import {
   VariableDeclarationKind,
 } from "../../../../compiler";
 import { ExtendedParser } from "../../../../compiler/ast/utils";
+import { ResolutionMode as MainResolutionMode } from "../../../../main";
 import { IndentationText, ManipulationSettings } from "../../../../options";
 import { Project } from "../../../../Project";
 import { SourceFileStructure, StructureKind } from "../../../../structures";
@@ -4534,6 +4536,17 @@ function myFunction(param: MyClass) {
       const { sourceFile } = getInfoFromText("/// <reference path='file.d.ts' />");
       const referencedFiles = sourceFile.getPathReferenceDirectives();
       expect(referencedFiles.map(f => f.getFileName())).to.deep.equal(["file.d.ts"]);
+      expect(referencedFiles[0].getResolutionMode()).to.be.undefined;
+      expect(referencedFiles[0].isPreserved()).to.be.false;
+    });
+
+    it("should get preserve metadata when specified", () => {
+      const { sourceFile } = getInfoFromText("/// <reference path='a.d.ts' preserve='true' />\n/// <reference path='b.d.ts' preserve='false' />");
+      const referencedFiles = sourceFile.getPathReferenceDirectives();
+      expect(referencedFiles.map(f => ({ fileName: f.getFileName(), resolutionMode: f.getResolutionMode(), preserved: f.isPreserved() }))).to.deep.equal([
+        { fileName: "a.d.ts", resolutionMode: undefined, preserved: true },
+        { fileName: "b.d.ts", resolutionMode: undefined, preserved: false },
+      ]);
     });
 
     it("should forget them after a manipulation", () => {
@@ -4550,6 +4563,26 @@ function myFunction(param: MyClass) {
       const { sourceFile } = getInfoFromText("/// <reference types='file.d.ts' />");
       const typeReferenceDirectives = sourceFile.getTypeReferenceDirectives();
       expect(typeReferenceDirectives.map(f => f.getFileName())).to.deep.equal(["file.d.ts"]);
+      expect(typeReferenceDirectives[0].getResolutionMode()).to.be.undefined;
+      expect(typeReferenceDirectives[0].isPreserved()).to.be.false;
+    });
+
+    it("should get resolution-mode and preserve metadata when specified", () => {
+      const { sourceFile } = getInfoFromText(
+        `/// <reference types="foo" resolution-mode="import" preserve="true" />\n`
+          + `/// <reference types="bar" resolution-mode="require" preserve="false" />\n`
+          + `/// <reference types="baz" />`,
+      );
+      const directives = sourceFile.getTypeReferenceDirectives();
+      expect(directives.map(d => ({
+        fileName: d.getFileName(),
+        resolutionMode: d.getResolutionMode(),
+        preserved: d.isPreserved(),
+      }))).to.deep.equal([
+        { fileName: "foo", resolutionMode: ModuleKind.ESNext, preserved: true },
+        { fileName: "bar", resolutionMode: ModuleKind.CommonJS, preserved: false },
+        { fileName: "baz", resolutionMode: undefined, preserved: false },
+      ]);
     });
 
     it("should forget them after a manipulation", () => {
@@ -4586,6 +4619,17 @@ function myFunction(param: MyClass) {
       const { sourceFile } = getInfoFromText("/// <reference lib='es2017.string' />");
       const directives = sourceFile.getLibReferenceDirectives();
       expect(directives.map(f => f.getFileName())).to.deep.equal(["es2017.string"]);
+      expect(directives[0].getResolutionMode()).to.be.undefined;
+      expect(directives[0].isPreserved()).to.be.false;
+    });
+
+    it("should get preserve metadata when specified", () => {
+      const { sourceFile } = getInfoFromText("/// <reference lib='es2020' preserve='true' />\n/// <reference lib='dom' preserve='false' />");
+      const directives = sourceFile.getLibReferenceDirectives();
+      expect(directives.map(d => ({ fileName: d.getFileName(), resolutionMode: d.getResolutionMode(), preserved: d.isPreserved() }))).to.deep.equal([
+        { fileName: "es2020", resolutionMode: undefined, preserved: true },
+        { fileName: "dom", resolutionMode: undefined, preserved: false },
+      ]);
     });
 
     it("should forget them after a manipulation", () => {
@@ -5018,6 +5062,132 @@ export type T<V> = V extends string ? never : any
         .to.throw(errors.InvalidOperationError, "Custom lazy message");
       expect(() => esmFile.resolveModuleSpecifierOrThrow("./missing.js", { resolutionMode: ModuleKind.CommonJS }, "Custom with options"))
         .to.throw(errors.InvalidOperationError, "Custom with options");
+    });
+  });
+
+  describe(nameof<SourceFile>("getImpliedNodeFormat"), () => {
+    it("should return ESNext for .mts and CommonJS for .cts under NodeNext", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        skipLoadingLibFiles: true,
+        compilerOptions: {
+          module: ModuleKind.NodeNext,
+          moduleResolution: ModuleResolutionKind.NodeNext,
+        },
+      });
+      const mtsFile = project.createSourceFile("/src/esm.mts", "export const a = 1;");
+      const ctsFile = project.createSourceFile("/src/cjs.cts", "export const b = 2;");
+
+      const mtsFormat = mtsFile.getImpliedNodeFormat();
+      const ctsFormat = ctsFile.getImpliedNodeFormat();
+      assert<IsExact<typeof mtsFormat, ResolutionMode>>(true);
+      assert<IsExact<MainResolutionMode, ts.ResolutionMode>>(true);
+      expect(mtsFormat).to.equal(ModuleKind.ESNext);
+      expect(ctsFormat).to.equal(ModuleKind.CommonJS);
+    });
+
+    it("should infer format from package.json type for .ts files under NodeNext", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync("/esm/package.json", JSON.stringify({ type: "module" }));
+      fileSystem.writeFileSync("/cjs/package.json", JSON.stringify({ type: "commonjs" }));
+
+      const project = new Project({
+        fileSystem,
+        skipLoadingLibFiles: true,
+        compilerOptions: {
+          module: ModuleKind.NodeNext,
+          moduleResolution: ModuleResolutionKind.NodeNext,
+        },
+      });
+      const esmTsFile = project.createSourceFile("/esm/index.ts", "export const a = 1;");
+      const cjsTsFile = project.createSourceFile("/cjs/index.ts", "export const b = 2;");
+      const defaultTsFile = project.createSourceFile("/no-pkg/index.ts", "export const c = 3;");
+
+      expect(esmTsFile.getImpliedNodeFormat()).to.equal(ModuleKind.ESNext);
+      expect(cjsTsFile.getImpliedNodeFormat()).to.equal(ModuleKind.CommonJS);
+      expect(defaultTsFile.getImpliedNodeFormat()).to.equal(ModuleKind.CommonJS);
+    });
+
+    it("should update when package.json type changes under NodeNext", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        skipLoadingLibFiles: true,
+        compilerOptions: {
+          module: ModuleKind.NodeNext,
+          moduleResolution: ModuleResolutionKind.NodeNext,
+        },
+      });
+      const pkg = project.createSourceFile("/pkg/package.json", JSON.stringify({ type: "commonjs" }));
+      const tsFile = project.createSourceFile("/pkg/index.ts", "export const a = 1;");
+      expect(tsFile.getImpliedNodeFormat()).to.equal(ModuleKind.CommonJS);
+
+      pkg.replaceWithText(JSON.stringify({ type: "module" }));
+      expect(tsFile.getImpliedNodeFormat()).to.equal(ModuleKind.ESNext);
+    });
+
+    it("should return undefined for .ts files under Bundler and Classic module resolution", () => {
+      const bundlerFs = new InMemoryFileSystemHost();
+      bundlerFs.writeFileSync("/package.json", JSON.stringify({ type: "module" }));
+      const bundlerProject = new Project({
+        fileSystem: bundlerFs,
+        skipLoadingLibFiles: true,
+        compilerOptions: {
+          module: ModuleKind.ESNext,
+          moduleResolution: ModuleResolutionKind.Bundler,
+        },
+      });
+      expect(bundlerProject.createSourceFile("/index.ts", "export const a = 1;").getImpliedNodeFormat()).to.be.undefined;
+      expect(bundlerProject.createSourceFile("/esm.mts", "export const b = 2;").getImpliedNodeFormat()).to.equal(ModuleKind.ESNext);
+      expect(bundlerProject.createSourceFile("/cjs.cts", "export const c = 3;").getImpliedNodeFormat()).to.equal(ModuleKind.CommonJS);
+
+      const classicProject = new Project({
+        useInMemoryFileSystem: true,
+        skipLoadingLibFiles: true,
+        compilerOptions: {
+          module: ModuleKind.CommonJS,
+          moduleResolution: ModuleResolutionKind.Classic,
+        },
+      });
+      expect(classicProject.createSourceFile("/index.ts", "export const a = 1;").getImpliedNodeFormat()).to.be.undefined;
+    });
+  });
+
+  describe(nameof<SourceFile>("getImpliedNodeFormatOrThrow"), () => {
+    it("should return the implied node format when it exists", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        skipLoadingLibFiles: true,
+        compilerOptions: {
+          module: ModuleKind.NodeNext,
+          moduleResolution: ModuleResolutionKind.NodeNext,
+        },
+      });
+      const mtsFile = project.createSourceFile("/esm.mts", "export const a = 1;");
+      const ctsFile = project.createSourceFile("/cjs.cts", "export const b = 2;");
+
+      const mtsFormat = mtsFile.getImpliedNodeFormatOrThrow();
+      assert<IsExact<typeof mtsFormat, ModuleKind.ESNext | ModuleKind.CommonJS>>(true);
+      expect(mtsFormat).to.equal(ModuleKind.ESNext);
+      expect(ctsFile.getImpliedNodeFormatOrThrow()).to.equal(ModuleKind.CommonJS);
+    });
+
+    it("should throw with default or custom message when implied node format is undefined", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        skipLoadingLibFiles: true,
+        compilerOptions: {
+          module: ModuleKind.ESNext,
+          moduleResolution: ModuleResolutionKind.Bundler,
+        },
+      });
+      const sourceFile = project.createSourceFile("/index.ts", "export const a = 1;");
+
+      expect(() => sourceFile.getImpliedNodeFormatOrThrow())
+        .to.throw(errors.InvalidOperationError, "Expected to find an implied node format for source file '/index.ts'.");
+      expect(() => sourceFile.getImpliedNodeFormatOrThrow("Custom format error"))
+        .to.throw(errors.InvalidOperationError, "Custom format error");
+      expect(() => sourceFile.getImpliedNodeFormatOrThrow(() => "Custom lazy format error"))
+        .to.throw(errors.InvalidOperationError, "Custom lazy format error");
     });
   });
 });

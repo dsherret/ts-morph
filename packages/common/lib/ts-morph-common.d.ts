@@ -1109,6 +1109,7 @@ export import ModuleResolutionKind = ts.ModuleResolutionKind;
 export import NewLineKind = ts.NewLineKind;
 export import NodeFlags = ts.NodeFlags;
 export import ObjectFlags = ts.ObjectFlags;
+export import ResolutionMode = ts.ResolutionMode;
 export import ScriptKind = ts.ScriptKind;
 export import ScriptTarget = ts.ScriptTarget;
 export import SymbolFlags = ts.SymbolFlags;
