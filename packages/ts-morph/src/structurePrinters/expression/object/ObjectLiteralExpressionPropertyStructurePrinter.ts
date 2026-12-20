@@ -11,7 +11,7 @@ export type ObjectLiteralExpressionStructuresArrayItem = string | WriterFunction
 export class ObjectLiteralExpressionPropertyStructurePrinter extends Printer<ObjectLiteralExpressionStructuresArrayItem> {
   readonly #factory: StructurePrinterFactory;
   readonly #multipleWriter = new CommaNewLineSeparatedStructuresPrinter(this);
-  readonly #options = { isAmbient: false }; // always false for object literal expressions
+  readonly #options = { isAmbient: false, allowPrivateIdentifier: false }; // always false for object literal expressions
 
   constructor(factory: StructurePrinterFactory) {
     super();

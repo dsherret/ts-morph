@@ -2,6 +2,7 @@ import { errors, StringUtils } from "@ts-morph/common";
 import { CodeBlockWriter } from "../../codeBlockWriter";
 import { BindingElementStructure, OptionalKind } from "../../structures";
 import { WriterFunction } from "../../types";
+import { WriterUtils } from "../../utils";
 import { CommaNewLineSeparatedStructuresPrinter, CommaSeparatedStructuresPrinter } from "../formatting";
 import { NodePrinter } from "../NodePrinter";
 
@@ -38,8 +39,10 @@ export class BindingElementStructurePrinter extends NodePrinter<BindingElementSt
     }
 
     writer.conditionalWrite(structure.isRest, "...");
-    if (hasPropertyName)
-      writer.write(`${structure.propertyName}: `);
+    if (hasPropertyName) {
+      WriterUtils.writePropertyName(writer, structure.propertyName!);
+      writer.write(": ");
+    }
     writer.write(structure.name);
     if (hasInitializer)
       this.factory.forInitializerExpressionableNode().printText(writer, { initializer: initializerText });

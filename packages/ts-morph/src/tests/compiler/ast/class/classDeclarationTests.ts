@@ -931,4 +931,36 @@ class Test {
       );
     });
   });
+
+  describe("property name quoting", () => {
+    it("should quote invalid member names while preserving private identifiers and computed property names", () => {
+      const { firstChild, sourceFile, project } = getInfoFromText<ClassDeclaration>("class C {\n}\n");
+      firstChild.addProperty({ name: "quote-key", type: "string" });
+      firstChild.addProperty({ name: "#secret", initializer: "1" });
+      firstChild.addProperty({ name: "[Symbol.toStringTag]", initializer: "'C'" });
+      firstChild.addMethod({ name: "method-1" });
+      firstChild.addMethod({ name: "#compute" });
+      firstChild.addMethod({ name: "[Symbol.iterator]", isGenerator: true });
+      firstChild.addGetAccessor({ name: "get-1" });
+      firstChild.addGetAccessor({ name: "#val" });
+      firstChild.addSetAccessor({ name: "set-1" });
+      firstChild.addSetAccessor({ name: "#val" });
+
+      expect(sourceFile.getFullText()).to.equal(
+        `class C {\n`
+          + `    "quote-key": string;\n`
+          + `    #secret = 1;\n`
+          + `    [Symbol.toStringTag] = 'C';\n\n`
+          + `    "method-1"() {\n    }\n\n`
+          + `    #compute() {\n    }\n\n`
+          + `    *[Symbol.iterator]() {\n    }\n\n`
+          + `    get "get-1"() {\n    }\n\n`
+          + `    get #val() {\n    }\n\n`
+          + `    set "set-1"() {\n    }\n\n`
+          + `    set #val() {\n    }\n`
+          + `}\n`,
+      );
+      expect(project.getLanguageService().compilerObject.getSyntacticDiagnostics(sourceFile.getFilePath())).to.deep.equal([]);
+    });
+  });
 });

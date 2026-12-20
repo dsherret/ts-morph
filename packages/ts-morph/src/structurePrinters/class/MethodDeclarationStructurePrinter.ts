@@ -1,13 +1,13 @@
 import { CodeBlockWriter } from "../../codeBlockWriter";
 import { StructurePrinterFactory } from "../../factories";
 import { MethodDeclarationOverloadStructure, MethodDeclarationStructure, OptionalKind } from "../../structures";
-import { withStructureDefaults } from "../../utils";
+import { withStructureDefaults, WriterUtils } from "../../utils";
 import { NodePrinter } from "../NodePrinter";
 
 export class MethodDeclarationStructurePrinter extends NodePrinter<OptionalKind<MethodDeclarationStructure>> {
-  readonly #options: { isAmbient: boolean };
+  readonly #options: { isAmbient: boolean; allowPrivateIdentifier?: boolean };
 
-  constructor(factory: StructurePrinterFactory, options: { isAmbient: boolean }) {
+  constructor(factory: StructurePrinterFactory, options: { isAmbient: boolean; allowPrivateIdentifier?: boolean }) {
     super(factory);
     this.#options = options;
   }
@@ -37,7 +37,7 @@ export class MethodDeclarationStructurePrinter extends NodePrinter<OptionalKind<
       writer.write(";");
     else {
       writer.spaceIfLastNot().inlineBlock(() => {
-        this.factory.forStatementedNode(this.#options).printText(writer, structure);
+        this.factory.forStatementedNode({ isAmbient: this.#options.isAmbient }).printText(writer, structure);
       });
     }
 
@@ -85,7 +85,9 @@ export class MethodDeclarationStructurePrinter extends NodePrinter<OptionalKind<
 
     this.factory.forModifierableNode().printText(writer, structure);
     writer.conditionalWrite(structure.isGenerator, "*");
-    writer.write(name);
+    WriterUtils.writePropertyName(writer, name, {
+      allowPrivateIdentifier: this.#options.allowPrivateIdentifier ?? true,
+    });
     writer.conditionalWrite(structure.hasQuestionToken, "?");
     this.factory.forTypeParameterDeclaration().printTextsWithBrackets(writer, structure.typeParameters);
     this.factory.forParameterDeclaration().printTextsWithParenthesis(writer, structure.parameters);

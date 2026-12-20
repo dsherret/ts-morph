@@ -35,8 +35,8 @@ export class TypeElementMemberedNodeStructurePrinter extends Printer<TypeElement
     if (structure.getAccessors == null && structure.setAccessors == null)
       return;
 
-    const getAccessorWriter = this.#factory.forGetAccessorDeclaration({ isAmbient: true });
-    const setAccessorWriter = this.#factory.forSetAccessorDeclaration({ isAmbient: true });
+    const getAccessorWriter = this.#factory.forGetAccessorDeclaration({ isAmbient: true, allowPrivateIdentifier: false });
+    const setAccessorWriter = this.#factory.forSetAccessorDeclaration({ isAmbient: true, allowPrivateIdentifier: false });
 
     const combinedPrinter = new GetAndSetAccessorStructurePrinter(getAccessorWriter, setAccessorWriter);
     combinedPrinter.printGetAndSet(writer, structure.getAccessors, structure.setAccessors, /* isAmbient */ true);

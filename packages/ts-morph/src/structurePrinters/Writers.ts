@@ -3,6 +3,7 @@ import { CodeBlockWriter } from "../codeBlockWriter";
 import { StructurePrinterFactory } from "../factories/StructurePrinterFactory";
 import { TypeElementMemberedNodeStructure } from "../structures";
 import { WriterFunction } from "../types";
+import { WriterUtils } from "../utils";
 
 export type WriterFunctionOrValue = string | number | WriterFunction;
 
@@ -39,10 +40,12 @@ export class Writers {
 
           const keyName = keyNames[i];
           const value = obj[keyName];
-          writer.write(keyName);
           if (value != null) {
+            WriterUtils.writePropertyName(writer, keyName);
             writer.write(": ");
             writeValue(writer, value);
+          } else {
+            writer.write(keyName);
           }
         }
 

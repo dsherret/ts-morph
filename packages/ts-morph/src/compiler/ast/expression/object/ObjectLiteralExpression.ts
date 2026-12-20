@@ -298,7 +298,7 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
     return this.#insertProperty(
       index,
       structures,
-      () => this._context.structurePrinterFactory.forMethodDeclaration({ isAmbient: false }),
+      () => this._context.structurePrinterFactory.forMethodDeclaration({ isAmbient: false, allowPrivateIdentifier: false }),
     ) as MethodDeclaration[];
   }
 
@@ -338,7 +338,7 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
     return this.#insertProperty(
       index,
       structures,
-      () => this._context.structurePrinterFactory.forGetAccessorDeclaration({ isAmbient: false }),
+      () => this._context.structurePrinterFactory.forGetAccessorDeclaration({ isAmbient: false, allowPrivateIdentifier: false }),
     ) as GetAccessorDeclaration[];
   }
 
@@ -378,7 +378,7 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
     return this.#insertProperty(
       index,
       structures,
-      () => this._context.structurePrinterFactory.forSetAccessorDeclaration({ isAmbient: false }),
+      () => this._context.structurePrinterFactory.forSetAccessorDeclaration({ isAmbient: false, allowPrivateIdentifier: false }),
     ) as SetAccessorDeclaration[];
   }
 
