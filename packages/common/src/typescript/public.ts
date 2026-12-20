@@ -20,6 +20,7 @@ import {
   SyntaxKind,
   TypeFlags,
   TypeFormatFlags,
+  TypePredicateKind,
 } from "typescript";
 export {
   type CompilerOptions,
@@ -42,4 +43,5 @@ export {
   ts,
   TypeFlags,
   TypeFormatFlags,
+  TypePredicateKind,
 };

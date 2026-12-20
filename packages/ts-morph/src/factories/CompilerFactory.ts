@@ -37,6 +37,7 @@ import {
   SymbolDisplayPart,
   Type,
   TypeParameter,
+  TypePredicate,
 } from "../compiler";
 import { CommentNodeParser, ExtendedParser } from "../compiler/ast/utils";
 import { Directory } from "../fileSystem";
@@ -72,6 +73,7 @@ export class CompilerFactory {
   readonly #referencedSymbolDefinitionInfoCache = new WeakCache<ts.ReferencedSymbolDefinitionInfo, ReferencedSymbolDefinitionInfo>();
   readonly #typeCache = new WeakCache<ts.Type, Type>();
   readonly #typeParameterCache = new WeakCache<ts.TypeParameter, TypeParameter>();
+  readonly #typePredicateCache = new WeakCache<ts.TypePredicate, TypePredicate>();
   readonly #nodeCache = new ForgetfulNodeCache();
   readonly #directoryCache: DirectoryCache;
   readonly #sourceFileAddedEventContainer = new EventContainer<SourceFile>();
@@ -562,6 +564,14 @@ export class CompilerFactory {
    */
   getTypeParameter(typeParameter: ts.TypeParameter): TypeParameter {
     return this.#typeParameterCache.getOrCreate(typeParameter, () => new TypeParameter(this.#context, typeParameter));
+  }
+
+  /**
+   * Gets a wrapped type predicate from a compiler type predicate.
+   * @param typePredicate - Compiler type predicate.
+   */
+  getTypePredicate(typePredicate: ts.TypePredicate): TypePredicate {
+    return this.#typePredicateCache.getOrCreate(typePredicate, () => new TypePredicate(this.#context, typePredicate));
   }
 
   /**

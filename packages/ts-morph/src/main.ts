@@ -29,6 +29,7 @@ export {
   ts,
   TypeFlags,
   TypeFormatFlags,
+  TypePredicateKind,
 } from "@ts-morph/common";
 export * from "./codeBlockWriter";
 export * from "./compiler";

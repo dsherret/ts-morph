@@ -6,7 +6,7 @@ import { EnumMember } from "../ast/enum";
 import { Expression } from "../ast/expression";
 import { ExportSpecifier } from "../ast/module";
 import { Signature, Symbol } from "../symbols";
-import { IndexInfo, Type } from "../types";
+import { IndexInfo, Type, TypePredicate } from "../types";
 
 /**
  * Wrapper around the TypeChecker.
@@ -278,6 +278,44 @@ export class TypeChecker {
    */
   getReturnTypeOfSignature(signature: Signature): Type {
     return this.#context.compilerFactory.getType(this.compilerObject.getReturnTypeOfSignature(signature.compilerSignature));
+  }
+
+  /**
+   * Gets the type predicate of a signature if it exists.
+   * @param signature - Signature to get the type predicate of.
+   */
+  getTypePredicateOfSignature(signature: Signature): TypePredicate | undefined {
+    const typePredicate = this.compilerObject.getTypePredicateOfSignature(signature.compilerSignature);
+    return typePredicate == null ? undefined : this.#context.compilerFactory.getTypePredicate(typePredicate);
+  }
+
+  /**
+   * Gets the type predicate of a signature or throws if it does not exist.
+   * @param signature - Signature to get the type predicate of.
+   * @param message - Optional error message.
+   */
+  getTypePredicateOfSignatureOrThrow(signature: Signature, message?: string | (() => string)): TypePredicate {
+    return errors.throwIfNullOrUndefined(this.getTypePredicateOfSignature(signature), message ?? "Expected to find a type predicate.");
+  }
+
+  /**
+   * Gets the text of a signature.
+   * @param signature - Signature to get the text of.
+   * @param enclosingNode - Enclosing node.
+   * @param flags - Format flags for the signature text.
+   */
+  signatureToString(signature: Signature, enclosingNode?: Node, flags?: TypeFormatFlags): string {
+    return this.compilerObject.signatureToString(signature.compilerSignature, enclosingNode?.compilerNode, flags);
+  }
+
+  /**
+   * Gets the text of a type predicate.
+   * @param typePredicate - Type predicate to get the text of.
+   * @param enclosingNode - Enclosing node.
+   * @param flags - Format flags for the type predicate text.
+   */
+  typePredicateToString(typePredicate: TypePredicate, enclosingNode?: Node, flags?: TypeFormatFlags): string {
+    return this.compilerObject.typePredicateToString(typePredicate.compilerObject, enclosingNode?.compilerNode, flags);
   }
 
   /**
