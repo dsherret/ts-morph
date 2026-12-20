@@ -10624,6 +10624,12 @@ export declare class Program {
   get compilerObject(): ts.Program;
   /** Get the program's type checker. */
   getTypeChecker(): TypeChecker;
+  /** Gets all the source files in the program (including external and default library files). */
+  getSourceFiles(): SourceFile[];
+  /** Gets the project references for the program, if any. */
+  getProjectReferences(): ReadonlyArray<ts.ProjectReference> | undefined;
+  /** Gets the resolved project references for the program, if any. */
+  getResolvedProjectReferences(): ReadonlyArray<ts.ResolvedProjectReference | undefined> | undefined;
   /**
    * Asynchronously emits the TypeScript files as JavaScript files.
    * @param options - Options for emitting.
@@ -10672,6 +10678,12 @@ export declare class Program {
   getConfigFileParsingDiagnostics(): Diagnostic[];
   /** Gets the emit module resolution kind. */
   getEmitModuleResolutionKind(): ModuleResolutionKind;
+  /**
+   * Gets the resolution mode for a module reference node in the given source file.
+   * @param file - Source file containing the usage.
+   * @param usage - Module specifier string literal or no-substitution template literal.
+   */
+  getModeForUsageLocation(file: SourceFile, usage: StringLiteralLike): ResolutionMode;
   /**
    * Gets if the provided source file was discovered while loading an external library.
    * @param sourceFile - Source file.

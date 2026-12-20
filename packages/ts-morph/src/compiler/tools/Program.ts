@@ -1,5 +1,15 @@
-import { errors, getEmitModuleResolutionKind, getNormalizedCompilerOptions, ModuleResolutionKind, nameof, ts } from "@ts-morph/common";
+import {
+  errors,
+  getEmitModuleResolutionKind,
+  getNormalizedCompilerOptions,
+  ModuleResolutionKind,
+  nameof,
+  ResolutionMode,
+  StandardizedFilePath,
+  ts,
+} from "@ts-morph/common";
 import { ProjectContext } from "../../ProjectContext";
+import { StringLiteralLike } from "../ast/aliases";
 import { SourceFile } from "../ast/module";
 import { Diagnostic, DiagnosticWithLocation, EmitResult, MemoryEmitResult, MemoryEmitResultFile } from "./results";
 import { TypeChecker } from "./TypeChecker";
@@ -160,6 +170,31 @@ export class Program {
   }
 
   /**
+   * Gets all the source files in the program (including external and default library files).
+   */
+  getSourceFiles(): SourceFile[] {
+    return this.compilerObject.getSourceFiles().map(
+      sf =>
+        this.#context.compilerFactory.getSourceFileFromCacheFromFilePath(sf.fileName as StandardizedFilePath)
+          ?? this.#context.compilerFactory.getSourceFile(sf, { markInProject: false }),
+    );
+  }
+
+  /**
+   * Gets the project references for the program, if any.
+   */
+  getProjectReferences(): ReadonlyArray<ts.ProjectReference> | undefined {
+    return this.compilerObject.getProjectReferences();
+  }
+
+  /**
+   * Gets the resolved project references for the program, if any.
+   */
+  getResolvedProjectReferences(): ReadonlyArray<ts.ResolvedProjectReference | undefined> | undefined {
+    return this.compilerObject.getResolvedProjectReferences();
+  }
+
+  /**
    * Asynchronously emits the TypeScript files as JavaScript files.
    * @param options - Options for emitting.
    */
@@ -288,6 +323,15 @@ export class Program {
     if (this.#isDisposed)
       throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Program.");
     return getEmitModuleResolutionKind(this.#context.compilerOptions.get());
+  }
+
+  /**
+   * Gets the resolution mode for a module reference node in the given source file.
+   * @param file - Source file containing the usage.
+   * @param usage - Module specifier string literal or no-substitution template literal.
+   */
+  getModeForUsageLocation(file: SourceFile, usage: StringLiteralLike): ResolutionMode {
+    return this.compilerObject.getModeForUsageLocation(file.compilerNode, usage.compilerNode);
   }
 
   /**
