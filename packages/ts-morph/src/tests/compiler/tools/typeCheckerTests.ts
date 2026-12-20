@@ -1,9 +1,200 @@
-import { IndexKind, nameof, SymbolFlags, SyntaxKind, ts, TypeFlags } from "@ts-morph/common";
+import { errors, IndexKind, nameof, SymbolFlags, SyntaxKind, ts, TypeFlags } from "@ts-morph/common";
 import { expect } from "chai";
-import { CallExpression, NamedNode, Node, SourceFile, TypeChecker } from "../../../compiler";
+import { assert, IsExact } from "conditional-type-checks";
+import { CallExpression, NamedNode, Node, Signature, SourceFile, Symbol, Type, TypeChecker, TypeParameter } from "../../../compiler";
+import { Project } from "../../../Project";
+import { createWrappedNode } from "../../../utils/compiler/createWrappedNode";
 import { getInfoFromText, getInfoFromTextWithDescendant } from "../testHelpers";
 
 describe("TypeChecker", () => {
+  describe(nameof<TypeChecker>("getTypeFromCompilerType"), () => {
+    it("should wrap compiler types, preserve specific type parameters, and return cached instances", () => {
+      const { sourceFile, project } = getInfoFromText(
+        "const str = 'hello';\nconst num = 42;\nfunction identity<T extends string>(value: T) { return value; }\n",
+      );
+      const typeChecker = project.getTypeChecker();
+      const tsChecker = typeChecker.compilerObject;
+
+      const strDecl = sourceFile.getVariableDeclarationOrThrow("str");
+      const numDecl = sourceFile.getVariableDeclarationOrThrow("num");
+      const typeParamDecl = sourceFile.getFunctionOrThrow("identity").getTypeParameterOrThrow("T");
+
+      const tsStrType = tsChecker.getTypeAtLocation(strDecl.compilerNode) as ts.StringLiteralType;
+      const tsNumType = tsChecker.getTypeAtLocation(numDecl.compilerNode);
+      const tsTypeParam = tsChecker.getTypeAtLocation(typeParamDecl.compilerNode) as ts.TypeParameter;
+
+      const wrappedStrType = typeChecker.getTypeFromCompilerType(tsStrType);
+      const wrappedNumType = typeChecker.getTypeFromCompilerType(tsNumType);
+      const wrappedTypeParam = typeChecker.getTypeFromCompilerType(tsTypeParam);
+
+      assert<IsExact<typeof wrappedStrType, Type<ts.StringLiteralType>>>(true);
+      assert<IsExact<typeof wrappedNumType, Type<ts.Type>>>(true);
+      assert<IsExact<typeof wrappedTypeParam, Type<ts.TypeParameter>>>(true);
+
+      expect(wrappedStrType.compilerType.value).to.equal("hello");
+      expect(wrappedStrType.getText()).to.equal(`"hello"`);
+      expect(wrappedStrType).to.equal(strDecl.getType());
+      expect(wrappedStrType).to.equal(typeChecker.getTypeFromCompilerType(tsStrType));
+
+      expect(wrappedNumType.getText()).to.equal("42");
+      expect(wrappedNumType).to.equal(numDecl.getType());
+      expect(wrappedNumType).to.equal(typeChecker.getTypeFromCompilerType(tsNumType));
+
+      expect(wrappedTypeParam).to.be.instanceOf(TypeParameter);
+      expect((wrappedTypeParam as TypeParameter).getConstraint()?.getText()).to.equal("string");
+      expect(wrappedTypeParam).to.equal(typeParamDecl.getType());
+      expect(wrappedTypeParam).to.equal(typeChecker.getTypeFromCompilerType(tsTypeParam));
+    });
+
+    it("should work with createWrappedNode when a typeChecker is provided", () => {
+      const { sourceFile, project } = getInfoFromText("const value = 'ok';\nfunction id<T extends number>(x: T) { return x; }\n");
+      const tsChecker = project.getTypeChecker().compilerObject;
+      const wrappedSourceFile = createWrappedNode(sourceFile.compilerNode, { typeChecker: tsChecker });
+      const valueDecl = wrappedSourceFile.getVariableDeclarationOrThrow("value");
+      const typeParamDecl = wrappedSourceFile.getFunctionOrThrow("id").getTypeParameterOrThrow("T");
+
+      const tsValueType = tsChecker.getTypeAtLocation(valueDecl.compilerNode);
+      const tsUncastTypeParam: ts.Type = tsChecker.getTypeAtLocation(typeParamDecl.compilerNode);
+
+      const checker = wrappedSourceFile._context.typeChecker;
+      const wrappedValueType = checker.getTypeFromCompilerType(tsValueType);
+      const wrappedTypeParam = checker.getTypeFromCompilerType(tsUncastTypeParam);
+
+      expect(wrappedValueType.getText()).to.equal(`"ok"`);
+      expect(wrappedValueType).to.equal(valueDecl.getType());
+      expect(wrappedTypeParam).to.be.instanceOf(TypeParameter);
+      expect((wrappedTypeParam as TypeParameter).getConstraint()?.getText()).to.equal("number");
+      expect(wrappedTypeParam).to.equal(typeParamDecl.getType());
+    });
+
+    it("should throw for null or undefined compiler type values", () => {
+      const { project } = getInfoFromText("function foo() { return 1; }");
+      const typeChecker = project.getTypeChecker();
+
+      expect(() => typeChecker.getTypeFromCompilerType(undefined as any)).to.throw(
+        errors.InvalidOperationError,
+        "The provided compiler type cannot be null or undefined.",
+      );
+      expect(() => typeChecker.getTypeFromCompilerType(null as any)).to.throw(
+        errors.InvalidOperationError,
+        "The provided compiler type cannot be null or undefined.",
+      );
+    });
+  });
+
+  describe(nameof<TypeChecker>("getSymbolFromCompilerSymbol"), () => {
+    it("should wrap compiler symbols and return cached instances", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const sourceFile = project.createSourceFile("/index.ts", "export class MyClass { prop = 1; }\nconst arr: Array<string> = [];\n");
+      const typeChecker = project.getTypeChecker();
+      const tsChecker = typeChecker.compilerObject;
+
+      const classDecl = sourceFile.getClassOrThrow("MyClass");
+      const arrDecl = sourceFile.getVariableDeclarationOrThrow("arr");
+
+      const tsClassSymbol = tsChecker.getSymbolAtLocation(classDecl.getNameNodeOrThrow().compilerNode)!;
+      const tsLibSymbol = tsChecker.getTypeAtLocation(arrDecl.compilerNode).symbol!;
+
+      const wrappedClassSymbol = typeChecker.getSymbolFromCompilerSymbol(tsClassSymbol);
+      const wrappedLibSymbol = typeChecker.getSymbolFromCompilerSymbol(tsLibSymbol);
+
+      assert<IsExact<typeof wrappedClassSymbol, Symbol>>(true);
+
+      expect(wrappedClassSymbol.compilerSymbol).to.equal(tsClassSymbol);
+      expect(wrappedClassSymbol.getName()).to.equal("MyClass");
+      expect(wrappedClassSymbol.getValueDeclaration()).to.equal(classDecl);
+      expect(wrappedClassSymbol).to.equal(classDecl.getSymbolOrThrow());
+      expect(wrappedClassSymbol).to.equal(typeChecker.getSymbolFromCompilerSymbol(tsClassSymbol));
+
+      expect(wrappedLibSymbol.getName()).to.equal("Array");
+      expect(wrappedLibSymbol).to.equal(arrDecl.getType().getSymbolOrThrow());
+      expect(wrappedLibSymbol).to.equal(typeChecker.getSymbolFromCompilerSymbol(tsLibSymbol));
+    });
+
+    it("should work with createWrappedNode when a typeChecker is provided", () => {
+      const { sourceFile, project } = getInfoFromText("const value = 123;");
+      const tsChecker = project.getTypeChecker().compilerObject;
+      const wrappedSourceFile = createWrappedNode(sourceFile.compilerNode, { typeChecker: tsChecker });
+      const decl = wrappedSourceFile.getVariableDeclarationOrThrow("value");
+      const tsSymbol = tsChecker.getSymbolAtLocation(decl.getNameNode().compilerNode)!;
+
+      const checker = wrappedSourceFile._context.typeChecker;
+      const wrappedSymbol = checker.getSymbolFromCompilerSymbol(tsSymbol);
+      expect(wrappedSymbol.getName()).to.equal("value");
+      expect(wrappedSymbol).to.equal(decl.getSymbolOrThrow());
+    });
+
+    it("should throw for null or undefined compiler symbol values", () => {
+      const { project } = getInfoFromText("function foo() { return 1; }");
+      const typeChecker = project.getTypeChecker();
+
+      expect(() => typeChecker.getSymbolFromCompilerSymbol(undefined as any)).to.throw(
+        errors.InvalidOperationError,
+        "The provided compiler symbol cannot be null or undefined.",
+      );
+      expect(() => typeChecker.getSymbolFromCompilerSymbol(null as any)).to.throw(
+        errors.InvalidOperationError,
+        "The provided compiler symbol cannot be null or undefined.",
+      );
+    });
+  });
+
+  describe(nameof<TypeChecker>("getSignatureFromCompilerSignature"), () => {
+    it("should wrap compiler signatures and return cached instances", () => {
+      const { sourceFile, project } = getInfoFromText("function greet(name: string): number { return name.length; }\ngreet('hi');\n");
+      const typeChecker = project.getTypeChecker();
+      const tsChecker = typeChecker.compilerObject;
+
+      const fn = sourceFile.getFunctionOrThrow("greet");
+      const callExpr = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.CallExpression);
+
+      const tsDeclSig = tsChecker.getSignatureFromDeclaration(fn.compilerNode)!;
+      const tsResolvedSig = tsChecker.getResolvedSignature(callExpr.compilerNode)!;
+
+      const wrappedDeclSig = typeChecker.getSignatureFromCompilerSignature(tsDeclSig);
+      const wrappedResolvedSig = typeChecker.getSignatureFromCompilerSignature(tsResolvedSig);
+
+      assert<IsExact<typeof wrappedDeclSig, Signature>>(true);
+
+      expect(wrappedDeclSig.compilerSignature).to.equal(tsDeclSig);
+      expect(wrappedDeclSig.getReturnType().getText()).to.equal("number");
+      expect(wrappedDeclSig.getParameters().map(p => p.getName())).to.deep.equal(["name"]);
+      expect(wrappedDeclSig.getDeclaration()).to.equal(fn);
+      expect(wrappedDeclSig).to.equal(fn.getSignature());
+      expect(wrappedDeclSig).to.equal(typeChecker.getSignatureFromNode(fn));
+      expect(wrappedDeclSig).to.equal(typeChecker.getSignatureFromCompilerSignature(tsDeclSig));
+      expect(wrappedResolvedSig).to.equal(typeChecker.getResolvedSignature(callExpr));
+    });
+
+    it("should work with createWrappedNode when a typeChecker is provided", () => {
+      const { sourceFile, project } = getInfoFromText("function sum(a: number, b: number): number { return a + b; }");
+      const tsChecker = project.getTypeChecker().compilerObject;
+      const wrappedSourceFile = createWrappedNode(sourceFile.compilerNode, { typeChecker: tsChecker });
+      const fn = wrappedSourceFile.getFunctionOrThrow("sum");
+      const tsSignature = tsChecker.getSignatureFromDeclaration(fn.compilerNode)!;
+
+      const checker = wrappedSourceFile._context.typeChecker;
+      const wrappedSignature = checker.getSignatureFromCompilerSignature(tsSignature);
+      expect(wrappedSignature.getReturnType().getText()).to.equal("number");
+      expect(wrappedSignature.getParameters().map(p => p.getName())).to.deep.equal(["a", "b"]);
+      expect(wrappedSignature).to.equal(fn.getSignature());
+    });
+
+    it("should throw for null or undefined compiler signature values", () => {
+      const { project } = getInfoFromText("function foo() { return 1; }");
+      const typeChecker = project.getTypeChecker();
+
+      expect(() => typeChecker.getSignatureFromCompilerSignature(undefined as any)).to.throw(
+        errors.InvalidOperationError,
+        "The provided compiler signature cannot be null or undefined.",
+      );
+      expect(() => typeChecker.getSignatureFromCompilerSignature(null as any)).to.throw(
+        errors.InvalidOperationError,
+        "The provided compiler signature cannot be null or undefined.",
+      );
+    });
+  });
+
   describe(nameof<TypeChecker>("getAmbientModules"), () => {
     it("should get the ambient modules when they exist", () => {
       const { project } = getInfoFromText("", { compilerOptions: { types: ["jquery"] } });

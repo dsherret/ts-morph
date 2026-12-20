@@ -3574,6 +3574,197 @@ describe("Project", () => {
       expect(() => project.getNodeFromCompilerNode(currentClass)).to.throw(errors.InvalidOperationError);
     });
   });
+
+  describe(nameof<Project>("getNodeFromCompilerNodeIfExists"), () => {
+    it("should wrap valid compiler nodes across project files, JSDoc, node_modules, and lib files", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      project.getFileSystem().writeFileSync("/node_modules/my-pkg/index.d.ts", "export interface MyPkg { value: string; }");
+      const fileA = project.createSourceFile("/a.ts", "/** helper doc */\nexport function helper() { return 42; }");
+      const fileB = project.createSourceFile(
+        "/b.ts",
+        "import { helper } from './a';\nimport { MyPkg } from 'my-pkg';\nexport const val = helper();\nconst pkg: MyPkg = { value: 'a' };\nconst arr: Array<string> = [];\n",
+      );
+
+      const checker = project.getTypeChecker().compilerObject;
+      const program = project.getProgram().compilerObject;
+
+      const tsSourceFileA = program.getSourceFile("/a.ts")!;
+      const tsHelperFunc = tsSourceFileA.statements[0] as ts.FunctionDeclaration;
+      const tsJsDoc = (tsHelperFunc as ts.FunctionDeclaration & { jsDoc?: ts.NodeArray<ts.JSDoc> }).jsDoc![0];
+      const tsValDecl = (fileB.compilerNode.statements[2] as ts.VariableStatement).declarationList.declarations[0];
+      const tsSyntaxList = fileB.compilerNode.getChildren(fileB.compilerNode)[0] as ts.SyntaxList;
+      const tsPkgDecl = checker.getTypeAtLocation(fileB.getVariableDeclarationOrThrow("pkg").compilerNode).symbol!.declarations![0];
+      const tsLibDecl = checker.getTypeAtLocation(fileB.getVariableDeclarationOrThrow("arr").compilerNode).symbol!.declarations![0];
+      const maybeHelper: ts.FunctionDeclaration | undefined = tsHelperFunc;
+
+      const wrappedSourceFileA = project.getNodeFromCompilerNodeIfExists(tsSourceFileA);
+      const wrappedHelper = project.getNodeFromCompilerNodeIfExists(maybeHelper);
+      const wrappedJsDoc = project.getNodeFromCompilerNodeIfExists(tsJsDoc);
+      const wrappedValDecl = project.getNodeFromCompilerNodeIfExists(tsValDecl);
+      const wrappedSyntaxList = project.getNodeFromCompilerNodeIfExists(tsSyntaxList);
+      const wrappedPkgDecl = project.getNodeFromCompilerNodeIfExists(tsPkgDecl);
+      const wrappedLibDecl = project.getNodeFromCompilerNodeIfExists(tsLibDecl);
+      const wrappedUndefined = project.getNodeFromCompilerNodeIfExists(undefined);
+
+      assert<IsExact<typeof wrappedSourceFileA, SourceFile | undefined>>(true);
+      assert<IsExact<typeof wrappedHelper, FunctionDeclaration | undefined>>(true);
+      assert<IsExact<typeof wrappedJsDoc, JSDoc | undefined>>(true);
+      assert<IsExact<typeof wrappedValDecl, VariableDeclaration | undefined>>(true);
+      assert<IsExact<typeof wrappedSyntaxList, SyntaxList | undefined>>(true);
+      assert<IsExact<typeof wrappedUndefined, Node | undefined>>(true);
+
+      expect(wrappedSourceFileA).to.equal(fileA);
+      expect(wrappedHelper).to.equal(fileA.getFunctionOrThrow("helper"));
+      expect(wrappedJsDoc?.getInnerText()).to.equal("helper doc");
+      expect(wrappedValDecl?.getType().getText()).to.equal("number");
+      expect(wrappedValDecl?.getSourceFile()).to.equal(fileB);
+      expect(wrappedSyntaxList?.getKind()).to.equal(SyntaxKind.SyntaxList);
+      expect(wrappedPkgDecl?.getSourceFile().getFilePath()).to.equal("/node_modules/my-pkg/index.d.ts");
+      expect(wrappedPkgDecl?.getSourceFile().isFromExternalLibrary()).to.be.true;
+      expect(wrappedLibDecl?.getSourceFile().isFromDefaultLibrary()).to.be.true;
+      expect(wrappedUndefined).to.be.undefined;
+      expect(project.getSourceFiles()).to.deep.equal([fileA, fileB]);
+
+      // forgetting the external source file invalidates its compiler nodes
+      wrappedPkgDecl!.getSourceFile().forget();
+      expect(project.getNodeFromCompilerNodeIfExists(tsPkgDecl)).to.be.undefined;
+
+      // changing compiler options re-parses cached source files, invalidating old lib compiler nodes
+      project.compilerOptions.set({ strict: true });
+      expect(project.getNodeFromCompilerNodeIfExists(tsLibDecl)).to.be.undefined;
+    });
+
+    it("should keep wrapped tokens and JSDoc nodes synchronized across manipulations and forget", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const sourceFile = project.createSourceFile("/index.ts", "/** @param a desc */\nfunction foo(a: string, b: number) {}");
+      const tsFunc = sourceFile.compilerNode.statements[0] as ts.FunctionDeclaration & { jsDoc?: ts.NodeArray<ts.JSDoc> };
+      const tsJsDoc = tsFunc.jsDoc![0];
+      const tsJsDocTag = tsJsDoc.tags![0];
+      const paramSyntaxList = tsFunc.getChildren(sourceFile.compilerNode).find(c =>
+        c.kind === SyntaxKind.SyntaxList && c.getChildren(sourceFile.compilerNode).some(ch => ch.kind === SyntaxKind.CommaToken)
+      )!;
+      const tsComma = paramSyntaxList.getChildren(sourceFile.compilerNode).find(c => c.kind === SyntaxKind.CommaToken)!;
+
+      const wrappedJsDoc = project.getNodeFromCompilerNodeIfExists(tsJsDoc)!;
+      const wrappedTag = project.getNodeFromCompilerNodeIfExists(tsJsDocTag)!;
+      const wrappedComma = project.getNodeFromCompilerNodeIfExists(tsComma)!;
+
+      expect(hasParsedTokens(tsFunc)).to.be.true;
+      expect(wrappedJsDoc.getText()).to.equal("/** @param a desc */");
+      expect(wrappedTag.getText()).to.equal("@param a desc ");
+      expect(wrappedComma.getText()).to.equal(",");
+
+      sourceFile.insertClass(0, { name: "Inserted" });
+      expect(wrappedJsDoc.wasForgotten()).to.be.false;
+      expect(wrappedTag.wasForgotten()).to.be.false;
+      expect(wrappedComma.wasForgotten()).to.be.false;
+      expect(wrappedJsDoc.compilerNode).to.not.equal(tsJsDoc);
+      expect(wrappedTag.compilerNode).to.not.equal(tsJsDocTag);
+      expect(wrappedComma.compilerNode).to.not.equal(tsComma);
+
+      const fn = sourceFile.getFunctionOrThrow("foo");
+      fn.forget();
+      expect(wrappedJsDoc.wasForgotten()).to.be.true;
+      expect(wrappedTag.wasForgotten()).to.be.true;
+      expect(wrappedComma.wasForgotten()).to.be.true;
+    });
+
+    it("should wrap and re-wrap comment nodes while current and return undefined when stale", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const sourceFile = project.createSourceFile("/index.ts", "// hello\nclass A {}\n");
+      const comment = sourceFile.getStatementsWithComments()[0] as CommentStatement;
+      const tsComment = comment.compilerNode;
+      const classDecl = sourceFile.getClassOrThrow("A");
+      const tsClass = classDecl.compilerNode;
+
+      expect(project.getNodeFromCompilerNodeIfExists(tsComment)).to.equal(comment);
+
+      comment.forget();
+      classDecl.forget();
+
+      const rewrappedComment = project.getNodeFromCompilerNodeIfExists(tsComment);
+      const rewrappedClass = project.getNodeFromCompilerNodeIfExists(tsClass);
+      expect(rewrappedComment?.getText()).to.equal("// hello");
+      expect(rewrappedClass?.getName()).to.equal("A");
+
+      sourceFile.addClass({ name: "B" });
+      expect(project.getNodeFromCompilerNodeIfExists(tsComment)).to.be.undefined;
+    });
+
+    it("should respect forgetNodesCreatedInBlock", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const sourceFile = project.createSourceFile("/index.ts", "class A {}\nclass B {}");
+      const tsClassA = sourceFile.compilerNode.statements[0] as ts.ClassDeclaration;
+      const tsClassB = sourceFile.compilerNode.statements[1] as ts.ClassDeclaration;
+
+      let forgottenClass: ClassDeclaration | undefined;
+      const rememberedClass = project.forgetNodesCreatedInBlock(() => {
+        forgottenClass = project.getNodeFromCompilerNodeIfExists(tsClassA);
+        return project.getNodeFromCompilerNodeIfExists(tsClassB);
+      });
+
+      expect(forgottenClass!.wasForgotten()).to.be.true;
+      expect(rememberedClass!.wasForgotten()).to.be.false;
+      expect(rememberedClass!.getName()).to.equal("B");
+    });
+
+    it("should return undefined for stale, external-project, synthesized, cloned, removed, invalid, or disposed cases", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const otherProject = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const sourceFile = project.createSourceFile("/index.ts", "function foo() { return 1; }\nclass Foo {}");
+      const otherSf = otherProject.createSourceFile("/index.ts", "class Foo {}");
+      const otherSfDiffPath = otherProject.createSourceFile("/other.ts", "class Other {}");
+
+      const oldSourceFile = sourceFile.compilerNode;
+      const oldClass = sourceFile.getClassOrThrow("Foo").compilerNode;
+      sourceFile.addClass({ name: "Bar" });
+
+      expect(project.getNodeFromCompilerNodeIfExists(oldSourceFile)).to.be.undefined;
+      expect(project.getNodeFromCompilerNodeIfExists(oldClass)).to.be.undefined;
+
+      const barBeforeOverwrite = sourceFile.getClassOrThrow("Bar").compilerNode;
+      project.createSourceFile("/index.ts", "function foo() { return 1; }\nclass Baz {}", { overwrite: true });
+      expect(project.getNodeFromCompilerNodeIfExists(barBeforeOverwrite)).to.be.undefined;
+
+      expect(project.getNodeFromCompilerNodeIfExists(otherSf.compilerNode)).to.be.undefined;
+      expect(project.getNodeFromCompilerNodeIfExists(otherSf.getClassOrThrow("Foo").compilerNode)).to.be.undefined;
+      expect(project.getNodeFromCompilerNodeIfExists(otherSfDiffPath.getClassOrThrow("Other").compilerNode)).to.be.undefined;
+      expect(project.getNodeFromCompilerNodeIfExists(ts.factory.createIdentifier("x"))).to.be.undefined;
+
+      const fn = sourceFile.getFunctionOrThrow("foo");
+      const updatedFn = ts.factory.updateFunctionDeclaration(
+        fn.compilerNode,
+        fn.compilerNode.modifiers,
+        fn.compilerNode.asteriskToken,
+        ts.factory.createIdentifier("bar"),
+        fn.compilerNode.typeParameters,
+        fn.compilerNode.parameters,
+        fn.compilerNode.type,
+        fn.compilerNode.body,
+      );
+      expect(project.getNodeFromCompilerNodeIfExists(updatedFn)).to.be.undefined;
+      expect(project.getNodeFromCompilerNodeIfExists(ts.factory.createClassDeclaration(undefined, "Baz", undefined, undefined, []))).to.be.undefined;
+
+      expect(project.getNodeFromCompilerNodeIfExists(undefined)).to.be.undefined;
+      expect(project.getNodeFromCompilerNodeIfExists(null as any)).to.be.undefined;
+      expect(project.getNodeFromCompilerNodeIfExists({} as any)).to.be.undefined;
+      expect(project.getNodeFromCompilerNodeIfExists(sourceFile as any)).to.be.undefined;
+
+      const detachedSf = ts.createSourceFile("/detached.ts", "const x = 1;", ts.ScriptTarget.Latest, false);
+      expect(project.getNodeFromCompilerNodeIfExists(detachedSf)).to.be.undefined;
+      expect(project.getNodeFromCompilerNodeIfExists(detachedSf.statements[0])).to.be.undefined;
+
+      const removedSf = project.createSourceFile("/removed.ts", "const x = 1;");
+      const removedNode = removedSf.getVariableStatementOrThrow("x").compilerNode;
+      project.removeSourceFile(removedSf);
+      expect(project.getNodeFromCompilerNodeIfExists(removedNode)).to.be.undefined;
+
+      const currentClass = sourceFile.getClassOrThrow("Baz").compilerNode;
+      project.dispose();
+      expect(project.getNodeFromCompilerNodeIfExists(currentClass)).to.be.undefined;
+      expect(project.getNodeFromCompilerNodeIfExists(undefined)).to.be.undefined;
+    });
+  });
 });
 
 function assertHasDirectories(project: Project, dirPaths: string[]) {

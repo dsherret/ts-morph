@@ -774,6 +774,12 @@ export declare class Project {
    */
   getNodeFromCompilerNode<NodeType extends ts.Node = ts.Node>(compilerNode: NodeType): CompilerNodeToWrappedType<NodeType>;
   /**
+   * Gets a wrapped node from a compiler node belonging to this project, or returns undefined if the compiler node is undefined,
+   * out of date, synthesized, or does not belong to this project.
+   * @param compilerNode - Compiler node to get the wrapped node for.
+   */
+  getNodeFromCompilerNodeIfExists<NodeType extends ts.Node = ts.Node>(compilerNode: NodeType | undefined): CompilerNodeToWrappedType<NodeType> | undefined;
+  /**
    * Formats an array of diagnostics with their color and context into a string.
    * @param diagnostics - Diagnostics to get a string of.
    * @param options - Collection of options. For example, the new line character to use (defaults to the OS' new line character).
@@ -10752,6 +10758,21 @@ export declare class TypeChecker {
   private constructor();
   /** Gets the compiler's TypeChecker. */
   get compilerObject(): ts.TypeChecker;
+  /**
+   * Gets a wrapped type from a compiler type.
+   * @param compilerType - Compiler type to wrap.
+   */
+  getTypeFromCompilerType<TType extends ts.Type = ts.Type>(compilerType: TType): Type<TType>;
+  /**
+   * Gets a wrapped symbol from a compiler symbol.
+   * @param compilerSymbol - Compiler symbol to wrap.
+   */
+  getSymbolFromCompilerSymbol(compilerSymbol: ts.Symbol): Symbol;
+  /**
+   * Gets a wrapped signature from a compiler signature.
+   * @param compilerSignature - Compiler signature to wrap.
+   */
+  getSignatureFromCompilerSignature(compilerSignature: ts.Signature): Signature;
   /**
    * Gets the ambient module symbols (ex. modules in the
    * @types folder or node_modules).
