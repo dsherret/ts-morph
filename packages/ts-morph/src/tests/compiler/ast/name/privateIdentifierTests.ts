@@ -42,6 +42,36 @@ describe("PrivateIdentifier", () => {
     });
   });
 
+  describe(nameof<PrivateIdentifier>("findReferences"), () => {
+    it("should find all references", () => {
+      const { firstProp } = getInfoFromTextWithFirstProperty(
+        "class C { #test = 1; method(other?: C) { return this.#test + (other?.#test ?? 0); } }",
+      );
+      const identifier = firstProp.getNameNode() as PrivateIdentifier;
+      const referencedSymbols = identifier.findReferences();
+      expect(referencedSymbols.length).to.equal(1);
+      expect(referencedSymbols[0].getReferences().map(r => r.getNode().getParentOrThrow().getText())).to.deep.equal([
+        "#test = 1;",
+        "this.#test",
+        "other?.#test",
+      ]);
+    });
+  });
+
+  describe(nameof<PrivateIdentifier>("findReferencesAsNodes"), () => {
+    it("should find all referencing nodes excluding the definition", () => {
+      const { firstProp } = getInfoFromTextWithFirstProperty(
+        "class C { #test = 1; method(other?: C) { return this.#test + (other?.#test ?? 0); } }",
+      );
+      const identifier = firstProp.getNameNode() as PrivateIdentifier;
+      const referencingNodes = identifier.findReferencesAsNodes();
+      expect(referencingNodes.map(n => n.getParentOrThrow().getText())).to.deep.equal([
+        "this.#test",
+        "other?.#test",
+      ]);
+    });
+  });
+
   describe(nameof<PrivateIdentifier>("getDefinitionNodes"), () => {
     it("should get the property declaration", () => {
       const { sourceFile } = getInfoFromText("class C { #test = 1; method() { return this.#test; } }");

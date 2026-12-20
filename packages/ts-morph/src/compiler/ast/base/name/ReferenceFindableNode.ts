@@ -29,7 +29,7 @@ export function ReferenceFindableNode<T extends Constructor<ReferenceFindableNod
 }
 
 function getNodeForReferences(node: ReferenceFindableNodeExtensionType) {
-  if (Node.isIdentifier(node) || Node.isStringLiteral(node))
+  if (Node.isIdentifier(node) || Node.isPrivateIdentifier(node) || Node.isStringLiteral(node))
     return node;
   const nameNode = node.getNodeProperty("name");
   if (nameNode != null)

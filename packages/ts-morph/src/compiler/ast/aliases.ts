@@ -74,6 +74,9 @@ type _PropertyNameTest = AssertTrue<IsExact<WrappedToCompilerNodeType<PropertyNa
 export type ModuleName = Identifier | StringLiteral;
 type _ModuleNameTest = AssertTrue<IsExact<WrappedToCompilerNodeType<ModuleName>, ts.ModuleName>>;
 
+export type MemberName = Identifier | PrivateIdentifier;
+type _MemberNameTest = AssertTrue<IsExact<WrappedToCompilerNodeType<MemberName>, ts.MemberName>>;
+
 export type AccessorDeclaration = GetAccessorDeclaration | SetAccessorDeclaration;
 type _AccessorDeclarationTest = AssertTrue<IsExact<WrappedToCompilerNodeType<AccessorDeclaration>, ts.AccessorDeclaration>>;
 
