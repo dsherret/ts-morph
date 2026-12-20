@@ -602,6 +602,37 @@ class Test {
         },
       );
     });
+
+    it("should exclude private identifier properties, methods, and accessors", () => {
+      const { descendant, sourceFile, project } = getInfoFromTextWithDescendant<ClassDeclaration>(
+        `
+class Test {
+    publicProp: string;
+    "#notPrivate": number;
+    #privateProp: string = "";
+    accessor #privateAutoAccessor: number = 1;
+    static #staticPrivateProp: number = 2;
+    get publicGet() { return 1; }
+    get #privateGet() { return 1; }
+    get #privateGetAndSet() { return ""; }
+    set #privateGetAndSet(value: string) {}
+    set #privateSet(value: string) {}
+    publicMethod(): void {}
+    #privateMethod(): void {}
+    #privateOverloaded(a: string): string;
+    #privateOverloaded(a: number): number;
+    #privateOverloaded(a: string | number) { return a; }
+}`,
+        SyntaxKind.ClassDeclaration,
+      );
+
+      const structure = descendant.extractInterface("ITest");
+      expect(structure.properties?.map(p => p.name)).to.deep.equal(["publicProp", `"#notPrivate"`, "publicGet"]);
+      expect(structure.methods?.map(m => m.name)).to.deep.equal(["publicMethod"]);
+
+      sourceFile.addInterface(structure);
+      expect(project.getLanguageService().compilerObject.getSyntacticDiagnostics(sourceFile.getFilePath())).to.deep.equal([]);
+    });
   });
 
   describe(nameof<ClassDeclaration>("extractStaticInterface"), () => {
@@ -929,6 +960,37 @@ class Test {
           }],
         },
       );
+    });
+
+    it("should exclude static private identifier properties, methods, and accessors", () => {
+      const { descendant, sourceFile, project } = getInfoFromTextWithDescendant<ClassDeclaration>(
+        `
+class Test {
+    static publicProp: string;
+    static "#notPrivate": number;
+    static #staticPrivateProp: string = "";
+    static accessor #staticPrivateAutoAccessor: number = 1;
+    #instancePrivateProp: number = 2;
+    static get publicGet() { return 1; }
+    static get #staticPrivateGet() { return 1; }
+    static get #staticPrivateGetAndSet() { return ""; }
+    static set #staticPrivateGetAndSet(value: string) {}
+    static set #staticPrivateSet(value: string) {}
+    static publicMethod(): void {}
+    static #staticPrivateMethod(): void {}
+    static #staticPrivateOverloaded(a: string): string;
+    static #staticPrivateOverloaded(a: number): number;
+    static #staticPrivateOverloaded(a: string | number) { return a; }
+}`,
+        SyntaxKind.ClassDeclaration,
+      );
+
+      const structure = descendant.extractStaticInterface("ITestStatic");
+      expect(structure.properties?.map(p => p.name)).to.deep.equal(["publicProp", `"#notPrivate"`, "publicGet"]);
+      expect(structure.methods?.map(m => m.name)).to.deep.equal(["publicMethod"]);
+
+      sourceFile.addInterface(structure);
+      expect(project.getLanguageService().compilerObject.getSyntacticDiagnostics(sourceFile.getFilePath())).to.deep.equal([]);
     });
   });
 

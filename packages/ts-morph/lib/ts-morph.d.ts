@@ -7786,8 +7786,12 @@ export declare class ExportDeclaration extends ExportDeclarationBase<ts.ExportDe
   setModuleSpecifier(sourceFile: SourceFile): this;
   /** Gets the module specifier or undefined if it doesn't exist. */
   getModuleSpecifier(): StringLiteral | undefined;
+  /** Gets the module specifier or throws if it doesn't exist. */
+  getModuleSpecifierOrThrow(message?: string | (() => string)): StringLiteral;
   /** Gets the module specifier value or undefined if it doesn't exist. */
   getModuleSpecifierValue(): string | undefined;
+  /** Gets the module specifier value or throws if it doesn't exist. */
+  getModuleSpecifierValueOrThrow(message?: string | (() => string)): string;
   /** Gets the source file referenced in the module specifier or throws if it can't find it or it doesn't exist. */
   getModuleSpecifierSourceFileOrThrow(message?: string | (() => string)): SourceFile;
   /** Gets the source file referenced in the module specifier. */
@@ -7854,6 +7858,8 @@ export declare class ExportDeclaration extends ExportDeclarationBase<ts.ExportDe
   setAttributes(elements: ReadonlyArray<OptionalKind<ImportAttributeStructure>> | undefined): this;
   /** Gets the import attributes or returns undefined if it doesn't exist. */
   getAttributes(): ImportAttributes | undefined;
+  /** Gets the import attributes or throws if it doesn't exist. */
+  getAttributesOrThrow(message?: string | (() => string)): ImportAttributes;
   /**
    * Sets the node from a structure.
    * @param structure - Structure to set the node with.
@@ -8102,6 +8108,8 @@ export declare class ImportDeclaration extends ImportDeclarationBase<ts.ImportDe
   setAttributes(elements: ReadonlyArray<OptionalKind<ImportAttributeStructure>> | undefined): this;
   /** Gets the import attributes or returns undefined if it doesn't exist. */
   getAttributes(): ImportAttributes | undefined;
+  /** Gets the import attributes or throws if it doesn't exist. */
+  getAttributesOrThrow(message?: string | (() => string)): ImportAttributes;
   /**
    * Sets the node from a structure.
    * @param structure - Structure to set the node with.
@@ -10875,6 +10883,12 @@ export declare class TypeChecker {
    */
   getAwaitedType(type: Type): Type<ts.Type> | undefined;
   /**
+   * Gets the awaited type of a type or throws if it does not exist.
+   * @param type - Type to get the awaited type of.
+   * @param message - Optional error message.
+   */
+  getAwaitedTypeOrThrow(type: Type, message?: string | (() => string)): Type;
+  /**
    * Gets the constant value of a declaration.
    * @param node - Node to get the constant value from.
    */
@@ -10962,6 +10976,13 @@ export declare class TypeChecker {
    * @param kind - Index kind.
    */
   getIndexTypeOfType(type: Type, kind: IndexKind): Type | undefined;
+  /**
+   * Gets the index type of a type for the specified index kind or throws if it does not exist.
+   * @param type - Type.
+   * @param kind - Index kind.
+   * @param message - Optional error message.
+   */
+  getIndexTypeOfTypeOrThrow(type: Type, kind: IndexKind, message?: string | (() => string)): Type;
   /**
    * Gets the type text
    * @param type - Type to get the text of.
@@ -11143,6 +11164,11 @@ export declare class Type<TType extends ts.Type = ts.Type> {
   getApparentType(): Type;
   /** Gets the awaited type. */
   getAwaitedType(): Type | undefined;
+  /**
+   * Gets the awaited type or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getAwaitedTypeOrThrow(message?: string | (() => string)): Type;
   /** Gets the array element type or throws if it doesn't exist (ex. for `T[]` it would be `T`). */
   getArrayElementTypeOrThrow(message?: string | (() => string)): Type<ts.Type>;
   /** Gets the array element type or returns undefined if it doesn't exist (ex. for `T[]` it would be `T`). */
@@ -11192,6 +11218,18 @@ export declare class Type<TType extends ts.Type = ts.Type> {
   /** Gets the apparent properties of the type. */
   getApparentProperties(): Symbol[];
   /**
+   * Gets an apparent property or throws if it does not exist.
+   * @param name - By a name.
+   * @param message - Optional error message.
+   */
+  getApparentPropertyOrThrow(name: string, message?: string | (() => string)): Symbol;
+  /**
+   * Gets an apparent property or throws if it does not exist.
+   * @param findFunction - Function for searching for an apparent property.
+   * @param message - Optional error message.
+   */
+  getApparentPropertyOrThrow(findFunction: (declaration: Symbol) => boolean, message?: string | (() => string)): Symbol;
+  /**
    * Gets an apparent property.
    * @param name - By a name.
    * @param findFunction - Function for searching for an apparent property.
@@ -11213,6 +11251,12 @@ export declare class Type<TType extends ts.Type = ts.Type> {
    * @param kind - Index kind.
    */
   getIndexTypeOfType(kind: IndexKind): Type | undefined;
+  /**
+   * Gets the index type for the specified index kind or throws if it does not exist.
+   * @param kind - Index kind.
+   * @param message - Optional error message.
+   */
+  getIndexTypeOfTypeOrThrow(kind: IndexKind, message?: string | (() => string)): Type;
   /** Gets the index infos of the type. */
   getIndexInfos(): IndexInfo[];
   /**

@@ -16,6 +16,7 @@ import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
 import { StringLiteral } from "../literal";
 import { Statement } from "../statement";
+import { ImportAttributes } from "./ImportAttributes";
 import { ImportSpecifier } from "./ImportSpecifier";
 import { SourceFile } from "./SourceFile";
 
@@ -560,6 +561,11 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
   /** Gets the import attributes or returns undefined if it doesn't exist. */
   getAttributes() {
     return this._getNodeFromCompilerNodeIfExists(this.compilerNode.attributes);
+  }
+
+  /** Gets the import attributes or throws if it doesn't exist. */
+  getAttributesOrThrow(message?: string | (() => string)): ImportAttributes {
+    return errors.throwIfNullOrUndefined(this.getAttributes(), message ?? "Expected to find import attributes.", this);
   }
 
   /**
