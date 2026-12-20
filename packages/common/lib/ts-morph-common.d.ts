@@ -20,6 +20,10 @@ export declare function getCompilerOptionsFromTsConfig(filePath: string, options
 export declare class TsConfigResolver {
     #private;
     constructor(fileSystem: TransactionalFileSystem, tsConfigFilePath: StandardizedFilePath, encoding: string);
+    /**
+     * Gets the parsed command line from the tsconfig.json file.
+     */
+    getParsedCommandLine(): ts.ParsedCommandLine;
     getCompilerOptions(): ts.CompilerOptions;
     getErrors(): ts.Diagnostic[];
     getProjectReferences(): ReadonlyArray<ts.ProjectReference> | undefined;
@@ -27,7 +31,6 @@ export declare class TsConfigResolver {
         filePaths: StandardizedFilePath[];
         directoryPaths: StandardizedFilePath[];
     };
-    private _parseJsonConfigFileContent;
 }
 
 /**

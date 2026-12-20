@@ -9,6 +9,7 @@ export class TsConfigResolver {
   readonly #host: TsParseConfigHostResult;
   readonly #tsConfigFilePath: StandardizedFilePath;
   readonly #tsConfigDirPath: StandardizedFilePath;
+  #parsedConfig: { parsedCommandLine: ts.ParsedCommandLine; directories: string[] } | undefined;
 
   constructor(fileSystem: TransactionalFileSystem, tsConfigFilePath: StandardizedFilePath, encoding: string) {
     this.#host = getTsParseConfigHost(fileSystem, { encoding });
@@ -18,17 +19,24 @@ export class TsConfigResolver {
     this.#encoding = encoding;
   }
 
+  /**
+   * Gets the parsed command line from the tsconfig.json file.
+   */
+  getParsedCommandLine(): ts.ParsedCommandLine {
+    return this.#parseJsonConfigFileContent().parsedCommandLine;
+  }
+
   getCompilerOptions() {
-    return this._parseJsonConfigFileContent().options;
+    return this.getParsedCommandLine().options;
   }
 
   getErrors() {
-    return this._parseJsonConfigFileContent().errors || [];
+    return this.getParsedCommandLine().errors || [];
   }
 
   @Memoize
   getProjectReferences(): ReadonlyArray<ts.ProjectReference> | undefined {
-    const projectReferences = this._parseJsonConfigFileContent().projectReferences;
+    const projectReferences = this.getParsedCommandLine().projectReferences;
     if (projectReferences == null)
       return undefined;
     return projectReferences.map(ref => ({
@@ -45,15 +53,15 @@ export class TsConfigResolver {
 
     compilerOptions = compilerOptions ?? this.getCompilerOptions();
 
-    const configFileContent = this._parseJsonConfigFileContent();
+    const { parsedCommandLine, directories: configDirectories } = this.#parseJsonConfigFileContent();
 
-    for (let dirName of configFileContent.directories) {
+    for (let dirName of configDirectories) {
       const dirPath = fileSystem.getStandardizedAbsolutePath(dirName);
       if (fileSystem.directoryExistsSync(dirPath))
         directories.add(dirPath);
     }
 
-    for (let fileName of configFileContent.fileNames) {
+    for (let fileName of parsedCommandLine.fileNames) {
       const filePath = fileSystem.getStandardizedAbsolutePath(fileName);
       const parentDirPath = FileUtils.getDirPath(filePath);
       if (fileSystem.fileExistsSync(filePath)) {
@@ -68,11 +76,19 @@ export class TsConfigResolver {
     };
   }
 
-  @Memoize
-  private _parseJsonConfigFileContent() {
-    this.#host.clearDirectories();
-    const result = ts.parseJsonConfigFileContent(this.#getTsConfigFileJson(), this.#host, this.#tsConfigDirPath, undefined, this.#tsConfigFilePath);
-    return { ...result, directories: this.#host.getDirectories() };
+  #parseJsonConfigFileContent() {
+    if (this.#parsedConfig == null) {
+      this.#host.clearDirectories();
+      const parsedCommandLine = ts.parseJsonConfigFileContent(
+        this.#getTsConfigFileJson(),
+        this.#host,
+        this.#tsConfigDirPath,
+        undefined,
+        this.#tsConfigFilePath,
+      );
+      this.#parsedConfig = { parsedCommandLine, directories: this.#host.getDirectories() };
+    }
+    return this.#parsedConfig;
   }
 
   #getTsConfigFileJson() {
