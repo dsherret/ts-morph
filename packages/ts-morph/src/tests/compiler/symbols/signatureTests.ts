@@ -1,6 +1,6 @@
-import { errors, nameof, TypeFormatFlags, TypePredicateKind } from "@ts-morph/common";
+import { errors, nameof, SyntaxKind, ts, TypeFormatFlags, TypePredicateKind } from "@ts-morph/common";
 import { expect } from "chai";
-import { Signature } from "../../../compiler";
+import { Signature, TypeParameter } from "../../../compiler";
 import { Project } from "../../../Project";
 import { getInfoFromText } from "../testHelpers";
 
@@ -20,6 +20,51 @@ describe("Signature", () => {
     it("should get the type parameters", () => {
       const signature = getSignature("let t: <T>() => T;");
       expect(signature.getTypeParameters().map(t => t.getText())).to.deep.equal(["T"]);
+    });
+  });
+
+  describe(nameof<Signature>("getTypeArguments"), () => {
+    it("should return an empty array for non-generic and uninstantiated signatures", () => {
+      const { sourceFile, project } = getInfoFromText("function regular(x: number) {}\nfunction generic<T>(x: T) { return x; }\nregular(1);");
+      const typeChecker = project.getTypeChecker();
+
+      const callSig = typeChecker.getResolvedSignatureOrThrow(sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.CallExpression));
+      expect(callSig.getTypeArguments()).to.deep.equal([]);
+      expect(sourceFile.getFunctionOrThrow("generic").getSignature().getTypeArguments()).to.deep.equal([]);
+    });
+
+    it("should get the resolved type arguments for generic calls and constructors", () => {
+      const { sourceFile, project } = getInfoFromText(
+        `
+function pair<T, U = boolean>(a: T): [T, U] { return null!; }
+function outer<T>(x: T) { return pair(x); }
+class Box<T> { value?: T; }
+declare const unionFn: (<T>(a: T) => T[]) | (<U>(a: U) => Box<U>);
+
+pair<string>("a");
+unionFn(123);
+new Box<number>();
+`,
+        { compilerOptions: { strict: true } },
+      );
+      const typeChecker = project.getTypeChecker();
+      const calls = sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression);
+
+      const outerCallSig = typeChecker.getResolvedSignatureOrThrow(calls[0]);
+      const outerArgs = outerCallSig.getTypeArguments();
+      expect(outerArgs.map(t => t.getText())).to.deep.equal(["T", "boolean"]);
+      expect(outerArgs[0]).to.be.instanceOf(TypeParameter);
+      expect(outerArgs).to.deep.equal(typeChecker.getTypeArgumentsForResolvedSignature(outerCallSig));
+
+      const explicitSig = typeChecker.getResolvedSignatureOrThrow(calls[1]);
+      expect(explicitSig.getTypeArguments().map(t => t.getText())).to.deep.equal(["string", "boolean"]);
+      expect(explicitSig.getTypeArguments()[0]).to.equal(typeChecker.getStringType());
+
+      const unionSig = typeChecker.getResolvedSignatureOrThrow(calls[2]);
+      expect(unionSig.getTypeArguments().map(t => t.getText())).to.deep.equal(["number"]);
+
+      const newSig = typeChecker.getResolvedSignatureOrThrow(sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.NewExpression));
+      expect(newSig.getTypeArguments().map(t => t.getText())).to.deep.equal(["number"]);
     });
   });
 
@@ -231,6 +276,104 @@ let t: MyInterface;
       const signature = getSignature("let t: () => void;");
       const declaration = signature.getDeclaration();
       expect(declaration.getSignature()).to.equal(signature);
+    });
+
+    it("should throw when a synthesized signature has no declaration", () => {
+      const { sourceFile, project } = getInfoFromText("class A {}\nconst a = new A();");
+      const newExpr = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.NewExpression);
+      const signature = project.getTypeChecker().getResolvedSignatureOrThrow(newExpr);
+
+      expect(() => signature.getDeclaration()).to.throw(
+        errors.InvalidOperationError,
+        "Expected to find a declaration for the signature.",
+      );
+      expect(() => signature.getDeclaration("Custom error.")).to.throw(
+        errors.InvalidOperationError,
+        "Custom error.",
+      );
+      expect(() => signature.getDeclaration(() => "Lazy error.")).to.throw(
+        errors.InvalidOperationError,
+        "Lazy error.",
+      );
+    });
+  });
+
+  describe(nameof<Signature>("getDeclarationIfExists"), () => {
+    it("should return the declaration when it exists", () => {
+      const signature = getSignature("let t: () => void;");
+      const declaration = signature.getDeclarationIfExists();
+      expect(declaration).to.not.be.undefined;
+      expect(declaration).to.equal(signature.getDeclaration());
+    });
+
+    it("should return undefined when the signature has no declaration and allow all other methods safely", () => {
+      const { sourceFile, project } = getInfoFromText(
+        `
+class A { x = 1; }
+class B<T> { y?: T; }
+declare const C: typeof A | typeof B;
+const a = new A();
+const b = new B<string>();
+const c = new C();
+`,
+        { compilerOptions: { strict: true } },
+      );
+      const typeChecker = project.getTypeChecker();
+
+      const aSig = typeChecker.getResolvedSignatureOrThrow(
+        sourceFile.getVariableDeclarationOrThrow("a").getInitializerIfKindOrThrow(SyntaxKind.NewExpression),
+      );
+      expect(aSig.getDeclarationIfExists()).to.be.undefined;
+      expect(aSig.getTypeParameters()).to.deep.equal([]);
+      expect(aSig.getTypeArguments()).to.deep.equal([]);
+      expect(aSig.getParameters()).to.deep.equal([]);
+      expect(aSig.getThisParameter()).to.be.undefined;
+      expect(aSig.getReturnType().getText()).to.equal("A");
+      expect(aSig.getTypePredicate()).to.be.undefined;
+      expect(aSig.getText()).to.equal("(): A");
+      expect(aSig.getDocumentationComments()).to.deep.equal([]);
+      expect(aSig.getJsDocTags()).to.deep.equal([]);
+
+      const bSig = typeChecker.getResolvedSignatureOrThrow(
+        sourceFile.getVariableDeclarationOrThrow("b").getInitializerIfKindOrThrow(SyntaxKind.NewExpression),
+      );
+      expect(bSig.getDeclarationIfExists()).to.be.undefined;
+      expect(bSig.getTypeArguments().map(t => t.getText())).to.deep.equal(["string"]);
+      expect(bSig.getReturnType().getText()).to.equal("B<string>");
+
+      const cSig = typeChecker.getResolvedSignatureOrThrow(
+        sourceFile.getVariableDeclarationOrThrow("c").getInitializerIfKindOrThrow(SyntaxKind.NewExpression),
+      );
+      expect(cSig.getDeclarationIfExists()).to.be.undefined;
+      expect(cSig.getReturnType().getText()).to.equal("A | B<unknown>");
+
+      // construct signature obtained directly from constructor type
+      const ctorType = sourceFile.getClassOrThrow("A").getSymbolOrThrow().getTypeAtLocation(sourceFile);
+      const constructSig = ctorType.getConstructSignatures()[0];
+      expect(constructSig.getDeclarationIfExists()).to.be.undefined;
+      expect(() => constructSig.getDeclaration()).to.throw(errors.InvalidOperationError);
+    });
+
+    it("should return undefined when the compiler signature declaration is synthesized without a source file", () => {
+      const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { jsx: ts.JsxEmit.React } });
+      const sourceFile = project.createSourceFile(
+        "/test.tsx",
+        `
+declare namespace JSX {
+  interface IntrinsicElements { div: { id?: string }; }
+  interface Element {}
+}
+const el = <div id="a" />;
+`,
+      );
+      const jsx = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JsxSelfClosingElement);
+      const signature = project.getTypeChecker().getResolvedSignatureOrThrow(jsx);
+
+      expect(signature.getDeclarationIfExists()).to.be.undefined;
+      expect(() => signature.getDeclaration()).to.throw(
+        errors.InvalidOperationError,
+        "Expected to find a declaration for the signature.",
+      );
     });
   });
 });

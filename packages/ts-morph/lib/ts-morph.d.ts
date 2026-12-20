@@ -10273,6 +10273,8 @@ export declare class Signature {
   get compilerSignature(): ts.Signature;
   /** Gets the type parameters. */
   getTypeParameters(): TypeParameter[];
+  /** Gets the type arguments for a resolved signature. */
+  getTypeArguments(): Type[];
   /** Gets the parameters. */
   getParameters(): Symbol[];
   /** Gets the `this` parameter if it exists. */
@@ -10301,8 +10303,15 @@ export declare class Signature {
   getDocumentationComments(): SymbolDisplayPart[];
   /** Gets the JS doc tags. */
   getJsDocTags(): JSDocTagInfo[];
-  /** Gets the signature's declaration. */
-  getDeclaration(): MethodSignature | MethodDeclaration | ConstructorDeclaration | GetAccessorDeclaration | SetAccessorDeclaration | CallSignatureDeclaration | ConstructSignatureDeclaration | IndexSignatureDeclaration | FunctionTypeNode | ConstructorTypeNode | FunctionExpression | ArrowFunction | FunctionDeclaration | JSDocFunctionType;
+  /**
+   * Gets the signature's declaration or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getDeclaration(message?: string | (() => string)): MethodSignature | MethodDeclaration | ConstructorDeclaration | GetAccessorDeclaration | SetAccessorDeclaration | CallSignatureDeclaration | ConstructSignatureDeclaration | IndexSignatureDeclaration | FunctionTypeNode | ConstructorTypeNode | FunctionExpression | ArrowFunction | FunctionDeclaration | JSDocFunctionType;
+  /**
+   * Gets the signature's declaration if it exists.
+   */
+  getDeclarationIfExists(): MethodSignature | MethodDeclaration | ConstructorDeclaration | GetAccessorDeclaration | SetAccessorDeclaration | CallSignatureDeclaration | ConstructSignatureDeclaration | IndexSignatureDeclaration | FunctionTypeNode | ConstructorTypeNode | FunctionExpression | ArrowFunction | FunctionDeclaration | JSDocFunctionType | undefined;
 }
 
 export declare class Symbol {
@@ -11261,8 +11270,14 @@ export declare class TypeChecker {
   /**
    * Gets the resolved signature from a node or throws if the signature cannot be resolved.
    * @param node - Node to get the signature from.
+   * @param message - Optional error message.
    */
   getResolvedSignatureOrThrow(node: CallLikeExpression, message?: string | (() => string)): Signature;
+  /**
+   * Gets the type arguments for a resolved signature.
+   * @param signature - Resolved signature to get the type arguments for.
+   */
+  getTypeArgumentsForResolvedSignature(signature: Signature): Type[];
   /**
    * Gets the base type of a literal type.
    *

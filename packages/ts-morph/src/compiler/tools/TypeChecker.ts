@@ -1,4 +1,4 @@
-import { errors, IndexKind, SymbolFlags, SyntaxKind, ts, TypeFormatFlags } from "@ts-morph/common";
+import { errors, IndexKind, SymbolFlags, SyntaxKind, ts, TypeFlags, TypeFormatFlags } from "@ts-morph/common";
 import { ProjectContext } from "../../ProjectContext";
 import { CallLikeExpression } from "../ast/aliases";
 import { Node } from "../ast/common";
@@ -407,7 +407,7 @@ export class TypeChecker {
    */
   getResolvedSignature(node: CallLikeExpression) {
     const resolvedSignature = this.compilerObject.getResolvedSignature(node.compilerNode);
-    if (!resolvedSignature || !resolvedSignature.declaration)
+    if (resolvedSignature == null || isUnresolvedSignature(this.compilerObject, node.compilerNode, resolvedSignature))
       return undefined;
     return this.#context.compilerFactory.getSignature(resolvedSignature);
   }
@@ -415,9 +415,19 @@ export class TypeChecker {
   /**
    * Gets the resolved signature from a node or throws if the signature cannot be resolved.
    * @param node - Node to get the signature from.
+   * @param message - Optional error message.
    */
   getResolvedSignatureOrThrow(node: CallLikeExpression, message?: string | (() => string)) {
     return errors.throwIfNullOrUndefined(this.getResolvedSignature(node), message ?? "Signature could not be resolved.", node);
+  }
+
+  /**
+   * Gets the type arguments for a resolved signature.
+   * @param signature - Resolved signature to get the type arguments for.
+   */
+  getTypeArgumentsForResolvedSignature(signature: Signature): Type[] {
+    const typeArguments = this.compilerObject.getTypeArgumentsForResolvedSignature(signature.compilerSignature);
+    return typeArguments == null ? [] : typeArguments.map(arg => this.#context.compilerFactory.getType(arg));
   }
 
   /**
@@ -707,6 +717,52 @@ export class TypeChecker {
     const symbol = this.compilerObject.resolveName(name, location?.compilerNode, meaning, excludeGlobals);
     return symbol ? this.#context.compilerFactory.getSymbol(symbol) : undefined;
   }
+}
+
+function isUnresolvedSignature(checker: ts.TypeChecker, node: ts.CallLikeExpression, signature: ts.Signature): boolean {
+  if (signature.declaration != null)
+    return false;
+  if (
+    signature.parameters.length > 0
+    || signature.thisParameter != null
+    || (signature.typeParameters != null && signature.typeParameters.length > 0)
+  ) {
+    return false;
+  }
+
+  // fallback signatures (unknownSignature, anySignature, resolvingSignature, silentNeverSignature)
+  // lack a declaration, parameters, type parameters, flags, target/mapper, and composite signatures, and return any/never
+  const internalSignature = signature as ts.Signature & {
+    compositeSignatures?: readonly ts.Signature[];
+    target?: ts.Signature;
+    mapper?: unknown;
+    flags?: number;
+  };
+  if (
+    internalSignature.compositeSignatures != null
+    || internalSignature.target != null
+    || internalSignature.mapper != null
+    || (internalSignature.flags != null && internalSignature.flags !== 0)
+  ) {
+    return false;
+  }
+
+  if ((signature.getReturnType().flags & (TypeFlags.Any | TypeFlags.Never)) === 0)
+    return false;
+
+  // synthesized mixin construct signatures can have no declaration and collapse to returning any/never
+  const constructTarget = ts.isNewExpression(node) || (ts.isCallExpression(node) && node.expression.kind === SyntaxKind.SuperKeyword)
+    ? node.expression
+    : ts.isJsxOpeningLikeElement(node)
+    ? node.tagName
+    : undefined;
+  if (constructTarget != null) {
+    const apparentType = checker.getApparentType(checker.getNonNullableType(checker.getTypeAtLocation(constructTarget)));
+    if (apparentType.getConstructSignatures().includes(signature))
+      return false;
+  }
+
+  return true;
 }
 
 function toPseudoBigInt(value: bigint | ts.PseudoBigInt): ts.PseudoBigInt {
