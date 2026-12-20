@@ -9851,6 +9851,13 @@ export declare class FunctionTypeNode extends FunctionOrConstructorTypeNodeBase<
 }
 
 export declare class ImportTypeNode extends NodeWithTypeArguments<ts.ImportTypeNode> {
+  /** Gets if this import type has a `typeof` modifier. */
+  isTypeOf(): boolean;
+  /**
+   * Sets if this import type has a `typeof` modifier.
+   * @param value - True to add `typeof`, false to remove it.
+   */
+  setIsTypeOf(value: boolean): this;
   /**
    * Sets the argument text.
    * @param text - Text of the argument.
@@ -9863,10 +9870,19 @@ export declare class ImportTypeNode extends NodeWithTypeArguments<ts.ImportTypeN
    * @param text - Text.
    */
   setQualifier(text: string): this;
+  /** Removes the qualifier of the import type. */
+  removeQualifier(): this;
   /** Gets the qualifier of the import type if it exists or throws */
   getQualifierOrThrow(message?: string | (() => string)): EntityName;
   /** Gets the qualifier of the import type if it exists or returns undefined. */
   getQualifier(): EntityName | undefined;
+  /**
+   * Sets the import attributes.
+   * @param elements - Import attribute structures to set, or undefined to remove the attributes.
+   */
+  setAttributes(elements: ReadonlyArray<OptionalKind<ImportAttributeStructure>> | undefined): this;
+  /** Removes the import attributes. */
+  removeAttributes(): this;
   /** Gets the import attributes container if it exists. */
   getAttributes(): ImportAttributes | undefined;
   /** Gets the import attributes container if it exists or throws. */
