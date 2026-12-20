@@ -7221,6 +7221,51 @@ export declare class TemplateTail extends TemplateTailBase<ts.TemplateTail> {
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.TemplateTail>>;
 }
 
+declare function ImportOrExportSpecifierBase<TAliasCompilerNode extends ts.ModuleExportName, T extends Constructor<ImportOrExportSpecifierBaseExtensionType<TAliasCompilerNode>>>(Base: T): Constructor<ImportOrExportSpecifierBase<CompilerNodeToWrappedType<TAliasCompilerNode>>> & T;
+
+interface ImportOrExportSpecifierBase<TAliasNode extends Node = Identifier | StringLiteral> {
+  /**
+   * Sets the name of what's being imported or exported.
+   * @param name - Name to set.
+   */
+  setName(name: string): this;
+  /** Gets the name of the specifier. */
+  getName(): string;
+  /** Gets the name node of what's being imported or exported. */
+  getNameNode(): Identifier | StringLiteral;
+  /**
+   * Sets the alias for the name and renames all the usages.
+   * @param alias - Alias to set.
+   */
+  renameAlias(alias: string): this;
+  /**
+   * Sets the alias without renaming all the usages.
+   * @param alias - Alias to set.
+   */
+  setAlias(alias: string): this;
+  /**
+   * Removes the alias without renaming.
+   * @remarks Use removeAliasWithRename() if you want it to rename any usages to the name of the specifier.
+   */
+  removeAlias(): this;
+  /** Removes the alias and renames any usages to the name of the specifier. */
+  removeAliasWithRename(): this;
+  /** Gets the alias node, if it exists. */
+  getAliasNode(): TAliasNode | undefined;
+  /** Gets if this is a type-only specifier. */
+  isTypeOnly(): boolean;
+  /**
+   * Sets if this is a type-only specifier.
+   * @param value - Whether the specifier is type-only.
+   */
+  setIsTypeOnly(value: boolean): this;
+}
+
+type ImportOrExportSpecifierBaseExtensionType<TAliasCompilerNode extends ts.ModuleExportName = ts.ModuleExportName> = Node<ts.Node & {
+      readonly propertyName?: ts.ModuleExportName;
+      readonly name: TAliasCompilerNode;
+      readonly isTypeOnly: boolean;
+  }>;
 declare const ExportAssignmentBase: Constructor<ReferenceFindableNode> & Constructor<ExpressionedNode> & Constructor<JSDocableNode> & typeof Statement;
 
 export declare class ExportAssignment extends ExportAssignmentBase<ts.ExportAssignment> {
@@ -7354,38 +7399,9 @@ export declare class ExportDeclaration extends ExportDeclarationBase<ts.ExportDe
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ExportDeclaration>>;
 }
 
-declare const ExportSpecifierBase: Constructor<ChildOrderableNode> & Constructor<JSDocableNode> & typeof Node;
+declare const ExportSpecifierBase: Constructor<ImportOrExportSpecifierBase<StringLiteral | Identifier>> & Constructor<ChildOrderableNode> & Constructor<JSDocableNode> & typeof Node;
 
 export declare class ExportSpecifier extends ExportSpecifierBase<ts.ExportSpecifier> {
-  /** Sets the name of what's being exported. */
-  setName(name: string): this;
-  /** Gets the name of the export specifier. */
-  getName(): string;
-  /** Gets the name node of what's being exported. */
-  getNameNode(): StringLiteral | Identifier;
-  /**
-   * Sets the alias for the name being exported and renames all the usages.
-   * @param alias - Alias to set.
-   */
-  renameAlias(alias: string): this;
-  /**
-   * Sets the alias without renaming all the usages.
-   * @param alias - Alias to set.
-   */
-  setAlias(alias: string): this;
-  /**
-   * Removes the alias without renaming.
-   * @remarks Use removeAliasWithRename() if you want it to rename any usages to the name of the export specifier.
-   */
-  removeAlias(): this;
-  /** Removes the alias and renames any usages to the name of the export specifier. */
-  removeAliasWithRename(): this;
-  /** Gets the alias identifier, if it exists. */
-  getAliasNode(): StringLiteral | Identifier | undefined;
-  /** Gets if this is a type only import specifier. */
-  isTypeOnly(): boolean;
-  /** Sets if this is a type only import specifier. */
-  setIsTypeOnly(value: boolean): this;
   /** Gets the export declaration associated with this export specifier. */
   getExportDeclaration(): ExportDeclaration;
   /** Gets the local target symbol of the export specifier or throws if it doesn't exist. */
@@ -7658,41 +7674,9 @@ export declare class ImportEqualsDeclaration extends ImportEqualsDeclarationBase
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ImportEqualsDeclaration>>;
 }
 
-declare const ImportSpecifierBase: Constructor<ChildOrderableNode> & typeof Node;
+declare const ImportSpecifierBase: Constructor<ImportOrExportSpecifierBase<Identifier>> & Constructor<ChildOrderableNode> & typeof Node;
 
 export declare class ImportSpecifier extends ImportSpecifierBase<ts.ImportSpecifier> {
-  /**
-   * Sets the identifier being imported.
-   * @param name - Name being imported.
-   */
-  setName(name: string): this;
-  /** Gets the name of the import specifier. */
-  getName(): string;
-  /** Gets the name node of what's being imported. */
-  getNameNode(): StringLiteral | Identifier;
-  /**
-   * Sets the alias for the name being imported and renames all the usages.
-   * @param alias - Alias to set.
-   */
-  renameAlias(alias: string): this;
-  /**
-   * Sets the alias without renaming all the usages.
-   * @param alias - Alias to set.
-   */
-  setAlias(alias: string): this;
-  /**
-   * Removes the alias without renaming.
-   * @remarks Use removeAliasWithRename() if you want it to rename any usages to the name of the import specifier.
-   */
-  removeAlias(): this;
-  /** Removes the alias and renames any usages to the name of the import specifier. */
-  removeAliasWithRename(): this;
-  /** Gets the alias identifier, if it exists. */
-  getAliasNode(): Identifier | undefined;
-  /** Gets if this is a type only import specifier. */
-  isTypeOnly(): boolean;
-  /** Sets if this is a type only import specifier. */
-  setIsTypeOnly(value: boolean): this;
   /** Gets the import declaration associated with this import specifier. */
   getImportDeclaration(): ImportDeclaration;
   /** Remove the import specifier. */

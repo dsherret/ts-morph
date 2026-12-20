@@ -121,6 +121,7 @@ export async function createDeclarationFile() {
         switch (statement.name) {
           case "ClassLikeDeclarationBaseSpecific":
           case "CommonIdentifierBase":
+          case "ImportOrExportSpecifierBase":
             statement.isExported = false;
         }
       }

@@ -1,6 +1,7 @@
 import { ArrayUtils, nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
-import { ExportDeclaration, ExportSpecifier } from "../../../../compiler";
+import { assert, IsExact } from "conditional-type-checks";
+import { ExportDeclaration, ExportSpecifier, Identifier, StringLiteral } from "../../../../compiler";
 import { Project } from "../../../../Project";
 import { ExportSpecifierStructure, StructureKind } from "../../../../structures";
 import { MakeRequired } from "../../../../typings";
@@ -29,6 +30,12 @@ describe("ExportSpecifier", () => {
     it("should get the identifier when it's a default keyword", () => {
       doTest(`export {default as alias} from "./test";`, "default");
     });
+
+    it("should have the expected return type", () => {
+      const { firstChild } = getInfoFromText<ExportDeclaration>(`export {name} from "./test";`);
+      const nameNode = firstChild.getNamedExports()[0].getNameNode();
+      assert<IsExact<typeof nameNode, Identifier | StringLiteral>>(true);
+    });
   });
 
   describe(nameof<ExportSpecifier>("getName"), () => {
@@ -40,6 +47,10 @@ describe("ExportSpecifier", () => {
 
     it("should get the name", () => {
       doTest(`export {name} from "./test";`, "name");
+    });
+
+    it("should get the literal text when the name is a string literal", () => {
+      doTest(`export {"my-name" as alias} from "./test";`, "my-name");
     });
   });
 
@@ -98,6 +109,15 @@ describe("ExportSpecifier", () => {
     it("should get the alias when there is a default keyword", () => {
       doTest(`export {default as alias} from "./test";`, "alias");
     });
+
+    it("should return Identifier | StringLiteral | undefined", () => {
+      const { firstChild } = getInfoFromText<ExportDeclaration>(`export {name as alias} from "./test";`);
+      const namedExport = firstChild.getNamedExports()[0];
+      const aliasNode = namedExport.getAliasNode();
+      assert<IsExact<typeof aliasNode, Identifier | StringLiteral | undefined>>(true);
+      const chained = namedExport.setName("name").setAlias("alias").setIsTypeOnly(false);
+      assert<IsExact<typeof chained, ExportSpecifier>>(true);
+    });
   });
 
   describe(nameof<ExportSpecifier>("renameAlias"), () => {
@@ -131,6 +151,12 @@ describe("ExportSpecifier", () => {
 
     it("should remove and rename existing alias when specifying an empty string", () => {
       doTest("import {name as alias} from './file'; export { alias as name };", "", "import {name as alias} from './file'; export { alias };", "alias");
+    });
+
+    it("should not fail when the existing alias is a string literal", () => {
+      const { firstChild, sourceFile } = getInfoFromText<ExportDeclaration>(`export { name as "my-alias" } from './file';`);
+      firstChild.getNamedExports()[0].renameAlias("newAlias");
+      expect(sourceFile.getText()).to.equal(`export { name as "my-alias" } from './file';`);
     });
   });
 
@@ -203,6 +229,12 @@ describe("ExportSpecifier", () => {
 
     it("should be remove and update the current file when there is an alias", () => {
       doTest("import {name as alias} from './file'; export { alias as name};", "import {name as alias} from './file'; export { alias};", "alias");
+    });
+
+    it("should remove a string literal alias without failing", () => {
+      const { firstChild, sourceFile } = getInfoFromText<ExportDeclaration>(`export { name as "my-alias" } from './file';`);
+      firstChild.getNamedExports()[0].removeAliasWithRename();
+      expect(sourceFile.getText()).to.equal(`export { name } from './file';`);
     });
   });
 
@@ -468,6 +500,16 @@ describe("ExportSpecifier", () => {
         name: "a",
         alias: undefined,
         isTypeOnly: true,
+      });
+    });
+
+    it("should get when name and alias are string literals", () => {
+      doTest(`export { "a-b" as "c-d" } from 'foo'`, {
+        kind: StructureKind.ExportSpecifier,
+        docs: [],
+        name: `"a-b"`,
+        alias: `"c-d"`,
+        isTypeOnly: false,
       });
     });
   });

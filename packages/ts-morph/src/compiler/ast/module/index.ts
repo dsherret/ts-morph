@@ -1,3 +1,4 @@
+export * from "./base";
 export * from "./ExportAssignment";
 export * from "./ExportDeclaration";
 export * from "./ExportSpecifier";

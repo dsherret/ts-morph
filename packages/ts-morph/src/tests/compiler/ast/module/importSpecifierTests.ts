@@ -1,6 +1,7 @@
 import { nameof } from "@ts-morph/common";
 import { expect } from "chai";
-import { ImportDeclaration, ImportSpecifier } from "../../../../compiler";
+import { assert, IsExact } from "conditional-type-checks";
+import { Identifier, ImportDeclaration, ImportSpecifier, StringLiteral } from "../../../../compiler";
 import { ImportSpecifierStructure, StructureKind } from "../../../../structures";
 import { MakeRequired } from "../../../../typings";
 import { getInfoFromText, OptionalTrivia } from "../../testHelpers";
@@ -50,6 +51,12 @@ describe("ImportSpecifier", () => {
     it("should get the identifier when it's a default keyword", () => {
       doTest(`import {default as alias} from "./test";`, "default");
     });
+
+    it("should have the expected return type", () => {
+      const { firstChild } = getInfoFromText<ImportDeclaration>(`import {name} from "./test";`);
+      const nameNode = firstChild.getNamedImports()[0].getNameNode();
+      assert<IsExact<typeof nameNode, Identifier | StringLiteral>>(true);
+    });
   });
 
   describe(nameof<ImportSpecifier>("getName"), () => {
@@ -61,6 +68,10 @@ describe("ImportSpecifier", () => {
 
     it("should get the name", () => {
       doTest(`import {name} from "./test";`, "name");
+    });
+
+    it("should get the literal text when the name is a string literal", () => {
+      doTest(`import {"my-name" as alias} from "./test";`, "my-name");
     });
   });
 
@@ -173,6 +184,15 @@ describe("ImportSpecifier", () => {
 
     it("should get the alias when there is a default keyword", () => {
       doTest(`import {default as alias} from "./test";`, "alias");
+    });
+
+    it("should return Identifier | undefined", () => {
+      const { firstChild } = getInfoFromText<ImportDeclaration>(`import {name as alias} from "./test";`);
+      const namedImport = firstChild.getNamedImports()[0];
+      const aliasNode = namedImport.getAliasNode();
+      assert<IsExact<typeof aliasNode, Identifier | undefined>>(true);
+      const chained = namedImport.setName("name").setAlias("alias").setIsTypeOnly(false);
+      assert<IsExact<typeof chained, ImportSpecifier>>(true);
     });
   });
 
@@ -311,6 +331,15 @@ describe("ImportSpecifier", () => {
         name: "a",
         alias: undefined,
         isTypeOnly: true,
+      });
+    });
+
+    it("should get when name is a string literal", () => {
+      doTest(`import { "a-b" as alias } from 'foo'`, {
+        kind: StructureKind.ImportSpecifier,
+        name: "a-b",
+        alias: "alias",
+        isTypeOnly: false,
       });
     });
   });
