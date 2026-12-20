@@ -3627,7 +3627,7 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   /** Gets if the node is a NamespaceExport. */
   static readonly isNamespaceExport: (node: Node | undefined) => node is NamespaceExport;
   /** Gets if the node is a NamespaceExportDeclaration. */
-  static readonly isNamespaceExportDeclaration: (node: Node | undefined) => node is Statement<ts.NamespaceExportDeclaration>;
+  static readonly isNamespaceExportDeclaration: (node: Node | undefined) => node is NamespaceExportDeclaration;
   /** Gets if the node is a NamespaceImport. */
   static readonly isNamespaceImport: (node: Node | undefined) => node is NamespaceImport;
   /** Gets if the node is a NeverKeyword. */
@@ -3711,7 +3711,7 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   /** Gets if the node is a TemplateHead. */
   static readonly isTemplateHead: (node: Node | undefined) => node is TemplateHead;
   /** Gets if the node is a TemplateLiteralTypeSpan. */
-  static readonly isTemplateLiteralTypeSpan: (node: Node | undefined) => node is TypeNode<ts.TemplateLiteralTypeSpan>;
+  static readonly isTemplateLiteralTypeSpan: (node: Node | undefined) => node is TemplateLiteralTypeSpan;
   /** Gets if the node is a TemplateMiddle. */
   static readonly isTemplateMiddle: (node: Node | undefined) => node is TemplateMiddle;
   /** Gets if the node is a TemplateSpan. */
@@ -7414,6 +7414,7 @@ export interface ImplementedKindToNodeMappings {
   [SyntaxKind.NamedImports]: NamedImports;
   [SyntaxKind.NamedTupleMember]: NamedTupleMember;
   [SyntaxKind.NamespaceExport]: NamespaceExport;
+  [SyntaxKind.NamespaceExportDeclaration]: NamespaceExportDeclaration;
   [SyntaxKind.NamespaceImport]: NamespaceImport;
   [SyntaxKind.NewExpression]: NewExpression;
   [SyntaxKind.NonNullExpression]: NonNullExpression;
@@ -7450,6 +7451,7 @@ export interface ImplementedKindToNodeMappings {
   [SyntaxKind.TemplateExpression]: TemplateExpression;
   [SyntaxKind.TemplateHead]: TemplateHead;
   [SyntaxKind.TemplateLiteralType]: TemplateLiteralTypeNode;
+  [SyntaxKind.TemplateLiteralTypeSpan]: TemplateLiteralTypeSpan;
   [SyntaxKind.TemplateMiddle]: TemplateMiddle;
   [SyntaxKind.TemplateSpan]: TemplateSpan;
   [SyntaxKind.TemplateTail]: TemplateTail;
@@ -7499,10 +7501,8 @@ export interface ImplementedKindToNodeMappings {
   [SyntaxKind.ThisKeyword]: ThisExpression;
   [SyntaxKind.TrueKeyword]: TrueLiteral;
   [SyntaxKind.VoidExpression]: VoidExpression;
-  [SyntaxKind.NamespaceExportDeclaration]: Statement<ts.NamespaceExportDeclaration>;
   [SyntaxKind.NotEmittedTypeElement]: TypeElement<ts.NotEmittedTypeElement>;
   [SyntaxKind.SemicolonClassElement]: ClassElement<ts.SemicolonClassElement>;
-  [SyntaxKind.TemplateLiteralTypeSpan]: TypeNode<ts.TemplateLiteralTypeSpan>;
 }
 
 export interface KindToNodeMappings extends ImplementedKindToNodeMappings {
@@ -8465,6 +8465,20 @@ export declare class NamespaceExport extends NamespaceExportBase<ts.NamespaceExp
   getParent(): NodeParentType<ts.NamespaceExport>;
   /** @inheritdoc **/
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.NamespaceExport>>;
+}
+
+declare const NamespaceExportDeclarationBase: Constructor<JSDocableNode> & Constructor<NamedNode> & typeof Statement;
+
+export declare class NamespaceExportDeclaration extends NamespaceExportDeclarationBase<ts.NamespaceExportDeclaration> {
+  /**
+   * Sets the name without renaming references.
+   * @param name - New name.
+   */
+  setName(name: string): this;
+  /** @inheritdoc **/
+  getParent(): NodeParentType<ts.NamespaceExportDeclaration>;
+  /** @inheritdoc **/
+  getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.NamespaceExportDeclaration>>;
 }
 
 declare const NamespaceImportBase: Constructor<RenameableNode> & typeof Node;
@@ -10091,7 +10105,7 @@ export declare class TemplateLiteralTypeNode extends TypeNode<ts.TemplateLiteral
   /** Gets the template head. */
   getHead(): TemplateHead;
   /** Gets the template spans. */
-  getTemplateSpans(): TypeNode<ts.TemplateLiteralTypeSpan>[];
+  getTemplateSpans(): TemplateLiteralTypeSpan[];
   /**
    * Sets the literal value.
    *
@@ -10104,6 +10118,22 @@ export declare class TemplateLiteralTypeNode extends TypeNode<ts.TemplateLiteral
   getParent(): NodeParentType<ts.TemplateLiteralTypeNode>;
   /** @inheritdoc **/
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.TemplateLiteralTypeNode>>;
+}
+
+export declare class TemplateLiteralTypeSpan extends TypeNode<ts.TemplateLiteralTypeSpan> {
+  /** Gets the type node of the template literal type span. */
+  getTypeNode(): TypeNode;
+  /**
+   * Sets the type of the template literal type span.
+   * @param textOrWriterFunction - Text or writer function to set the type with.
+   */
+  setType(textOrWriterFunction: string | WriterFunction): this;
+  /** Gets the template literal. */
+  getLiteral(): TemplateMiddle | TemplateTail;
+  /** @inheritdoc **/
+  getParent(): NodeParentType<ts.TemplateLiteralTypeSpan>;
+  /** @inheritdoc **/
+  getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.TemplateLiteralTypeSpan>>;
 }
 
 export declare class ThisTypeNode extends TypeNode<ts.ThisTypeNode> {

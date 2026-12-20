@@ -16,6 +16,7 @@ export * from "./ModuleDeclarationKind";
 export * from "./NamedExports";
 export * from "./NamedImports";
 export * from "./NamespaceExport";
+export * from "./NamespaceExportDeclaration";
 export * from "./NamespaceImport";
 export * from "./results";
 export * from "./SourceFile";

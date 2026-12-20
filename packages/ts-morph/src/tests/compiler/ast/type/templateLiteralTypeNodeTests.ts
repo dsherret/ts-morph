@@ -1,6 +1,7 @@
 import { nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
-import { TemplateExpression, TemplateLiteralTypeNode } from "../../../../compiler";
+import { assert, IsExact } from "conditional-type-checks";
+import { TemplateLiteralTypeNode, TemplateLiteralTypeSpan } from "../../../../compiler";
 import { getInfoFromTextWithDescendant } from "../../testHelpers";
 
 function getTypeNode(text: string) {
@@ -20,13 +21,18 @@ describe("TemplateLiteralTypeNode", () => {
   });
 
   describe(nameof<TemplateLiteralTypeNode>("getTemplateSpans"), () => {
-    function doTest(text: string, expectedText: string) {
+    function doTest(text: string, expectedTexts: string[]) {
       const expression = getTypeNode(text);
-      expect(expression.getTemplateSpans()[0].getText()).to.equal(expectedText);
+      const spans = expression.getTemplateSpans();
+      assert<IsExact<typeof spans, TemplateLiteralTypeSpan[]>>(true);
+      expect(spans.map(s => s.getText())).to.deep.equal(expectedTexts);
+      for (const span of spans)
+        expect(span).to.be.instanceOf(TemplateLiteralTypeSpan);
     }
 
     it("should get the correct template spans", () => {
-      doTest("type Test = `foo${test}`", "test}`");
+      doTest("type Test = `foo${test}`", ["test}`"]);
+      doTest("type Test = `a${string}b${number}c`", ["string}b${", "number}c`"]);
     });
   });
 
