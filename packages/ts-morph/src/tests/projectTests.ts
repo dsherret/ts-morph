@@ -80,6 +80,43 @@ describe("Project", () => {
       expect(project.getSourceFiles().map(s => s.getFilePath()).sort()).to.deep.equal(["/otherFile.ts", "/test/file.ts", "/test/test2/file2.ts"].sort());
     });
 
+    it("should discover js and jsx files from tsconfig.json when compilerOptions enables allowJs", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync("tsconfig.json", `{ "compilerOptions": { "target": "ES5" } }`);
+      fileSystem.writeFileSync("/index.ts", "");
+      fileSystem.writeFileSync("/helper.js", "");
+      fileSystem.writeFileSync("/sub/component.jsx", "");
+      const project = new Project({ tsConfigFilePath: "tsconfig.json", compilerOptions: { allowJs: true }, fileSystem });
+      expect(project.getSourceFiles().map(s => s.getFilePath()).sort()).to.deep.equal(["/helper.js", "/index.ts", "/sub/component.jsx"]);
+    });
+
+    it("should exclude js files from tsconfig.json when compilerOptions disables allowJs", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync("tsconfig.json", `{ "compilerOptions": { "allowJs": true } }`);
+      fileSystem.writeFileSync("/index.ts", "");
+      fileSystem.writeFileSync("/helper.js", "");
+      const project = new Project({ tsConfigFilePath: "tsconfig.json", compilerOptions: { allowJs: false }, fileSystem });
+      expect(project.getSourceFiles().map(s => s.getFilePath()).sort()).to.deep.equal(["/index.ts"]);
+    });
+
+    it("should take into account defaultCompilerOptions when discovering files from tsconfig.json", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync("tsconfig.json", `{ "compilerOptions": { "target": "ES5" } }`);
+      fileSystem.writeFileSync("/index.ts", "");
+      fileSystem.writeFileSync("/helper.js", "");
+      const project = new Project({ tsConfigFilePath: "tsconfig.json", defaultCompilerOptions: { allowJs: true }, fileSystem });
+      expect(project.getSourceFiles().map(s => s.getFilePath()).sort()).to.deep.equal(["/helper.js", "/index.ts"]);
+    });
+
+    it("should exclude compilerOptions outDir when discovering files from tsconfig.json", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync("tsconfig.json", `{ "compilerOptions": { "target": "ES5" } }`);
+      fileSystem.writeFileSync("/src/index.ts", "");
+      fileSystem.writeFileSync("/dist/out.ts", "");
+      const project = new Project({ tsConfigFilePath: "tsconfig.json", compilerOptions: { outDir: "dist" }, fileSystem });
+      expect(project.getSourceFiles().map(s => s.getFilePath()).sort()).to.deep.equal(["/src/index.ts"]);
+    });
+
     it("should not add the files from tsconfig.json when specifying not to", () => {
       const fileSystem = new InMemoryFileSystemHost();
       fileSystem.writeFileSync("tsconfig.json", `{ "compilerOptions": { "rootDir": "test", "target": "ES5" } }`);
