@@ -3767,9 +3767,11 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   /** Gets if the node is a OverrideableNode. */
   static isOverrideable<T extends compiler.Node>(node: T | undefined): node is compiler.OverrideableNode & compiler.OverrideableNodeExtensionType & T {
     switch (node?.getKind()) {
+      case SyntaxKind.GetAccessor:
       case SyntaxKind.MethodDeclaration:
       case SyntaxKind.Parameter:
       case SyntaxKind.PropertyDeclaration:
+      case SyntaxKind.SetAccessor:
         return true;
       default:
         return false;

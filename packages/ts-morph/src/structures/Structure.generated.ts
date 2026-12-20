@@ -468,6 +468,20 @@ export const Structure = {
         return false;
     }
   },
+  /** Gets if the provided structure is a OverrideableNodeStructure. */
+  isOverrideable<T>(structure: T): structure is T & OverrideableNodeStructure {
+    switch ((structure as any)?.kind) {
+      case StructureKind.GetAccessor:
+      case StructureKind.MethodOverload:
+      case StructureKind.Method:
+      case StructureKind.Parameter:
+      case StructureKind.Property:
+      case StructureKind.SetAccessor:
+        return true;
+      default:
+        return false;
+    }
+  },
   /** Gets if the provided structure is a ImportAttributeStructure. */
   isImportAttribute(structure: unknown): structure is ImportAttributeStructure {
     return (structure as any)?.kind === StructureKind.ImportAttribute;
@@ -561,18 +575,6 @@ export const Structure = {
       case StructureKind.Parameter:
       case StructureKind.Property:
       case StructureKind.PropertySignature:
-        return true;
-      default:
-        return false;
-    }
-  },
-  /** Gets if the provided structure is a OverrideableNodeStructure. */
-  isOverrideable<T>(structure: T): structure is T & OverrideableNodeStructure {
-    switch ((structure as any)?.kind) {
-      case StructureKind.MethodOverload:
-      case StructureKind.Method:
-      case StructureKind.Parameter:
-      case StructureKind.Property:
         return true;
       default:
         return false;

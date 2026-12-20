@@ -1,6 +1,15 @@
 import { errors, SyntaxKind, ts } from "@ts-morph/common";
 import { GetAccessorDeclarationSpecificStructure, GetAccessorDeclarationStructure, StructureKind } from "../../../structures";
-import { BodyableNode, ChildOrderableNode, DecoratableNode, PropertyNamedNode, ScopedNode, StaticableNode, TextInsertableNode } from "../base";
+import {
+  BodyableNode,
+  ChildOrderableNode,
+  DecoratableNode,
+  OverrideableNode,
+  PropertyNamedNode,
+  ScopedNode,
+  StaticableNode,
+  TextInsertableNode,
+} from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
@@ -10,9 +19,9 @@ import { ClassElement } from "./ClassElement";
 import { SetAccessorDeclaration } from "./SetAccessorDeclaration";
 
 const createBase = <T extends typeof ClassElement>(ctor: T) =>
-  ChildOrderableNode(TextInsertableNode(DecoratableNode(
+  ChildOrderableNode(TextInsertableNode(OverrideableNode(DecoratableNode(
     AbstractableNode(ScopedNode(StaticableNode(FunctionLikeDeclaration(BodyableNode(PropertyNamedNode(ctor)))))),
-  )));
+  ))));
 export const GetAccessorDeclarationBase = createBase(ClassElement);
 export class GetAccessorDeclaration extends GetAccessorDeclarationBase<ts.GetAccessorDeclaration> {
   /**

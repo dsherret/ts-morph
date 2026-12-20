@@ -1,6 +1,6 @@
 import { nameof } from "@ts-morph/common";
 import { expect } from "chai";
-import { ClassDeclaration, MethodDeclaration, OverrideableNode } from "../../../../compiler";
+import { ClassDeclaration, MethodDeclaration, Node, OverrideableNode } from "../../../../compiler";
 import { OverrideableNodeStructure } from "../../../../structures";
 import { getInfoFromText } from "../../testHelpers";
 
@@ -93,6 +93,35 @@ describe("OverrideableNode", () => {
 
     it("should not modify when true and no property provided", () => {
       doTest("class C { override method() {} }", {}, "class C { override method() {} }");
+    });
+  });
+
+  describe("accessors", () => {
+    it("should support override on get and set accessors", () => {
+      const { firstChild } = getInfoFromText<ClassDeclaration>(
+        "class C { override get a() { return 1; } get b() { return 2; } override set a(v: number) {} set b(v: number) {} }",
+      );
+      const [overrideGet, normalGet] = firstChild.getGetAccessors();
+      const [overrideSet, normalSet] = firstChild.getSetAccessors();
+
+      expect(Node.isOverrideable(overrideGet)).to.be.true;
+      expect(Node.isOverrideable(overrideSet)).to.be.true;
+      expect(overrideGet.hasOverrideKeyword()).to.be.true;
+      expect(normalGet.hasOverrideKeyword()).to.be.false;
+      expect(overrideSet.hasOverrideKeyword()).to.be.true;
+      expect(normalSet.hasOverrideKeyword()).to.be.false;
+      expect(overrideGet.getOverrideKeywordOrThrow().getText()).to.equal("override");
+      expect(overrideSet.getOverrideKeywordOrThrow().getText()).to.equal("override");
+      expect(normalGet.getOverrideKeyword()).to.be.undefined;
+      expect(normalSet.getOverrideKeyword()).to.be.undefined;
+
+      normalGet.setHasOverrideKeyword(true);
+      normalSet.setHasOverrideKeyword(true);
+      overrideGet.setHasOverrideKeyword(false);
+      overrideSet.setHasOverrideKeyword(false);
+      expect(firstChild.getText()).to.equal(
+        "class C { get a() { return 1; } override get b() { return 2; } set a(v: number) {} override set b(v: number) {} }",
+      );
     });
   });
 });
