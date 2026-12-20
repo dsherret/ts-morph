@@ -258,6 +258,15 @@ describe("ArrayLiteralExpression", () => {
       it("should remove at the end when preceded by an omitted expression", () => {
         doTest("var t = [, 1]", 1, "var t = [,]");
       });
+
+      it("should remove a leading omitted expression on single-line and multi-line arrays", () => {
+        doTest("var t = [, 1]", 0, "var t = [1]");
+        doTest("var t = [\n    ,\n    1\n]", 0, "var t = [\n    1\n]");
+      });
+
+      it("should preserve preceding trailing comments when removing a non-first omitted expression", () => {
+        doTest("var t = [\n    1, // keep me\n    ,\n    2\n]", 1, "var t = [\n    1, // keep me\n    2\n]");
+      });
     });
 
     describe("element", () => {
@@ -269,6 +278,13 @@ describe("ArrayLiteralExpression", () => {
 
       it("should remove by element", () => {
         doTest("var t = [1, 2, 3]", 1, "var t = [1, 3]");
+      });
+
+      it("should support calling remove() directly on an omitted expression", () => {
+        const { arrayLiteralExpression, sourceFile } = getArrayLiteralExpression("var t = [1, , 2]");
+        const omitted = arrayLiteralExpression.getElements()[1].asKindOrThrow(SyntaxKind.OmittedExpression);
+        omitted.remove();
+        expect(sourceFile.getFullText()).to.equal("var t = [1, 2]");
       });
     });
   });
