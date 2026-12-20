@@ -4809,6 +4809,8 @@ export interface JSDocPropertyLikeTag {
   getNameNode(): EntityName;
   /** Checks if the JS doc property like tag is bracketed. */
   isBracketed(): boolean;
+  /** Checks if the property name came before the type. */
+  isNameFirst(): boolean;
 }
 
 type JSDocPropertyLikeTagExtensionType = Node<ts.JSDocPropertyLikeTag> & JSDocTag;
@@ -4905,6 +4907,8 @@ export declare class JSDocAllType extends JSDocType<ts.JSDocAllType> {
 
 /** JS doc augments tag node. */
 export declare class JSDocAugmentsTag extends JSDocTag<ts.JSDocAugmentsTag> {
+  /** Gets the class expression with type arguments of the JS doc augments tag. */
+  getClass(): ExpressionWithTypeArguments;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocAugmentsTag>;
   /** @inheritdoc **/
@@ -4921,6 +4925,24 @@ export declare class JSDocAuthorTag extends JSDocTag<ts.JSDocAuthorTag> {
 
 /** JS doc callback tag node. */
 export declare class JSDocCallbackTag extends JSDocTag<ts.JSDocCallbackTag> {
+  /** Gets the name of the JS doc callback tag if it exists. */
+  getName(): string | undefined;
+  /** Gets the name of the JS doc callback tag or throws if it doesn't exist. */
+  getNameOrThrow(message?: string | (() => string)): string;
+  /** Gets the name node of the JS doc callback tag if it exists. */
+  getNameNode(): Identifier | undefined;
+  /** Gets the name node of the JS doc callback tag or throws if it doesn't exist. */
+  getNameNodeOrThrow(message?: string | (() => string)): Identifier;
+  /** Gets the full name of the JS doc callback tag if it exists. */
+  getFullName(): string | undefined;
+  /** Gets the full name of the JS doc callback tag or throws if it doesn't exist. */
+  getFullNameOrThrow(message?: string | (() => string)): string;
+  /** Gets the full name node of the JS doc callback tag if it exists. */
+  getFullNameNode(): Identifier | ModuleDeclaration | undefined;
+  /** Gets the full name node of the JS doc callback tag or throws if it doesn't exist. */
+  getFullNameNodeOrThrow(message?: string | (() => string)): Identifier | ModuleDeclaration;
+  /** Gets the type expression signature node of the JS doc callback tag. */
+  getTypeExpression(): JSDocSignature;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocCallbackTag>;
   /** @inheritdoc **/
@@ -4943,8 +4965,10 @@ export declare class JSDocDeprecatedTag extends JSDocTag<ts.JSDocDeprecatedTag> 
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.JSDocDeprecatedTag>>;
 }
 
+declare const JSDocEnumTagBase: Constructor<JSDocTypeExpressionableTag> & typeof JSDocTag;
+
 /** JS doc enum tag node. */
-export declare class JSDocEnumTag extends JSDocTag<ts.JSDocEnumTag> {
+export declare class JSDocEnumTag extends JSDocEnumTagBase<ts.JSDocEnumTag> {
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocEnumTag>;
   /** @inheritdoc **/
@@ -4963,6 +4987,8 @@ export declare class JSDocFunctionType extends JSDocFunctionTypeBase<ts.JSDocFun
 
 /** JS doc implements tag node. */
 export declare class JSDocImplementsTag extends JSDocTag<ts.JSDocImplementsTag> {
+  /** Gets the class expression with type arguments of the JS doc implements tag. */
+  getClass(): ExpressionWithTypeArguments;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocImplementsTag>;
   /** @inheritdoc **/
@@ -4971,6 +4997,18 @@ export declare class JSDocImplementsTag extends JSDocTag<ts.JSDocImplementsTag> 
 
 /** JS doc import tag node. */
 export declare class JSDocImportTag extends JSDocTag<ts.JSDocImportTag> {
+  /** Gets the import clause or returns undefined if it doesn't exist. */
+  getImportClause(): ImportClause | undefined;
+  /** Gets the import clause or throws if it doesn't exist. */
+  getImportClauseOrThrow(message?: string | (() => string)): ImportClause;
+  /** Gets the module specifier. */
+  getModuleSpecifier(): StringLiteral;
+  /** Gets the module specifier string literal value. */
+  getModuleSpecifierValue(): string;
+  /** Gets the import attributes or returns undefined if they don't exist. */
+  getAttributes(): ImportAttributes | undefined;
+  /** Gets the import attributes or throws if they don't exist. */
+  getAttributesOrThrow(message?: string | (() => string)): ImportAttributes;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocImportTag>;
   /** @inheritdoc **/
@@ -4979,6 +5017,16 @@ export declare class JSDocImportTag extends JSDocTag<ts.JSDocImportTag> {
 
 /** JS doc link node. */
 export declare class JSDocLink extends Node<ts.JSDocLink> {
+  /** Gets the name of the JS doc link if it exists. */
+  getName(): string | undefined;
+  /** Gets the name of the JS doc link or throws if it doesn't exist. */
+  getNameOrThrow(message?: string | (() => string)): string;
+  /** Gets the name node of the JS doc link if it exists. */
+  getNameNode(): Identifier | QualifiedName | JSDocMemberName | undefined;
+  /** Gets the name node of the JS doc link or throws if it doesn't exist. */
+  getNameNodeOrThrow(message?: string | (() => string)): Identifier | QualifiedName | JSDocMemberName;
+  /** Gets the link text following the target name. */
+  getLinkText(): string;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocLink>;
   /** @inheritdoc **/
@@ -4987,6 +5035,16 @@ export declare class JSDocLink extends Node<ts.JSDocLink> {
 
 /** JS doc link code node. */
 export declare class JSDocLinkCode extends Node<ts.JSDocLinkCode> {
+  /** Gets the name of the JS doc link code if it exists. */
+  getName(): string | undefined;
+  /** Gets the name of the JS doc link code or throws if it doesn't exist. */
+  getNameOrThrow(message?: string | (() => string)): string;
+  /** Gets the name node of the JS doc link code if it exists. */
+  getNameNode(): Identifier | QualifiedName | JSDocMemberName | undefined;
+  /** Gets the name node of the JS doc link code or throws if it doesn't exist. */
+  getNameNodeOrThrow(message?: string | (() => string)): Identifier | QualifiedName | JSDocMemberName;
+  /** Gets the link text following the target name. */
+  getLinkText(): string;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocLinkCode>;
   /** @inheritdoc **/
@@ -4995,6 +5053,16 @@ export declare class JSDocLinkCode extends Node<ts.JSDocLinkCode> {
 
 /** JS doc link plain node. */
 export declare class JSDocLinkPlain extends Node<ts.JSDocLinkPlain> {
+  /** Gets the name of the JS doc link plain if it exists. */
+  getName(): string | undefined;
+  /** Gets the name of the JS doc link plain or throws if it doesn't exist. */
+  getNameOrThrow(message?: string | (() => string)): string;
+  /** Gets the name node of the JS doc link plain if it exists. */
+  getNameNode(): Identifier | QualifiedName | JSDocMemberName | undefined;
+  /** Gets the name node of the JS doc link plain or throws if it doesn't exist. */
+  getNameNodeOrThrow(message?: string | (() => string)): Identifier | QualifiedName | JSDocMemberName;
+  /** Gets the link text following the target name. */
+  getLinkText(): string;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocLinkPlain>;
   /** @inheritdoc **/
@@ -5003,6 +5071,10 @@ export declare class JSDocLinkPlain extends Node<ts.JSDocLinkPlain> {
 
 /** JS doc member name node. */
 export declare class JSDocMemberName extends Node<ts.JSDocMemberName> {
+  /** Gets the left side of the JS doc member name. */
+  getLeft(): EntityName | JSDocMemberName;
+  /** Gets the right identifier of the JS doc member name. */
+  getRight(): Identifier;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocMemberName>;
   /** @inheritdoc **/
@@ -5061,10 +5133,10 @@ export declare class JSDocOptionalType extends JSDocType<ts.JSDocOptionalType> {
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.JSDocOptionalType>>;
 }
 
-declare const JSDocOverloadTagBase: Constructor<JSDocTypeExpressionableTag> & typeof JSDocTag;
-
 /** JS doc overload tag. */
-export declare class JSDocOverloadTag extends JSDocOverloadTagBase<ts.JSDocOverloadTag> {
+export declare class JSDocOverloadTag extends JSDocTag<ts.JSDocOverloadTag> {
+  /** Gets the type expression signature node of the JS doc overload tag. */
+  getTypeExpression(): JSDocSignature;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocOverloadTag>;
   /** @inheritdoc **/
@@ -5151,10 +5223,12 @@ export declare class JSDocSatisfiesTag extends JSDocSatisfiesTagBase<ts.JSDocSat
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.JSDocSatisfiesTag>>;
 }
 
-declare const JSDocSeeTagBase: Constructor<JSDocTypeExpressionableTag> & typeof JSDocTag;
-
 /** JS doc "see" tag node. */
-export declare class JSDocSeeTag extends JSDocSeeTagBase<ts.JSDocSeeTag> {
+export declare class JSDocSeeTag extends JSDocTag<ts.JSDocSeeTag> {
+  /** Gets the name reference of the JS doc "see" tag if it exists. */
+  getNameReference(): JSDocNameReference | undefined;
+  /** Gets the name reference of the JS doc "see" tag or throws if it doesn't exist. */
+  getNameReferenceOrThrow(message?: string | (() => string)): JSDocNameReference;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocSeeTag>;
   /** @inheritdoc **/
@@ -5163,8 +5237,14 @@ export declare class JSDocSeeTag extends JSDocSeeTagBase<ts.JSDocSeeTag> {
 
 /** JS doc signature node. */
 export declare class JSDocSignature extends JSDocType<ts.JSDocSignature> {
-  /** Gets the type node of the JS doc signature. */
+  /** Gets the type node of the JS doc signature if it exists. */
   getTypeNode(): JSDocReturnTag | undefined;
+  /** Gets the type node of the JS doc signature or throws if it doesn't exist. */
+  getTypeNodeOrThrow(message?: string | (() => string)): JSDocReturnTag;
+  /** Gets the type parameters of the JS doc signature. */
+  getTypeParameters(): JSDocTemplateTag[];
+  /** Gets the parameters of the JS doc signature. */
+  getParameters(): JSDocParameterTag[];
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocSignature>;
   /** @inheritdoc **/
@@ -5232,6 +5312,8 @@ export declare class JSDocTemplateTag extends JSDocTemplateTagBase<ts.JSDocTempl
 
 /** JS doc text node. */
 export declare class JSDocText extends Node<ts.JSDocText> {
+  /** Gets the text of the JS doc text node. */
+  getCommentText(): string;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocText>;
   /** @inheritdoc **/
@@ -5264,6 +5346,26 @@ export declare class JSDocType<T extends ts.JSDocType = ts.JSDocType> extends Ty
 
 /** JS doc type def tag node. */
 export declare class JSDocTypedefTag extends JSDocTag<ts.JSDocTypedefTag> {
+  /** Gets the name of the JS doc typedef tag if it exists. */
+  getName(): string | undefined;
+  /** Gets the name of the JS doc typedef tag or throws if it doesn't exist. */
+  getNameOrThrow(message?: string | (() => string)): string;
+  /** Gets the name node of the JS doc typedef tag if it exists. */
+  getNameNode(): Identifier | undefined;
+  /** Gets the name node of the JS doc typedef tag or throws if it doesn't exist. */
+  getNameNodeOrThrow(message?: string | (() => string)): Identifier;
+  /** Gets the full name of the JS doc typedef tag if it exists. */
+  getFullName(): string | undefined;
+  /** Gets the full name of the JS doc typedef tag or throws if it doesn't exist. */
+  getFullNameOrThrow(message?: string | (() => string)): string;
+  /** Gets the full name node of the JS doc typedef tag if it exists. */
+  getFullNameNode(): Identifier | ModuleDeclaration | undefined;
+  /** Gets the full name node of the JS doc typedef tag or throws if it doesn't exist. */
+  getFullNameNodeOrThrow(message?: string | (() => string)): Identifier | ModuleDeclaration;
+  /** Gets the type expression or type literal node of the JS doc typedef tag if it exists. */
+  getTypeExpression(): JSDocTypeExpression | JSDocTypeLiteral | undefined;
+  /** Gets the type expression or type literal node of the JS doc typedef tag or throws if it doesn't exist. */
+  getTypeExpressionOrThrow(message?: string | (() => string)): JSDocTypeExpression | JSDocTypeLiteral;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocTypedefTag>;
   /** @inheritdoc **/
@@ -5285,17 +5387,19 @@ export declare class JSDocTypeLiteral extends JSDocType<ts.JSDocTypeLiteral> {
   /** Gets if it's an array type. */
   isArrayType(): boolean;
   /** Gets the JS doc property tags if they exist. */
-  getPropertyTags(): JSDocTag<ts.JSDocTag>[] | undefined;
+  getPropertyTags(): (JSDocParameterTag | JSDocPropertyTag)[] | undefined;
+  /** Gets the JS doc property tags or throws if they don't exist. */
+  getPropertyTagsOrThrow(message?: string | (() => string)): (JSDocParameterTag | JSDocPropertyTag)[];
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocTypeLiteral>;
   /** @inheritdoc **/
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.JSDocTypeLiteral>>;
 }
 
+declare const JSDocTypeTagBase: Constructor<JSDocTypeExpressionableTag> & typeof JSDocTag;
+
 /** JS doc type tag node. */
-export declare class JSDocTypeTag extends JSDocTag<ts.JSDocTypeTag> {
-  /** Gets the type expression node of the JS doc property type tag. */
-  getTypeExpression(): JSDocTypeExpression | undefined;
+export declare class JSDocTypeTag extends JSDocTypeTagBase<ts.JSDocTypeTag> {
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocTypeTag>;
   /** @inheritdoc **/

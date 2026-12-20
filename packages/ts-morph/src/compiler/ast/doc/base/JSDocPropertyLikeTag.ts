@@ -18,11 +18,12 @@ export interface JSDocPropertyLikeTag {
   getNameNode(): EntityName;
   /** Checks if the JS doc property like tag is bracketed. */
   isBracketed(): boolean;
+  /** Checks if the property name came before the type. */
+  isNameFirst(): boolean;
 }
 
 export function JSDocPropertyLikeTag<T extends Constructor<JSDocPropertyLikeTagExtensionType>>(Base: T): Constructor<JSDocPropertyLikeTag> & T {
   return class extends Base implements JSDocPropertyLikeTag {
-    // todo: more methods
     getTypeExpression(): JSDocTypeExpression | undefined {
       return this._getNodeFromCompilerNodeIfExists(this.compilerNode.typeExpression);
     }
@@ -41,6 +42,10 @@ export function JSDocPropertyLikeTag<T extends Constructor<JSDocPropertyLikeTagE
 
     isBracketed() {
       return this.compilerNode.isBracketed;
+    }
+
+    isNameFirst() {
+      return this.compilerNode.isNameFirst;
     }
   };
 }
