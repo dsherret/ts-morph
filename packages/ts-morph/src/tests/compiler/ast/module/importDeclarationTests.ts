@@ -514,6 +514,91 @@ describe("ImportDeclaration", () => {
     });
   });
 
+  describe(nameof<ImportDeclaration>("getNamedImport"), () => {
+    it("should get a named import by name", () => {
+      const { firstChild } = getInfoFromText<ImportDeclaration>(`import { name, name2, name3 as name4 } from "./test";`);
+      expect(firstChild.getNamedImport("name2")?.getText()).to.equal("name2");
+    });
+
+    it("should get an aliased named import by its imported name and not its alias", () => {
+      const { firstChild } = getInfoFromText<ImportDeclaration>(`import { a as b } from "./test";`);
+      expect(firstChild.getNamedImport("a")?.getText()).to.equal("a as b");
+      expect(firstChild.getNamedImport("b")).to.be.undefined;
+    });
+
+    it("should get type-only named imports by name", () => {
+      const { firstChild: inlineTypeImport } = getInfoFromText<ImportDeclaration>(`import { type Foo, Bar } from "./test";`);
+      expect(inlineTypeImport.getNamedImport("Foo")?.getText()).to.equal("type Foo");
+
+      const { firstChild: typeOnlyImport } = getInfoFromText<ImportDeclaration>(`import type { Baz } from "./test";`);
+      expect(typeOnlyImport.getNamedImport("Baz")?.getText()).to.equal("Baz");
+    });
+
+    it("should get a named import with a string literal name", () => {
+      const { firstChild } = getInfoFromText<ImportDeclaration>(`import { "a-b" as ab } from "./test";`);
+      expect(firstChild.getNamedImport("a-b")?.getText()).to.equal(`"a-b" as ab`);
+    });
+
+    it("should get the first matching named import when multiple share the same name", () => {
+      const { firstChild } = getInfoFromText<ImportDeclaration>(`import { a as a1, a as a2 } from "./test";`);
+      expect(firstChild.getNamedImport("a")?.getText()).to.equal("a as a1");
+    });
+
+    it("should get a named import when a default import also exists", () => {
+      const { firstChild } = getInfoFromText<ImportDeclaration>(`import defaultImport, { a } from "./test";`);
+      expect(firstChild.getNamedImport("a")?.getText()).to.equal("a");
+      expect(firstChild.getNamedImport("defaultImport")).to.be.undefined;
+    });
+
+    it("should get a named import using a find function", () => {
+      const { firstChild } = getInfoFromText<ImportDeclaration>(`import { name, type Foo, a as b } from "./test";`);
+      expect(firstChild.getNamedImport(n => n.getAliasNode()?.getText() === "b")?.getText()).to.equal("a as b");
+      expect(firstChild.getNamedImport(n => n.isTypeOnly())?.getText()).to.equal("type Foo");
+      expect(firstChild.getNamedImport(n => n.getName() === "missing")).to.be.undefined;
+    });
+
+    it("should return undefined when the named import does not exist", () => {
+      expect(getInfoFromText<ImportDeclaration>(`import { name } from "./test";`).firstChild.getNamedImport("other")).to.be.undefined;
+      expect(getInfoFromText<ImportDeclaration>(`import {} from "./test";`).firstChild.getNamedImport("name")).to.be.undefined;
+      expect(getInfoFromText<ImportDeclaration>(`import defaultImport from "./test";`).firstChild.getNamedImport("defaultImport")).to.be.undefined;
+      expect(getInfoFromText<ImportDeclaration>(`import * as ns from "./test";`).firstChild.getNamedImport("ns")).to.be.undefined;
+      expect(getInfoFromText<ImportDeclaration>(`import "./test";`).firstChild.getNamedImport("name")).to.be.undefined;
+    });
+  });
+
+  describe(nameof<ImportDeclaration>("getNamedImportOrThrow"), () => {
+    it("should get a named import by name", () => {
+      const { firstChild } = getInfoFromText<ImportDeclaration>(`import { name, a as b } from "./test";`);
+      expect(firstChild.getNamedImportOrThrow("name").getText()).to.equal("name");
+      expect(firstChild.getNamedImportOrThrow("a").getText()).to.equal("a as b");
+    });
+
+    it("should get a named import using a find function", () => {
+      const { firstChild } = getInfoFromText<ImportDeclaration>(`import { name, a as b } from "./test";`);
+      expect(firstChild.getNamedImportOrThrow(n => n.getAliasNode()?.getText() === "b").getText()).to.equal("a as b");
+    });
+
+    it("should throw with the default error message when not found", () => {
+      const { firstChild } = getInfoFromText<ImportDeclaration>(`import { name } from "./test";`);
+      expect(() => firstChild.getNamedImportOrThrow("missing"))
+        .to.throw(errors.InvalidOperationError, "Expected to find import specifier named 'missing'.");
+      expect(() => firstChild.getNamedImportOrThrow(n => n.getName() === "missing"))
+        .to.throw(errors.InvalidOperationError, "Expected to find import specifier that matched the provided condition.");
+    });
+
+    it("should throw with a custom error message when provided", () => {
+      const { firstChild } = getInfoFromText<ImportDeclaration>(`import { name } from "./test";`);
+      expect(() => firstChild.getNamedImportOrThrow("missing", "Custom message"))
+        .to.throw(errors.InvalidOperationError, "Custom message");
+      expect(() => firstChild.getNamedImportOrThrow("missing", () => "Custom lazy message"))
+        .to.throw(errors.InvalidOperationError, "Custom lazy message");
+      expect(() => firstChild.getNamedImportOrThrow(n => n.getName() === "missing", "Custom predicate message"))
+        .to.throw(errors.InvalidOperationError, "Custom predicate message");
+      expect(() => firstChild.getNamedImportOrThrow(n => n.getName() === "missing", () => "Custom lazy predicate message"))
+        .to.throw(errors.InvalidOperationError, "Custom lazy predicate message");
+    });
+  });
+
   describe(nameof<ImportDeclaration>("getNamedImports"), () => {
     function doTest(text: string, expected: { name: string; alias?: string }[]) {
       const { firstChild } = getInfoFromText<ImportDeclaration>(text);
