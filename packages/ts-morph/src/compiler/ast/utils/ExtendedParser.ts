@@ -12,9 +12,8 @@ const getChildrenSaver = new WeakMap<ts.Node, readonly ts.Node[]>();
  */
 export class ExtendedParser {
   /** Gets the `#statements`, `#members`, or `#properties` array with comment nodes. */
-  static getContainerArray(container: ContainerNodes, sourceFile: ts.SourceFile): (ts.Node | CompilerCommentNode)[] {
-    // external callers expect a non-readonly array type
-    return CommentNodeParser.getOrParseChildren(container, sourceFile) as (ts.Node | CompilerCommentNode)[];
+  static getContainerArray(container: ContainerNodes, sourceFile: ts.SourceFile): readonly (ts.Node | CompilerCommentNode)[] {
+    return CommentNodeParser.getOrParseChildren(container, sourceFile);
   }
 
   static hasParsedTokens(node: ts.Node) {

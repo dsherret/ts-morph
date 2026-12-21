@@ -114,7 +114,7 @@ export class Type<TType extends ts.Type = ts.Type> {
     if (baseTypes == null || baseTypes.length === 0)
       return [];
     const { compilerFactory } = this._context;
-    const result = new Array<Type>(baseTypes.length);
+    const result = new Array<Type<ts.BaseType>>(baseTypes.length);
     for (let i = 0; i < baseTypes.length; i++)
       result[i] = compilerFactory.getType(baseTypes[i]);
     return result;

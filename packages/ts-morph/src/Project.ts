@@ -344,8 +344,9 @@ export class Project {
   getRootDirectories() {
     const result: Directory[] = [];
 
+    const { inProjectCoordinator } = this._context;
     for (const dir of this._context.compilerFactory.getOrphanDirectories())
-      this.#collectInProjectRootDirectories(dir, result);
+      collectInProjectRootDirectories(inProjectCoordinator, dir, result);
 
     return result;
   }
@@ -792,16 +793,16 @@ export class Project {
   [disposeSymbol](): void {
     this.dispose();
   }
+}
 
-  #collectInProjectRootDirectories(dir: Directory, result: Directory[]) {
-    if (this._context.inProjectCoordinator.isDirectoryInProject(dir)) {
-      result.push(dir);
-      return;
-    }
-
-    for (const childDir of dir._getDirectoriesIterator())
-      this.#collectInProjectRootDirectories(childDir, result);
+function collectInProjectRootDirectories(inProjectCoordinator: ProjectContext["inProjectCoordinator"], dir: Directory, result: Directory[]) {
+  if (inProjectCoordinator.isDirectoryInProject(dir)) {
+    result.push(dir);
+    return;
   }
+
+  for (const childDir of dir._getDirectoriesIterator())
+    collectInProjectRootDirectories(inProjectCoordinator, childDir, result);
 }
 
 function normalizeAmbientModuleName(moduleName: string) {
