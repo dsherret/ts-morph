@@ -126,6 +126,7 @@ describe("TypeChecker", () => {
       expect(project.getTypeChecker().getExportSymbolOfSymbol(local)).to.equal(local);
     });
   });
+
   // an identifier or qualified name written in type position is not a TypeNode, but
   // the checker treats one as a type expression and resolves it through its symbol
   describe(nameof<TypeChecker>("getTypeAtLocation") + " on an entity name in type position", () => {
@@ -150,6 +151,32 @@ describe("TypeChecker", () => {
 
     it("should get the type of a type parameter name", () => {
       doTest("interface Foo<T> { a: T }\nlet v: Foo<string>;", SyntaxKind.TypeReference, "T");
+    });
+  });
+
+  describe(nameof<TypeChecker>("getWidenedType"), () => {
+    it("should get the widened type of a union of object literal expressions", () => {
+      const { sourceFile, project } = getInfoFromText("declare const cond: boolean; const x = cond ? { a: 1 } : { b: 2 };", {
+        compilerOptions: { strictNullChecks: true },
+      });
+      const initType = sourceFile.getVariableDeclarationOrThrow("x").getInitializerOrThrow().getType();
+      expect(initType.getText()).to.equal("{ a: number; } | { b: number; }");
+      expect(project.getTypeChecker().getWidenedType(initType).getText()).to.equal("{ a: number; b?: undefined; } | { a?: undefined; b: number; }");
+    });
+
+    it("should widen null properties when strictNullChecks is false", () => {
+      const { sourceFile, project } = getInfoFromText("const x = { a: null };", {
+        compilerOptions: { strictNullChecks: false },
+      });
+      const initType = sourceFile.getVariableDeclarationOrThrow("x").getInitializerOrThrow().getType();
+      expect(initType.getText()).to.equal("{ a: null; }");
+      expect(project.getTypeChecker().getWidenedType(initType).getText()).to.equal("{ a: any; }");
+    });
+
+    it("should return an already-widened type unchanged", () => {
+      const { sourceFile, project } = getInfoFromText("let x: string;");
+      const type = sourceFile.getVariableDeclarationOrThrow("x").getType();
+      expect(project.getTypeChecker().getWidenedType(type)).to.equal(type);
     });
   });
 });

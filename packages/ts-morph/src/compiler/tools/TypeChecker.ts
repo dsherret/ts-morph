@@ -325,6 +325,14 @@ export class TypeChecker {
   }
 
   /**
+   * Gets the widened type of a type.
+   * @param type - Type to get the widened type of.
+   */
+  getWidenedType(type: Type): Type {
+    return this.#context.compilerFactory.getType(this.compilerObject.getWidenedType(type.compilerType));
+  }
+
+  /**
    * Gets the type arguments from a type reference.
    * @param typeReference - Type reference.
    */

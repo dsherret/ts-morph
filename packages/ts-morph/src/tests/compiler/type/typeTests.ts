@@ -882,6 +882,37 @@ export class TestClass {
       });
     });
 
+    describe(nameof<Type>("getWidenedType"), () => {
+      function doSameTypeTest(typeName: string) {
+        const type = typesByName[typeName];
+        expect(type.getWidenedType()).to.equal(type);
+      }
+
+      it("should return already-widened non-literal types unchanged", () => {
+        doSameTypeTest("stringType");
+        doSameTypeTest("numberType");
+        doSameTypeTest("booleanType");
+        doSameTypeTest("bigIntType");
+        doSameTypeTest("interfaceType");
+        doSameTypeTest("classType");
+        doSameTypeTest("enumType");
+        doSameTypeTest("undefinedType");
+      });
+
+      it("should return regular and fresh literal types unchanged", () => {
+        doSameTypeTest("stringLiteralType");
+        doSameTypeTest("numberLiteralType");
+        doSameTypeTest("booleanLiteralType");
+        doSameTypeTest("bigIntLiteralType");
+
+        const freshStringLiteral = typesByName["stringLiteralType"].getLiteralFreshTypeOrThrow();
+        expect(freshStringLiteral.getWidenedType()).to.equal(freshStringLiteral);
+
+        const freshNumberLiteral = typesByName["numberLiteralType"].getLiteralFreshTypeOrThrow();
+        expect(freshNumberLiteral.getWidenedType()).to.equal(freshNumberLiteral);
+      });
+    });
+
     describe(nameof<Type>("getArrayElementTypeOrThrow"), () => {
       function doTest(typeName: string, expected: string | undefined) {
         if (expected == null)
@@ -1203,6 +1234,7 @@ export class TestClass {
     });
   });
 
+<<<<<<< HEAD
   describe("using a type after a manipulation", () => {
     // a type is a handle into the program it was taken from and a manipulation
     // replaces that program, so the failure must say that rather than report the
@@ -1301,6 +1333,148 @@ export class TestClass {
         sourceFile.addStatements(`let extra${i}: number;`);
 
       expect(type.getProperties().map(p => p.getName())).to.deep.equal(["a", "b"]);
+    });
+  });
+
+  describe(nameof<Type>("getWidenedType"), () => {
+    describe("strictNullChecks: true", () => {
+      const { sourceFile } = getInfoFromTextWithTypeChecking(`
+declare const cond: boolean;
+const objUnion = cond ? { a: 1 } : { b: 2 };
+const objUnionWithEmpty = cond ? { a: 1 } : {};
+const arrOfObjUnion = [cond ? { a: 1 } : { b: 2 }];
+const nestedObjUnion = { prop: cond ? { a: 1 } : { b: 2 } };
+const objLit = { a: 1 };
+const objNull = { a: null, b: undefined };
+const undefVal = undefined;
+const nullUnion = cond ? null : null;
+const strLit = "a";
+const numLit = 5;
+const boolLit = true;
+`);
+
+      function getInitializerType(name: string) {
+        return sourceFile.getVariableDeclarationOrThrow(name).getInitializerOrThrow().getType();
+      }
+
+      it("should widen a union of object literal expressions with optional sibling properties", () => {
+        const initType = getInitializerType("objUnion");
+        expect(initType.getText()).to.equal("{ a: number; } | { b: number; }");
+        expect(initType.getWidenedType().getText()).to.equal("{ a: number; b?: undefined; } | { a?: undefined; b: number; }");
+      });
+
+      it("should widen a union of an object literal and an empty object literal", () => {
+        const initType = getInitializerType("objUnionWithEmpty");
+        expect(initType.getText()).to.equal("{ a: number; } | {}");
+        expect(initType.getWidenedType().getText()).to.equal("{ a: number; } | { a?: undefined; }");
+      });
+
+      it("should widen an array literal containing a union of object literals", () => {
+        const initType = getInitializerType("arrOfObjUnion");
+        expect(initType.getText()).to.equal("({ a: number; } | { b: number; })[]");
+        expect(initType.getWidenedType().getText()).to.equal("({ a: number; b?: undefined; } | { a?: undefined; b: number; })[]");
+      });
+
+      it("should widen nested object literals containing a union of object literals", () => {
+        const initType = getInitializerType("nestedObjUnion");
+        expect(initType.getText()).to.equal("{ prop: { a: number; } | { b: number; }; }");
+        expect(initType.getWidenedType().getText()).to.equal("{ prop: { a: number; b?: undefined; } | { a?: undefined; b: number; }; }");
+      });
+
+      it("should clear fresh object literal flags when widening an object literal expression", () => {
+        const initType = getInitializerType("objLit");
+        expect(initType.getObjectFlags() & ObjectFlags.FreshLiteral).to.not.equal(0);
+
+        const widened = initType.getWidenedType();
+        expect(widened.getText()).to.equal("{ a: number; }");
+        expect(widened.getObjectFlags() & ObjectFlags.FreshLiteral).to.equal(0);
+        expect(widened).to.not.equal(initType);
+        expect(widened.getWidenedType()).to.equal(widened);
+
+        const declType = sourceFile.getVariableDeclarationOrThrow("objLit").getType();
+        expect(declType.getWidenedType()).to.equal(declType);
+      });
+
+      it("should keep null and undefined without widening to any", () => {
+        const objNullInit = getInitializerType("objNull");
+        expect(objNullInit.getWidenedType().getText()).to.equal("{ a: null; b: undefined; }");
+        expect(getInitializerType("undefVal").getWidenedType().getText()).to.equal("undefined");
+        expect(getInitializerType("nullUnion").getWidenedType().getText()).to.equal("null");
+      });
+
+      it("should keep const literal types unchanged", () => {
+        const strLit = sourceFile.getVariableDeclarationOrThrow("strLit").getType();
+        expect(strLit.getWidenedType()).to.equal(strLit);
+        expect(strLit.getWidenedType().getText()).to.equal("\"a\"");
+
+        const numLit = sourceFile.getVariableDeclarationOrThrow("numLit").getType();
+        expect(numLit.getWidenedType()).to.equal(numLit);
+        expect(numLit.getWidenedType().getText()).to.equal("5");
+
+        const boolLit = sourceFile.getVariableDeclarationOrThrow("boolLit").getType();
+        expect(boolLit.getWidenedType()).to.equal(boolLit);
+        expect(boolLit.getWidenedType().getText()).to.equal("true");
+      });
+    });
+
+    describe("strictNullChecks: false", () => {
+      const { sourceFile } = getInfoFromText(
+        `
+declare const cond: boolean;
+const undefVal = undefined;
+const nullUnion = cond ? null : null;
+const objNull = { a: null, b: undefined };
+const arrNull = [null];
+const arrUndef = [undefined];
+const tupleNull = [null, 1] as const;
+const objUnionNull = cond ? { a: null } : { b: 2 };
+`,
+        {
+          host: new InMemoryFileSystemHost(),
+          includeLibDts: true,
+          compilerOptions: { strictNullChecks: false },
+        },
+      );
+
+      function getInitializerType(name: string) {
+        return sourceFile.getVariableDeclarationOrThrow(name).getInitializerOrThrow().getType();
+      }
+
+      it("should widen undefined and null expressions to any", () => {
+        const undefType = getInitializerType("undefVal");
+        expect(undefType.getText()).to.equal("undefined");
+        expect(undefType.getWidenedType().getText()).to.equal("any");
+
+        const nullUnionType = getInitializerType("nullUnion");
+        expect(nullUnionType.getText()).to.equal("null");
+        expect(nullUnionType.getWidenedType().getText()).to.equal("any");
+      });
+
+      it("should widen object literal properties with null and undefined to any", () => {
+        const initType = getInitializerType("objNull");
+        expect(initType.getText()).to.equal("{ a: null; b: undefined; }");
+        expect(initType.getWidenedType().getText()).to.equal("{ a: any; b: any; }");
+      });
+
+      it("should widen array and tuple literals containing null or undefined", () => {
+        const arrNullType = getInitializerType("arrNull");
+        expect(arrNullType.getText()).to.equal("null[]");
+        expect(arrNullType.getWidenedType().getText()).to.equal("any[]");
+
+        const arrUndefType = getInitializerType("arrUndef");
+        expect(arrUndefType.getText()).to.equal("undefined[]");
+        expect(arrUndefType.getWidenedType().getText()).to.equal("any[]");
+
+        const tupleNullType = getInitializerType("tupleNull");
+        expect(tupleNullType.getText()).to.equal("readonly [null, 1]");
+        expect(tupleNullType.getWidenedType().getText()).to.equal("readonly [any, 1]");
+      });
+
+      it("should widen unions of object literals containing null", () => {
+        const initType = getInitializerType("objUnionNull");
+        expect(initType.getText()).to.equal("{ a: null; } | { b: number; }");
+        expect(initType.getWidenedType().getText()).to.equal("{ a: any; b?: undefined; } | { a?: undefined; b: number; }");
+      });
     });
   });
 });
