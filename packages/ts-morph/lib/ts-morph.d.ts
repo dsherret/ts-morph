@@ -1191,9 +1191,19 @@ type BodyableNodeExtensionType = Node<ts.Node & {
 export declare function ChildOrderableNode<T extends Constructor<ChildOrderableNodeExtensionType>>(Base: T): Constructor<ChildOrderableNode> & T;
 
 export interface ChildOrderableNode {
-  /** Gets the child order of the node within the parent. */
+  /**
+   * Gets the 0-based child order of the node within its parent syntax list (excluding separator tokens like commas).
+   *
+   * Matches the index accepted by `#setOrder` and unfiltered parent `insert*` methods (such as on `ObjectLiteralExpression`,
+   * `EnumDeclaration`, `InterfaceDeclaration`, `ArrayBindingPattern`, `ArrayLiteralExpression`, and `StatementedNode`).
+   * Note: In class declarations and expressions, `insert*` methods index `getMembersWithComments()`, which omits overload signatures
+   * and semicolon class elements (`;`), so `#getOrder` can differ when those precede the node.
+   */
   getOrder(): number;
-  /** Sets the child order of the node within the parent. */
+  /**
+   * Sets the 0-based child order of the node within its parent.
+   * @param order - Zero-based order within the parent syntax list (excluding separator tokens like commas).
+   */
   setOrder(order: number): this;
 }
 
@@ -3244,7 +3254,9 @@ export declare class ClassStaticBlockDeclaration extends ClassStaticBlockDeclara
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ClassStaticBlockDeclaration>>;
 }
 
-export declare class CommentClassElement extends ClassElement<CompilerCommentClassElement> {
+declare const CommentClassElementBase: Constructor<ChildOrderableNode> & typeof ClassElement;
+
+export declare class CommentClassElement extends CommentClassElementBase<CompilerCommentClassElement> {
 }
 
 declare const ConstructorDeclarationBase: Constructor<ReferenceFindableNode> & Constructor<ChildOrderableNode> & Constructor<TextInsertableNode> & Constructor<OverloadableNode> & Constructor<ScopedNode> & Constructor<FunctionLikeDeclaration> & Constructor<BodyableNode> & typeof ClassElement;
@@ -4234,7 +4246,11 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   getParentSyntaxListOrThrow(message?: string | (() => string)): SyntaxList;
   /** Gets the parent if it's a syntax list. */
   getParentSyntaxList(): SyntaxList | undefined;
-  /** Gets the child index of this node relative to the parent. */
+  /**
+   * Gets the child index of this node relative to the parent (including tokens such as commas).
+   *
+   * Note: For an insertion index that excludes separator tokens like commas, use `#getOrder` on child-orderable nodes instead.
+   */
   getChildIndex(): number;
   /** Gets the indentation level of the current node. */
   getIndentationLevel(): number;
@@ -5680,7 +5696,9 @@ export declare class JSDocVariadicType extends JSDocType<ts.JSDocVariadicType> {
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.JSDocVariadicType>>;
 }
 
-export declare class CommentEnumMember extends Node<CompilerCommentEnumMember> {
+declare const CommentEnumMemberBase: Constructor<ChildOrderableNode> & typeof Node;
+
+export declare class CommentEnumMember extends CommentEnumMemberBase<CompilerCommentEnumMember> {
   /** Removes this enum member comment. */
   remove(): void;
 }
@@ -6095,7 +6113,9 @@ export declare class NonNullExpression extends NonNullExpressionBase<ts.NonNullE
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.NonNullExpression>>;
 }
 
-export declare class CommentObjectLiteralElement extends ObjectLiteralElement<CompilerCommentObjectLiteralElement> {
+declare const CommentObjectLiteralElementBase: Constructor<ChildOrderableNode> & typeof ObjectLiteralElement;
+
+export declare class CommentObjectLiteralElement extends CommentObjectLiteralElementBase<CompilerCommentObjectLiteralElement> {
 }
 
 declare const ObjectDestructuringAssignmentBase: typeof AssignmentExpression;
@@ -6146,7 +6166,7 @@ export declare class ObjectLiteralExpression extends ObjectLiteralExpressionBase
    * Adds the specified property to the object literal expression.
    *
    * Note: If you only want to add a property assignment, then it might be more convenient to use #addPropertyAssignment.
-   * @structure - The structure to add.
+   * @param structure - The structure to add.
    * @param options - Options.
    */
   addProperty(structure: string | WriterFunction | ObjectLiteralExpressionPropertyStructures, options?: {
@@ -6156,7 +6176,7 @@ export declare class ObjectLiteralExpression extends ObjectLiteralExpressionBase
    * Adds the specified properties to the object literal expression.
    *
    * Note: If you only want to add property assignments, then it might be more convenient to use #addPropertyAssignments.
-   * @structures - The structures to add.
+   * @param structures - The structures to add.
    * @param options - Options.
    */
   addProperties(structures: string | WriterFunction | ReadonlyArray<string | WriterFunction | ObjectLiteralExpressionPropertyStructures>, options?: {
@@ -6166,8 +6186,8 @@ export declare class ObjectLiteralExpression extends ObjectLiteralExpressionBase
    * Inserts the specified property to the object literal expression.
    *
    * Note: If you only want to insert a property assignment, then it might be more convenient to use #insertPropertyAssignment.
-   * @index - The index to insert at.
-   * @structure - The structure to insert.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
+   * @param structure - The structure to insert.
    * @param options - Options.
    */
   insertProperty(index: number, structure: string | WriterFunction | ObjectLiteralExpressionPropertyStructures, options?: {
@@ -6177,8 +6197,8 @@ export declare class ObjectLiteralExpression extends ObjectLiteralExpressionBase
    * Inserts the specified properties to the object literal expression.
    *
    * Note: If you only want to insert property assignments, then it might be more convenient to use #insertPropertyAssignments.
-   * @index - The index to insert at.
-   * @structures - The structures to insert.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
+   * @param structures - The structures to insert.
    * @param options - Options.
    */
   insertProperties(index: number, structures: string | WriterFunction | ReadonlyArray<string | WriterFunction | ObjectLiteralExpressionPropertyStructures>, options?: {
@@ -6202,7 +6222,7 @@ export declare class ObjectLiteralExpression extends ObjectLiteralExpressionBase
     }): PropertyAssignment[];
   /**
    * Inserts a property assignment at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structure - Structure that represents the property assignment to insert.
    * @param options - Options.
    */
@@ -6211,7 +6231,7 @@ export declare class ObjectLiteralExpression extends ObjectLiteralExpressionBase
     }): PropertyAssignment;
   /**
    * Inserts property assignments at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structures - Structures that represent the property assignments to insert.
    * @param options - Options.
    */
@@ -6236,7 +6256,7 @@ export declare class ObjectLiteralExpression extends ObjectLiteralExpressionBase
     }): ShorthandPropertyAssignment[];
   /**
    * Inserts a shorthand property assignment at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structure - Structure that represents the shorthand property assignment to insert.
    * @param options - Options.
    */
@@ -6245,7 +6265,7 @@ export declare class ObjectLiteralExpression extends ObjectLiteralExpressionBase
     }): ShorthandPropertyAssignment;
   /**
    * Inserts shorthand property assignments at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structures - Structures that represent the shorthand property assignments to insert.
    * @param options - Options.
    */
@@ -6270,7 +6290,7 @@ export declare class ObjectLiteralExpression extends ObjectLiteralExpressionBase
     }): SpreadAssignment[];
   /**
    * Inserts a spread assignment at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structure - Structure that represents the spread assignment to insert.
    * @param options - Options.
    */
@@ -6279,7 +6299,7 @@ export declare class ObjectLiteralExpression extends ObjectLiteralExpressionBase
     }): SpreadAssignment;
   /**
    * Inserts spread assignments at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structures - Structures that represent the spread assignments to insert.
    * @param options - Options.
    */
@@ -6304,7 +6324,7 @@ export declare class ObjectLiteralExpression extends ObjectLiteralExpressionBase
     }): MethodDeclaration[];
   /**
    * Inserts a method at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structure - Structure that represents the method to insert.
    * @param options - Options.
    */
@@ -6313,7 +6333,7 @@ export declare class ObjectLiteralExpression extends ObjectLiteralExpressionBase
     }): MethodDeclaration;
   /**
    * Inserts methods at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structures - Structures that represent the methods to insert.
    * @param options - Options.
    */
@@ -6338,7 +6358,7 @@ export declare class ObjectLiteralExpression extends ObjectLiteralExpressionBase
     }): GetAccessorDeclaration[];
   /**
    * Inserts a get accessor at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structure - Structure that represents the get accessor to insert.
    * @param options - Options.
    */
@@ -6347,7 +6367,7 @@ export declare class ObjectLiteralExpression extends ObjectLiteralExpressionBase
     }): GetAccessorDeclaration;
   /**
    * Inserts get accessors at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structures - Structures that represent the get accessors to insert.
    * @param options - Options.
    */
@@ -6372,7 +6392,7 @@ export declare class ObjectLiteralExpression extends ObjectLiteralExpressionBase
     }): SetAccessorDeclaration[];
   /**
    * Inserts a set accessor at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structure - Structure that represents the set accessor to insert.
    * @param options - Options.
    */
@@ -6381,7 +6401,7 @@ export declare class ObjectLiteralExpression extends ObjectLiteralExpressionBase
     }): SetAccessorDeclaration;
   /**
    * Inserts set accessors at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structures - Structures that represent the set accessors to insert.
    * @param options - Options.
    */
@@ -6483,7 +6503,7 @@ export declare class SpreadAssignment extends SpreadAssignmentBase<ts.SpreadAssi
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.SpreadAssignment>>;
 }
 
-declare const OmittedExpressionBase: typeof Expression;
+declare const OmittedExpressionBase: Constructor<ChildOrderableNode> & typeof Expression;
 
 export declare class OmittedExpression extends OmittedExpressionBase<ts.OmittedExpression> {
   /** Removes this omitted expression. */
@@ -6815,7 +6835,9 @@ export declare class CallSignatureDeclaration extends CallSignatureDeclarationBa
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.CallSignatureDeclaration>>;
 }
 
-export declare class CommentTypeElement extends TypeElement<CompilerCommentTypeElement> {
+declare const CommentTypeElementBase: Constructor<ChildOrderableNode> & typeof TypeElement;
+
+export declare class CommentTypeElement extends CommentTypeElementBase<CompilerCommentTypeElement> {
 }
 
 declare const ConstructSignatureDeclarationBase: Constructor<TypeParameteredNode> & Constructor<ChildOrderableNode> & Constructor<JSDocableNode> & Constructor<SignaturedDeclaration> & typeof TypeElement;

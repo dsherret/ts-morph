@@ -7,11 +7,17 @@ export type ChildOrderableNodeExtensionType = Node;
 
 export interface ChildOrderableNode {
   /**
-   * Gets the child order of the node within the parent.
+   * Gets the 0-based child order of the node within its parent syntax list (excluding separator tokens like commas).
+   *
+   * Matches the index accepted by `#setOrder` and unfiltered parent `insert*` methods (such as on `ObjectLiteralExpression`,
+   * `EnumDeclaration`, `InterfaceDeclaration`, `ArrayBindingPattern`, `ArrayLiteralExpression`, and `StatementedNode`).
+   * Note: In class declarations and expressions, `insert*` methods index `getMembersWithComments()`, which omits overload signatures
+   * and semicolon class elements (`;`), so `#getOrder` can differ when those precede the node.
    */
   getOrder(): number;
   /**
-   * Sets the child order of the node within the parent.
+   * Sets the 0-based child order of the node within its parent.
+   * @param order - Zero-based order within the parent syntax list (excluding separator tokens like commas).
    */
   setOrder(order: number): this;
 }
@@ -100,6 +106,7 @@ function isCommaSeparated(node: Node, parentSyntaxList: SyntaxList, children: re
 
   switch (grandParent.getKind()) {
     case SyntaxKind.ObjectLiteralExpression:
+    case SyntaxKind.ArrayLiteralExpression:
     case SyntaxKind.NamedImports:
     case SyntaxKind.NamedExports:
     case SyntaxKind.ObjectBindingPattern:
@@ -109,7 +116,7 @@ function isCommaSeparated(node: Node, parentSyntaxList: SyntaxList, children: re
     case SyntaxKind.ImportAttributes:
       return true;
     case SyntaxKind.EnumDeclaration:
-      return node.getKind() === SyntaxKind.EnumMember;
+      return node.getKind() === SyntaxKind.EnumMember || Node.isCommentEnumMember(node);
     default:
       return node.getKind() === SyntaxKind.Parameter || node.getKind() === SyntaxKind.TypeParameter;
   }
