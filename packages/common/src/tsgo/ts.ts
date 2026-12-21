@@ -73,7 +73,9 @@ export {
   escapeLeadingUnderscores,
   formatSyntaxKind,
   getNameOfDeclaration,
+  getOriginalNode,
   isExternalModule,
+  setOriginalNode,
   unescapeLeadingUnderscores,
 } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/utils.js";
 

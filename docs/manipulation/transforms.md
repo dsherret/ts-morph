@@ -82,3 +82,64 @@ sourceFile.transform(traversal => {
   return node;
 });
 ```
+
+### Removing nodes
+
+Return `traversal.remove()` to remove a node during traversal (for example, statements, class members, parameters, array elements, or optional child nodes like type annotations and `else` clauses):
+
+```ts
+import { Project, ts } from "ts-morph";
+
+const project = new Project();
+const sourceFile = project.createSourceFile(
+  "Example.ts",
+  `const a = 1;
+debugger;
+const b = 2;
+`,
+);
+
+sourceFile.transform(traversal => {
+  const node = traversal.visitChildren();
+  if (ts.isDebuggerStatement(node))
+    return traversal.remove();
+  return node;
+});
+
+// outputs:
+// const a = 1;
+// const b = 2;
+console.log(sourceFile.getFullText());
+```
+
+Removing the root node that `transform(...)` was called on throws an `InvalidOperationError`.
+
+### Returning multiple nodes
+
+Return an array of `ts.Node`s to replace a node with multiple sibling nodes in a list:
+
+```ts
+import { Project, ts } from "ts-morph";
+
+const project = new Project();
+const sourceFile = project.createSourceFile("Example.ts", "foo();\n");
+
+sourceFile.transform(traversal => {
+  const node = traversal.visitChildren();
+  if (
+    ts.isExpressionStatement(node) && ts.isCallExpression(node.expression) && ts.isIdentifier(node.expression.expression)
+    && node.expression.expression.text === "foo"
+  ) {
+    return [
+      traversal.factory.createExpressionStatement(traversal.factory.createIdentifier("before")),
+      node,
+    ];
+  }
+  return node;
+});
+
+// outputs:
+// before;
+// foo();
+console.log(sourceFile.getFullText());
+```
