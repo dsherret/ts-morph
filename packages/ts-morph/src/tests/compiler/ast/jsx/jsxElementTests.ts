@@ -1,7 +1,8 @@
-import { errors, nameof, SyntaxKind } from "@ts-morph/common";
+import { errors, nameof, NewLineKind, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
 import { JsxElement, JsxFragment, Node } from "../../../../compiler";
-import { JsxAttributeStructure, JsxElementStructure, StructureKind } from "../../../../structures";
+import { IndentationText } from "../../../../options";
+import { JsxAttributeStructure, JsxChildStructure, JsxElementStructure, StructureKind } from "../../../../structures";
 import { MakeRequired } from "../../../../typings";
 import { getInfoFromTextWithDescendant, OptionalKindAndTrivia, OptionalTrivia } from "../../testHelpers";
 
@@ -33,13 +34,771 @@ describe("JsxElement", () => {
   });
 
   describe(nameof<JsxElement>("getJsxChildren"), () => {
-    function doTest(text: string, expected: string[]) {
+    function doTest(text: string, expected: string[], options?: { includeTriviaWhiteSpaces?: boolean }) {
       const { descendant } = getInfo(text);
-      expect(descendant.getJsxChildren().map(c => c.getText())).to.deep.equal(expected);
+      expect(descendant.getJsxChildren(options).map(c => c.getText())).to.deep.equal(expected);
     }
 
-    it("should get the children", () => {
+    it("should get the children including trivia whitespace by default", () => {
       doTest(`var t = (<jsx>\n    <Child1 />\n    <Child2 />\n</jsx>);`, ["", "<Child1 />", "", "<Child2 />", ""]);
+      doTest(`var t = (<jsx>\n    <Child1 />\n    <Child2 />\n</jsx>);`, ["", "<Child1 />", "", "<Child2 />", ""], { includeTriviaWhiteSpaces: true });
+    });
+
+    it("should filter trivia-only whitespace when includeTriviaWhiteSpaces is false", () => {
+      doTest(`var t = (<jsx>\n    <Child1 />\n    <Child2 />\n</jsx>);`, ["<Child1 />", "<Child2 />"], { includeTriviaWhiteSpaces: false });
+      doTest(`var t = (<jsx>\n    hello\n    <Child1 />\n    {value}\n</jsx>);`, ["hello\n    ", "<Child1 />", "{value}"], {
+        includeTriviaWhiteSpaces: false,
+      });
+    });
+
+    it("should keep significant single-line whitespace JsxText when includeTriviaWhiteSpaces is false", () => {
+      const { descendant } = getInfo(`var t = (<jsx><a /> <b /></jsx>);`);
+      const children = descendant.getJsxChildren({ includeTriviaWhiteSpaces: false });
+      expect(children.length).to.equal(3);
+      expect(children.map(c => c.getKind())).to.deep.equal([
+        SyntaxKind.JsxSelfClosingElement,
+        SyntaxKind.JsxText,
+        SyntaxKind.JsxSelfClosingElement,
+      ]);
+    });
+  });
+
+  describe(nameof<JsxElement>("insertJsxChildren"), () => {
+    function doTest(
+      text: string,
+      index: number,
+      children: ReadonlyArray<JsxChildStructure>,
+      expected: string,
+      options?: { useNewLines?: boolean; expectedReturnedCount?: number; newLineKind?: NewLineKind; indentationText?: IndentationText },
+    ) {
+      const { descendant, sourceFile, project } = getInfo(text);
+      if (options?.newLineKind != null)
+        project.manipulationSettings.set({ newLineKind: options.newLineKind });
+      if (options?.indentationText != null)
+        project.manipulationSettings.set({ indentationText: options.indentationText });
+      const returned = descendant.insertJsxChildren(index, children, options?.useNewLines == null ? undefined : { useNewLines: options.useNewLines });
+      expect(sourceFile.getFullText()).to.equal(expected);
+      if (options?.expectedReturnedCount != null)
+        expect(returned.length).to.equal(options.expectedReturnedCount);
+      return { descendant, sourceFile, returned };
+    }
+
+    it("should do nothing when inserting empty array or empty strings", () => {
+      doTest("const v = <div></div>;", 0, [], "const v = <div></div>;", { expectedReturnedCount: 0 });
+      doTest("const v = <div></div>;", 0, ["", () => {}], "const v = <div></div>;", { expectedReturnedCount: 0 });
+      doTest("const v = <div><a /></div>;", 0, [""], "const v = <div><a /></div>;", { expectedReturnedCount: 0 });
+    });
+
+    it("should insert into an empty element with newlines by default", () => {
+      const { returned } = doTest(
+        "const v = <div></div>;",
+        0,
+        [{ kind: StructureKind.JsxSelfClosingElement, name: "span" }],
+        "const v = <div>\n    <span />\n</div>;",
+        { expectedReturnedCount: 1 },
+      );
+      expect(returned[0].getText()).to.equal("<span />");
+
+      doTest(
+        "const v = <div>\n</div>;",
+        0,
+        [{ kind: StructureKind.JsxSelfClosingElement, name: "span" }],
+        "const v = <div>\n    <span />\n</div>;",
+        { expectedReturnedCount: 1 },
+      );
+
+      doTest(
+        "function f() {\n    return (\n        <div></div>\n    );\n}",
+        0,
+        [{ kind: StructureKind.JsxSelfClosingElement, name: "a" }, { kind: StructureKind.JsxSelfClosingElement, name: "b" }],
+        "function f() {\n    return (\n        <div>\n            <a />\n            <b />\n        </div>\n    );\n}",
+        { expectedReturnedCount: 2 },
+      );
+    });
+
+    it("should insert into an empty element inline when useNewLines is false", () => {
+      const { returned } = doTest(
+        "const v = <div></div>;",
+        0,
+        [{ kind: StructureKind.JsxSelfClosingElement, name: "span" }],
+        "const v = <div><span /></div>;",
+        { useNewLines: false, expectedReturnedCount: 1 },
+      );
+      expect(returned[0].getText()).to.equal("<span />");
+
+      doTest(
+        "const v = <div>\n</div>;",
+        0,
+        ["<a />", "<b />"],
+        "const v = <div><a /><b /></div>;",
+        { useNewLines: false, expectedReturnedCount: 2 },
+      );
+    });
+
+    it("should insert at start, middle, and end of a multi-line element while keeping siblings valid", () => {
+      {
+        const { descendant, sourceFile } = getInfo("const v = <div>\n    <a />\n    <b />\n</div>;");
+        const [a, b] = descendant.getJsxChildren({ includeTriviaWhiteSpaces: false });
+        const inserted = descendant.insertJsxChildren(0, [{ kind: StructureKind.JsxSelfClosingElement, name: "start" }]);
+        expect(inserted.map(n => n.getText())).to.deep.equal(["<start />"]);
+        expect(a.wasForgotten()).to.be.false;
+        expect(b.wasForgotten()).to.be.false;
+        expect(sourceFile.getFullText()).to.equal("const v = <div>\n    <start />\n    <a />\n    <b />\n</div>;");
+      }
+      {
+        const { descendant, sourceFile } = getInfo("const v = <div>\n    <a />\n    <b />\n</div>;");
+        const [a, b] = descendant.getJsxChildren({ includeTriviaWhiteSpaces: false });
+        const inserted = descendant.insertJsxChildren(1, [
+          { name: "mid", bodyText: "text" },
+          { kind: StructureKind.JsxFragment, children: [{ kind: StructureKind.JsxSelfClosingElement, name: "c" }] },
+        ]);
+        expect(inserted.map(n => n.getKind())).to.deep.equal([SyntaxKind.JsxElement, SyntaxKind.JsxFragment]);
+        expect(a.wasForgotten()).to.be.false;
+        expect(b.wasForgotten()).to.be.false;
+        expect(sourceFile.getFullText()).to.equal([
+          "const v = <div>",
+          "    <a />",
+          "    <mid>",
+          "        text",
+          "    </mid>",
+          "    <>",
+          "        <c />",
+          "    </>",
+          "    <b />",
+          "</div>;",
+        ].join("\n"));
+      }
+      {
+        const { descendant, sourceFile } = getInfo("const v = <div>\n    <a />\n    <b />\n</div>;");
+        const [a, b] = descendant.getJsxChildren({ includeTriviaWhiteSpaces: false });
+        const inserted = descendant.insertJsxChildren(2, [writer => writer.writeLine("<end />")]);
+        expect(inserted.map(n => n.getText())).to.deep.equal(["<end />"]);
+        expect(a.wasForgotten()).to.be.false;
+        expect(b.wasForgotten()).to.be.false;
+        expect(sourceFile.getFullText()).to.equal("const v = <div>\n    <a />\n    <b />\n    <end />\n</div>;");
+      }
+    });
+
+    it("should treat a multi-line opening tag with single-line children as single-line", () => {
+      doTest(
+        "const v = <div\n    a=\"1\"\n><a /></div>;",
+        1,
+        [{ kind: StructureKind.JsxSelfClosingElement, name: "b" }],
+        "const v = <div\n    a=\"1\"\n><a /><b /></div>;",
+        { expectedReturnedCount: 1 },
+      );
+    });
+
+    it("should insert inline at start, middle, and end of a single-line element", () => {
+      doTest("const v = <div><a /><b /></div>;", 0, ["<x />"], "const v = <div><x /><a /><b /></div>;", { expectedReturnedCount: 1 });
+      doTest("const v = <div><a /><b /></div>;", 1, ["<x />"], "const v = <div><a /><x /><b /></div>;", { expectedReturnedCount: 1 });
+      doTest("const v = <div><a /><b /></div>;", 2, ["<x />"], "const v = <div><a /><b /><x /></div>;", { expectedReturnedCount: 1 });
+    });
+
+    it("should respect explicit useNewLines override on single-line and multi-line elements", () => {
+      doTest(
+        "const v = <div><a /><b /></div>;",
+        1,
+        ["<x />"],
+        "const v = <div><a />\n    <x />\n    <b /></div>;",
+        { useNewLines: true, expectedReturnedCount: 1 },
+      );
+      doTest(
+        "const v = <div><a /></div>;",
+        0,
+        ["<x />"],
+        "const v = <div>\n    <x />\n    <a /></div>;",
+        { useNewLines: true, expectedReturnedCount: 1 },
+      );
+      doTest(
+        "const v = <div><a /></div>;",
+        1,
+        ["<x />"],
+        "const v = <div><a />\n    <x />\n</div>;",
+        { useNewLines: true, expectedReturnedCount: 1 },
+      );
+      doTest(
+        "const v = <div>\n    <a />\n</div>;",
+        1,
+        ["<x />"],
+        "const v = <div>\n    <a /><x />\n</div>;",
+        { useNewLines: false, expectedReturnedCount: 1 },
+      );
+      doTest(
+        "const v = <div>\n    <a />\n</div>;",
+        0,
+        ["<x />"],
+        "const v = <div>\n    <x /><a />\n</div>;",
+        { useNewLines: false, expectedReturnedCount: 1 },
+      );
+    });
+
+    it("should handle JsxText with trailing newlines/indentation cleanly in multi-line mode", () => {
+      {
+        const { descendant, sourceFile } = getInfo("const v = <div>\n    hello\n    <span />\n</div>;");
+        const span = descendant.getJsxChildren({ includeTriviaWhiteSpaces: false })[1];
+        const inserted = descendant.insertJsxChildren(1, [{ kind: StructureKind.JsxSelfClosingElement, name: "b" }]);
+        expect(inserted.map(n => n.getText())).to.deep.equal(["<b />"]);
+        expect(span.wasForgotten()).to.be.false;
+        expect(sourceFile.getFullText()).to.equal("const v = <div>\n    hello\n    <b />\n    <span />\n</div>;");
+      }
+      {
+        const { returned } = doTest(
+          "const v = <div>\n    hello\n</div>;",
+          1,
+          [{ kind: StructureKind.JsxSelfClosingElement, name: "b" }],
+          "const v = <div>\n    hello\n    <b />\n</div>;",
+          { expectedReturnedCount: 1 },
+        );
+        expect(returned[0].getText()).to.equal("<b />");
+      }
+      {
+        const { returned } = doTest(
+          "const v = <div>\n    hello\n</div>;",
+          0,
+          [{ kind: StructureKind.JsxSelfClosingElement, name: "a" }],
+          "const v = <div>\n    <a />\n    hello\n</div>;",
+          { expectedReturnedCount: 1 },
+        );
+        expect(returned[0].getText()).to.equal("<a />");
+      }
+    });
+
+    it("should not return pre-existing adjacent JsxText when inserted content has leading or trailing whitespace or trivia", () => {
+      {
+        const { returned } = doTest(
+          "const v = <div>\n    hello\n</div>;",
+          1,
+          [{ kind: StructureKind.JsxSelfClosingElement, name: "span", leadingTrivia: "\n" }],
+          "const v = <div>\n    hello\n\n    <span />\n</div>;",
+          { expectedReturnedCount: 1 },
+        );
+        expect(returned.map(n => n.getText())).to.deep.equal(["<span />"]);
+      }
+      {
+        const { returned } = doTest(
+          "const v = <div>\n    hello\n</div>;",
+          1,
+          ["  <span />"],
+          "const v = <div>\n    hello\n      <span />\n</div>;",
+          { expectedReturnedCount: 1 },
+        );
+        expect(returned.map(n => n.getText())).to.deep.equal(["<span />"]);
+      }
+      {
+        const { returned } = doTest(
+          "const v = <div>\n    hello\n</div>;",
+          1,
+          [writer => {
+            writer.newLine();
+            writer.write("<span />");
+          }],
+          "const v = <div>\n    hello\n\n    <span />\n</div>;",
+          { expectedReturnedCount: 1 },
+        );
+        expect(returned.map(n => n.getText())).to.deep.equal(["<span />"]);
+      }
+      {
+        const { returned } = doTest(
+          "const v = <div>\n    hello\n</div>;",
+          0,
+          [{ kind: StructureKind.JsxSelfClosingElement, name: "a", trailingTrivia: " " }],
+          "const v = <div>\n    <a /> \n    hello\n</div>;",
+          { expectedReturnedCount: 1 },
+        );
+        expect(returned.map(n => n.getText())).to.deep.equal(["<a />"]);
+      }
+      {
+        const { returned } = doTest(
+          "const v = <div>\n    hello\n</div>;",
+          0,
+          ["<a />\n\n"],
+          "const v = <div>\n    <a />\n\n    hello\n</div>;",
+          { expectedReturnedCount: 1 },
+        );
+        expect(returned.map(n => n.getText())).to.deep.equal(["<a />"]);
+      }
+      {
+        const { returned } = doTest(
+          "const v = <div>\n    hello\n</div>;",
+          0,
+          [writer => writer.writeLine("<a />").blankLine()],
+          "const v = <div>\n    <a />\n\n    hello\n</div>;",
+          { expectedReturnedCount: 1 },
+        );
+        expect(returned.map(n => n.getText())).to.deep.equal(["<a />"]);
+      }
+      {
+        const { returned } = doTest(
+          "const v = <div>hello</div>;",
+          1,
+          ["  <span />"],
+          "const v = <div>hello  <span /></div>;",
+          { expectedReturnedCount: 1 },
+        );
+        expect(returned.map(n => n.getText())).to.deep.equal(["<span />"]);
+      }
+      {
+        const { returned } = doTest(
+          "const v = <div>hello</div>;",
+          0,
+          ["<span />  "],
+          "const v = <div><span />  hello</div>;",
+          { expectedReturnedCount: 1 },
+        );
+        expect(returned.map(n => n.getText())).to.deep.equal(["<span />"]);
+      }
+    });
+
+    it("should handle whitespace-only inputs cleanly without emitting trailing spaces on blank lines", () => {
+      // horizontal-only spaces on empty or single-line containers are preserved inline
+      {
+        const { returned } = doTest("const v = <div></div>;", 0, ["   "], "const v = <div>   </div>;", { expectedReturnedCount: 1 });
+        expect(Node.isJsxText(returned[0])).to.be.true;
+      }
+      {
+        const { returned } = doTest("const v = <div>\n</div>;", 0, [" "], "const v = <div> </div>;", { expectedReturnedCount: 1 });
+        expect(Node.isJsxText(returned[0])).to.be.true;
+      }
+      {
+        const { returned } = doTest("const v = <div><span>a</span></div>;", 1, [" "], "const v = <div><span>a</span> </div>;", { expectedReturnedCount: 1 });
+        expect(Node.isJsxText(returned[0])).to.be.true;
+      }
+      {
+        const { returned } = doTest(
+          "const v = <div><a /></div>;",
+          1,
+          [" ", "<b />"],
+          "const v = <div><a /> <b /></div>;",
+          { expectedReturnedCount: 2 },
+        );
+        expect(returned.map(n => n.getKind())).to.deep.equal([SyntaxKind.JsxText, SyntaxKind.JsxSelfClosingElement]);
+      }
+      {
+        const { returned } = doTest(
+          "const v = <div>\n    <a /><b />\n</div>;",
+          1,
+          [" "],
+          "const v = <div>\n    <a /> <b />\n</div>;",
+          { useNewLines: false, expectedReturnedCount: 1 },
+        );
+        expect(Node.isJsxText(returned[0])).to.be.true;
+      }
+
+      // trivia-only inputs and whitespace-only items in multi-line mode do not emit trailing spaces or mutate needlessly
+      doTest("const v = <div></div>;", 0, ["\n"], "const v = <div></div>;", { expectedReturnedCount: 0 });
+      doTest("const v = <div></div>;", 0, ["   "], "const v = <div></div>;", { useNewLines: true, expectedReturnedCount: 0 });
+      doTest("const v = <div>\n    <a />\n</div>;", 1, ["   "], "const v = <div>\n    <a />\n</div>;", { expectedReturnedCount: 0 });
+      doTest("const v = <div>\n    <a />\n</div>;", 1, ["   "], "const v = <div>\n    <a />\n</div>;", { useNewLines: false, expectedReturnedCount: 0 });
+      doTest(
+        "const v = <div></div>;",
+        0,
+        ["<a />", "   ", "\n", "<b />"],
+        "const v = <div>\n    <a />\n    <b />\n</div>;",
+        { expectedReturnedCount: 2 },
+      );
+    });
+
+    it("should respect tab indentation", () => {
+      doTest(
+        "function f() {\n\treturn (\n\t\t<div>\n\t\t\t<a />\n\t\t</div>\n\t);\n}",
+        1,
+        [{ name: "b", bodyText: "hi" }],
+        "function f() {\n\treturn (\n\t\t<div>\n\t\t\t<a />\n\t\t\t<b>\n\t\t\t\thi\n\t\t\t</b>\n\t\t</div>\n\t);\n}",
+        { indentationText: IndentationText.Tab, expectedReturnedCount: 1 },
+      );
+    });
+
+    it("should not leak comment or string state across sibling children", () => {
+      doTest(
+        "function f() {\n    return (\n        <div></div>\n    );\n}",
+        0,
+        [
+          "src/*",
+          { kind: StructureKind.JsxSelfClosingElement, name: "br" },
+          "Press ` to toggle",
+          "Don't use C:\\",
+          "<span />",
+        ],
+        [
+          "function f() {",
+          "    return (",
+          "        <div>",
+          "            src/*",
+          "            <br />",
+          "            Press ` to toggle",
+          "            Don't use C:\\",
+          "            <span />",
+          "        </div>",
+          "    );",
+          "}",
+        ].join("\n"),
+      );
+    });
+
+    it("should handle 2-space indented TSX files under default 4-space settings without stray spaces", () => {
+      // level 0.5 inline
+      {
+        const { descendant, sourceFile } = getInfo("function App() {\n  return <div><a /></div>;\n}");
+        const added = descendant.addJsxChild("<b />");
+        expect(added.getText()).to.equal("<b />");
+        expect(descendant.getJsxChildren({ includeTriviaWhiteSpaces: false }).map(c => c.getText())).to.deep.equal(["<a />", "<b />"]);
+        expect(sourceFile.getFullText()).to.equal("function App() {\n  return <div><a /><b /></div>;\n}");
+      }
+      // level 1.5 inline
+      {
+        const { descendant, sourceFile } = getInfo("function App() {\n  return (\n    <div><a /></div>\n  );\n}");
+        const inserted = descendant.insertJsxChild(0, "<x />");
+        const added = descendant.addJsxChild("<b />");
+        expect(inserted.getText()).to.equal("<x />");
+        expect(added.getText()).to.equal("<b />");
+        expect(descendant.getJsxChildren({ includeTriviaWhiteSpaces: false }).map(c => c.getText())).to.deep.equal(["<x />", "<a />", "<b />"]);
+        expect(sourceFile.getFullText()).to.equal("function App() {\n  return (\n    <div><x /><a /><b /></div>\n  );\n}");
+      }
+      // level 1.5 empty and multi-line (childIndentLevel = 2.5 -> 10 spaces, parentIndentLevel = 1.5 -> 6 spaces)
+      {
+        const { descendant, sourceFile } = getInfo("function App() {\n  return (\n    <div></div>\n  );\n}");
+        const added = descendant.addJsxChild("<a />");
+        expect(added.getText()).to.equal("<a />");
+        expect(sourceFile.getFullText()).to.equal("function App() {\n  return (\n    <div>\n          <a />\n      </div>\n  );\n}");
+      }
+      {
+        const { descendant, sourceFile } = getInfo("function App() {\n  return (\n    <div>\n      hello\n    </div>\n  );\n}");
+        const added = descendant.addJsxChild("<b />");
+        expect(added.getText()).to.equal("<b />");
+        expect(sourceFile.getFullText()).to.equal("function App() {\n  return (\n    <div>\n      hello\n          <b />\n    </div>\n  );\n}");
+      }
+      // queued child indentation for multi-line structure inserted inline
+      {
+        const { descendant, sourceFile } = getInfo("function App() {\n    return <div><a /></div>;\n}");
+        const added = descendant.addJsxChild({ name: "section", children: ["hi"] });
+        expect(added.getKind()).to.equal(SyntaxKind.JsxElement);
+        expect(sourceFile.getFullText()).to.equal("function App() {\n    return <div><a /><section>\n            hi\n        </section></div>;\n}");
+      }
+      // inline structure with multiline attributes (hangingIndent) on 4-space and fractional 2-space indentation
+      {
+        const { descendant, sourceFile } = getInfo("function App() {\n    return <div><a /></div>;\n}");
+        descendant.addJsxChild({
+          kind: StructureKind.JsxSelfClosingElement,
+          name: "Input",
+          attributes: [{ name: "a", initializer: `"1"`, leadingTrivia: "// attr\n" }],
+        });
+        expect(sourceFile.getFullText()).to.equal(
+          "function App() {\n    return <div><a /><Input // attr\n            a=\"1\" /></div>;\n}",
+        );
+      }
+      {
+        const { descendant, sourceFile } = getInfo("function App() {\n  return (\n    <div><a /></div>\n  );\n}");
+        descendant.addJsxChild({
+          kind: StructureKind.JsxSelfClosingElement,
+          name: "Input",
+          attributes: [{ name: "a", initializer: `"1"`, leadingTrivia: "// attr\n" }],
+        });
+        expect(sourceFile.getFullText()).to.equal(
+          "function App() {\n  return (\n    <div><a /><Input // attr\n              a=\"1\" /></div>\n  );\n}",
+        );
+      }
+      // multi-item inline insert where an earlier item ends with a newline
+      {
+        const { descendant, sourceFile } = getInfo("function App() {\n    return <div></div>;\n}");
+        const inserted = descendant.insertJsxChildren(0, [w => w.writeLine("<a />"), "<b />", { kind: StructureKind.JsxSelfClosingElement, name: "c" }], {
+          useNewLines: false,
+        });
+        expect(inserted.map(c => c.getText())).to.deep.equal(["<a />", "<b />", "<c />"]);
+        expect(sourceFile.getFullText()).to.equal("function App() {\n    return <div><a />\n        <b /><c /></div>;\n}");
+      }
+      {
+        const { descendant, sourceFile } = getInfo("function App() {\n    return <div></div>;\n}");
+        const inserted = descendant.insertJsxChildren(0, [w => w.writeLine("<a />"), { kind: StructureKind.JsxSelfClosingElement, name: "b" }], {
+          useNewLines: false,
+        });
+        expect(inserted.map(c => c.getText())).to.deep.equal(["<a />", "<b />"]);
+        expect(sourceFile.getFullText()).to.equal("function App() {\n    return <div><a />\n        <b /></div>;\n}");
+      }
+    });
+
+    it("should preserve trailing horizontal space when inserting inline after JsxText", () => {
+      const { returned } = doTest(
+        "const v = <div>hello <span /></div>;",
+        1,
+        ["<b>world</b>"],
+        "const v = <div>hello <b>world</b><span /></div>;",
+        { expectedReturnedCount: 1 },
+      );
+      expect(returned[0].getText()).to.equal("<b>world</b>");
+    });
+
+    it("should return all nodes when inserting a multi-node string", () => {
+      const { returned } = doTest(
+        "const v = <div><a /></div>;",
+        1,
+        ["<b /><c />"],
+        "const v = <div><a /><b /><c /></div>;",
+        { expectedReturnedCount: 2 },
+      );
+      expect(returned.map(n => n.getText())).to.deep.equal(["<b />", "<c />"]);
+    });
+
+    it("should return the merged JsxText when inserting text adjacent to existing JsxText", () => {
+      {
+        const { returned } = doTest(
+          "const v = <div>hello</div>;",
+          1,
+          [" world"],
+          "const v = <div>hello world</div>;",
+          { expectedReturnedCount: 1 },
+        );
+        expect(Node.isJsxText(returned[0])).to.be.true;
+        expect(returned[0].getText()).to.equal("hello world");
+      }
+      {
+        const { returned } = doTest(
+          "const v = <div>\n    hello\n</div>;",
+          1,
+          ["world"],
+          "const v = <div>\n    hello\n    world\n</div>;",
+          { expectedReturnedCount: 1 },
+        );
+        expect(Node.isJsxText(returned[0])).to.be.true;
+        expect(returned[0].getText()).to.equal("hello\n    world\n");
+      }
+    });
+
+    it("should preserve hanging indentation on multi-line child attributes inside nested elements", () => {
+      doTest(
+        "function f() {\n    return (\n        <div>\n            <a />\n        </div>\n    );\n}",
+        1,
+        [{
+          name: "section",
+          attributes: [{ name: "id", initializer: `"x"`, leadingTrivia: "// attr\n" }],
+          children: [{ kind: StructureKind.JsxSelfClosingElement, name: "p" }],
+        }],
+        [
+          "function f() {",
+          "    return (",
+          "        <div>",
+          "            <a />",
+          "            <section // attr",
+          `                id="x">`,
+          "                <p />",
+          "            </section>",
+          "        </div>",
+          "    );",
+          "}",
+        ].join("\n"),
+        { expectedReturnedCount: 1 },
+      );
+    });
+
+    it("should handle CRLF line endings", () => {
+      doTest(
+        "const v = <div>\r\n    hello\r\n    <span />\r\n</div>;",
+        1,
+        [{ kind: StructureKind.JsxSelfClosingElement, name: "b" }],
+        "const v = <div>\r\n    hello\r\n    <b />\r\n    <span />\r\n</div>;",
+        { newLineKind: NewLineKind.CarriageReturnLineFeed, expectedReturnedCount: 1 },
+      );
+      doTest(
+        "const v = <div></div>;",
+        0,
+        [{ kind: StructureKind.JsxSelfClosingElement, name: "a" }],
+        "const v = <div>\r\n    <a />\r\n</div>;",
+        { newLineKind: NewLineKind.CarriageReturnLineFeed, expectedReturnedCount: 1 },
+      );
+    });
+
+    it("should handle children on the same line as opening or closing tag in multi-line JSX", () => {
+      doTest(
+        "const v = <div><a />\n    <b />\n</div>;",
+        0,
+        ["<x />"],
+        "const v = <div>\n    <x />\n    <a />\n    <b />\n</div>;",
+        { expectedReturnedCount: 1 },
+      );
+      doTest(
+        "const v = <div>\n    <a />\n    <b /></div>;",
+        2,
+        ["<x />"],
+        "const v = <div>\n    <a />\n    <b />\n    <x />\n</div>;",
+        { expectedReturnedCount: 1 },
+      );
+      doTest(
+        "const v = <div>\n    hello\n</div>;",
+        0,
+        ["<a />"],
+        "const v = <div>\n    <a />hello\n</div>;",
+        { useNewLines: false, expectedReturnedCount: 1 },
+      );
+      doTest(
+        "const v = <div>\n    hello\n</div>;",
+        1,
+        ["<a />"],
+        "const v = <div>\n    hello<a />\n</div>;",
+        { useNewLines: false, expectedReturnedCount: 1 },
+      );
+    });
+
+    it("should support negative indices and throw for out-of-range indices", () => {
+      doTest(
+        "const v = <div><a /><b /></div>;",
+        -1,
+        ["<x />"],
+        "const v = <div><a /><x /><b /></div>;",
+        { expectedReturnedCount: 1 },
+      );
+
+      const { descendant } = getInfo("const v = <div><a /></div>;");
+      expect(() => descendant.insertJsxChildren(2, ["<x />"])).to.throw(errors.InvalidOperationError);
+    });
+  });
+
+  describe(nameof<JsxElement>("insertJsxChild"), () => {
+    it("should insert a single child and return it", () => {
+      const { descendant, sourceFile } = getInfo("const v = <div>\n    <b />\n</div>;");
+      const inserted = descendant.insertJsxChild(0, { kind: StructureKind.JsxSelfClosingElement, name: "a" });
+      expect(inserted.getText()).to.equal("<a />");
+      expect(sourceFile.getFullText()).to.equal("const v = <div>\n    <a />\n    <b />\n</div>;");
+    });
+
+    it("should throw without mutating when the child produces no non-trivia JSX child", () => {
+      for (const input of ["", () => {}, "\n", "  \n  "] as JsxChildStructure[]) {
+        const code = "const v = <div></div>;";
+        const { descendant, sourceFile } = getInfo(code);
+        expect(() => descendant.insertJsxChild(0, input)).to.throw(errors.InvalidOperationError);
+        expect(sourceFile.getFullText()).to.equal(code);
+      }
+      {
+        const code = "const v = <div>\n    <a />\n</div>;";
+        const { descendant, sourceFile } = getInfo(code);
+        expect(() => descendant.insertJsxChild(0, "   ")).to.throw(errors.InvalidOperationError);
+        expect(() => descendant.insertJsxChild(0, "   ", { useNewLines: false })).to.throw(errors.InvalidOperationError);
+        expect(sourceFile.getFullText()).to.equal(code);
+      }
+    });
+  });
+
+  describe(nameof<JsxElement>("addJsxChildren"), () => {
+    it("should add children at the end", () => {
+      const { descendant, sourceFile } = getInfo("const v = <div>\n    <a />\n</div>;");
+      const added = descendant.addJsxChildren([
+        { kind: StructureKind.JsxSelfClosingElement, name: "b" },
+        { name: "c", bodyText: "hi" },
+      ]);
+      expect(added.map(c => c.getKind())).to.deep.equal([SyntaxKind.JsxSelfClosingElement, SyntaxKind.JsxElement]);
+      expect(sourceFile.getFullText()).to.equal("const v = <div>\n    <a />\n    <b />\n    <c>\n        hi\n    </c>\n</div>;");
+    });
+  });
+
+  describe(nameof<JsxElement>("addJsxChild"), () => {
+    it("should add a single child at the end", () => {
+      const { descendant, sourceFile } = getInfo("const v = <div></div>;");
+      const added = descendant.addJsxChild("{value}");
+      expect(Node.isJsxExpression(added)).to.be.true;
+      expect(sourceFile.getFullText()).to.equal("const v = <div>\n    {value}\n</div>;");
+    });
+
+    it("should preserve horizontal space on empty or single-line element and throw for trivia-only inputs", () => {
+      {
+        const { descendant, sourceFile } = getInfo("const v = <div></div>;");
+        const added = descendant.addJsxChild(" ");
+        expect(Node.isJsxText(added)).to.be.true;
+        expect(sourceFile.getFullText()).to.equal("const v = <div> </div>;");
+      }
+      {
+        const { descendant, sourceFile } = getInfo("const v = <div><span>a</span></div>;");
+        const added = descendant.addJsxChild(" ");
+        expect(Node.isJsxText(added)).to.be.true;
+        expect(sourceFile.getFullText()).to.equal("const v = <div><span>a</span> </div>;");
+      }
+      {
+        const code = "const v = <div></div>;";
+        const { descendant, sourceFile } = getInfo(code);
+        expect(() => descendant.addJsxChild("")).to.throw(errors.InvalidOperationError);
+        expect(() => descendant.addJsxChild(() => {})).to.throw(errors.InvalidOperationError);
+        expect(() => descendant.addJsxChild("\n")).to.throw(errors.InvalidOperationError);
+        expect(() => descendant.addJsxChild("\u2028")).to.throw(errors.InvalidOperationError);
+        expect(() => descendant.addJsxChild("\u2029")).to.throw(errors.InvalidOperationError);
+        expect(() => descendant.insertJsxChild(0, "\u2028", { useNewLines: false })).to.throw(errors.InvalidOperationError);
+        expect(() => descendant.addJsxChild("   ", { useNewLines: true })).to.throw(errors.InvalidOperationError);
+        expect(sourceFile.getFullText()).to.equal(code);
+      }
+      {
+        const code = "const v = <div>\n    <span>a</span>\n</div>;";
+        const { descendant, sourceFile } = getInfo(code);
+        expect(() => descendant.addJsxChild("   ")).to.throw(errors.InvalidOperationError);
+        expect(() => descendant.addJsxChild("   ", { useNewLines: true })).to.throw(errors.InvalidOperationError);
+        expect(() => descendant.addJsxChild("   ", { useNewLines: false })).to.throw(errors.InvalidOperationError);
+        expect(sourceFile.getFullText()).to.equal(code);
+      }
+    });
+  });
+
+  describe(nameof<JsxElement>("toJsxSelfClosingElement"), () => {
+    function doTest(text: string, expected: string) {
+      const { descendant, sourceFile } = getInfo(text);
+      const result = descendant.toJsxSelfClosingElement();
+      expect(descendant.wasForgotten()).to.be.true;
+      expect(result.wasForgotten()).to.be.false;
+      expect(Node.isJsxSelfClosingElement(result)).to.be.true;
+      expect(sourceFile.getFullText()).to.equal(expected);
+      return { result, sourceFile };
+    }
+
+    it("should convert an empty element", () => {
+      doTest("const v = <div></div>;", "const v = <div />;");
+    });
+
+    it("should convert an element with children and forget old children", () => {
+      const { descendant, sourceFile } = getInfo("const v = <div><span>hello</span></div>;");
+      const span = descendant.getJsxChildren({ includeTriviaWhiteSpaces: false })[0];
+      const selfClosing = descendant.toJsxSelfClosingElement();
+      expect(descendant.wasForgotten()).to.be.true;
+      expect(span.wasForgotten()).to.be.true;
+      expect(selfClosing.getText()).to.equal("<div />");
+      expect(sourceFile.getFullText()).to.equal("const v = <div />;");
+    });
+
+    it("should preserve tag names, type arguments, attributes, and spread attributes", () => {
+      doTest("const v = <Foo.Bar a=\"1\" {...props}>x</Foo.Bar>;", "const v = <Foo.Bar a=\"1\" {...props} />;");
+      doTest("const v = <svg:path d=\"M0\"></svg:path>;", "const v = <svg:path d=\"M0\" />;");
+      doTest("const v = <this>x</this>;", "const v = <this />;");
+      doTest("const v = <this.Comp>x</this.Comp>;", "const v = <this.Comp />;");
+      doTest("const v = <Select<string, number> a={1}><span>x</span></Select>;", "const v = <Select<string, number> a={1} />;");
+      doTest("const v = <Select<Map<string, number>>></Select>;", "const v = <Select<Map<string, number>> />;");
+      doTest("const v = <div onClick={() => {}}>x</div>;", "const v = <div onClick={() => {}} />;");
+    });
+
+    it("should convert in expression parent contexts", () => {
+      doTest("const f = () => <div>x</div>;", "const f = () => <div />;");
+      doTest("function f() { return <div>x</div>; }", "function f() { return <div />; }");
+      doTest("const v = ok ? <div>x</div> : <span />;", "const v = ok ? <div /> : <span />;");
+      doTest("const v = (<div>x</div>);", "const v = (<div />);");
+      doTest("const v = <A b={<div>x</div>} />;", "const v = <A b={<div />} />;");
+      doTest("const v = <A b=<div>x</div> />;", "const v = <A b=<div /> />;");
+    });
+
+    it("should preserve multiline opening tag formatting and comments", () => {
+      doTest("const v = <div\n    a=\"1\"\n></div>;", "const v = <div\n    a=\"1\"\n/>;");
+      doTest(
+        "function f() {\n    return (\n        <div\n            a=\"1\"\n        >\n            hi\n        </div>\n    );\n}",
+        "function f() {\n    return (\n        <div\n            a=\"1\"\n        />\n    );\n}",
+      );
+      doTest("const v = <div /* comment */ a=\"1\">x</div>;", "const v = <div /* comment */ a=\"1\" />;");
+      doTest("const v = <div a=\"1\" /* comment */>x</div>;", "const v = <div a=\"1\" /* comment */ />;");
+      doTest("const v = <div a=\"1\" /* comment */ >x</div>;", "const v = <div a=\"1\" /* comment */ />;");
+      doTest("const v = <div\n    // comment\n>x</div>;", "const v = <div\n    // comment\n/>;");
+    });
+
+    it("should keep sibling nodes valid when converting inside a parent element", () => {
+      const { descendant, sourceFile } = getInfo("const v = <div>\n    <a />\n    <span>x</span>\n    <b />\n</div>;");
+      const [a, span, b] = descendant.getJsxChildren({ includeTriviaWhiteSpaces: false });
+      const selfClosing = (span as JsxElement).toJsxSelfClosingElement();
+      expect(span.wasForgotten()).to.be.true;
+      expect(a.wasForgotten()).to.be.false;
+      expect(b.wasForgotten()).to.be.false;
+      expect(descendant.wasForgotten()).to.be.false;
+      expect(selfClosing.getText()).to.equal("<span />");
+      expect(sourceFile.getFullText()).to.equal("const v = <div>\n    <a />\n    <span />\n    <b />\n</div>;");
     });
   });
 
@@ -64,6 +823,28 @@ describe("JsxElement", () => {
 
     it("should set the body text when specifying multiple lines and other elements exist", () => {
       doTest("var t = (<jsx>   <Element> </Element>   </jsx>);", "<element>\n</element>", "var t = (<jsx>\n    <element>\n    </element>\n</jsx>);");
+    });
+
+    it("should preserve explicit newline body text", () => {
+      doTest("const v = <div></div>;", "\n", "const v = <div>\n\n</div>;");
+    });
+
+    it("should preserve closing tag indentation when body text contains unpaired backticks, comment starts, or trailing backslashes", () => {
+      doTest(
+        "function f() {\n    return (\n        <div></div>\n    );\n}",
+        "Price: `10",
+        "function f() {\n    return (\n        <div>\n            Price: `10\n        </div>\n    );\n}",
+      );
+      doTest(
+        "function f() {\n    return (\n        <div></div>\n    );\n}",
+        "src/*",
+        "function f() {\n    return (\n        <div>\n            src/*\n        </div>\n    );\n}",
+      );
+      doTest(
+        "function f() {\n    return (\n        <div></div>\n    );\n}",
+        "Don't use C:\\",
+        "function f() {\n    return (\n        <div>\n            Don't use C:\\\n        </div>\n    );\n}",
+      );
     });
   });
 
@@ -121,6 +902,94 @@ describe("JsxElement", () => {
         name: "NewSelect",
       };
       doTest("const v = <Select<string> a1 a2><inner /></Select>", structure, "const v = <NewSelect<string> attr>\n    <newElement />\n</NewSelect>");
+    });
+
+    it("should set children from structures, strings, and writer functions", () => {
+      doTest(
+        "const v = <div><old /></div>;",
+        {
+          children: [
+            { kind: StructureKind.JsxSelfClosingElement, name: "a" },
+            { name: "b", bodyText: "text" },
+            { kind: StructureKind.JsxFragment, children: ["frag"] },
+            writer => writer.write("{expr}"),
+          ],
+        },
+        "const v = <div>\n    <a />\n    <b>\n        text\n    </b>\n    <>\n        frag\n    </>\n    {expr}\n</div>;",
+      );
+    });
+
+    it("should prefer children over bodyText and clear body when children is empty or undefined", () => {
+      doTest("const v = <div><old /></div>;", { children: [], bodyText: "<ignored />" }, "const v = <div></div>;");
+      doTest(
+        "const v = <div><old /></div>;",
+        { children: [{ kind: StructureKind.JsxSelfClosingElement, name: "a" }], bodyText: "<ignored />" },
+        "const v = <div>\n    <a />\n</div>;",
+      );
+      doTest("const v = <div><old /></div>;", { children: undefined }, "const v = <div></div>;");
+      doTest("const v = <div><old /></div>;", { bodyText: undefined }, "const v = <div></div>;");
+    });
+
+    it("should set bodyText from a writer function", () => {
+      doTest("const v = <div></div>;", { bodyText: writer => writer.write("<a />") }, "const v = <div>\n    <a />\n</div>;");
+    });
+
+    it("should stay empty for empty bodyText, empty writer, and round-trip getStructure on empty element", () => {
+      doTest("const v = <div><old /></div>;", { bodyText: "" }, "const v = <div></div>;");
+      doTest("const v = <div><old /></div>;", { bodyText: () => {} }, "const v = <div></div>;");
+
+      const { descendant, sourceFile } = getInfo("const v = <div></div>;");
+      descendant.set(descendant.getStructure());
+      expect(sourceFile.getFullText()).to.equal("const v = <div></div>;");
+    });
+
+    it("should replace children when spreading getStructure with children", () => {
+      const { descendant, sourceFile } = getInfo(`const v = <div id="a"><old /></div>;`);
+      descendant.set({
+        ...descendant.getStructure(),
+        children: [{ kind: StructureKind.JsxSelfClosingElement, name: "next" }],
+      });
+      expect(sourceFile.getFullText()).to.equal(`const v = <div id="a">\n    <next />\n</div>;`);
+    });
+
+    it("should preserve indentation and avoid leaking comment or string state during set", () => {
+      doTest(
+        "function f() {\n    return (\n        <div><old /></div>\n    );\n}",
+        {
+          children: [
+            "src/*",
+            { kind: StructureKind.JsxSelfClosingElement, name: "br" },
+            "Press ` to toggle",
+            "Don't use C:\\",
+            { kind: StructureKind.JsxSelfClosingElement, name: "span" },
+          ],
+        },
+        [
+          "function f() {",
+          "    return (",
+          "        <div>",
+          "            src/*",
+          "            <br />",
+          "            Press ` to toggle",
+          "            Don't use C:\\",
+          "            <span />",
+          "        </div>",
+          "    );",
+          "}",
+        ].join("\n"),
+      );
+    });
+
+    it("should preserve indentation and type arguments when setting children", () => {
+      doTest(
+        "function f() {\n    return (\n        <Select<string> a1><old /></Select>\n    );\n}",
+        {
+          name: "NewSelect",
+          attributes: [{ name: "a2" }],
+          children: [{ kind: StructureKind.JsxSelfClosingElement, name: "Option" }],
+        },
+        "function f() {\n    return (\n        <NewSelect<string> a2>\n            <Option />\n        </NewSelect>\n    );\n}",
+      );
     });
   });
 

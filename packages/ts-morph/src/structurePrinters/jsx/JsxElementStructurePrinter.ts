@@ -1,6 +1,7 @@
 import { CodeBlockWriter } from "../../codeBlockWriter";
 import { JsxAttributeStructure, JsxElementStructure, JsxSpreadAttributeStructure, OptionalKind } from "../../structures";
 import { NodePrinter } from "../NodePrinter";
+import { printJsxBody } from "./printJsxBody";
 
 export class JsxElementStructurePrinter extends NodePrinter<OptionalKind<JsxElementStructure>> {
   protected printTextInternal(writer: CodeBlockWriter, structure: OptionalKind<JsxElementStructure>) {
@@ -11,7 +12,7 @@ export class JsxElementStructurePrinter extends NodePrinter<OptionalKind<JsxElem
       writer.write(">");
     });
 
-    this.#printChildren(writer, structure.children);
+    printJsxBody(writer, this.factory, structure);
 
     writer.write(`</${structure.name}>`);
   }
@@ -22,18 +23,5 @@ export class JsxElementStructurePrinter extends NodePrinter<OptionalKind<JsxElem
       writer.space();
       attributePrinter.printText(writer, attrib);
     }
-  }
-
-  #printChildren(writer: CodeBlockWriter, children: JsxElementStructure["children"]) {
-    if (children == null)
-      return;
-
-    writer.newLine();
-    writer.indent(() => {
-      for (const child of children) {
-        this.factory.forJsxChildDecider().printText(writer, child);
-        writer.newLine();
-      }
-    });
   }
 }

@@ -1,23 +1,75 @@
-import { errors, nameof, ts } from "@ts-morph/common";
+import { SyntaxKind, ts } from "@ts-morph/common";
 import { insertIntoParentTextRange, removeJsxElement } from "../../../manipulation";
-import { JsxElementSpecificStructure, JsxElementStructure, StructureKind } from "../../../structures";
+import { JsxChildStructure, JsxElementSpecificStructure, JsxElementStructure, StructureKind } from "../../../structures";
 import { WriterFunction } from "../../../types";
-import { printTextFromStringOrWriter } from "../../../utils";
+import { CharCodes } from "../../../utils";
 import { JsxChild } from "../aliases";
-import { getBodyText, getBodyTextWithoutLeadingIndentation } from "../base/helpers";
+import { getBodyTextWithoutLeadingIndentation } from "../base/helpers";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { PrimaryExpression } from "../expression";
+import {
+  addJsxChild,
+  addJsxChildren,
+  getJsxChildren,
+  insertJsxChild,
+  insertJsxChildren,
+  setJsxBodyFromStructure,
+  setJsxBodyText,
+  setJsxBodyTextInline,
+} from "./helpers/jsxChildHelpers";
 import { JsxClosingElement } from "./JsxClosingElement";
 import { JsxOpeningElement } from "./JsxOpeningElement";
+import type { JsxSelfClosingElement } from "./JsxSelfClosingElement";
 
 export const JsxElementBase = PrimaryExpression;
 export class JsxElement extends JsxElementBase<ts.JsxElement> {
   /**
    * Gets the children of the JSX element.
+   * @param options - Options for getting the children.
    */
-  getJsxChildren(): JsxChild[] {
-    return this.compilerNode.children.map(c => this._getNodeFromCompilerNode(c));
+  getJsxChildren(options?: { includeTriviaWhiteSpaces?: boolean }): JsxChild[] {
+    return getJsxChildren(this, options);
+  }
+
+  /**
+   * Adds a JSX child at the end of the element.
+   * @param child - Child text, writer function, or structure to add.
+   * @param options - Formatting options.
+   * @throws InvalidOperationError when the input does not produce a non-trivia JSX child.
+   */
+  addJsxChild(child: JsxChildStructure, options?: { useNewLines?: boolean }): JsxChild {
+    return addJsxChild(this, child, options);
+  }
+
+  /**
+   * Adds JSX children at the end of the element.
+   * @param children - Child texts, writer functions, or structures to add.
+   * @param options - Formatting options.
+   */
+  addJsxChildren(children: ReadonlyArray<JsxChildStructure>, options?: { useNewLines?: boolean }): JsxChild[] {
+    return addJsxChildren(this, children, options);
+  }
+
+  /**
+   * Inserts a JSX child at the specified index among non-trivia-whitespace children.
+   * @param index - Zero-based index among non-trivia-whitespace children (`getJsxChildren({ includeTriviaWhiteSpaces: false })`).
+   * @param child - Child text, writer function, or structure to insert.
+   * @param options - Formatting options.
+   * @throws InvalidOperationError when the input does not produce a non-trivia JSX child.
+   */
+  insertJsxChild(index: number, child: JsxChildStructure, options?: { useNewLines?: boolean }): JsxChild {
+    return insertJsxChild(this, index, child, options);
+  }
+
+  /**
+   * Inserts JSX children at the specified index among non-trivia-whitespace children.
+   * @param index - Zero-based index among non-trivia-whitespace children (`getJsxChildren({ includeTriviaWhiteSpaces: false })`).
+   * @param children - Child texts, writer functions, or structures to insert.
+   * @param options - Formatting options.
+   */
+  insertJsxChildren(index: number, children: ReadonlyArray<JsxChildStructure>, options?: { useNewLines?: boolean }): JsxChild[] {
+    return insertJsxChildren(this, index, children, options);
   }
 
   /**
@@ -39,8 +91,7 @@ export class JsxElement extends JsxElementBase<ts.JsxElement> {
    * @param textOrWriterFunction - Text or writer function to set as the body.
    */
   setBodyText(textOrWriterFunction: string | WriterFunction) {
-    const newText = getBodyText(this._getWriterWithIndentation(), textOrWriterFunction);
-    setText(this, newText);
+    setJsxBodyText(this, textOrWriterFunction);
     return this;
   }
 
@@ -49,14 +100,34 @@ export class JsxElement extends JsxElementBase<ts.JsxElement> {
    * @param textOrWriterFunction - Text to set as the body.
    */
   setBodyTextInline(textOrWriterFunction: string | WriterFunction) {
-    const writer = this._getWriterWithQueuedChildIndentation();
-    printTextFromStringOrWriter(writer, textOrWriterFunction);
-    if (writer.isLastNewLine()) {
-      writer.setIndentationLevel(Math.max(0, this.getIndentationLevel() - 1));
-      writer.write(""); // indentation
-    }
-    setText(this, writer.toString());
+    setJsxBodyTextInline(this, textOrWriterFunction);
     return this;
+  }
+
+  /**
+   * Converts this JSX element to a self-closing element, removing any children.
+   *
+   * Note: The current node will be forgotten.
+   */
+  toJsxSelfClosingElement(): JsxSelfClosingElement {
+    const parent = this.getParentSyntaxList() || this.getParentOrThrow();
+    const childIndex = this.getChildIndex();
+    const openingElement = this.getOpeningElement();
+    const greaterThanToken = openingElement.getLastToken();
+    const textBeforeGt = this._sourceFile.getFullText().slice(openingElement.getStart(), greaterThanToken.getStart());
+    const endsWithWhitespace = textBeforeGt.length > 0 && isJsxWhitespace(textBeforeGt.charCodeAt(textBeforeGt.length - 1));
+    const newText = textBeforeGt + (endsWithWhitespace ? "/>" : " />");
+
+    insertIntoParentTextRange({
+      insertPos: this.getStart(),
+      newText,
+      parent,
+      replacing: {
+        textLength: this.getWidth(),
+      },
+    });
+
+    return parent.getChildAtIndexIfKindOrThrow(childIndex, SyntaxKind.JsxSelfClosingElement);
   }
 
   /**
@@ -80,14 +151,7 @@ export class JsxElement extends JsxElementBase<ts.JsxElement> {
       openingElement.addAttributes(structure.attributes);
     }
 
-    // todo: deprecate bodyText when implementing this
-    if (structure.children != null)
-      throw new errors.NotImplementedError("Setting JSX children is currently not implemented. Please open an issue if you need this.");
-
-    if (structure.bodyText != null)
-      this.setBodyText(structure.bodyText);
-    else if (structure.hasOwnProperty(nameof(structure, "bodyText")))
-      this.setBodyTextInline("");
+    setJsxBodyFromStructure(this, structure);
 
     if (structure.name != null) {
       this.getOpeningElement().getTagNameNode().replaceWithText(structure.name);
@@ -114,16 +178,9 @@ export class JsxElement extends JsxElementBase<ts.JsxElement> {
   }
 }
 
-function setText(element: JsxElement, newText: string) {
-  const openingElement = element.getOpeningElement();
-  const closingElement = element.getClosingElement();
-
-  insertIntoParentTextRange({
-    insertPos: openingElement.getEnd(),
-    newText,
-    parent: element.getChildSyntaxListOrThrow(),
-    replacing: {
-      textLength: closingElement.getStart() - openingElement.getEnd(),
-    },
-  });
+function isJsxWhitespace(charCode: number) {
+  return charCode === CharCodes.SPACE
+    || charCode === CharCodes.TAB
+    || charCode === CharCodes.NEWLINE
+    || charCode === CharCodes.CARRIAGE_RETURN;
 }

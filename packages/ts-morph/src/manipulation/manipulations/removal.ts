@@ -215,15 +215,41 @@ export function removeJsxElement(node: Node) {
   throw new errors.InvalidOperationError(`Cannot remove a '${node.getKindName()}' whose parent is a '${parent.getKindName()}'.`, node);
 }
 
+export function removeJsxExpression(node: Node) {
+  const parent = node.getParentOrThrow();
+
+  if (Node.isJsxElement(parent) || Node.isJsxFragment(parent)) {
+    removeJsxChild(node);
+    return;
+  }
+
+  if (Node.isJsxAttribute(parent)) {
+    parent.removeInitializer();
+    return;
+  }
+
+  throw new errors.InvalidOperationError(`Cannot remove a '${node.getKindName()}' whose parent is a '${parent.getKindName()}'.`, node);
+}
+
+export function removeJsxText(node: Node) {
+  const parent = node.getParentOrThrow();
+
+  if (Node.isJsxElement(parent) || Node.isJsxFragment(parent)) {
+    removeJsxChild(node);
+    return;
+  }
+
+  throw new errors.InvalidOperationError(`Cannot remove a '${node.getKindName()}' whose parent is a '${parent.getKindName()}'.`, node);
+}
+
 function removeJsxChild(node: Node) {
   const parentSyntaxList = node.getParentSyntaxListOrThrow();
   const fullText = node._sourceFile.getFullText();
-  const [removalStart, removalEnd] = getJsxChildRemovalRange(
+  const [removalStart, removalEnd] = getJsxNodeRemovalRange(
+    node,
     fullText,
     parentSyntaxList.getPos(),
     parentSyntaxList.getEnd(),
-    node.getStart(),
-    node.getEnd(),
   );
 
   // use range replacement so RangeParentHandler handles adjacent JsxText nodes merging
@@ -233,8 +259,48 @@ function removeJsxChild(node: Node) {
     newText: "",
     replacing: {
       textLength: removalEnd - removalStart,
+      nodes: [node],
     },
   });
+}
+
+function getJsxNodeRemovalRange(
+  node: Node,
+  fullText: string,
+  syntaxListStart: number,
+  syntaxListEnd: number,
+): [number, number] {
+  if (Node.isJsxText(node)) {
+    const contentRange = getJsxTextContentRange(fullText, node.getPos(), node.getEnd());
+    if (contentRange == null)
+      return [node.getPos(), node.getEnd()];
+
+    return getJsxChildRemovalRange(fullText, syntaxListStart, syntaxListEnd, contentRange[0], contentRange[1]);
+  }
+
+  return getJsxChildRemovalRange(fullText, syntaxListStart, syntaxListEnd, node.getStart(), node.getEnd());
+}
+
+function getJsxTextContentRange(fullText: string, pos: number, end: number): [number, number] | undefined {
+  let contentStart = -1;
+  for (let i = pos; i < end; i++) {
+    if (!isJsxWhitespace(fullText.charCodeAt(i))) {
+      contentStart = i;
+      break;
+    }
+  }
+  if (contentStart === -1)
+    return undefined;
+
+  let contentEnd = contentStart + 1;
+  for (let i = end - 1; i > contentStart; i--) {
+    if (!isJsxWhitespace(fullText.charCodeAt(i))) {
+      contentEnd = i + 1;
+      break;
+    }
+  }
+
+  return [contentStart, contentEnd];
 }
 
 function isCommaSeparatedExpressionParent(parent: Node, node: Node) {
@@ -386,9 +452,12 @@ function skipBlankLinesForward(fullText: string, newLinePos: number, maxPos: num
 
 function hasNonJsxWhitespaceInRange(fullText: string, start: number, end: number) {
   for (let i = start; i < end; i++) {
-    const charCode = fullText.charCodeAt(i);
-    if (!isHorizontalSpace(charCode) && charCode !== CharCodes.NEWLINE && charCode !== CharCodes.CARRIAGE_RETURN)
+    if (!isJsxWhitespace(fullText.charCodeAt(i)))
       return true;
   }
   return false;
+}
+
+function isJsxWhitespace(charCode: number) {
+  return isHorizontalSpace(charCode) || charCode === CharCodes.NEWLINE || charCode === CharCodes.CARRIAGE_RETURN;
 }

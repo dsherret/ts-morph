@@ -136,6 +136,120 @@ describe("printStructure", () => {
     expect(result).to.equal("default:\n  break;");
   });
 
+  it("should print a JSX element structure", () => {
+    const result = printStructure({
+      kind: StructureKind.JsxElement,
+      name: "div",
+      attributes: [
+        { name: "className", initializer: `"card"` },
+        { kind: StructureKind.JsxSpreadAttribute, expression: "props" },
+      ],
+      children: [
+        { name: "h1", bodyText: "Title" },
+        { kind: StructureKind.JsxSelfClosingElement, name: "hr" },
+        "{content}",
+        writer => writer.write("<span>footer</span>"),
+      ],
+    });
+    expect(result).to.equal([
+      `<div className="card" {...props}>`,
+      `    <h1>`,
+      `        Title`,
+      `    </h1>`,
+      `    <hr />`,
+      `    {content}`,
+      `    <span>footer</span>`,
+      `</div>`,
+    ].join("\n"));
+  });
+
+  it("should print a JSX self-closing element structure", () => {
+    const result = printStructure({
+      kind: StructureKind.JsxSelfClosingElement,
+      name: "Input",
+      attributes: [{ name: "type", initializer: `"text"` }],
+    });
+    expect(result).to.equal(`<Input type="text" />`);
+  });
+
+  it("should print a JSX fragment structure", () => {
+    expect(printStructure({ kind: StructureKind.JsxFragment })).to.equal("<></>");
+    expect(printStructure({
+      kind: StructureKind.JsxFragment,
+      children: [
+        { kind: StructureKind.JsxSelfClosingElement, name: "Header" },
+        { name: "main", bodyText: "Body" },
+      ],
+    }, { indentNumberOfSpaces: 2 })).to.equal([
+      "<>",
+      "  <Header />",
+      "  <main>",
+      "    Body",
+      "  </main>",
+      "</>",
+    ].join("\n"));
+    expect(printStructure({
+      kind: StructureKind.JsxFragment,
+      children: [{ name: "div", children: ["hi"] }],
+    }, { useTabs: true, newLine: "\r\n" })).to.equal("<>\r\n\t<div>\r\n\t\thi\r\n\t</div>\r\n</>");
+  });
+
+  it("should not leak comment or string state across JSX children or closing tags", () => {
+    const result = printStructure({
+      kind: StructureKind.JsxElement,
+      name: "div",
+      children: [
+        {
+          name: "section",
+          children: [
+            "src/*",
+            { kind: StructureKind.JsxSelfClosingElement, name: "br" },
+            "Press ` to toggle",
+            "Don't use C:\\",
+            { kind: StructureKind.JsxSelfClosingElement, name: "span" },
+          ],
+        },
+        {
+          kind: StructureKind.JsxFragment,
+          bodyText: "Price: `10",
+        },
+      ],
+    });
+    expect(result).to.equal([
+      "<div>",
+      "    <section>",
+      "        src/*",
+      "        <br />",
+      "        Press ` to toggle",
+      "        Don't use C:\\",
+      "        <span />",
+      "    </section>",
+      "    <>",
+      "        Price: `10",
+      "    </>",
+      "</div>",
+    ].join("\n"));
+
+    const tabCrlfResult = printStructure({
+      kind: StructureKind.JsxElement,
+      name: "div",
+      children: [
+        "src/*",
+        { kind: StructureKind.JsxSelfClosingElement, name: "br" },
+        "Price: `10",
+        { kind: StructureKind.JsxSelfClosingElement, name: "hr" },
+      ],
+    }, { useTabs: true, newLine: "\r\n" });
+    expect(tabCrlfResult).to.equal("<div>\r\n\tsrc/*\r\n\t<br />\r\n\tPrice: `10\r\n\t<hr />\r\n</div>");
+  });
+
+  it("should handle newline-only JSX children and bodyText consistently", () => {
+    expect(printStructure({ kind: StructureKind.JsxElement, name: "div", children: ["\n"] })).to.equal("<div>\n\n</div>");
+    expect(printStructure({ kind: StructureKind.JsxElement, name: "div", children: [w => w.newLine()] })).to.equal("<div>\n\n</div>");
+    expect(printStructure({ kind: StructureKind.JsxElement, name: "div", children: ["\n", "<span />"] })).to.equal("<div>\n\n    <span />\n</div>");
+    expect(printStructure({ kind: StructureKind.JsxElement, name: "div", bodyText: "\n" })).to.equal("<div>\n\n</div>");
+  });
+
   it("should respect indentation options", () => {
     const result = printStructure({
       kind: StructureKind.Class,

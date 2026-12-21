@@ -44,4 +44,5 @@ export enum StructureKind {
   BindingElement,
   CaseClause,
   DefaultClause,
+  JsxFragment,
 }

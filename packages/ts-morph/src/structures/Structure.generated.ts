@@ -19,7 +19,8 @@ import { FunctionLikeDeclarationStructure, FunctionDeclarationStructure, Functio
 import { InterfaceDeclarationStructure, CallSignatureDeclarationStructure, ConstructSignatureDeclarationStructure, IndexSignatureDeclarationStructure,
     MethodSignatureStructure, PropertySignatureStructure } from "./interface";
 import { JsxAttributeStructure, JsxElementStructure, JsxSelfClosingElementStructure, JsxTagNamedNodeStructure, JsxAttributedNodeStructure,
-    JsxSpreadAttributeStructure } from "./jsx";
+    JsxSpreadAttributeStructure, 
+    JsxFragmentStructure} from "./jsx";
 import { ImportAttributeStructure, ExportAssignmentStructure, ExportDeclarationStructure, ExportSpecifierStructure, ImportDeclarationStructure, ImportSpecifierStructure,
     ModuleDeclarationStructure, SourceFileStructure } from "./module";
 import { VariableDeclarationStructure, StatementedNodeStructure, VariableStatementStructure, CaseClauseStructure, DefaultClauseStructure } from "./statement";
@@ -526,6 +527,10 @@ export const Structure = {
   /** Gets if the provided structure is a JsxElementStructure. */
   isJsxElement(structure: unknown): structure is JsxElementStructure {
     return (structure as any)?.kind === StructureKind.JsxElement;
+  },
+  /** Gets if the provided structure is a JsxFragmentStructure. */
+  isJsxFragment(structure: unknown): structure is JsxFragmentStructure {
+    return (structure as any)?.kind === StructureKind.JsxFragment;
   },
   /** Gets if the provided structure is a JsxSelfClosingElementStructure. */
   isJsxSelfClosingElement(structure: unknown): structure is JsxSelfClosingElementStructure {

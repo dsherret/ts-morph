@@ -308,6 +308,77 @@ describe("JsxSelfClosingElement", () => {
     });
   });
 
+  describe(nameof<JsxSelfClosingElement>("toJsxElement"), () => {
+    function doTest(text: string, expected: string) {
+      const { descendant, sourceFile } = getInfo(text);
+      const result = descendant.toJsxElement();
+      expect(descendant.wasForgotten()).to.be.true;
+      expect(result.wasForgotten()).to.be.false;
+      expect(Node.isJsxElement(result)).to.be.true;
+      expect(sourceFile.getFullText()).to.equal(expected);
+      return { result, sourceFile };
+    }
+
+    it("should convert a simple self-closing element", () => {
+      doTest("const v = <div />;", "const v = <div></div>;");
+      doTest("const v = <div/>;", "const v = <div></div>;");
+    });
+
+    it("should preserve tag names, type arguments, attributes, and spread attributes", () => {
+      doTest("const v = <Foo.Bar a=\"1\" {...props} />;", "const v = <Foo.Bar a=\"1\" {...props}></Foo.Bar>;");
+      doTest("const v = <svg:path d=\"M0\" />;", "const v = <svg:path d=\"M0\"></svg:path>;");
+      doTest("const v = <this />;", "const v = <this></this>;");
+      doTest("const v = <this.Comp a={1} />;", "const v = <this.Comp a={1}></this.Comp>;");
+      doTest("const v = <Select<string, number> a={1} />;", "const v = <Select<string, number> a={1}></Select>;");
+      doTest("const v = <Select<Map<string, number>> />;", "const v = <Select<Map<string, number>>></Select>;");
+      doTest("const v = <div onClick={() => {}} />;", "const v = <div onClick={() => {}}></div>;");
+    });
+
+    it("should preserve multiline attributes, indentation, and comments", () => {
+      doTest("const v = <div\n    a=\"1\"\n/>;", "const v = <div\n    a=\"1\"\n></div>;");
+      doTest(
+        "function f() {\n    return (\n        <div\n            a=\"1\"\n        />\n    );\n}",
+        "function f() {\n    return (\n        <div\n            a=\"1\"\n        ></div>\n    );\n}",
+      );
+      doTest("const v = <div\n    a=\"1\"\n    // comment\n/>;", "const v = <div\n    a=\"1\"\n    // comment\n></div>;");
+      doTest("const v = <div /* comment */ />;", "const v = <div /* comment */></div>;");
+      doTest("const v = <div a=\"1\" /* comment */ />;", "const v = <div a=\"1\" /* comment */></div>;");
+      doTest("const v = <div a=\"1\" / /* comment */ >;", "const v = <div a=\"1\" /* comment */ ></div>;");
+      doTest("const v = /* lead */ <div />;", "const v = /* lead */ <div></div>;");
+    });
+
+    it("should convert inside array literals, call expressions, fragments, and expressions", () => {
+      {
+        const { sourceFile } = getInfo("const arr = [<a />, <b />];");
+        const [a, b] = sourceFile.getDescendantsOfKind(SyntaxKind.JsxSelfClosingElement);
+        a.toJsxElement();
+        expect(a.wasForgotten()).to.be.true;
+        expect(b.wasForgotten()).to.be.false;
+        expect(sourceFile.getFullText()).to.equal("const arr = [<a></a>, <b />];");
+      }
+      doTest("render(<App />);", "render(<App></App>);");
+      doTest("const v = <><a /></>;", "const v = <><a></a></>;");
+      doTest("const v = <div>{<span />}</div>;", "const v = <div>{<span></span>}</div>;");
+    });
+
+    it("should keep siblings valid and allow adding children after conversion", () => {
+      const { descendant, sourceFile } = getInfoFromTextWithDescendant<JsxElement>(
+        "const v = <div>\n    <a />\n    <b />\n    <c />\n</div>;",
+        SyntaxKind.JsxElement,
+        { isJsx: true },
+      );
+      const [a, b, c] = descendant.getJsxChildren({ includeTriviaWhiteSpaces: false }) as JsxSelfClosingElement[];
+      const bElement = b.toJsxElement();
+      expect(b.wasForgotten()).to.be.true;
+      expect(a.wasForgotten()).to.be.false;
+      expect(c.wasForgotten()).to.be.false;
+      expect(descendant.wasForgotten()).to.be.false;
+
+      bElement.addJsxChild({ kind: StructureKind.JsxSelfClosingElement, name: "inner" });
+      expect(sourceFile.getFullText()).to.equal("const v = <div>\n    <a />\n    <b>\n        <inner />\n    </b>\n    <c />\n</div>;");
+    });
+  });
+
   describe(nameof<JsxSelfClosingElement>("remove"), () => {
     describe("inside JsxElement", () => {
       function doTest(text: string, index: number, expected: string) {
