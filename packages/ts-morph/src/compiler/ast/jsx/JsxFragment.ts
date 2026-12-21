@@ -1,4 +1,5 @@
 import { ts } from "@ts-morph/common";
+import { removeJsxElement } from "../../../manipulation";
 import { JsxChild } from "../aliases";
 import { PrimaryExpression } from "../expression";
 import { JsxClosingFragment } from "./JsxClosingFragment";
@@ -24,5 +25,13 @@ export class JsxFragment extends PrimaryExpression<ts.JsxFragment> {
    */
   getClosingFragment(): JsxClosingFragment {
     return this._getNodeFromCompilerNode(this.compilerNode.closingFragment);
+  }
+
+  /**
+   * Removes this JSX fragment.
+   * @throws InvalidOperationError when the parent does not allow removing this node.
+   */
+  remove() {
+    removeJsxElement(this);
   }
 }
