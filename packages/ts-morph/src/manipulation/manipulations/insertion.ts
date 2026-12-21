@@ -5,6 +5,7 @@ import { ExtendedParser } from "../../compiler/ast/utils";
 import { Structure } from "../../structures";
 import {
   appendCommaToText,
+  endsWithSingleLineComment,
   getEndPosFromIndex,
   getInsertPosFromIndex,
   getNodesToReturn,
@@ -135,7 +136,12 @@ export function insertIntoCommaSeparatedNodes(opts: InsertIntoCommaSeparatedNode
 
   const nextNode = currentNodes[insertIndex] as Node | undefined;
   const nextNonCommentNode = getNextNonCommentNode();
-  const separator = opts.useNewLines ? parent._context.manipulationSettings.getNewLineKindAsString() : " ";
+  const newLine = parent._context.manipulationSettings.getNewLineKindAsString();
+  const separator = opts.useNewLines ? newLine : " ";
+  // a trailing line comment would swallow following syntax, and an existing following comment node
+  // must stay on its own line so CommentNodeParser still recognizes it
+  const needsTrailingNewLine = !opts.useNewLines
+    && (endsWithSingleLineComment(opts.newText) || (nextNode != null && Node.isCommentNode(nextNode)));
   const parentNextSibling = parent.getNextSibling();
   const isContained = parentNextSibling != null && (
     parentNextSibling.getKind() === SyntaxKind.CloseBraceToken || parentNextSibling.getKind() === SyntaxKind.CloseBracketToken
@@ -149,7 +155,7 @@ export function insertIntoCommaSeparatedNodes(opts: InsertIntoCommaSeparatedNode
 
     if (nextNonCommentNode != null || opts.useTrailingCommas)
       appendCommaAndSeparator();
-    else if (opts.useNewLines || opts.surroundWithSpaces)
+    else if (opts.useNewLines || opts.surroundWithSpaces || needsTrailingNewLine)
       appendSeparator();
     else
       appendIndentation();
@@ -158,9 +164,10 @@ export function insertIntoCommaSeparatedNodes(opts: InsertIntoCommaSeparatedNode
     const nextEndStart = Math.max(nextStart, trailingCommentsEnd);
     // keep any comments between the copied text and the next node, except
     // after a comment node where this range may hold the separating comma
+    const followingText = parent.getSourceFile().getFullText().substring(trailingCommentsEnd, nextEndStart);
     const keepsFollowingText = (previousNonCommentNode == null || previousNonCommentNode === previousNode)
-      && parent.getSourceFile().getFullText().substring(trailingCommentsEnd, nextEndStart).trim().length > 0;
-    if (keepsFollowingText)
+      && followingText.trim().length > 0;
+    if (keepsFollowingText && (!needsTrailingNewLine || StringUtils.startsWithNewLine(followingText)))
       newText = newText.trimEnd();
     const insertPos = (previousNonCommentNode || previousNode).getEnd();
     insertKeepingCommentNodes({
@@ -193,9 +200,10 @@ export function insertIntoCommaSeparatedNodes(opts: InsertIntoCommaSeparatedNode
         appendCommaAndSeparator();
       else
         appendSeparator();
-    } else {
+    } else if (needsTrailingNewLine)
+      appendSeparator();
+    else
       appendIndentation();
-    }
 
     insertIntoParentTextRange({
       insertPos: parent.getPos(),
@@ -207,7 +215,10 @@ export function insertIntoCommaSeparatedNodes(opts: InsertIntoCommaSeparatedNode
 
   function prependCommaAndSeparator() {
     if (previousNonCommentNode == null) {
-      prependSeparator();
+      if (previousNode!.getKind() === SyntaxKind.SingleLineCommentTrivia && !opts.useNewLines && !StringUtils.startsWithNewLine(newText))
+        newText = getNewLineWithChildIndentation() + newText;
+      else
+        prependSeparator();
       return;
     }
 
@@ -264,8 +275,10 @@ export function insertIntoCommaSeparatedNodes(opts: InsertIntoCommaSeparatedNode
     }
 
     function appendCommentNodeTexts() {
-      const lastCommentRangeEnd = getLastCommentRangeEnd(previousNode!) || previousNode!.getEnd();
-      text += originalSourceFileText.substring(previousNonCommentNode!.getEnd(), lastCommentRangeEnd);
+      const lastCommentRangeEnd = getLastCommentRangeEnd(previousNode!);
+      if (lastCommentRangeEnd == null && previousNode!.getKind() === SyntaxKind.SingleLineCommentTrivia)
+        endsWithLineComment = true;
+      text += originalSourceFileText.substring(previousNonCommentNode!.getEnd(), lastCommentRangeEnd ?? previousNode!.getEnd());
     }
 
     function appendNodeTrailingCommentRanges(node: Node) {
@@ -315,7 +328,7 @@ export function insertIntoCommaSeparatedNodes(opts: InsertIntoCommaSeparatedNode
 
   function appendSeparator() {
     if (!StringUtils.endsWithNewLine(newText))
-      newText += separator;
+      newText += needsTrailingNewLine ? newLine : separator;
     appendIndentation();
   }
 
@@ -499,7 +512,7 @@ function insertAfterCommentNode(
 
   let newText = opts.newText;
   if (!StringUtils.startsWithNewLine(newText))
-    newText = newLine + newText;
+    newText = (opts.useNewLines ? newLine : newLine + parent.getParentOrThrow().getChildIndentationText()) + newText;
   if (!isNewTextOnlyTrivia && (hasNextNonCommentNode || opts.useTrailingCommas))
     newText = appendCommaToText(newText);
   if (keepsFollowingText)

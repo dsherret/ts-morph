@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { appendCommaToText, isOnlyTrivia } from "../../../manipulation/helpers";
+import { appendCommaToText, endsWithSingleLineComment, isOnlyTrivia } from "../../../manipulation/helpers";
 
 describe("appendCommaToText", () => {
   function runTest(inputText: string, expectedText: string) {
@@ -68,5 +68,24 @@ describe("isOnlyTrivia", () => {
     expect(isOnlyTrivia("a")).to.be.false;
     expect(isOnlyTrivia("// comment\na: 1")).to.be.false;
     expect(isOnlyTrivia("p: 1,")).to.be.false;
+  });
+});
+
+describe("endsWithSingleLineComment", () => {
+  it("should be true when ending with a single-line comment", () => {
+    expect(endsWithSingleLineComment("// comment")).to.be.true;
+    expect(endsWithSingleLineComment("a: 1 // comment")).to.be.true;
+    expect(endsWithSingleLineComment("a: 1, /* block */ // comment")).to.be.true;
+    expect(endsWithSingleLineComment("a: `${x}` // comment")).to.be.true;
+  });
+
+  it("should be false when terminated by a newline or not a single-line comment", () => {
+    expect(endsWithSingleLineComment("")).to.be.false;
+    expect(endsWithSingleLineComment("a: 1")).to.be.false;
+    expect(endsWithSingleLineComment("// comment\n")).to.be.false;
+    expect(endsWithSingleLineComment("a: 1 // comment\r\n")).to.be.false;
+    expect(endsWithSingleLineComment("a: 1 /* block */")).to.be.false;
+    expect(endsWithSingleLineComment(`a: "http://example.com"`)).to.be.false;
+    expect(endsWithSingleLineComment("a: `${x}// not a comment`")).to.be.false;
   });
 });

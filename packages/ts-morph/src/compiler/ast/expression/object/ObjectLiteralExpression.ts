@@ -1,6 +1,6 @@
-import { errors, nameof, SyntaxKind, ts } from "@ts-morph/common";
-import { getNodesToReturn, insertIntoCommaSeparatedNodes, verifyAndGetIndex } from "../../../../manipulation";
-import { CommaNewLineSeparatedStructuresPrinter, Printer } from "../../../../structurePrinters";
+import { ArrayUtils, errors, nameof, StringUtils, SyntaxKind, ts } from "@ts-morph/common";
+import { getNodesToReturn, insertIntoCommaSeparatedNodes, isOnlyTrivia, verifyAndGetIndex } from "../../../../manipulation";
+import { CommaNewLineSeparatedStructuresPrinter, CommaSeparatedStructuresPrinter, Printer } from "../../../../structurePrinters";
 import {
   GetAccessorDeclarationStructure,
   MethodDeclarationStructure,
@@ -15,6 +15,7 @@ import { WriterFunction } from "../../../../types";
 import { getNotFoundErrorMessageForNameOrFindFunction } from "../../../../utils";
 import { ObjectLiteralElementLike } from "../../aliases";
 import { GetAccessorDeclaration, MethodDeclaration, SetAccessorDeclaration } from "../../class";
+import { Node } from "../../common";
 import { ExtendedParser } from "../../utils";
 import { PrimaryExpression } from "../PrimaryExpression";
 import { CommentObjectLiteralElement } from "./CommentObjectLiteralElement";
@@ -94,9 +95,10 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
    *
    * Note: If you only want to add a property assignment, then it might be more convenient to use #addPropertyAssignment.
    * @structure - The structure to add.
+   * @param options - Options.
    */
-  addProperty(structure: string | WriterFunction | ObjectLiteralExpressionPropertyStructures) {
-    return this.insertProperties(this.#getAddIndex(), [structure])[0];
+  addProperty(structure: string | WriterFunction | ObjectLiteralExpressionPropertyStructures, options?: { useNewLines?: boolean }) {
+    return this.insertProperties(this.#getAddIndex(), [structure], options)[0];
   }
 
   /**
@@ -104,9 +106,13 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
    *
    * Note: If you only want to add property assignments, then it might be more convenient to use #addPropertyAssignments.
    * @structures - The structures to add.
+   * @param options - Options.
    */
-  addProperties(structures: string | WriterFunction | ReadonlyArray<string | WriterFunction | ObjectLiteralExpressionPropertyStructures>) {
-    return this.insertProperties(this.#getAddIndex(), structures);
+  addProperties(
+    structures: string | WriterFunction | ReadonlyArray<string | WriterFunction | ObjectLiteralExpressionPropertyStructures>,
+    options?: { useNewLines?: boolean },
+  ) {
+    return this.insertProperties(this.#getAddIndex(), structures, options);
   }
 
   /**
@@ -115,9 +121,10 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
    * Note: If you only want to insert a property assignment, then it might be more convenient to use #insertPropertyAssignment.
    * @index - The index to insert at.
    * @structure - The structure to insert.
+   * @param options - Options.
    */
-  insertProperty(index: number, structure: string | WriterFunction | ObjectLiteralExpressionPropertyStructures) {
-    return this.insertProperties(index, [structure])[0];
+  insertProperty(index: number, structure: string | WriterFunction | ObjectLiteralExpressionPropertyStructures, options?: { useNewLines?: boolean }) {
+    return this.insertProperties(index, [structure], options)[0];
   }
 
   /**
@@ -126,24 +133,50 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
    * Note: If you only want to insert property assignments, then it might be more convenient to use #insertPropertyAssignments.
    * @index - The index to insert at.
    * @structures - The structures to insert.
+   * @param options - Options.
    */
-  insertProperties(index: number, structures: string | WriterFunction | ReadonlyArray<string | WriterFunction | ObjectLiteralExpressionPropertyStructures>) {
+  insertProperties(
+    index: number,
+    structures: string | WriterFunction | ReadonlyArray<string | WriterFunction | ObjectLiteralExpressionPropertyStructures>,
+    options: { useNewLines?: boolean } = {},
+  ) {
+    if (typeof structures === "string") {
+      if (StringUtils.isNullOrWhitespace(structures))
+        return [];
+    } else if (!(structures instanceof Function) && ArrayUtils.isNullOrEmpty(structures)) {
+      return [];
+    }
+
     const properties = this.getPropertiesWithComments();
     index = verifyAndGetIndex(index, properties.length);
+    let useNewLines = getUseNewLines(this, properties, options);
 
-    // create property code
-    const writer = this._getWriterWithChildIndentation();
-    const structurePrinter = this._context.structurePrinterFactory.forObjectLiteralExpressionProperty();
-    structurePrinter.printTexts(writer, structures);
+    const print = () => {
+      const writer = useNewLines ? this._getWriterWithChildIndentation() : this._getWriterWithQueuedChildIndentation();
+      const structurePrinter = this._context.structurePrinterFactory.forObjectLiteralExpressionProperty();
+      structurePrinter.printTexts(writer, structures, { useNewLines });
+      return writer.toString();
+    };
+
+    let newText = print();
+    if (StringUtils.isNullOrWhitespace(newText))
+      return [];
+
+    // standalone comments need their own lines so CommentNodeParser recognizes them as elements
+    if (options.useNewLines == null && !useNewLines && isOnlyTrivia(newText)) {
+      useNewLines = true;
+      newText = print();
+    }
 
     // insert
     insertIntoCommaSeparatedNodes({
       parent: this.getChildSyntaxListOrThrow(),
       currentNodes: properties,
       insertIndex: index,
-      newText: writer.toString(),
-      useNewLines: true,
-      useTrailingCommas: this._context.manipulationSettings.getUseTrailingCommas(),
+      newText,
+      useNewLines,
+      surroundWithSpaces: this._context.getFormatCodeSettings().insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces,
+      useTrailingCommas: useNewLines && this._context.manipulationSettings.getUseTrailingCommas(),
     });
 
     // get the properties
@@ -155,35 +188,43 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
   /**
    * Adds a property assignment.
    * @param structure - Structure that represents the property assignment to add.
+   * @param options - Options.
    */
-  addPropertyAssignment(structure: OptionalKind<PropertyAssignmentStructure>) {
-    return this.addPropertyAssignments([structure])[0];
+  addPropertyAssignment(structure: OptionalKind<PropertyAssignmentStructure>, options?: { useNewLines?: boolean }) {
+    return this.addPropertyAssignments([structure], options)[0];
   }
 
   /**
    * Adds property assignments.
    * @param structures - Structure that represents the property assignments to add.
+   * @param options - Options.
    */
-  addPropertyAssignments(structures: ReadonlyArray<OptionalKind<PropertyAssignmentStructure>>) {
-    return this.insertPropertyAssignments(this.#getAddIndex(), structures);
+  addPropertyAssignments(structures: ReadonlyArray<OptionalKind<PropertyAssignmentStructure>>, options?: { useNewLines?: boolean }) {
+    return this.insertPropertyAssignments(this.#getAddIndex(), structures, options);
   }
 
   /**
    * Inserts a property assignment at the specified index.
    * @param index - Child index to insert at.
    * @param structure - Structure that represents the property assignment to insert.
+   * @param options - Options.
    */
-  insertPropertyAssignment(index: number, structure: OptionalKind<PropertyAssignmentStructure>) {
-    return this.insertPropertyAssignments(index, [structure])[0];
+  insertPropertyAssignment(index: number, structure: OptionalKind<PropertyAssignmentStructure>, options?: { useNewLines?: boolean }) {
+    return this.insertPropertyAssignments(index, [structure], options)[0];
   }
 
   /**
    * Inserts property assignments at the specified index.
    * @param index - Child index to insert at.
    * @param structures - Structures that represent the property assignments to insert.
+   * @param options - Options.
    */
-  insertPropertyAssignments(index: number, structures: ReadonlyArray<OptionalKind<PropertyAssignmentStructure>>) {
-    return this.#insertProperty(index, structures, () => this._context.structurePrinterFactory.forPropertyAssignment()) as PropertyAssignment[];
+  insertPropertyAssignments(
+    index: number,
+    structures: ReadonlyArray<OptionalKind<PropertyAssignmentStructure>>,
+    options?: { useNewLines?: boolean },
+  ) {
+    return this.#insertProperty(index, structures, () => this._context.structurePrinterFactory.forPropertyAssignment(), options) as PropertyAssignment[];
   }
 
   /* Shorthand Property Assignments */
@@ -191,38 +232,47 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
   /**
    * Adds a shorthand property assignment.
    * @param structure - Structure that represents the shorthand property assignment to add.
+   * @param options - Options.
    */
-  addShorthandPropertyAssignment(structure: OptionalKind<ShorthandPropertyAssignmentStructure>) {
-    return this.addShorthandPropertyAssignments([structure])[0];
+  addShorthandPropertyAssignment(structure: OptionalKind<ShorthandPropertyAssignmentStructure>, options?: { useNewLines?: boolean }) {
+    return this.addShorthandPropertyAssignments([structure], options)[0];
   }
 
   /**
    * Adds shorthand property assignments.
    * @param structures - Structure that represents the shorthand property assignments to add.
+   * @param options - Options.
    */
-  addShorthandPropertyAssignments(structures: ReadonlyArray<OptionalKind<ShorthandPropertyAssignmentStructure>>) {
-    return this.insertShorthandPropertyAssignments(this.#getAddIndex(), structures);
+  addShorthandPropertyAssignments(structures: ReadonlyArray<OptionalKind<ShorthandPropertyAssignmentStructure>>, options?: { useNewLines?: boolean }) {
+    return this.insertShorthandPropertyAssignments(this.#getAddIndex(), structures, options);
   }
 
   /**
    * Inserts a shorthand property assignment at the specified index.
    * @param index - Child index to insert at.
    * @param structure - Structure that represents the shorthand property assignment to insert.
+   * @param options - Options.
    */
-  insertShorthandPropertyAssignment(index: number, structure: OptionalKind<ShorthandPropertyAssignmentStructure>) {
-    return this.insertShorthandPropertyAssignments(index, [structure])[0];
+  insertShorthandPropertyAssignment(index: number, structure: OptionalKind<ShorthandPropertyAssignmentStructure>, options?: { useNewLines?: boolean }) {
+    return this.insertShorthandPropertyAssignments(index, [structure], options)[0];
   }
 
   /**
    * Inserts shorthand property assignments at the specified index.
    * @param index - Child index to insert at.
    * @param structures - Structures that represent the shorthand property assignments to insert.
+   * @param options - Options.
    */
-  insertShorthandPropertyAssignments(index: number, structures: ReadonlyArray<OptionalKind<ShorthandPropertyAssignmentStructure>>) {
+  insertShorthandPropertyAssignments(
+    index: number,
+    structures: ReadonlyArray<OptionalKind<ShorthandPropertyAssignmentStructure>>,
+    options?: { useNewLines?: boolean },
+  ) {
     return this.#insertProperty(
       index,
       structures,
       () => this._context.structurePrinterFactory.forShorthandPropertyAssignment(),
+      options,
     ) as ShorthandPropertyAssignment[];
   }
 
@@ -231,35 +281,43 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
   /**
    * Adds a spread assignment.
    * @param structure - Structure that represents the spread assignment to add.
+   * @param options - Options.
    */
-  addSpreadAssignment(structure: OptionalKind<SpreadAssignmentStructure>) {
-    return this.addSpreadAssignments([structure])[0];
+  addSpreadAssignment(structure: OptionalKind<SpreadAssignmentStructure>, options?: { useNewLines?: boolean }) {
+    return this.addSpreadAssignments([structure], options)[0];
   }
 
   /**
    * Adds spread assignments.
    * @param structures - Structure that represents the spread assignments to add.
+   * @param options - Options.
    */
-  addSpreadAssignments(structures: ReadonlyArray<OptionalKind<SpreadAssignmentStructure>>) {
-    return this.insertSpreadAssignments(this.#getAddIndex(), structures);
+  addSpreadAssignments(structures: ReadonlyArray<OptionalKind<SpreadAssignmentStructure>>, options?: { useNewLines?: boolean }) {
+    return this.insertSpreadAssignments(this.#getAddIndex(), structures, options);
   }
 
   /**
    * Inserts a spread assignment at the specified index.
    * @param index - Child index to insert at.
    * @param structure - Structure that represents the spread assignment to insert.
+   * @param options - Options.
    */
-  insertSpreadAssignment(index: number, structure: OptionalKind<SpreadAssignmentStructure>) {
-    return this.insertSpreadAssignments(index, [structure])[0];
+  insertSpreadAssignment(index: number, structure: OptionalKind<SpreadAssignmentStructure>, options?: { useNewLines?: boolean }) {
+    return this.insertSpreadAssignments(index, [structure], options)[0];
   }
 
   /**
    * Inserts spread assignments at the specified index.
    * @param index - Child index to insert at.
    * @param structures - Structures that represent the spread assignments to insert.
+   * @param options - Options.
    */
-  insertSpreadAssignments(index: number, structures: ReadonlyArray<OptionalKind<SpreadAssignmentStructure>>) {
-    return this.#insertProperty(index, structures, () => this._context.structurePrinterFactory.forSpreadAssignment()) as SpreadAssignment[];
+  insertSpreadAssignments(
+    index: number,
+    structures: ReadonlyArray<OptionalKind<SpreadAssignmentStructure>>,
+    options?: { useNewLines?: boolean },
+  ) {
+    return this.#insertProperty(index, structures, () => this._context.structurePrinterFactory.forSpreadAssignment(), options) as SpreadAssignment[];
   }
 
   /* Method Declarations */
@@ -267,38 +325,47 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
   /**
    * Adds a method.
    * @param structure - Structure that represents the method to add.
+   * @param options - Options.
    */
-  addMethod(structure: OptionalKind<MethodDeclarationStructure>) {
-    return this.addMethods([structure])[0];
+  addMethod(structure: OptionalKind<MethodDeclarationStructure>, options?: { useNewLines?: boolean }) {
+    return this.addMethods([structure], options)[0];
   }
 
   /**
    * Adds methods.
    * @param structures - Structure that represents the methods to add.
+   * @param options - Options.
    */
-  addMethods(structures: ReadonlyArray<OptionalKind<MethodDeclarationStructure>>) {
-    return this.insertMethods(this.#getAddIndex(), structures);
+  addMethods(structures: ReadonlyArray<OptionalKind<MethodDeclarationStructure>>, options?: { useNewLines?: boolean }) {
+    return this.insertMethods(this.#getAddIndex(), structures, options);
   }
 
   /**
    * Inserts a method at the specified index.
    * @param index - Child index to insert at.
    * @param structure - Structure that represents the method to insert.
+   * @param options - Options.
    */
-  insertMethod(index: number, structure: OptionalKind<MethodDeclarationStructure>) {
-    return this.insertMethods(index, [structure])[0];
+  insertMethod(index: number, structure: OptionalKind<MethodDeclarationStructure>, options?: { useNewLines?: boolean }) {
+    return this.insertMethods(index, [structure], options)[0];
   }
 
   /**
    * Inserts methods at the specified index.
    * @param index - Child index to insert at.
    * @param structures - Structures that represent the methods to insert.
+   * @param options - Options.
    */
-  insertMethods(index: number, structures: ReadonlyArray<OptionalKind<MethodDeclarationStructure>>) {
+  insertMethods(
+    index: number,
+    structures: ReadonlyArray<OptionalKind<MethodDeclarationStructure>>,
+    options?: { useNewLines?: boolean },
+  ) {
     return this.#insertProperty(
       index,
       structures,
       () => this._context.structurePrinterFactory.forMethodDeclaration({ isAmbient: false, allowPrivateIdentifier: false }),
+      options,
     ) as MethodDeclaration[];
   }
 
@@ -307,38 +374,47 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
   /**
    * Adds a get accessor.
    * @param structure - Structure that represents the property assignment to add.
+   * @param options - Options.
    */
-  addGetAccessor(structure: OptionalKind<GetAccessorDeclarationStructure>) {
-    return this.addGetAccessors([structure])[0];
+  addGetAccessor(structure: OptionalKind<GetAccessorDeclarationStructure>, options?: { useNewLines?: boolean }) {
+    return this.addGetAccessors([structure], options)[0];
   }
 
   /**
    * Adds get accessors.
    * @param structures - Structure that represents the get accessors to add.
+   * @param options - Options.
    */
-  addGetAccessors(structures: ReadonlyArray<OptionalKind<GetAccessorDeclarationStructure>>) {
-    return this.insertGetAccessors(this.#getAddIndex(), structures);
+  addGetAccessors(structures: ReadonlyArray<OptionalKind<GetAccessorDeclarationStructure>>, options?: { useNewLines?: boolean }) {
+    return this.insertGetAccessors(this.#getAddIndex(), structures, options);
   }
 
   /**
    * Inserts a get accessor at the specified index.
    * @param index - Child index to insert at.
    * @param structure - Structure that represents the get accessor to insert.
+   * @param options - Options.
    */
-  insertGetAccessor(index: number, structure: OptionalKind<GetAccessorDeclarationStructure>) {
-    return this.insertGetAccessors(index, [structure])[0];
+  insertGetAccessor(index: number, structure: OptionalKind<GetAccessorDeclarationStructure>, options?: { useNewLines?: boolean }) {
+    return this.insertGetAccessors(index, [structure], options)[0];
   }
 
   /**
    * Inserts get accessors at the specified index.
    * @param index - Child index to insert at.
    * @param structures - Structures that represent the get accessors to insert.
+   * @param options - Options.
    */
-  insertGetAccessors(index: number, structures: ReadonlyArray<OptionalKind<GetAccessorDeclarationStructure>>) {
+  insertGetAccessors(
+    index: number,
+    structures: ReadonlyArray<OptionalKind<GetAccessorDeclarationStructure>>,
+    options?: { useNewLines?: boolean },
+  ) {
     return this.#insertProperty(
       index,
       structures,
       () => this._context.structurePrinterFactory.forGetAccessorDeclaration({ isAmbient: false, allowPrivateIdentifier: false }),
+      options,
     ) as GetAccessorDeclaration[];
   }
 
@@ -347,49 +423,69 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
   /**
    * Adds a set accessor.
    * @param structure - Structure that represents the property assignment to add.
+   * @param options - Options.
    */
-  addSetAccessor(structure: OptionalKind<SetAccessorDeclarationStructure>) {
-    return this.addSetAccessors([structure])[0];
+  addSetAccessor(structure: OptionalKind<SetAccessorDeclarationStructure>, options?: { useNewLines?: boolean }) {
+    return this.addSetAccessors([structure], options)[0];
   }
 
   /**
    * Adds set accessors.
    * @param structures - Structure that represents the set accessors to add.
+   * @param options - Options.
    */
-  addSetAccessors(structures: ReadonlyArray<OptionalKind<SetAccessorDeclarationStructure>>) {
-    return this.insertSetAccessors(this.#getAddIndex(), structures);
+  addSetAccessors(structures: ReadonlyArray<OptionalKind<SetAccessorDeclarationStructure>>, options?: { useNewLines?: boolean }) {
+    return this.insertSetAccessors(this.#getAddIndex(), structures, options);
   }
 
   /**
    * Inserts a set accessor at the specified index.
    * @param index - Child index to insert at.
    * @param structure - Structure that represents the set accessor to insert.
+   * @param options - Options.
    */
-  insertSetAccessor(index: number, structure: OptionalKind<SetAccessorDeclarationStructure>) {
-    return this.insertSetAccessors(index, [structure])[0];
+  insertSetAccessor(index: number, structure: OptionalKind<SetAccessorDeclarationStructure>, options?: { useNewLines?: boolean }) {
+    return this.insertSetAccessors(index, [structure], options)[0];
   }
 
   /**
    * Inserts set accessors at the specified index.
    * @param index - Child index to insert at.
    * @param structures - Structures that represent the set accessors to insert.
+   * @param options - Options.
    */
-  insertSetAccessors(index: number, structures: ReadonlyArray<OptionalKind<SetAccessorDeclarationStructure>>) {
+  insertSetAccessors(
+    index: number,
+    structures: ReadonlyArray<OptionalKind<SetAccessorDeclarationStructure>>,
+    options?: { useNewLines?: boolean },
+  ) {
     return this.#insertProperty(
       index,
       structures,
       () => this._context.structurePrinterFactory.forSetAccessorDeclaration({ isAmbient: false, allowPrivateIdentifier: false }),
+      options,
     ) as SetAccessorDeclaration[];
   }
 
   /**
    * @internal
    */
-  #insertProperty<T>(index: number, structures: ReadonlyArray<T>, createStructurePrinter: () => Printer<T>) {
-    index = verifyAndGetIndex(index, this.#getAddIndex());
-    const writer = this._getWriterWithChildIndentation();
-    const structurePrinter = new CommaNewLineSeparatedStructuresPrinter(createStructurePrinter());
+  #insertProperty<T>(
+    index: number,
+    structures: ReadonlyArray<T>,
+    createStructurePrinter: () => Printer<T>,
+    options: { useNewLines?: boolean } = {},
+  ) {
+    if (ArrayUtils.isNullOrEmpty(structures))
+      return [];
+
     const oldProperties = this.getPropertiesWithComments();
+    index = verifyAndGetIndex(index, oldProperties.length);
+    const useNewLines = getUseNewLines(this, oldProperties, options);
+    const writer = useNewLines ? this._getWriterWithChildIndentation() : this._getWriterWithQueuedChildIndentation();
+    const structurePrinter = useNewLines
+      ? new CommaNewLineSeparatedStructuresPrinter(createStructurePrinter())
+      : new CommaSeparatedStructuresPrinter(createStructurePrinter());
 
     structurePrinter.printText(writer, structures);
 
@@ -398,10 +494,39 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
       currentNodes: oldProperties,
       insertIndex: index,
       newText: writer.toString(),
-      useNewLines: true,
-      useTrailingCommas: this._context.manipulationSettings.getUseTrailingCommas(),
+      useNewLines,
+      surroundWithSpaces: this._context.getFormatCodeSettings().insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces,
+      useTrailingCommas: useNewLines && this._context.manipulationSettings.getUseTrailingCommas(),
     });
 
     return getNodesToReturn(oldProperties, this.getPropertiesWithComments(), index, false);
   }
+}
+
+function getUseNewLines(
+  node: ObjectLiteralExpression,
+  properties: (ObjectLiteralElementLike | CommentObjectLiteralElement)[],
+  options: { useNewLines?: boolean },
+) {
+  if (options.useNewLines != null)
+    return options.useNewLines;
+  if (properties.length === 0)
+    return true;
+
+  const nonCommentProperties = properties.filter(p => !Node.isCommentNode(p));
+  if (nonCommentProperties.length === 0)
+    return node.getStartLineNumber() !== node.getEndLineNumber();
+  if (nonCommentProperties.length === 1) {
+    return nonCommentProperties[0].getStartLineNumber() !== node.getStartLineNumber()
+      || nonCommentProperties[0].getEndLineNumber() !== node.getEndLineNumber();
+  }
+
+  let previousEndLine = nonCommentProperties[0].getEndLineNumber();
+  for (let i = 1; i < nonCommentProperties.length; i++) {
+    const currentStartLine = nonCommentProperties[i].getStartLineNumber();
+    if (previousEndLine === currentStartLine)
+      return false;
+    previousEndLine = nonCommentProperties[i].getEndLineNumber();
+  }
+  return true;
 }

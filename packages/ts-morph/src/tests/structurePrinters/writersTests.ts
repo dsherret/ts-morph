@@ -18,8 +18,12 @@ describe("Writers", () => {
   }
 
   describe(nameof(Writers, "object"), () => {
-    function doTest(obj: { [key: string]: string | number | WriterFunction | undefined }, expected: string) {
-      doWriterTest((writer, { object }) => object(obj)(writer), expected);
+    function doTest(
+      obj: { [key: string]: string | number | WriterFunction | undefined },
+      expected: string,
+      options?: { useNewLines?: boolean },
+    ) {
+      doWriterTest((writer, { object }) => object(obj, options)(writer), expected);
     }
 
     it("should write an object with keys", () => {
@@ -123,6 +127,90 @@ describe("Writers", () => {
     shorthand,
     "quote-key": 2
 }`,
+      );
+    });
+
+    it("should write an object with keys on multiple lines when useNewLines is true", () => {
+      doTest(
+        {
+          type: "'string'",
+          optional: "true",
+        },
+        `{
+    type: 'string',
+    optional: true
+}`,
+        { useNewLines: true },
+      );
+    });
+
+    it("should write an object with keys on a single line when useNewLines is false", () => {
+      doTest(
+        {
+          key1: "'testing'",
+          key2: 5,
+          key3: undefined,
+          key4: writer => writer.write("6"),
+          key5: "undefined",
+        },
+        `{ key1: 'testing', key2: 5, key3, key4: 6, key5: undefined }`,
+        { useNewLines: false },
+      );
+    });
+
+    it("should write a single-property object on a single line when useNewLines is false", () => {
+      doTest({ type: "'string'" }, `{ type: 'string' }`, { useNewLines: false });
+    });
+
+    it("should write an empty object on the same line when useNewLines is false", () => {
+      doTest({}, `{}`, { useNewLines: false });
+    });
+
+    it("should write nested inline objects when useNewLines is false", () => {
+      doTest(
+        {
+          a: 1,
+          nested: Writers.object({ b: 2, c: 3 }, { useNewLines: false }),
+        },
+        `{ a: 1, nested: { b: 2, c: 3 } }`,
+        { useNewLines: false },
+      );
+    });
+
+    it("should write an inline nested object inside a multi-line object", () => {
+      doTest(
+        {
+          a: 1,
+          nested: Writers.object({ b: 2, c: 3 }, { useNewLines: false }),
+        },
+        `{
+    a: 1,
+    nested: { b: 2, c: 3 }
+}`,
+      );
+    });
+
+    it("should write a multi-line nested object inside an inline object", () => {
+      doTest(
+        {
+          a: 1,
+          nested: Writers.object({ b: 2, c: 3 }),
+        },
+        `{ a: 1, nested: {
+    b: 2,
+    c: 3
+} }`,
+        { useNewLines: false },
+      );
+    });
+
+    it("should not emit a stray space before the closing brace when a value writer ends with a newline", () => {
+      doTest(
+        {
+          a: writer => writer.write("1").newLine(),
+        },
+        `{ a: 1\n}`,
+        { useNewLines: false },
       );
     });
   });
