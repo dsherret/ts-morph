@@ -119,6 +119,23 @@ describe("printStructure", () => {
     })).to.equal("...rest");
   });
 
+  it("should print a case clause", () => {
+    const result = printStructure({
+      kind: StructureKind.CaseClause,
+      expression: "5",
+      statements: ["console.log(5);", "break;"],
+    });
+    expect(result).to.equal("case 5:\n    console.log(5);\n    break;");
+  });
+
+  it("should print a default clause", () => {
+    const result = printStructure({
+      kind: StructureKind.DefaultClause,
+      statements: ["break;"],
+    }, { indentNumberOfSpaces: 2 });
+    expect(result).to.equal("default:\n  break;");
+  });
+
   it("should respect indentation options", () => {
     const result = printStructure({
       kind: StructureKind.Class,

@@ -51,6 +51,35 @@ export function insertIntoParentTextRange(opts: InsertIntoParentTextRangeOptions
   );
 }
 
+export interface InsertIntoCaseBlockOptions {
+  parent: Node;
+  insertIndex: number;
+  insertPos: number;
+  newText: string;
+  replacingLength: number;
+}
+
+/**
+ * Inserts clause text into a CaseBlock's child SyntaxList at a positive index,
+ * reconciling trailing CommentStatement boundary changes on the preceding clause.
+ */
+export function insertIntoCaseBlock(opts: InsertIntoCaseBlockOptions) {
+  const { parent, insertIndex, insertPos, newText, replacingLength } = opts;
+
+  doManipulation(
+    parent._sourceFile,
+    new InsertionTextManipulator({
+      insertPos,
+      newText,
+      replacingLength,
+    }),
+    new NodeHandlerFactory().getForCaseBlockClauseInsertion(parent, {
+      insertIndex,
+      insertPos,
+    }),
+  );
+}
+
 export interface InsertIntoTextRangeOptions {
   sourceFile: SourceFile;
   insertPos: number;

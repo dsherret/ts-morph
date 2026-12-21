@@ -93,6 +93,12 @@ function printStructureByKind(writer: CodeBlockWriter, factory: StructurePrinter
     case StructureKind.SourceFile:
       factory.forSourceFile(notAmbient).printText(writer, structure);
       break;
+    case StructureKind.CaseClause:
+      factory.forCaseClause().printText(writer, structure);
+      break;
+    case StructureKind.DefaultClause:
+      factory.forDefaultClause().printText(writer, structure);
+      break;
 
     // class members
     case StructureKind.Constructor:

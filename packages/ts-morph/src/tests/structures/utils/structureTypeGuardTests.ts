@@ -43,5 +43,20 @@ describe("Structure", () => {
         assert<IsExact<typeof structure, BindingElementStructure>>(true);
       expect(Structure.isBindingElement(structure)).to.be.true;
     });
+
+    it("should guard case and default clause structures", () => {
+      const caseStructure: Structure & { kind: StructureKind } = { kind: StructureKind.CaseClause };
+      expect(Structure.isCaseClause(caseStructure)).to.be.true;
+      expect(Structure.isExpressioned(caseStructure)).to.be.true;
+      expect(Structure.isJSDocable(caseStructure)).to.be.true;
+      expect(Structure.isStatemented(caseStructure)).to.be.true;
+      expect(Structure.isDefaultClause(caseStructure)).to.be.false;
+
+      const defaultStructure: Structure & { kind: StructureKind } = { kind: StructureKind.DefaultClause };
+      expect(Structure.isDefaultClause(defaultStructure)).to.be.true;
+      expect(Structure.isStatemented(defaultStructure)).to.be.true;
+      expect(Structure.isJSDocable(defaultStructure)).to.be.false;
+      expect(Structure.isExpressioned(defaultStructure)).to.be.false;
+    });
   });
 });

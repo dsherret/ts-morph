@@ -22,7 +22,7 @@ import { JsxAttributeStructure, JsxElementStructure, JsxSelfClosingElementStruct
     JsxSpreadAttributeStructure } from "./jsx";
 import { ImportAttributeStructure, ExportAssignmentStructure, ExportDeclarationStructure, ExportSpecifierStructure, ImportDeclarationStructure, ImportSpecifierStructure,
     ModuleDeclarationStructure, SourceFileStructure } from "./module";
-import { VariableDeclarationStructure, StatementedNodeStructure, VariableStatementStructure } from "./statement";
+import { VariableDeclarationStructure, StatementedNodeStructure, VariableStatementStructure, CaseClauseStructure, DefaultClauseStructure } from "./statement";
 import { TypeAliasDeclarationStructure, TypeParameterDeclarationStructure } from "./type";
 import { StructureKind } from "./StructureKind";
 import { BindingElementStructure } from "./binding";
@@ -85,6 +85,7 @@ export const Structure = {
   isJSDocable<T>(structure: T): structure is T & JSDocableNodeStructure {
     switch ((structure as any)?.kind) {
       case StructureKind.CallSignature:
+      case StructureKind.CaseClause:
       case StructureKind.Class:
       case StructureKind.ClassStaticBlock:
       case StructureKind.ConstructorOverload:
@@ -200,6 +201,38 @@ export const Structure = {
         return false;
     }
   },
+  /** Gets if the provided structure is a CaseClauseStructure. */
+  isCaseClause(structure: unknown): structure is CaseClauseStructure {
+    return (structure as any)?.kind === StructureKind.CaseClause;
+  },
+  /** Gets if the provided structure is a ExpressionedNodeStructure. */
+  isExpressioned<T>(structure: T): structure is T & ExpressionedNodeStructure {
+    switch ((structure as any)?.kind) {
+      case StructureKind.CaseClause:
+      case StructureKind.SpreadAssignment:
+        return true;
+      default:
+        return false;
+    }
+  },
+  /** Gets if the provided structure is a StatementedNodeStructure. */
+  isStatemented<T>(structure: T): structure is T & StatementedNodeStructure {
+    switch ((structure as any)?.kind) {
+      case StructureKind.CaseClause:
+      case StructureKind.ClassStaticBlock:
+      case StructureKind.Constructor:
+      case StructureKind.DefaultClause:
+      case StructureKind.Function:
+      case StructureKind.GetAccessor:
+      case StructureKind.Method:
+      case StructureKind.Module:
+      case StructureKind.SetAccessor:
+      case StructureKind.SourceFile:
+        return true;
+      default:
+        return false;
+    }
+  },
   /** Gets if the provided structure is a ClassDeclarationStructure. */
   isClass(structure: unknown): structure is ClassDeclarationStructure {
     return (structure as any)?.kind === StructureKind.Class;
@@ -287,22 +320,6 @@ export const Structure = {
   isClassStaticBlock(structure: unknown): structure is ClassStaticBlockDeclarationStructure {
     return (structure as any)?.kind === StructureKind.ClassStaticBlock;
   },
-  /** Gets if the provided structure is a StatementedNodeStructure. */
-  isStatemented<T>(structure: T): structure is T & StatementedNodeStructure {
-    switch ((structure as any)?.kind) {
-      case StructureKind.ClassStaticBlock:
-      case StructureKind.Constructor:
-      case StructureKind.Function:
-      case StructureKind.GetAccessor:
-      case StructureKind.Method:
-      case StructureKind.Module:
-      case StructureKind.SetAccessor:
-      case StructureKind.SourceFile:
-        return true;
-      default:
-        return false;
-    }
-  },
   /** Gets if the provided structure is a ConstructorDeclarationOverloadStructure. */
   isConstructorDeclarationOverload(structure: unknown): structure is ConstructorDeclarationOverloadStructure {
     return (structure as any)?.kind === StructureKind.ConstructorOverload;
@@ -346,6 +363,10 @@ export const Structure = {
   /** Gets if the provided structure is a DecoratorStructure. */
   isDecorator(structure: unknown): structure is DecoratorStructure {
     return (structure as any)?.kind === StructureKind.Decorator;
+  },
+  /** Gets if the provided structure is a DefaultClauseStructure. */
+  isDefaultClause(structure: unknown): structure is DefaultClauseStructure {
+    return (structure as any)?.kind === StructureKind.DefaultClause;
   },
   /** Gets if the provided structure is a EnumDeclarationStructure. */
   isEnum(structure: unknown): structure is EnumDeclarationStructure {
@@ -625,10 +646,6 @@ export const Structure = {
   },
   /** Gets if the provided structure is a SpreadAssignmentStructure. */
   isSpreadAssignment(structure: unknown): structure is SpreadAssignmentStructure {
-    return (structure as any)?.kind === StructureKind.SpreadAssignment;
-  },
-  /** Gets if the provided structure is a ExpressionedNodeStructure. */
-  isExpressioned<T>(structure: T): structure is T & ExpressionedNodeStructure {
     return (structure as any)?.kind === StructureKind.SpreadAssignment;
   },
   /** Gets if the provided structure is a TypeAliasDeclarationStructure. */

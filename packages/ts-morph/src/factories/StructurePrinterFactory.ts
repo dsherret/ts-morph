@@ -243,6 +243,21 @@ export class StructurePrinterFactory {
   }
 
   @Memoize
+  forCaseClause(): structurePrinters.CaseClauseStructurePrinter {
+    return new structurePrinters.CaseClauseStructurePrinter(this);
+  }
+
+  @Memoize
+  forCaseOrDefaultClause(): structurePrinters.CaseOrDefaultClauseStructurePrinter {
+    return new structurePrinters.CaseOrDefaultClauseStructurePrinter(this);
+  }
+
+  @Memoize
+  forDefaultClause(): structurePrinters.DefaultClauseStructurePrinter {
+    return new structurePrinters.DefaultClauseStructurePrinter(this);
+  }
+
+  @Memoize
   forStatementedNode(options: { isAmbient: boolean }): structurePrinters.StatementedNodeStructurePrinter {
     return new structurePrinters.StatementedNodeStructurePrinter(this, options);
   }

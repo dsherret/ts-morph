@@ -135,12 +135,13 @@ function* getNodes(container: ContainerNodes, sourceFile: ts.SourceFile): Iterab
   const sourceFileText = sourceFile.text;
   const childNodes = getContainerChildren();
   const createComment = getCreationFunction();
+  const stopAtJsDocForTrailing = shouldStopAtJsDocForTrailing(container);
 
   if (childNodes.length === 0) {
     // it might not have a position if the code has syntax errors, so just ignore
     const bodyStartPos = CommentNodeParser.getContainerBodyPos(container, sourceFile);
     if (bodyStartPos != null)
-      yield* getCommentNodes(bodyStartPos, false); // do not skip js docs because they won't have a node to be attached to
+      yield* getCommentNodes(bodyStartPos, stopAtJsDocForTrailing); // only skip js docs if attached to a following CaseClause
   } else {
     for (const childNode of childNodes) {
       yield* getCommentNodes(childNode.pos, true);
@@ -149,7 +150,7 @@ function* getNodes(container: ContainerNodes, sourceFile: ts.SourceFile): Iterab
 
     // get the comments on a newline after the last node
     const lastChild = childNodes[childNodes.length - 1];
-    yield* getCommentNodes(lastChild.end, false); // parse any jsdocs afterwards
+    yield* getCommentNodes(lastChild.end, stopAtJsDocForTrailing);
   }
 
   function* getCommentNodes(pos: number, stopAtJsDoc: boolean) {
@@ -311,6 +312,17 @@ function* getNodes(container: ContainerNodes, sourceFile: ts.SourceFile): Iterab
       throw new errors.NotImplementedError(`Not implemented comment node container type: ${getSyntaxKindName(container.kind)}`);
     }
   }
+}
+
+function shouldStopAtJsDocForTrailing(container: ContainerNodes) {
+  if (!ts.isCaseClause(container) && !ts.isDefaultClause(container))
+    return false;
+  const parent = container.parent;
+  if (parent == null || !ts.isCaseBlock(parent))
+    return false;
+  const clauses = parent.clauses;
+  const index = clauses.indexOf(container);
+  return index >= 0 && index + 1 < clauses.length && ts.isCaseClause(clauses[index + 1]);
 }
 
 function isSyntaxList(node: ts.Node): node is ts.SyntaxList {

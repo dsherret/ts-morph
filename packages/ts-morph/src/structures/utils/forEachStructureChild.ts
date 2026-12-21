@@ -13,7 +13,7 @@ import { InterfaceDeclarationStructure, CallSignatureDeclarationStructure, Const
     IndexSignatureDeclarationStructure, PropertySignatureStructure } from "../interface";
 import { JsxElementStructure, JsxSelfClosingElementStructure, JsxAttributedNodeStructure } from "../jsx";
 import { ExportAssignmentStructure, ExportDeclarationStructure, ExportSpecifierStructure, ImportDeclarationStructure, ModuleDeclarationStructure, SourceFileStructure } from "../module";
-import { VariableStatementStructure, StatementedNodeStructure, VariableDeclarationStructure } from "../statement";
+import { VariableStatementStructure, StatementedNodeStructure, VariableDeclarationStructure, CaseClauseStructure, DefaultClauseStructure } from "../statement";
 import { TypeAliasDeclarationStructure } from "../type";
 import { OptionalKind } from "../types";
 import { PropertyAssignmentStructure, ShorthandPropertyAssignmentStructure, SpreadAssignmentStructure } from "../expression";
@@ -45,6 +45,8 @@ export function forEachStructureChild<TStructure>(structure: Structures | Readon
   switch (structure.kind) {
     case StructureKind.CallSignature:
       return forCallSignatureDeclaration(structure, callback);
+    case StructureKind.CaseClause:
+      return forCaseClause(structure, callback);
     case StructureKind.Class:
       return forClassDeclaration(structure, callback);
     case StructureKind.ClassStaticBlock:
@@ -55,6 +57,8 @@ export function forEachStructureChild<TStructure>(structure: Structures | Readon
       return forConstructorDeclaration(structure, callback);
     case StructureKind.ConstructSignature:
       return forConstructSignatureDeclaration(structure, callback);
+    case StructureKind.DefaultClause:
+      return forDefaultClause(structure, callback);
     case StructureKind.Enum:
       return forEnumDeclaration(structure, callback);
     case StructureKind.EnumMember:
@@ -146,6 +150,17 @@ function forTypeParameteredNode<TStructure>(structure: TypeParameteredNodeStruct
 }
 
 /** @generated */
+function forCaseClause<TStructure>(structure: CaseClauseStructure, callback: (structure: Structures) => TStructure | void): TStructure | undefined {
+  return forJSDocableNode(structure, callback)
+    || forStatementedNode(structure, callback);
+}
+
+/** @generated */
+function forStatementedNode<TStructure>(structure: StatementedNodeStructure, callback: (structure: Structures) => TStructure | void): TStructure | undefined {
+  return forAllUnknownKindIfStructure(structure.statements, callback);
+}
+
+/** @generated */
 function forClassDeclaration<TStructure>(structure: ClassDeclarationStructure, callback: (structure: Structures) => TStructure | void): TStructure | undefined {
   return forClassLikeDeclarationBase(structure, callback);
 }
@@ -176,11 +191,6 @@ function forClassStaticBlockDeclaration<TStructure>(structure: ClassStaticBlockD
 }
 
 /** @generated */
-function forStatementedNode<TStructure>(structure: StatementedNodeStructure, callback: (structure: Structures) => TStructure | void): TStructure | undefined {
-  return forAllUnknownKindIfStructure(structure.statements, callback);
-}
-
-/** @generated */
 function forConstructorDeclarationOverload<TStructure>(structure: ConstructorDeclarationOverloadStructure, callback: (structure: Structures) => TStructure | void): TStructure | undefined {
   return forSignaturedDeclaration(structure, callback)
     || forTypeParameteredNode(structure, callback)
@@ -206,6 +216,11 @@ function forConstructSignatureDeclaration<TStructure>(structure: ConstructSignat
   return forJSDocableNode(structure, callback)
     || forSignaturedDeclaration(structure, callback)
     || forTypeParameteredNode(structure, callback);
+}
+
+/** @generated */
+function forDefaultClause<TStructure>(structure: DefaultClauseStructure, callback: (structure: Structures) => TStructure | void): TStructure | undefined {
+  return forStatementedNode(structure, callback);
 }
 
 /** @generated */
