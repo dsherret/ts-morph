@@ -2551,6 +2551,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   {
     // automatically generated: run `deno task code-generate` to update
     switch (node?.getKind()) {
+      case SyntaxKind.BindingElement:
       case SyntaxKind.CallSignature:
       case SyntaxKind.ClassDeclaration:
       case SyntaxKind.ClassStaticBlockDeclaration:

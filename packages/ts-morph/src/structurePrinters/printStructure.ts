@@ -175,6 +175,11 @@ function printStructureByKind(writer: CodeBlockWriter, factory: StructurePrinter
       factory.forVariableDeclaration().printText(writer, structure);
       break;
 
+    // binding
+    case StructureKind.BindingElement:
+      factory.forBindingElement().printText(writer, structure);
+      break;
+
     // decorator
     case StructureKind.Decorator:
       factory.forDecorator().printText(writer, structure);

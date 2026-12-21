@@ -447,7 +447,7 @@ export function createSourceFile(
   scriptKind?: ScriptKindValue,
 ): TsgoSourceFile {
   const api = getScratchApi();
-  const retained = api.createSourceFile(fileName, sourceText, scriptKind == null ? {} : { scriptKind });
+  const retained = api.createSourceFile(fileName || "/__anonymous__.ts", sourceText, scriptKind == null ? {} : { scriptKind });
   const slot = scratchIndex;
   scratchIndex = (scratchIndex + 1) % scratchFileLimit;
   scratchLeases[slot]?.dispose();

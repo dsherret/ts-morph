@@ -1,11 +1,182 @@
-import { ts } from "@ts-morph/common";
+import { ArrayUtils, errors, StringUtils, SyntaxKind, ts } from "@ts-morph/common";
+import { getNodesToReturn, insertIntoCommaSeparatedNodes, verifyAndGetIndex } from "../../../manipulation";
+import { BindingElementStructure, OptionalKind } from "../../../structures";
+import { WriterFunction } from "../../../types";
+import { getNodeByNameOrFindFunction, getNotFoundErrorMessageForNameOrFindFunction } from "../../../utils";
 import { Node } from "../common";
+import { BindingElement } from "./BindingElement";
 
 export class ObjectBindingPattern extends Node<ts.ObjectBindingPattern> {
   /**
+   * Gets an element by name or returns undefined if it doesn't exist.
+   * @param name - Name of the binding element.
+   */
+  getElement(name: string): BindingElement | undefined;
+  /**
+   * Gets an element by a find function or returns undefined if it doesn't exist.
+   * @param findFunction - Function to use to find the binding element.
+   */
+  getElement(findFunction: (element: BindingElement) => boolean): BindingElement | undefined;
+  /** @internal */
+  getElement(nameOrFindFunction: string | ((element: BindingElement) => boolean)): BindingElement | undefined;
+  getElement(nameOrFindFunction: string | ((element: BindingElement) => boolean)): BindingElement | undefined {
+    return getNodeByNameOrFindFunction(this.getElements(), nameOrFindFunction);
+  }
+
+  /**
+   * Gets an element by name or throws if it doesn't exist.
+   * @param name - Name of the binding element.
+   * @param message - Optional error message.
+   */
+  getElementOrThrow(name: string, message?: string | (() => string)): BindingElement;
+  /**
+   * Gets an element by a find function or throws if it doesn't exist.
+   * @param findFunction - Function to use to find the binding element.
+   * @param message - Optional error message.
+   */
+  getElementOrThrow(findFunction: (element: BindingElement) => boolean, message?: string | (() => string)): BindingElement;
+  getElementOrThrow(
+    nameOrFindFunction: string | ((element: BindingElement) => boolean),
+    message?: string | (() => string),
+  ): BindingElement {
+    return errors.throwIfNullOrUndefined(
+      this.getElement(nameOrFindFunction),
+      message ?? (() => getNotFoundErrorMessageForNameOrFindFunction("binding element", nameOrFindFunction)),
+      this,
+    );
+  }
+
+  /**
    * Gets the object binding pattern's elements.
    */
-  getElements() {
+  getElements(): BindingElement[] {
     return this.compilerNode.elements.map(e => this._getNodeFromCompilerNode(e));
   }
+
+  /**
+   * Adds an element to the object binding pattern.
+   * @param structureOrText - Structure, text, or writer function to add as an element.
+   * @param options - Options.
+   */
+  addElement(
+    structureOrText: OptionalKind<BindingElementStructure> | string | WriterFunction,
+    options?: { useNewLines?: boolean },
+  ): BindingElement {
+    return this.addElements([structureOrText], options)[0];
+  }
+
+  /**
+   * Adds elements to the object binding pattern.
+   * @param structuresOrTexts - Structures, texts, or writer function to add as elements.
+   * @param options - Options.
+   */
+  addElements(
+    structuresOrTexts: ReadonlyArray<OptionalKind<BindingElementStructure> | string | WriterFunction> | string | WriterFunction,
+    options?: { useNewLines?: boolean },
+  ): BindingElement[] {
+    return this.insertElements(this.compilerNode.elements.length, structuresOrTexts, options);
+  }
+
+  /**
+   * Inserts an element into the object binding pattern.
+   * @param index - Child index to insert at.
+   * @param structureOrText - Structure, text, or writer function to insert as an element.
+   * @param options - Options.
+   */
+  insertElement(
+    index: number,
+    structureOrText: OptionalKind<BindingElementStructure> | string | WriterFunction,
+    options?: { useNewLines?: boolean },
+  ): BindingElement {
+    return this.insertElements(index, [structureOrText], options)[0];
+  }
+
+  /**
+   * Inserts elements into the object binding pattern.
+   * @param index - Child index to insert at.
+   * @param structuresOrTexts - Structures, texts, or writer function to insert as elements.
+   * @param options - Options.
+   */
+  insertElements(
+    index: number,
+    structuresOrTexts: ReadonlyArray<OptionalKind<BindingElementStructure> | string | WriterFunction> | string | WriterFunction,
+    options: { useNewLines?: boolean } = {},
+  ): BindingElement[] {
+    if (typeof structuresOrTexts === "string") {
+      if (StringUtils.isNullOrWhitespace(structuresOrTexts))
+        return [];
+    } else if (!(structuresOrTexts instanceof Function) && ArrayUtils.isNullOrEmpty(structuresOrTexts)) {
+      return [];
+    }
+
+    const elements = this.getElements();
+    index = verifyAndGetIndex(index, elements.length);
+    const useNewLines = getUseNewLines(this, elements, options);
+
+    const writer = useNewLines ? this._getWriterWithChildIndentation() : this._getWriterWithQueuedChildIndentation();
+    const structurePrinter = this._context.structurePrinterFactory.forBindingElement();
+    structurePrinter.printTexts(writer, structuresOrTexts, { useNewLines });
+
+    const newText = writer.toString();
+    if (StringUtils.isNullOrWhitespace(newText))
+      return [];
+
+    // a rest element cannot have a trailing comma in JS/TS
+    const useTrailingCommas = useNewLines
+      && this._context.manipulationSettings.getUseTrailingCommas()
+      && !endsWithRestElement(newText);
+
+    insertIntoCommaSeparatedNodes({
+      parent: this.getFirstChildByKindOrThrow(SyntaxKind.SyntaxList),
+      currentNodes: elements,
+      insertIndex: index,
+      newText,
+      useNewLines,
+      surroundWithSpaces: this._context.getFormatCodeSettings().insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces,
+      useTrailingCommas,
+    });
+
+    return getNodesToReturn(elements, this.getElements(), index, false);
+  }
+
+  /**
+   * Gets the indentation level of the current node.
+   */
+  override getIndentationLevel() {
+    // ts's getIndentationAtPosition at `{` treats the pattern as a continuation of its declaration, adding an extra level
+    const indentationText = this._context.manipulationSettings.getIndentationText();
+    return this._context.languageService.getIdentationAtPosition(this._sourceFile, this.getStartLinePos()) / indentationText.length;
+  }
+}
+
+function getUseNewLines(node: ObjectBindingPattern, elements: BindingElement[], options: { useNewLines?: boolean }) {
+  if (options.useNewLines != null)
+    return options.useNewLines;
+  if (elements.length === 0)
+    return node.getStartLineNumber() !== node.getEndLineNumber();
+  if (elements.length === 1)
+    return elements[0].getStartLineNumber() !== node.getStartLineNumber();
+
+  let previousEndLine = elements[0].getEndLineNumber();
+  for (let i = 1; i < elements.length; i++) {
+    const currentStartLine = elements[i].getStartLineNumber();
+    if (previousEndLine === currentStartLine)
+      return false;
+    previousEndLine = elements[i].getEndLineNumber();
+  }
+  return true;
+}
+
+function endsWithRestElement(text: string) {
+  if (!text.includes("..."))
+    return false;
+
+  const sourceFile = ts.createSourceFile("", `const {${text}\n} = x;`, ts.ScriptTarget.Latest);
+  const statement = sourceFile.statements[0];
+  if (statement != null && ts.isVariableStatement(statement)) {
+    const name = statement.declarationList.declarations[0]?.name;
+    if (name != null && ts.isObjectBindingPattern(name) && name.elements.length > 0)
+      return name.elements[name.elements.length - 1].dotDotDotToken != null;
+  }
+  return false;
 }

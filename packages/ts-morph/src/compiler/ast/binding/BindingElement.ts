@@ -1,7 +1,12 @@
-import { errors, ts } from "@ts-morph/common";
-import { removeCommaSeparatedChild } from "../../../manipulation";
+import { errors, nameof, StringUtils, SyntaxKind, ts } from "@ts-morph/common";
+import { insertIntoParentTextRange, removeChildren, removeCommaSeparatedChild } from "../../../manipulation";
+import { BindingElementSpecificStructure, BindingElementStructure, StructureKind } from "../../../structures";
+import { WriterFunction } from "../../../types";
+import { getTextFromStringOrWriter } from "../../../utils";
 import { PropertyName } from "../aliases";
 import { BindingNamedNode, ChildOrderableNode, DotDotDotTokenableNode, InitializerExpressionableNode } from "../base";
+import { callBaseGetStructure } from "../callBaseGetStructure";
+import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
 
 const createBase = <T extends typeof Node>(ctor: T) => ChildOrderableNode(DotDotDotTokenableNode(InitializerExpressionableNode(BindingNamedNode(ctor))));
@@ -65,9 +70,195 @@ export class BindingElement extends BindingElementBase<ts.BindingElement> {
   }
 
   /**
+   * Sets the property name.
+   * @param propertyName - Property name to set. Removes the property name if empty or whitespace.
+   */
+  setPropertyName(propertyName: string): this {
+    if (StringUtils.isNullOrWhitespace(propertyName))
+      return this.removePropertyName();
+
+    if (this.isRest())
+      throw new errors.InvalidOperationError("Cannot set a property name on a rest binding element.");
+
+    if (Node.isArrayBindingPattern(this.getParent()))
+      throw new errors.InvalidOperationError("Cannot set a property name on a binding element in an array binding pattern.");
+
+    const propertyNameNode = this.getPropertyNameNode();
+    if (propertyNameNode == null) {
+      insertIntoParentTextRange({
+        insertPos: this.getNameNode().getStart(),
+        parent: this,
+        newText: `${propertyName}: `,
+      });
+    } else if (propertyNameNode.getText() !== propertyName) {
+      propertyNameNode.replaceWithText(propertyName);
+    }
+
+    return this;
+  }
+
+  /**
+   * Removes the property name.
+   */
+  removePropertyName(): this {
+    const propertyNameNode = this.getPropertyNameNode();
+    if (propertyNameNode == null)
+      return this;
+
+    const nameNode = this.getNameNode();
+    if (Node.isObjectBindingPattern(nameNode) || Node.isArrayBindingPattern(nameNode))
+      throw new errors.InvalidOperationError("Cannot remove the property name when the binding element's name is a binding pattern.");
+
+    removeChildren({
+      children: [propertyNameNode, this.getFirstChildByKindOrThrow(SyntaxKind.ColonToken)],
+      removeFollowingSpaces: true,
+      removeFollowingNewLines: true,
+    });
+    return this;
+  }
+
+  /**
+   * Sets the initializer.
+   * @param textOrWriterFunction - Text or writer function to set for the initializer.
+   */
+  override setInitializer(textOrWriterFunction: string | WriterFunction): this {
+    if (this.isRest())
+      throw new errors.InvalidOperationError("Cannot set an initializer on a rest binding element.");
+
+    super.setInitializer(textOrWriterFunction);
+    return this;
+  }
+
+  /**
+   * Gets if this is a rest binding element (ex. `...rest`).
+   */
+  isRest(): boolean {
+    return this.compilerNode.dotDotDotToken != null;
+  }
+
+  /**
+   * Sets if this is a rest binding element.
+   * @param value - Whether this should be a rest binding element.
+   */
+  setIsRest(value: boolean): this {
+    if (this.isRest() === value)
+      return this;
+
+    if (value) {
+      if (this.getPropertyNameNode() != null)
+        throw new errors.InvalidOperationError("Cannot set a binding element with a property name as a rest element.");
+      if (this.hasInitializer())
+        throw new errors.InvalidOperationError("Cannot set a binding element with an initializer as a rest element.");
+
+      insertIntoParentTextRange({
+        insertPos: this.getNameNode().getStart(),
+        parent: this,
+        newText: "...",
+      });
+    } else {
+      removeChildren({ children: [this.getDotDotDotTokenOrThrow()] });
+    }
+
+    return this;
+  }
+
+  /**
    * Removes this binding element.
    */
   remove() {
     removeCommaSeparatedChild(this);
   }
+
+  /**
+   * Sets the node from a structure.
+   * @param structure - Structure to set the node with.
+   */
+  set(structure: Partial<BindingElementStructure>): this {
+    const parent = this.getParent();
+    const hasPropertyNameProp = Object.prototype.hasOwnProperty.call(structure, nameof(structure, "propertyName"));
+    const settingPropertyName = structure.propertyName != null && !StringUtils.isNullOrWhitespace(structure.propertyName);
+    const removingPropertyName = (structure.propertyName == null && hasPropertyNameProp)
+      || (structure.propertyName != null && StringUtils.isNullOrWhitespace(structure.propertyName));
+    const willHavePropertyName = settingPropertyName || (!removingPropertyName && this.getPropertyNameNode() != null);
+
+    const hasInitializerProp = Object.prototype.hasOwnProperty.call(structure, nameof(structure, "initializer"));
+    let resolvedInitializer: string | undefined;
+    if (structure.initializer != null) {
+      // use an unindented writer here because InitializerExpressionableNode#setInitializer applies queued child indentation
+      resolvedInitializer = getTextFromStringOrWriter(this._getWriter(), structure.initializer);
+      errors.throwIfWhitespaceOrNotString(resolvedInitializer, "initializer");
+    }
+    const willHaveInitializer = resolvedInitializer != null || (!hasInitializerProp && this.hasInitializer());
+
+    const willBeRest = structure.isRest ?? this.isRest();
+    const nameNode = this.getNameNode();
+    const willNameBeBindingPattern = structure.name != null
+      ? isBindingPatternText(structure.name)
+      : Node.isObjectBindingPattern(nameNode) || Node.isArrayBindingPattern(nameNode);
+
+    if (settingPropertyName && Node.isArrayBindingPattern(parent))
+      throw new errors.InvalidOperationError("Cannot set a property name on a binding element in an array binding pattern.");
+
+    if (willBeRest && willHavePropertyName) {
+      throw new errors.InvalidOperationError(
+        this.isRest() && settingPropertyName && structure.isRest !== false
+          ? "Cannot set a property name on a rest binding element."
+          : "Cannot set a binding element with a property name as a rest element.",
+      );
+    }
+
+    if (willBeRest && willHaveInitializer) {
+      throw new errors.InvalidOperationError(
+        this.isRest() && resolvedInitializer != null && structure.isRest !== false
+          ? "Cannot set an initializer on a rest binding element."
+          : "Cannot set a binding element with an initializer as a rest element.",
+      );
+    }
+
+    if (!willHavePropertyName && willNameBeBindingPattern && Node.isObjectBindingPattern(parent)) {
+      throw new errors.InvalidOperationError(
+        removingPropertyName
+          ? "Cannot remove the property name when the binding element's name is a binding pattern."
+          : "Cannot set a binding pattern name without a property name in an object binding pattern.",
+      );
+    }
+
+    if (structure.isRest === false)
+      this.setIsRest(false);
+
+    // set propertyName before changing name so nested binding patterns (ex. `{ b }`) remain valid syntax
+    if (settingPropertyName)
+      this.setPropertyName(structure.propertyName!);
+
+    // pass the already-resolved initializer string so WriterFunction initializers are invoked once
+    const baseStructure = resolvedInitializer != null ? { ...structure, initializer: resolvedInitializer } : structure;
+    callBaseSet(BindingElementBase.prototype, this, baseStructure);
+
+    // remove propertyName after changing name so switching from a nested binding pattern to an identifier stays valid
+    if (removingPropertyName)
+      this.removePropertyName();
+
+    if (structure.isRest)
+      this.setIsRest(true);
+
+    return this;
+  }
+
+  /**
+   * Gets the structure equivalent to this node.
+   */
+  getStructure(): BindingElementStructure {
+    const propertyNameNode = this.getPropertyNameNode();
+    return callBaseGetStructure<BindingElementSpecificStructure>(BindingElementBase.prototype, this, {
+      kind: StructureKind.BindingElement,
+      propertyName: propertyNameNode?.getText(),
+      isRest: this.isRest(),
+    }) as any as BindingElementStructure;
+  }
+}
+
+function isBindingPatternText(text: string) {
+  const scanner = ts.createScanner(true, undefined, text);
+  const token = scanner.scan();
+  return token === SyntaxKind.OpenBraceToken || token === SyntaxKind.OpenBracketToken;
 }
