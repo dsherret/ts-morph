@@ -11,11 +11,13 @@ export class RenameLocationTextManipulator implements TextManipulator {
   }
 
   getNewText(inputText: string) {
-    if (this.#renameLocations.length === 0)
+    const locations = this.#renameLocations;
+    const len = locations.length;
+    if (len === 0)
       return inputText;
 
-    if (this.#renameLocations.length === 1) {
-      const renameLocation = this.#renameLocations[0];
+    if (len === 1) {
+      const renameLocation = locations[0];
       const start = getSpanStart(renameLocation);
       const end = start + getSpanLength(renameLocation);
       if (end > inputText.length)
@@ -25,8 +27,32 @@ export class RenameLocationTextManipulator implements TextManipulator {
       return inputText.substring(0, start) + prefix + this.#newName + suffix + inputText.substring(end);
     }
 
+    // fast path when locations are already strictly ascending and non-overlapping
+    if (isStrictlyAscendingNonOverlapping(locations, inputText.length)) {
+      const parts: string[] = [];
+      let currentPos = 0;
+      for (let i = 0; i < len; i++) {
+        const renameLocation = locations[i];
+        const start = getSpanStart(renameLocation);
+        const end = start + getSpanLength(renameLocation);
+        if (start > currentPos)
+          parts.push(inputText.substring(currentPos, start));
+        const prefix = renameLocation.getPrefixText();
+        if (prefix)
+          parts.push(prefix);
+        parts.push(this.#newName);
+        const suffix = renameLocation.getSuffixText();
+        if (suffix)
+          parts.push(suffix);
+        currentPos = end;
+      }
+      if (currentPos < inputText.length)
+        parts.push(inputText.substring(currentPos));
+      return parts.join("");
+    }
+
     // get the rename locations in reverse order
-    const renameLocations = this.#renameLocations.slice().sort(compareRenameLocationsDesc);
+    const renameLocations = locations.slice().sort(compareRenameLocationsDesc);
     const parts: string[] = [];
     let currentPos = inputText.length;
     let prevStart: number | undefined;
@@ -68,6 +94,21 @@ export class RenameLocationTextManipulator implements TextManipulator {
 
     return "..." + newText.substring(getSpanStart(this.#renameLocations[0]));
   }
+}
+
+function isStrictlyAscendingNonOverlapping(locations: RenameLocation[], textLength: number) {
+  let prevStart = -1;
+  let prevEnd = 0;
+  for (let i = 0; i < locations.length; i++) {
+    const loc = locations[i];
+    const start = getSpanStart(loc);
+    const end = start + getSpanLength(loc);
+    if (start <= prevStart || start < prevEnd || end > textLength)
+      return false;
+    prevStart = start;
+    prevEnd = end;
+  }
+  return true;
 }
 
 function compareRenameLocationsDesc(a: RenameLocation, b: RenameLocation) {

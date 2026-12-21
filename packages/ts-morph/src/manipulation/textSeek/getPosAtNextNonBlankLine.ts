@@ -1,11 +1,15 @@
+import { CharCodes } from "../../utils";
+
 export function getPosAtNextNonBlankLine(text: string, pos: number) {
+  const len = text.length;
   let newPos = pos;
-  for (let i = pos; i < text.length; i++) {
-    if (text[i] === " " || text[i] === "\t")
+  for (let i = pos; i < len; i++) {
+    const ch = text.charCodeAt(i);
+    if (ch === CharCodes.SPACE || ch === CharCodes.TAB)
       continue;
-    if (text[i] === "\r" && text[i + 1] === "\n" || text[i] === "\n") {
+    if (ch === CharCodes.NEWLINE || (ch === CharCodes.CARRIAGE_RETURN && text.charCodeAt(i + 1) === CharCodes.NEWLINE)) {
       newPos = i + 1;
-      if (text[i] === "\r") {
+      if (ch === CharCodes.CARRIAGE_RETURN) {
         i++;
         newPos++;
       }

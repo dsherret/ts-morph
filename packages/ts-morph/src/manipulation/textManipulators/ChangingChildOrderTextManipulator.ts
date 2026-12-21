@@ -1,6 +1,7 @@
 import { SyntaxKind, ts } from "@ts-morph/common";
 import { Node } from "../../compiler";
 import { FormattingKind } from "../formatting";
+import { hasPotentialTrailingComment } from "../helpers";
 import { getPosAtNextNonBlankLine } from "../textSeek";
 import { getSpacingBetweenNodes } from "./getSpacingBetweenNodes";
 import { TextManipulator } from "./TextManipulator";
@@ -25,12 +26,17 @@ export class ChangingChildOrderTextManipulator<TParentNode extends Node> impleme
     const compilerChildren = parent._getCompilerChildren();
     const childCount = compilerChildren.length;
     const newLineKind = parent._context.manipulationSettings.getNewLineKindAsString();
+    const twoNewLines = newLineKind + newLineKind;
     const fullText = inputText;
     const isParentSourceFile = parent.compilerNode.parent?.kind === SyntaxKind.SourceFile;
-    const movingNodeStart = getPosAtNextNonBlankLine(fullText, getBoundary(oldIndex));
-    const movingNodeText = fullText.substring(movingNodeStart, getBoundary(oldIndex + 1));
     const lowerIndex = Math.min(newIndex, oldIndex);
     const upperIndex = Math.max(newIndex, oldIndex);
+    const lowerBoundary = getBoundary(lowerIndex);
+    const upperEndBoundary = getBoundary(upperIndex + 1);
+    const oldStartBoundary = oldIndex === lowerIndex ? lowerBoundary : getBoundary(oldIndex);
+    const oldEndBoundary = oldIndex === upperIndex ? upperEndBoundary : getBoundary(oldIndex + 1);
+    const movingNodeStart = getPosAtNextNonBlankLine(fullText, oldStartBoundary);
+    const movingNodeText = fullText.substring(movingNodeStart, oldEndBoundary);
 
     let finalText = "";
     fillPrefixText();
@@ -43,7 +49,7 @@ export class ChangingChildOrderTextManipulator<TParentNode extends Node> impleme
     // a declaration's pos can include preceding standalone comments and trailing comments on the previous line
     function getBoundary(index: number) {
       const basePos = index === 0 ? parent.getPos() : compilerChildren[index - 1].end;
-      if (index === 0 && isParentSourceFile)
+      if ((index === 0 && isParentSourceFile) || !hasPotentialTrailingComment(fullText, basePos))
         return basePos;
 
       const trailingComments = ts.getTrailingCommentRanges(fullText, basePos);
@@ -70,7 +76,7 @@ export class ChangingChildOrderTextManipulator<TParentNode extends Node> impleme
     }
 
     function fillPrefixText() {
-      finalText += fullText.substring(0, getBoundary(lowerIndex));
+      finalText += fullText.substring(0, lowerBoundary);
 
       if (lowerIndex === 0 && !isParentSourceFile)
         finalText += newLineKind;
@@ -80,11 +86,11 @@ export class ChangingChildOrderTextManipulator<TParentNode extends Node> impleme
       let startPos: number;
       let endPos: number;
       if (lowerIndex === oldIndex) {
-        startPos = getPosAtNextNonBlankLine(fullText, getBoundary(lowerIndex + 1));
-        endPos = getBoundary(upperIndex + 1);
+        startPos = getPosAtNextNonBlankLine(fullText, oldEndBoundary);
+        endPos = upperEndBoundary;
       } else {
-        startPos = getPosAtNextNonBlankLine(fullText, getBoundary(lowerIndex));
-        endPos = getBoundary(upperIndex);
+        startPos = getPosAtNextNonBlankLine(fullText, lowerBoundary);
+        endPos = oldStartBoundary;
       }
       finalText += fullText.substring(startPos, endPos);
     }
@@ -92,7 +98,7 @@ export class ChangingChildOrderTextManipulator<TParentNode extends Node> impleme
     function fillSuffixText() {
       if (childCount - 1 === upperIndex && !isParentSourceFile)
         finalText += newLineKind;
-      finalText += fullText.substring(getPosAtNextNonBlankLine(fullText, getBoundary(upperIndex + 1)));
+      finalText += fullText.substring(getPosAtNextNonBlankLine(fullText, upperEndBoundary));
     }
 
     function fillTextForIndex(index: number) {
@@ -132,7 +138,6 @@ export class ChangingChildOrderTextManipulator<TParentNode extends Node> impleme
         nextSibling,
       });
 
-      const twoNewLines = newLineKind + newLineKind;
       if (spacing === twoNewLines) {
         if (finalText.endsWith(twoNewLines))
           return;

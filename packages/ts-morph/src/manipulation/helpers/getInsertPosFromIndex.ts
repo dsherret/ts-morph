@@ -6,15 +6,20 @@ import { getPosAtStartOfLineOrNonWhitespace } from "../textSeek";
 /**
  * Gets the insert pos from an index.
  */
-export function getInsertPosFromIndex(index: number, syntaxList: SyntaxList, children: Node[]) {
+export function getInsertPosFromIndex(index: number, syntaxList: SyntaxList, children: Node[], isChildSyntaxList?: boolean) {
   if (index === 0)
-    return getInsertPosAtStart(syntaxList);
+    return getInsertPosAtStart(syntaxList, isChildSyntaxList);
   return children[index - 1].getEnd();
 }
 
-export function getInsertPosFromCompilerChildren(index: number, syntaxList: SyntaxList, compilerChildren: readonly ts.Node[]) {
+export function getInsertPosFromCompilerChildren(
+  index: number,
+  syntaxList: SyntaxList,
+  compilerChildren: readonly ts.Node[],
+  isChildSyntaxList?: boolean,
+) {
   if (index === 0)
-    return getInsertPosAtStart(syntaxList);
+    return getInsertPosAtStart(syntaxList, isChildSyntaxList);
   return compilerChildren[index - 1].end;
 }
 
@@ -45,7 +50,7 @@ export function getEndPosFromNextChild(parent: Node, nextChild: Node | undefined
   return getPosAtStartOfLineOrNonWhitespace(fullText, endPos);
 }
 
-function getInsertPosAtStart(syntaxList: SyntaxList) {
+function getInsertPosAtStart(syntaxList: SyntaxList, isChildSyntaxList?: boolean) {
   const parent = syntaxList.getParentOrThrow();
   if (Node.isSourceFile(parent))
     return 0;
@@ -56,7 +61,7 @@ function getInsertPosAtStart(syntaxList: SyntaxList) {
     return colonToken.end;
   }
 
-  const isInline = Node.isUnionTypeNode(parent) || Node.isIntersectionTypeNode(parent) || syntaxList !== parent.getChildSyntaxList();
+  const isInline = Node.isUnionTypeNode(parent) || Node.isIntersectionTypeNode(parent) || (!isChildSyntaxList && syntaxList !== parent.getChildSyntaxList());
   if (isInline)
     return syntaxList.getStart();
 

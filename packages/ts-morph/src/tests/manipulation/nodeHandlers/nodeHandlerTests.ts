@@ -1,7 +1,13 @@
 import { SyntaxKind, ts } from "@ts-morph/common";
 import { expect } from "chai";
 import { ExtendedParser } from "../../../compiler/ast/utils";
-import { insertIntoBracesOrSourceFileWithGetChildren, insertIntoTextRange, removeCommaSeparatedChild, replaceNodeText } from "../../../manipulation";
+import {
+  insertIntoBracesOrSourceFileWithGetChildren,
+  insertIntoParentTextRange,
+  insertIntoTextRange,
+  removeCommaSeparatedChild,
+  replaceNodeText,
+} from "../../../manipulation";
 import { Project } from "../../../Project";
 import { MethodDeclarationStructure, StructureKind } from "../../../structures";
 
@@ -170,5 +176,61 @@ describe("NodeHandler invariants", () => {
     expect(compilerFactory.hasCompilerNode(remainingElements[1])).to.be.false;
     expect(compilerFactory.hasCompilerNode(remainingElements[2])).to.be.false;
     expect(compilerFactory.hasCompilerNode(remainingElements[3])).to.be.false;
+  });
+
+  it("should reconcile wrapped siblings and their wrapped descendants before and after an edited parent", () => {
+    const sf = getSourceFile("class A { a() { return 1; } }\nclass B { b() {} }\nclass C { c() { return 2; } }");
+    const classA = sf.getClassOrThrow("A");
+    const methodA = classA.getMethodOrThrow("a");
+    const returnA = methodA.getBodyOrThrow().getFirstDescendantByKindOrThrow(SyntaxKind.ReturnStatement);
+    const classB = sf.getClassOrThrow("B");
+    const classC = sf.getClassOrThrow("C");
+    const methodC = classC.getMethodOrThrow("c");
+    const returnC = methodC.getBodyOrThrow().getFirstDescendantByKindOrThrow(SyntaxKind.ReturnStatement);
+
+    classB.addMethod({ name: "added", statements: "return 0;" });
+
+    expect(classA.wasForgotten()).to.be.false;
+    expect(methodA.wasForgotten()).to.be.false;
+    expect(returnA.wasForgotten()).to.be.false;
+    expect(returnA.getText()).to.equal("return 1;");
+    expect(classC.wasForgotten()).to.be.false;
+    expect(methodC.wasForgotten()).to.be.false;
+    expect(returnC.wasForgotten()).to.be.false;
+    expect(returnC.getText()).to.equal("return 2;");
+  });
+
+  it("should preserve wrapped comment nodes in sibling containers during straight replacement", () => {
+    const sf = getSourceFile("function f() {\n  // keep me\n  const x = 1;\n}\nconst y = 2;");
+    const fn = sf.getFunctionOrThrow("f");
+    const [comment, stmt] = fn.getStatementsWithComments();
+
+    sf.addStatements("const z = 3;");
+
+    expect(comment.wasForgotten()).to.be.false;
+    expect(comment.getText()).to.equal("// keep me");
+    expect(stmt.wasForgotten()).to.be.false;
+    expect(stmt.getText()).to.equal("const x = 1;");
+  });
+
+  it("should forget multiple replacingNodes in RangeParentHandler", () => {
+    const sf = getSourceFile("const a = 1;\nconst b = 2;\nconst c = 3;\nconst d = 4;");
+    const [a, b, c, d] = sf.getStatements();
+
+    insertIntoParentTextRange({
+      parent: sf.getChildSyntaxListOrThrow(),
+      insertPos: b.getStart(),
+      newText: "const b2 = 20;\nconst c2 = 30;",
+      replacing: {
+        textLength: c.getEnd() - b.getStart(),
+        nodes: [b, c],
+      },
+    });
+
+    expect(a.wasForgotten()).to.be.false;
+    expect(b.wasForgotten()).to.be.true;
+    expect(c.wasForgotten()).to.be.true;
+    expect(d.wasForgotten()).to.be.false;
+    expect(d.getText()).to.equal("const d = 4;");
   });
 });

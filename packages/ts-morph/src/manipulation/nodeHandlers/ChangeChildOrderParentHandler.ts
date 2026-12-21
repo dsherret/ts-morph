@@ -17,7 +17,7 @@ export interface ChangeChildOrderParentHandlerOptions {
  */
 export class ChangeChildOrderParentHandler implements NodeHandler {
   readonly #compilerFactory: CompilerFactory;
-  readonly #straightReplacementNodeHandler: NodeHandler;
+  readonly #straightReplacementNodeHandler: StraightReplacementNodeHandler;
   readonly #helper: NodeHandlerHelper;
   readonly #oldIndex: number;
   readonly #newIndex: number;
@@ -48,7 +48,7 @@ export class ChangeChildOrderParentHandler implements NodeHandler {
     if (currentNode.compilerNode.parent?.kind === SyntaxKind.SourceFile) {
       const currentEof = currentSourceFile.endOfFileToken;
       const wrappedEof = this.#compilerFactory.getExistingNodeFromCompilerNode(currentEof);
-      if (wrappedEof != null && wrappedEof._hasWrappedChildren())
+      if (wrappedEof != null && wrappedEof._wrappedChildCount > 0)
         this.#handleRealChildWithPossibleJsDocShift(currentEof, newSourceFile.endOfFileToken, currentSourceFile, newSourceFile);
     }
 
@@ -62,6 +62,15 @@ export class ChangeChildOrderParentHandler implements NodeHandler {
     skipCommas: boolean,
     newSourceFile: ts.SourceFile,
   ) {
+    if (!skipCommas && !hasAnyComment(currentItems) && !hasAnyComment(newItems)) {
+      errors.throwIfNotEqual(newItems.length, currentItems.length, "New children length should match the old children length.");
+      const oldIndex = this.#oldIndex;
+      const newIndex = this.#newIndex;
+      for (let i = 0; i < newItems.length; i++)
+        this.#handleRealChildWithPossibleJsDocShift(currentItems[getReorderedIndex(i, oldIndex, newIndex)], newItems[i], currentSourceFile, newSourceFile);
+      return;
+    }
+
     const expectedOrder = this.#getChildrenInNewOrder(currentItems, skipCommas);
     const { realChildren: expectedRealChildren, commentBuckets: expectedCommentBuckets } = partitionChildren(expectedOrder, false);
     const { realChildren: newRealChildren, commentBuckets: newCommentBuckets } = partitionChildren(newItems, skipCommas);
@@ -96,7 +105,7 @@ export class ChangeChildOrderParentHandler implements NodeHandler {
 
     if (areCommentBucketsEqual(expectedBucket, newBucket, currentSourceFile, newSourceFile)) {
       for (let i = 0; i < newBucket.length; i++)
-        this.#helper.handleForValues(this.#straightReplacementNodeHandler, expectedBucket[i], newBucket[i], newSourceFile, currentSourceFile);
+        this.#straightReplacementNodeHandler.handleCompilerNode(expectedBucket[i], newBucket[i], currentSourceFile, newSourceFile);
       return;
     }
 
@@ -114,7 +123,7 @@ export class ChangeChildOrderParentHandler implements NodeHandler {
         }
       }
       if (matchIndex !== -1) {
-        this.#helper.handleForValues(this.#straightReplacementNodeHandler, currentComment, newBucket[matchIndex], newSourceFile, currentSourceFile);
+        this.#straightReplacementNodeHandler.handleCompilerNode(currentComment, newBucket[matchIndex], currentSourceFile, newSourceFile);
         newCommentIndex = matchIndex + 1;
       } else {
         this.#helper.forgetNodeIfNecessary(currentComment, currentSourceFile);
@@ -129,32 +138,37 @@ export class ChangeChildOrderParentHandler implements NodeHandler {
     newSourceFile: ts.SourceFile,
   ) {
     const currentChild = this.#compilerFactory.getExistingNodeFromCompilerNode(currentCompilerNode);
-    if (currentChild == null || !currentChild._hasWrappedChildren() || currentChild.getKind() !== newCompilerNode.kind) {
-      this.#helper.handleForValues(this.#straightReplacementNodeHandler, currentCompilerNode, newCompilerNode, newSourceFile, currentSourceFile);
+    if (
+      currentChild == null
+      || !(currentChild._wrappedChildCount > 0 || currentCompilerNode.kind === SyntaxKind.SyntaxList)
+      || currentCompilerNode.kind !== newCompilerNode.kind
+    ) {
+      this.#straightReplacementNodeHandler.handleCompilerNode(currentCompilerNode, newCompilerNode, currentSourceFile, newSourceFile);
       return;
     }
 
-    const oldChildren = ExtendedParser.hasParsedTokens(currentCompilerNode)
+    const oldJsDocs = (currentCompilerNode as ts.Node & { jsDoc?: ts.NodeArray<ts.JSDoc> }).jsDoc;
+    const newJsDocs = (newCompilerNode as ts.Node & { jsDoc?: ts.NodeArray<ts.JSDoc> }).jsDoc;
+    const oldJsDocLen = oldJsDocs?.length ?? 0;
+    const newJsDocLen = newJsDocs?.length ?? 0;
+    if (oldJsDocLen === 0 && newJsDocLen === 0) {
+      this.#straightReplacementNodeHandler.handleCompilerNode(currentCompilerNode, newCompilerNode, currentSourceFile, newSourceFile);
+      return;
+    }
+    if (oldJsDocLen === newJsDocLen && areLeadingJsDocsMatching(oldJsDocs!, newJsDocs!, oldJsDocLen, currentSourceFile, newSourceFile)) {
+      this.#straightReplacementNodeHandler.handleCompilerNode(currentCompilerNode, newCompilerNode, currentSourceFile, newSourceFile);
+      return;
+    }
+
+    const hasParsedTokens = ExtendedParser.hasParsedTokens(currentCompilerNode);
+    const oldChildren = hasParsedTokens
       ? ExtendedParser.getCompilerChildren(currentCompilerNode, currentSourceFile)
       : ExtendedParser.getCompilerForEachChildrenWithJsDoc(currentCompilerNode, currentSourceFile);
-    const newChildren = ExtendedParser.hasParsedTokens(currentCompilerNode)
+    const newChildren = hasParsedTokens
       ? ExtendedParser.getCompilerChildren(newCompilerNode, newSourceFile)
       : ExtendedParser.getCompilerForEachChildrenWithJsDoc(newCompilerNode, newSourceFile);
     const oldJsDocCount = countLeadingJsDocs(oldChildren);
     const newJsDocCount = countLeadingJsDocs(newChildren);
-
-    if (oldJsDocCount === newJsDocCount && areLeadingJsDocsMatching(oldChildren, newChildren, oldJsDocCount, currentSourceFile, newSourceFile)) {
-      if (oldChildren.length !== newChildren.length) {
-        throw new Error(
-          `Error replacing tree: The children of the old and new trees were expected to have the `
-            + `same count (${oldChildren.length}:${newChildren.length}).`,
-        );
-      }
-      for (let i = 0; i < oldChildren.length; i++)
-        this.#helper.handleForValues(this.#straightReplacementNodeHandler, oldChildren[i], newChildren[i], newSourceFile, currentSourceFile);
-      this.#compilerFactory.replaceCompilerNode(currentChild, newCompilerNode);
-      return;
-    }
 
     const oldRestCount = oldChildren.length - oldJsDocCount;
     const newRestCount = newChildren.length - newJsDocCount;
@@ -178,19 +192,18 @@ export class ChangeChildOrderParentHandler implements NodeHandler {
             matchedNewJsDocIndices = new Set<number>();
           matchedNewJsDocIndices.add(matchIndex);
         }
-        this.#helper.handleForValues(this.#straightReplacementNodeHandler, oldJsDoc, newChildren[matchIndex], newSourceFile, currentSourceFile);
+        this.#straightReplacementNodeHandler.handleCompilerNode(oldJsDoc, newChildren[matchIndex], currentSourceFile, newSourceFile);
       } else {
         this.#helper.forgetNodeIfNecessary(oldJsDoc, currentSourceFile);
       }
     }
 
     for (let i = 0; i < oldRestCount; i++) {
-      this.#helper.handleForValues(
-        this.#straightReplacementNodeHandler,
+      this.#straightReplacementNodeHandler.handleCompilerNode(
         oldChildren[oldJsDocCount + i],
         newChildren[newJsDocCount + i],
-        newSourceFile,
         currentSourceFile,
+        newSourceFile,
       );
     }
 
@@ -213,7 +226,7 @@ export class ChangeChildOrderParentHandler implements NodeHandler {
         newIndex++;
 
       if (newIndex < newChildren.length)
-        this.#helper.handleForValues(this.#straightReplacementNodeHandler, currentChild, newChildren[newIndex++], newSourceFile, currentSourceFile);
+        this.#straightReplacementNodeHandler.handleCompilerNode(currentChild, newChildren[newIndex++], currentSourceFile, newSourceFile);
       else
         this.#helper.forgetNodeIfNecessary(currentChild, currentSourceFile);
     }
@@ -234,6 +247,24 @@ export class ChangeChildOrderParentHandler implements NodeHandler {
     result.splice(this.#newIndex, 0, movingNode);
     return result;
   }
+}
+
+function hasAnyComment(items: readonly ts.Node[]) {
+  for (let i = 0; i < items.length; i++) {
+    if (isComment(items[i]))
+      return true;
+  }
+  return false;
+}
+
+function getReorderedIndex(index: number, oldIndex: number, newIndex: number) {
+  if (index === newIndex)
+    return oldIndex;
+  if (oldIndex < newIndex)
+    return index >= oldIndex && index < newIndex ? index + 1 : index;
+  if (oldIndex > newIndex)
+    return index > newIndex && index <= oldIndex ? index - 1 : index;
+  return index;
 }
 
 function partitionChildren(items: readonly ts.Node[], skipCommas: boolean) {

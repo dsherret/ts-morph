@@ -74,6 +74,16 @@ describe("RenameLocationTextManipulator", () => {
 
     expect(manipulator.getNewText("foobar")).to.equal("foobar");
   });
+
+  it("should handle strictly ascending non-overlapping locations with affixes", () => {
+    const manipulator = new RenameLocationTextManipulator([
+      createRenameLocation(0, 3),
+      createRenameLocation(6, 3, { prefixText: "old: " }),
+      createRenameLocation(12, 3, { suffixText: " as old" }),
+    ], "newName");
+
+    expect(manipulator.getNewText("old + old + old")).to.equal("newName + old: newName + newName as old");
+  });
 });
 
 function createRenameLocation(start: number, length: number, opts?: { prefixText?: string; suffixText?: string }): RenameLocation {
