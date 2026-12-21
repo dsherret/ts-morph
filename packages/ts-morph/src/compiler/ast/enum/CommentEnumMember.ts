@@ -1,8 +1,10 @@
 import { FormattingKind, removeChildrenWithFormatting } from "../../../manipulation";
+import { ChildOrderableNode } from "../base";
 import { CompilerCommentEnumMember } from "../comment";
 import { Node } from "../common";
 
-export class CommentEnumMember extends Node<CompilerCommentEnumMember> {
+export const CommentEnumMemberBase = ChildOrderableNode(Node);
+export class CommentEnumMember extends CommentEnumMemberBase<CompilerCommentEnumMember> {
   /**
    * Removes this enum member comment.
    */

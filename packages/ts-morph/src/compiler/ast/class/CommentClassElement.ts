@@ -1,5 +1,7 @@
+import { ChildOrderableNode } from "../base";
 import { CompilerCommentClassElement } from "../comment";
 import { ClassElement } from "./ClassElement";
 
-export class CommentClassElement extends ClassElement<CompilerCommentClassElement> {
+export const CommentClassElementBase = ChildOrderableNode(ClassElement);
+export class CommentClassElement extends CommentClassElementBase<CompilerCommentClassElement> {
 }

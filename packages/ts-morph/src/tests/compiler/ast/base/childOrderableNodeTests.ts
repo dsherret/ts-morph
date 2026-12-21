@@ -5,22 +5,44 @@ import { getInfoFromText } from "../../testHelpers";
 
 describe("ChildOrderableNode", () => {
   describe(nameof<ChildOrderableNode>("getOrder"), () => {
-    it("should get the order for statements in a source file", () => {
+    it("should get the order for statements and comment statements", () => {
       const { sourceFile } = getInfoFromText("enum E1 {}\n// comment\nenum E2 {}");
       const statements = sourceFile.getStatements();
       expect(statements[0].getOrder()).to.equal(0);
       expect(statements[1].getOrder()).to.equal(2);
+      expect(sourceFile.getStatementsWithComments().map(s => s.getOrder())).to.deep.equal([0, 1, 2]);
     });
 
-    it("should get the order for class and interface members", () => {
-      const { sourceFile } = getInfoFromText("class C {\n    a = 1;\n    // note\n    b() {}\n}\ninterface I {\n    x: number;\n    y: string;\n}");
+    it("should get the order for class, interface, and type literal members including comments", () => {
+      const { sourceFile } = getInfoFromText([
+        "class C {",
+        "    a = 1;",
+        "    // note",
+        "    b() {}",
+        "}",
+        "interface I {",
+        "    // header",
+        "    x: number;",
+        "    y: string;",
+        "}",
+        "type T = {",
+        "    // doc",
+        "    a: string;",
+        "    b: number;",
+        "};",
+      ].join("\n"));
       const classDec = sourceFile.getClassOrThrow("C");
       expect(classDec.getPropertyOrThrow("a").getOrder()).to.equal(0);
       expect(classDec.getMethodOrThrow("b").getOrder()).to.equal(2);
+      expect(classDec.getMembersWithComments().map(m => m.getOrder())).to.deep.equal([0, 1, 2]);
 
       const interfaceDec = sourceFile.getInterfaceOrThrow("I");
-      expect(interfaceDec.getPropertyOrThrow("x").getOrder()).to.equal(0);
-      expect(interfaceDec.getPropertyOrThrow("y").getOrder()).to.equal(1);
+      expect(interfaceDec.getPropertyOrThrow("x").getOrder()).to.equal(1);
+      expect(interfaceDec.getPropertyOrThrow("y").getOrder()).to.equal(2);
+      expect(interfaceDec.getMembersWithComments().map(m => m.getOrder())).to.deep.equal([0, 1, 2]);
+
+      const typeLiteral = sourceFile.getTypeAliasOrThrow("T").getTypeNodeOrThrow().asKindOrThrow(SyntaxKind.TypeLiteral);
+      expect(typeLiteral.getMembersWithComments().map(m => m.getOrder())).to.deep.equal([0, 1, 2]);
     });
 
     it("should get the order excluding commas for parameters", () => {
@@ -41,6 +63,25 @@ describe("ChildOrderableNode", () => {
       const obj = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ObjectLiteralExpression);
       const props = obj.getProperties();
       expect(props.map(p => p.getOrder())).to.deep.equal([0, 2, 3, 4, 5, 6]);
+      expect(obj.getPropertiesWithComments().map(p => p.getOrder())).to.deep.equal([0, 1, 2, 3, 4, 5, 6]);
+    });
+
+    it("should get the order for enum members with comments including without commas", () => {
+      const { sourceFile } = getInfoFromText([
+        "enum E1 {",
+        "    // comment",
+        "    A",
+        "}",
+        "enum E2 {",
+        "    A = 1,",
+        "    // middle",
+        "    B = 2,",
+        "    // trailing",
+        "}",
+      ].join("\n"));
+
+      expect(sourceFile.getEnumOrThrow("E1").getMembersWithComments().map(m => m.getOrder())).to.deep.equal([0, 1]);
+      expect(sourceFile.getEnumOrThrow("E2").getMembersWithComments().map(m => m.getOrder())).to.deep.equal([0, 1, 2, 3]);
     });
 
     it("should get the order for other comma-separated nodes", () => {
@@ -66,8 +107,16 @@ describe("ChildOrderableNode", () => {
       const objBinding = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ObjectBindingPattern);
       expect(objBinding.getElements().map(e => e.getOrder())).to.deep.equal([0, 1]);
       const arrBinding = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ArrayBindingPattern);
+      expect(arrBinding.getElements().map(e => e.getOrder())).to.deep.equal([0, 1, 2]);
       const bindingElements = arrBinding.getElements().filter(Node.isBindingElement);
       expect(bindingElements.map(e => e.getOrder())).to.deep.equal([1, 2]);
+    });
+
+    it("should get the order for omitted expressions in array literals", () => {
+      const { sourceFile } = getInfoFromText("const arr = [, 1, , 2];");
+      const arrLit = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ArrayLiteralExpression);
+      const omitted = arrLit.getElements().filter(Node.isOmittedExpression);
+      expect(omitted.map(e => e.getOrder())).to.deep.equal([0, 2]);
     });
   });
 
@@ -420,10 +469,10 @@ describe("ChildOrderableNode", () => {
         // pre-populate all syntax list children (including commas) to verify node tracking
         obj.getChildSyntaxListOrThrow().getChildren();
         const items = obj.getPropertiesWithComments();
-        const movingItem = items[oldOrder] as unknown as ChildOrderableNode;
+        const movingItem = items[oldOrder];
         movingItem.setOrder(newOrder);
         expect(sourceFile.getFullText()).to.equal(expectedCode);
-        expect((movingItem as unknown as Node).wasForgotten()).to.be.false;
+        expect(movingItem.wasForgotten()).to.be.false;
         expect(movingItem.getOrder()).to.equal(newOrder);
         for (const item of items)
           expect(item.wasForgotten()).to.be.false;
@@ -678,6 +727,99 @@ describe("ChildOrderableNode", () => {
         expect(first.getOrder()).to.equal(1);
         expect(x.getOrder()).to.equal(1);
       });
+
+      it("should reorder comment object literal elements", () => {
+        // with trailing comma
+        doTest(
+          "const o = {\n    // comment\n    a: 1,\n    b: 2,\n};",
+          0,
+          2,
+          "const o = {\n    a: 1,\n    b: 2,\n    // comment\n};",
+        );
+        doTest(
+          "const o = {\n    a: 1,\n    b: 2,\n    // comment\n};",
+          2,
+          0,
+          "const o = {\n    // comment\n    a: 1,\n    b: 2,\n};",
+        );
+        doTest(
+          "const o = {\n    // comment\n    a: 1,\n    b: 2,\n};",
+          0,
+          1,
+          "const o = {\n    a: 1,\n    // comment\n    b: 2,\n};",
+        );
+        // without trailing comma
+        doTest(
+          "const o = {\n    // comment\n    a: 1,\n    b: 2\n};",
+          0,
+          2,
+          "const o = {\n    a: 1,\n    b: 2\n    // comment\n};",
+        );
+        doTest(
+          "const o = {\n    a: 1,\n    b: 2\n    // comment\n};",
+          2,
+          0,
+          "const o = {\n    // comment\n    a: 1,\n    b: 2\n};",
+        );
+        doTest(
+          "const o = {\n    a: 1\n    // comment\n};",
+          1,
+          0,
+          "const o = {\n    // comment\n    a: 1\n};",
+        );
+        // comments only
+        doTest(
+          "const o = {\n    // first\n    // second\n};",
+          0,
+          1,
+          "const o = {\n    // second\n    // first\n};",
+        );
+        // mixed single-line and multi-line
+        doTest(
+          "const o = {\n    a: 1, b: 2,\n    // note\n};",
+          2,
+          1,
+          "const o = {\n    a: 1,\n    // note\n    b: 2,\n};",
+        );
+        doTest(
+          "const o = {\n    a: 1, b: 2,\n    /* block */\n};",
+          2,
+          0,
+          "const o = {\n    /* block */\n    a: 1,\n    b: 2,\n};",
+        );
+        doTest(
+          "const o = {\n    // note\n    a: 1, b: 2\n};",
+          0,
+          1,
+          "const o = {\n    a: 1,\n    // note\n    b: 2\n};",
+        );
+        doTest(
+          "const o = { a: 1,\n    // note\n    b: 2,\n};",
+          1,
+          0,
+          "const o = {\n    // note\n    a: 1,\n    b: 2,\n};",
+        );
+        doTest(
+          "const o = {\n    a: 1,\n    // note\n    b: 2 };",
+          1,
+          2,
+          "const o = {\n    a: 1,\n    b: 2\n    // note\n};",
+        );
+        // orphaned trailing comma after trailing comment
+        doTest(
+          "const o = {\n    a: 1,\n    b: 2\n    // trailing\n    ,\n};",
+          2,
+          0,
+          "const o = {\n    // trailing\n    a: 1,\n    b: 2,\n};",
+        );
+        // block comment with same-line trailing comment
+        doTest(
+          "const o = {\n    /* block */ // trailing\n    a: 1,\n};",
+          0,
+          1,
+          "const o = {\n    a: 1,\n    /* block */ // trailing\n};",
+        );
+      });
     });
 
     describe("enum member", () => {
@@ -708,6 +850,306 @@ describe("ChildOrderableNode", () => {
         expect(a.wasForgotten()).to.be.false;
         expect(b.wasForgotten()).to.be.false;
         expect([b.getOrder(), a.getOrder()]).to.deep.equal([0, 1]);
+      });
+
+      it("should reorder comment enum members with and without commas", () => {
+        function doTest(startCode: string, oldOrder: number, newOrder: number, expectedCode: string) {
+          const { sourceFile } = getInfoFromText(startCode);
+          const enumDec = sourceFile.getEnumOrThrow("E");
+          const items = enumDec.getMembersWithComments();
+          const moving = items[oldOrder];
+          moving.setOrder(newOrder);
+          expect(sourceFile.getFullText()).to.equal(expectedCode);
+          expect(moving.getOrder()).to.equal(newOrder);
+          for (const item of items)
+            expect(item.wasForgotten()).to.be.false;
+        }
+
+        // no commas present at all (exercises EnumDeclaration comment detection in isCommaSeparated)
+        doTest("enum E {\n    // note\n    A\n}", 0, 1, "enum E {\n    A\n    // note\n}");
+        doTest("enum E {\n    A\n    // note\n}", 1, 0, "enum E {\n    // note\n    A\n}");
+        doTest("enum E {\n    // first\n    // second\n}", 0, 1, "enum E {\n    // second\n    // first\n}");
+
+        // with commas and trailing comma
+        doTest(
+          "enum E {\n    // note\n    A = 1,\n    B = 2,\n}",
+          0,
+          2,
+          "enum E {\n    A = 1,\n    B = 2,\n    // note\n}",
+        );
+        doTest(
+          "enum E {\n    A = 1,\n    // note\n    B = 2\n}",
+          1,
+          2,
+          "enum E {\n    A = 1,\n    B = 2\n    // note\n}",
+        );
+        doTest(
+          "enum E {\n    A = 1,\n    B = 2\n    // note\n}",
+          2,
+          0,
+          "enum E {\n    // note\n    A = 1,\n    B = 2\n}",
+        );
+      });
+    });
+
+    describe("comment container elements (statement, class, interface, type literal)", () => {
+      it("should reorder CommentStatement in source files and blocks", () => {
+        const { sourceFile } = getInfoFromText("// first\nconst a = 1;\n// second\nconst b = 2;");
+        const items = sourceFile.getStatementsWithComments();
+        items[0].setOrder(3);
+        expect(sourceFile.getFullText()).to.equal("const a = 1;\n// second\nconst b = 2;\n// first");
+        expect(items[0].getOrder()).to.equal(3);
+        expect(items.every(i => !i.wasForgotten())).to.be.true;
+
+        const { sourceFile: sf2 } = getInfoFromText("function f() {\n    // c1\n    const a = 1;\n    const b = 2;\n}");
+        const block = sf2.getFunctionOrThrow("f").getBodyOrThrow().asKindOrThrow(SyntaxKind.Block);
+        const blockItems = block.getStatementsWithComments();
+        blockItems[0].setOrder(2);
+        expect(sf2.getFullText()).to.equal("function f() {\n    const a = 1;\n    const b = 2;\n    // c1\n}");
+        expect(blockItems[0].getOrder()).to.equal(2);
+        expect(blockItems.every(i => !i.wasForgotten())).to.be.true;
+      });
+
+      it("should reorder CommentClassElement in class declarations and class expressions", () => {
+        const { sourceFile } = getInfoFromText("class C {\n    // note\n    a = 1;\n    b = 2;\n}");
+        const classDec = sourceFile.getClassOrThrow("C");
+        const items = classDec.getMembersWithComments();
+        items[0].setOrder(2);
+        expect(sourceFile.getFullText()).to.equal("class C {\n    a = 1;\n    b = 2;\n    // note\n}");
+        expect(items[0].getOrder()).to.equal(2);
+        expect(items.every(i => !i.wasForgotten())).to.be.true;
+
+        items[0].setOrder(1);
+        expect(sourceFile.getFullText()).to.equal("class C {\n    a = 1;\n    // note\n    b = 2;\n}");
+        expect(items[0].getOrder()).to.equal(1);
+
+        const { sourceFile: sf2 } = getInfoFromText("const C = class {\n    a = 1;\n    // note\n    b = 2;\n};");
+        const classExpr = sf2.getFirstDescendantByKindOrThrow(SyntaxKind.ClassExpression);
+        const exprItems = classExpr.getMembersWithComments();
+        exprItems[1].setOrder(0);
+        expect(sf2.getFullText()).to.equal("const C = class {\n    // note\n    a = 1;\n    b = 2;\n};");
+        expect(exprItems[1].getOrder()).to.equal(0);
+        expect(exprItems.every(i => !i.wasForgotten())).to.be.true;
+      });
+
+      it("should reorder CommentTypeElement in interface declarations and type literals", () => {
+        const { sourceFile } = getInfoFromText("interface I {\n    // note\n    a: string;\n    b: number;\n}");
+        const interfaceDec = sourceFile.getInterfaceOrThrow("I");
+        const items = interfaceDec.getMembersWithComments();
+        items[0].setOrder(2);
+        expect(sourceFile.getFullText()).to.equal("interface I {\n    a: string;\n    b: number;\n    // note\n}");
+        expect(items[0].getOrder()).to.equal(2);
+        expect(items.every(i => !i.wasForgotten())).to.be.true;
+
+        items[0].setOrder(0);
+        expect(sourceFile.getFullText()).to.equal("interface I {\n    // note\n    a: string;\n    b: number;\n}");
+        expect(items[0].getOrder()).to.equal(0);
+
+        const { sourceFile: sf2 } = getInfoFromText("type T = {\n    a: string;\n    /* note */\n    b: number;\n};");
+        const typeLit = sf2.getTypeAliasOrThrow("T").getTypeNodeOrThrow().asKindOrThrow(SyntaxKind.TypeLiteral);
+        const litItems = typeLit.getMembersWithComments();
+        litItems[1].setOrder(0);
+        expect(sf2.getFullText()).to.equal("type T = {\n    /* note */\n    a: string;\n    b: number;\n};");
+        expect(litItems[1].getOrder()).to.equal(0);
+        expect(litItems.every(i => !i.wasForgotten())).to.be.true;
+      });
+
+      it("should handle moving a trailing JSDoc comment ahead of a member or statement", () => {
+        // class member (with pre-wrapped children and existing JSDoc)
+        const { sourceFile: classFile } = getInfoFromText("class C {\n    /** existing */\n    a = 1;\n    /** trailing */\n}");
+        const classDec = classFile.getClassOrThrow("C");
+        const propA = classDec.getPropertyOrThrow("a");
+        const propAName = propA.getNameNode();
+        const existingDoc = propA.getJsDocs()[0];
+        propA.getChildren();
+        const classTrailingComment = classDec.getMembersWithComments()[1];
+        classTrailingComment.setOrder(0);
+        expect(classFile.getFullText()).to.equal("class C {\n    /** trailing */\n    /** existing */\n    a = 1;\n}");
+        expect(classTrailingComment.wasForgotten()).to.be.true;
+        expect(propA.wasForgotten()).to.be.false;
+        expect(propAName.wasForgotten()).to.be.false;
+        expect(existingDoc.wasForgotten()).to.be.false;
+        expect(propA.getOrder()).to.equal(0);
+        expect(propA.getJsDocs().map(d => d.getText())).to.deep.equal(["/** trailing */", "/** existing */"]);
+
+        // interface member
+        const { sourceFile: ifaceFile } = getInfoFromText("interface I {\n    a: number;\n    /** trailing */\n}");
+        const ifaceDec = ifaceFile.getInterfaceOrThrow("I");
+        const ifaceProp = ifaceDec.getPropertyOrThrow("a");
+        const ifaceComment = ifaceDec.getMembersWithComments()[1];
+        ifaceComment.setOrder(0);
+        expect(ifaceFile.getFullText()).to.equal("interface I {\n    /** trailing */\n    a: number;\n}");
+        expect(ifaceComment.wasForgotten()).to.be.true;
+        expect(ifaceProp.wasForgotten()).to.be.false;
+        expect(ifaceProp.getJsDocs().map(d => d.getText())).to.deep.equal(["/** trailing */"]);
+
+        // type literal member
+        const { sourceFile: typeLitFile } = getInfoFromText("type T = {\n    a: number;\n    /** trailing */\n};");
+        const typeLit = typeLitFile.getTypeAliasOrThrow("T").getTypeNodeOrThrow().asKindOrThrow(SyntaxKind.TypeLiteral);
+        const typeLitProp = typeLit.getPropertyOrThrow("a");
+        const typeLitComment = typeLit.getMembersWithComments()[1];
+        typeLitComment.setOrder(0);
+        expect(typeLitFile.getFullText()).to.equal("type T = {\n    /** trailing */\n    a: number;\n};");
+        expect(typeLitComment.wasForgotten()).to.be.true;
+        expect(typeLitProp.wasForgotten()).to.be.false;
+        expect(typeLitProp.getJsDocs().map(d => d.getText())).to.deep.equal(["/** trailing */"]);
+
+        // source file and block statements
+        const { sourceFile: stmtFile } = getInfoFromText("const a = 1;\n/** trailing */");
+        const stmt = stmtFile.getVariableStatements()[0];
+        stmt.getChildren();
+        const stmtComment = stmtFile.getStatementsWithComments()[1];
+        stmtComment.setOrder(0);
+        expect(stmtFile.getFullText()).to.equal("/** trailing */\nconst a = 1;");
+        expect(stmtComment.wasForgotten()).to.be.true;
+        expect(stmt.wasForgotten()).to.be.false;
+        expect(stmt.getJsDocs().map(d => d.getText())).to.deep.equal(["/** trailing */"]);
+
+        const { sourceFile: blockFile } = getInfoFromText("function f() {\n    const a = 1;\n    /** trailing */\n}");
+        const block = blockFile.getFunctionOrThrow("f").getBodyOrThrow().asKindOrThrow(SyntaxKind.Block);
+        const blockStmt = block.getVariableStatements()[0];
+        const blockComment = block.getStatementsWithComments()[1];
+        blockComment.setOrder(0);
+        expect(blockFile.getFullText()).to.equal("function f() {\n    /** trailing */\n    const a = 1;\n}");
+        expect(blockComment.wasForgotten()).to.be.true;
+        expect(blockStmt.wasForgotten()).to.be.false;
+        expect(blockStmt.getJsDocs().map(d => d.getText())).to.deep.equal(["/** trailing */"]);
+
+        // object literal and enum (with pre-wrapped children)
+        const { sourceFile: objFile } = getInfoFromText("const o = {\n    a: 1,\n    /** trailing */\n};");
+        const obj = objFile.getFirstDescendantByKindOrThrow(SyntaxKind.ObjectLiteralExpression);
+        const objProp = obj.getPropertyOrThrow("a");
+        const objComment = obj.getPropertiesWithComments()[1];
+        objComment.setOrder(0);
+        expect(objFile.getFullText()).to.equal("const o = {\n    /** trailing */\n    a: 1,\n};");
+        expect(objComment.wasForgotten()).to.be.true;
+        expect(objProp.wasForgotten()).to.be.false;
+        expect(objProp.getJsDocs().map(d => d.getText())).to.deep.equal(["/** trailing */"]);
+
+        const { sourceFile: enumFile } = getInfoFromText("enum E {\n    A = 1,\n    /** trailing */\n}");
+        const enumDec = enumFile.getEnumOrThrow("E");
+        const enumMember = enumDec.getMemberOrThrow("A");
+        const enumComment = enumDec.getMembersWithComments()[1];
+        enumComment.setOrder(0);
+        expect(enumFile.getFullText()).to.equal("enum E {\n    /** trailing */\n    A = 1,\n}");
+        expect(enumComment.wasForgotten()).to.be.true;
+        expect(enumMember.wasForgotten()).to.be.false;
+        expect(enumMember.getJsDocs().map(d => d.getText())).to.deep.equal(["/** trailing */"]);
+      });
+
+      it("should reconcile comment buckets independently when one comment disappears and another appears or duplicates cross a real child", () => {
+        // /** doc */ attaches to `a: 1` while `// after comma` becomes a new comment node (same total count)
+        const { sourceFile: sf1 } = getInfoFromText("const o = {\n    a: 1,\n    b: 2\n    /** doc */\n    ,\n    // after comma\n};");
+        const obj1 = sf1.getFirstDescendantByKindOrThrow(SyntaxKind.ObjectLiteralExpression);
+        const propA = obj1.getPropertyOrThrow("a");
+        const propB = obj1.getPropertyOrThrow("b");
+        propA.getChildren();
+        const docComment = obj1.getPropertiesWithComments()[2];
+        docComment.setOrder(0);
+        expect(sf1.getFullText()).to.equal("const o = {\n    /** doc */\n    a: 1,\n    b: 2,\n    // after comma\n};");
+        expect(docComment.wasForgotten()).to.be.true;
+        expect(propA.wasForgotten()).to.be.false;
+        expect(propB.wasForgotten()).to.be.false;
+        expect(propA.getJsDocs().map(d => d.getText())).to.deep.equal(["/** doc */"]);
+        expect(obj1.getPropertiesWithComments()[2].getText()).to.equal("// after comma");
+
+        // newly exposed comment has the same MultiLineCommentTrivia kind
+        const { sourceFile: sf1b } = getInfoFromText("const o = {\n    a: 1,\n    b: 2\n    /** doc */\n    ,\n    /* after comma */\n};");
+        const obj1b = sf1b.getFirstDescendantByKindOrThrow(SyntaxKind.ObjectLiteralExpression);
+        const docComment1b = obj1b.getPropertiesWithComments()[2];
+        docComment1b.setOrder(0);
+        expect(sf1b.getFullText()).to.equal("const o = {\n    /** doc */\n    a: 1,\n    b: 2,\n    /* after comma */\n};");
+        expect(docComment1b.wasForgotten()).to.be.true;
+        expect(obj1b.getPropertiesWithComments()[2].getText()).to.equal("/* after comma */");
+
+        // duplicate trailing comments where moving the first forgets the moved one and preserves the unmoved trailing one
+        const { sourceFile: sf2 } = getInfoFromText("class C {\n    a = 1;\n    /** dup */\n    /** dup */\n}");
+        const classDec = sf2.getClassOrThrow("C");
+        const [propA2, dup1, dup2] = classDec.getMembersWithComments();
+        dup1.setOrder(0);
+        expect(sf2.getFullText()).to.equal("class C {\n    /** dup */\n    a = 1;\n    /** dup */\n}");
+        expect(dup1.wasForgotten()).to.be.true;
+        expect(dup2.wasForgotten()).to.be.false;
+        expect(dup2.getOrder()).to.equal(1);
+        expect(propA2.wasForgotten()).to.be.false;
+      });
+
+      it("should reconcile wrapped EndOfFileToken JSDocs when reordering trailing JSDoc comments in a SourceFile", () => {
+        // moving trailing JSDoc ahead of a statement after wrapping all descendants (including EOF JSDoc)
+        const { sourceFile: sf1 } = getInfoFromText("const a = 1;\n/** trailing */");
+        sf1.getDescendants();
+        const eof1 = sf1.getFirstChildByKindOrThrow(SyntaxKind.EndOfFileToken);
+        const eofJsDoc1 = sf1.getDescendantsOfKind(SyntaxKind.JSDoc)[0];
+        const stmt1 = sf1.getVariableStatements()[0];
+        const comment1 = sf1.getStatementsWithComments()[1];
+        comment1.setOrder(0);
+        expect(sf1.getFullText()).to.equal("/** trailing */\nconst a = 1;");
+        expect(comment1.wasForgotten()).to.be.true;
+        expect(eofJsDoc1.wasForgotten()).to.be.true;
+        expect(eof1.wasForgotten()).to.be.false;
+        expect(eof1.getChildren()).to.deep.equal([]);
+        expect(stmt1.wasForgotten()).to.be.false;
+        expect(stmt1.getJsDocs().map(d => d.getText())).to.deep.equal(["/** trailing */"]);
+
+        // moving the first of two EOF JSDocs ahead of a statement preserves the remaining EOF JSDoc
+        const { sourceFile: sf2 } = getInfoFromText("const a = 1;\n/** first */\n/** second */");
+        const [eofDocFirst, eofDocSecond] = sf2.getDescendantsOfKind(SyntaxKind.JSDoc);
+        const eof2 = sf2.getFirstChildByKindOrThrow(SyntaxKind.EndOfFileToken);
+        const stmt2 = sf2.getVariableStatements()[0];
+        const [, commentFirst, commentSecond] = sf2.getStatementsWithComments();
+        commentFirst.setOrder(0);
+        expect(sf2.getFullText()).to.equal("/** first */\nconst a = 1;\n/** second */");
+        expect(commentFirst.wasForgotten()).to.be.true;
+        expect(eofDocFirst.wasForgotten()).to.be.true;
+        expect(commentSecond.wasForgotten()).to.be.false;
+        expect(eofDocSecond.wasForgotten()).to.be.false;
+        expect(eof2.wasForgotten()).to.be.false;
+        expect(eof2.getChildren()).to.deep.equal([eofDocSecond]);
+        expect(stmt2.wasForgotten()).to.be.false;
+        expect(stmt2.getJsDocs().map(d => d.getText())).to.deep.equal(["/** first */"]);
+
+        // swapping two EOF JSDocs with different tag children after wrapping all descendants
+        const { sourceFile: sf3 } = getInfoFromText("const a = 1;\n/** @param x */\n/** plain */");
+        sf3.getDescendants();
+        const eof3 = sf3.getFirstChildByKindOrThrow(SyntaxKind.EndOfFileToken);
+        const [paramDoc, plainDoc] = eof3.getChildren();
+        const [, cParam, cPlain] = sf3.getStatementsWithComments();
+        cParam.setOrder(2);
+        expect(sf3.getFullText()).to.equal("const a = 1;\n/** plain */\n/** @param x */");
+        expect(cParam.wasForgotten()).to.be.false;
+        expect(cPlain.wasForgotten()).to.be.false;
+        expect(paramDoc.wasForgotten()).to.be.false;
+        expect(plainDoc.wasForgotten()).to.be.false;
+        expect(eof3.getChildren()).to.deep.equal([plainDoc, paramDoc]);
+
+        // moving the statement past a trailing JSDoc comment with wrapped EndOfFileToken children
+        const { sourceFile: sf4 } = getInfoFromText("const a = 1;\n/** trailing */");
+        const eof4 = sf4.getFirstChildByKindOrThrow(SyntaxKind.EndOfFileToken);
+        eof4.getChildren();
+        const stmt4 = sf4.getVariableStatements()[0];
+        const comment4 = sf4.getStatementsWithComments()[1];
+        stmt4.setOrder(1);
+        expect(sf4.getFullText()).to.equal("/** trailing */\nconst a = 1;");
+        expect(stmt4.wasForgotten()).to.be.false;
+        expect(comment4.wasForgotten()).to.be.true;
+        expect(eof4.getChildren()).to.deep.equal([]);
+        expect(stmt4.getJsDocs().map(d => d.getText())).to.deep.equal(["/** trailing */"]);
+      });
+
+      it("should preserve existing JSDoc positional identity when prepending a duplicate-text JSDoc", () => {
+        const { sourceFile } = getInfoFromText("class C {\n    /** same */\n    a = 1;\n    /** same */\n}");
+        const classDec = sourceFile.getClassOrThrow("C");
+        const propA = classDec.getPropertyOrThrow("a");
+        const existingDoc = propA.getJsDocs()[0];
+        const trailingComment = classDec.getMembersWithComments()[1];
+        trailingComment.setOrder(0);
+        expect(sourceFile.getFullText()).to.equal("class C {\n    /** same */\n    /** same */\n    a = 1;\n}");
+        expect(trailingComment.wasForgotten()).to.be.true;
+        expect(existingDoc.wasForgotten()).to.be.false;
+        const jsDocs = propA.getJsDocs();
+        expect(jsDocs.length).to.equal(2);
+        expect(jsDocs[1]).to.equal(existingDoc);
+        expect(jsDocs[0]).to.not.equal(existingDoc);
       });
     });
 
@@ -767,6 +1209,56 @@ describe("ChildOrderableNode", () => {
         b2.setOrder(0);
         expect(sf2.getFullText()).to.equal("const [b, a, /* skip */,] = arr;");
         expect(b2.getOrder()).to.equal(0);
+      });
+
+      it("should reorder OmittedExpression directly in array binding patterns and array literals", () => {
+        const { sourceFile: sf1 } = getInfoFromText("const [, a] = arr;");
+        const [omitted1, a1] = sf1.getFirstDescendantByKindOrThrow(SyntaxKind.ArrayBindingPattern).getElements();
+        omitted1.setOrder(1);
+        expect(sf1.getFullText()).to.equal("const [a, ,] = arr;");
+        expect(omitted1.wasForgotten()).to.be.false;
+        expect([a1.getOrder(), omitted1.getOrder()]).to.deep.equal([0, 1]);
+        omitted1.setOrder(0);
+        expect(sf1.getFullText()).to.equal("const [, a] = arr;");
+        expect([omitted1.getOrder(), a1.getOrder()]).to.deep.equal([0, 1]);
+
+        const { sourceFile: sf2 } = getInfoFromText("const [a, /* skip */, b] = arr;");
+        const [a2, omitted2, b2] = sf2.getFirstDescendantByKindOrThrow(SyntaxKind.ArrayBindingPattern).getElements();
+        omitted2.setOrder(0);
+        expect(sf2.getFullText()).to.equal("const [/* skip */, a, b] = arr;");
+        expect([omitted2.getOrder(), a2.getOrder(), b2.getOrder()]).to.deep.equal([0, 1, 2]);
+
+        const { sourceFile: sf3 } = getInfoFromText("const arr = [1, , 3];");
+        const arrLit = sf3.getFirstDescendantByKindOrThrow(SyntaxKind.ArrayLiteralExpression);
+        const omitted3 = arrLit.getElements()[1].asKindOrThrow(SyntaxKind.OmittedExpression);
+        omitted3.setOrder(0);
+        expect(sf3.getFullText()).to.equal("const arr = [, 1, 3];");
+        expect(omitted3.getOrder()).to.equal(0);
+        omitted3.setOrder(2);
+        expect(sf3.getFullText()).to.equal("const arr = [1, 3, ,];");
+        expect(omitted3.getOrder()).to.equal(2);
+
+        const { sourceFile: sf4 } = getInfoFromText("const arr = [1, , 3,];");
+        const omitted4 = sf4.getFirstDescendantByKindOrThrow(SyntaxKind.ArrayLiteralExpression).getElements()[1].asKindOrThrow(SyntaxKind.OmittedExpression);
+        omitted4.setOrder(2);
+        expect(sf4.getFullText()).to.equal("const arr = [1, 3, ,];");
+        expect(omitted4.wasForgotten()).to.be.false;
+        expect(omitted4.getOrder()).to.equal(2);
+
+        const { sourceFile: sf5 } = getInfoFromText("const arr = [1, ,];");
+        const omitted5 = sf5.getFirstDescendantByKindOrThrow(SyntaxKind.ArrayLiteralExpression).getElements()[1].asKindOrThrow(SyntaxKind.OmittedExpression);
+        omitted5.setOrder(0);
+        expect(sf5.getFullText()).to.equal("const arr = [, 1];");
+        expect(omitted5.wasForgotten()).to.be.false;
+        expect(omitted5.getOrder()).to.equal(0);
+
+        const { sourceFile: sf6 } = getInfoFromText("const arr = [,];");
+        const omitted6 = sf6.getFirstDescendantByKindOrThrow(SyntaxKind.ArrayLiteralExpression).getElements()[0].asKindOrThrow(SyntaxKind.OmittedExpression);
+        expect(omitted6.getOrder()).to.equal(0);
+        omitted6.setOrder(0);
+        expect(sf6.getFullText()).to.equal("const arr = [,];");
+        expect(() => omitted6.setOrder(1)).to.throw();
+        expect(() => omitted6.setOrder(-1)).to.throw();
       });
     });
 

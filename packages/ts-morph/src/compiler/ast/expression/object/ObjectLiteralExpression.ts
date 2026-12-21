@@ -94,7 +94,7 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
    * Adds the specified property to the object literal expression.
    *
    * Note: If you only want to add a property assignment, then it might be more convenient to use #addPropertyAssignment.
-   * @structure - The structure to add.
+   * @param structure - The structure to add.
    * @param options - Options.
    */
   addProperty(structure: string | WriterFunction | ObjectLiteralExpressionPropertyStructures, options?: { useNewLines?: boolean }) {
@@ -105,7 +105,7 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
    * Adds the specified properties to the object literal expression.
    *
    * Note: If you only want to add property assignments, then it might be more convenient to use #addPropertyAssignments.
-   * @structures - The structures to add.
+   * @param structures - The structures to add.
    * @param options - Options.
    */
   addProperties(
@@ -119,8 +119,8 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
    * Inserts the specified property to the object literal expression.
    *
    * Note: If you only want to insert a property assignment, then it might be more convenient to use #insertPropertyAssignment.
-   * @index - The index to insert at.
-   * @structure - The structure to insert.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
+   * @param structure - The structure to insert.
    * @param options - Options.
    */
   insertProperty(index: number, structure: string | WriterFunction | ObjectLiteralExpressionPropertyStructures, options?: { useNewLines?: boolean }) {
@@ -131,8 +131,8 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
    * Inserts the specified properties to the object literal expression.
    *
    * Note: If you only want to insert property assignments, then it might be more convenient to use #insertPropertyAssignments.
-   * @index - The index to insert at.
-   * @structures - The structures to insert.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
+   * @param structures - The structures to insert.
    * @param options - Options.
    */
   insertProperties(
@@ -205,7 +205,7 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
 
   /**
    * Inserts a property assignment at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structure - Structure that represents the property assignment to insert.
    * @param options - Options.
    */
@@ -215,7 +215,7 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
 
   /**
    * Inserts property assignments at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structures - Structures that represent the property assignments to insert.
    * @param options - Options.
    */
@@ -249,7 +249,7 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
 
   /**
    * Inserts a shorthand property assignment at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structure - Structure that represents the shorthand property assignment to insert.
    * @param options - Options.
    */
@@ -259,7 +259,7 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
 
   /**
    * Inserts shorthand property assignments at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structures - Structures that represent the shorthand property assignments to insert.
    * @param options - Options.
    */
@@ -298,7 +298,7 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
 
   /**
    * Inserts a spread assignment at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structure - Structure that represents the spread assignment to insert.
    * @param options - Options.
    */
@@ -308,7 +308,7 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
 
   /**
    * Inserts spread assignments at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structures - Structures that represent the spread assignments to insert.
    * @param options - Options.
    */
@@ -342,7 +342,7 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
 
   /**
    * Inserts a method at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structure - Structure that represents the method to insert.
    * @param options - Options.
    */
@@ -352,7 +352,7 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
 
   /**
    * Inserts methods at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structures - Structures that represent the methods to insert.
    * @param options - Options.
    */
@@ -391,7 +391,7 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
 
   /**
    * Inserts a get accessor at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structure - Structure that represents the get accessor to insert.
    * @param options - Options.
    */
@@ -401,7 +401,7 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
 
   /**
    * Inserts get accessors at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structures - Structures that represent the get accessors to insert.
    * @param options - Options.
    */
@@ -440,7 +440,7 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
 
   /**
    * Inserts a set accessor at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structure - Structure that represents the set accessor to insert.
    * @param options - Options.
    */
@@ -450,7 +450,7 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
 
   /**
    * Inserts set accessors at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structures - Structures that represent the set accessors to insert.
    * @param options - Options.
    */
