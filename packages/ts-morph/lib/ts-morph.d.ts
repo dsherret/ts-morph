@@ -8417,6 +8417,15 @@ export declare class FileReference extends TextRange<ts.FileReference> {
   constructor(compilerObject: ts.FileReference, sourceFile: SourceFile);
   /** Gets the referenced file name. */
   getFileName(): string;
+  /** Gets the resolution mode specified on the reference directive, if any. */
+  getResolutionMode(): ResolutionMode;
+  /**
+   * Gets the resolution mode specified on the reference directive, or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getResolutionModeOrThrow(message?: string | (() => string)): NonNullable<ResolutionMode>;
+  /** Gets if the reference directive has `preserve="true"`. */
+  isPreserved(): boolean;
 }
 
 /** Result of refreshing a source file from the file system. */
@@ -8447,7 +8456,7 @@ export interface ResolveModuleSpecifierOptions {
    * Resolution mode to use when resolving conditional exports (ex. under Node16, NodeNext, or Bundler module resolution).
    * Defaults to the containing file's implied module format.
    */
-  resolutionMode?: ts.ResolutionMode;
+  resolutionMode?: ResolutionMode;
 }
 
 declare const SourceFileBase: Constructor<ModuledNode> & Constructor<StatementedNode> & Constructor<TextInsertableNode> & typeof Node;
@@ -8598,6 +8607,13 @@ export declare class SourceFile extends SourceFileBase<ts.SourceFile> {
   getLanguageVariant(): LanguageVariant;
   /** Gets the script kind of the source file. */
   getScriptKind(): ScriptKind;
+  /** Gets the implied module format of the source file (ex. `ModuleKind.ESNext` or `ModuleKind.CommonJS`), if any. */
+  getImpliedNodeFormat(): ResolutionMode;
+  /**
+   * Gets the implied module format of the source file, or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getImpliedNodeFormatOrThrow(message?: string | (() => string)): NonNullable<ResolutionMode>;
   /** Gets if this is a declaration file. */
   isDeclarationFile(): boolean;
   /** Gets if the source file was discovered while loading an external library. */
@@ -12533,8 +12549,8 @@ export declare function forEachStructureChild<TStructure>(structures: ReadonlyAr
  * @param callback - Callback to do on each child of the provided structure. Returning a truthy value will return that value in the main function call.
  */
 export declare function forEachStructureChild<TStructure>(structure: Structures, callback: (child: Structures) => TStructure | void): TStructure | undefined;
-import { CompilerOptions, DiagnosticCategory, EditorSettings, ElementFlags, EmitHint, ImportPhaseModifierSyntaxKind, IndexKind, LanguageVariant, ModuleKind, ModuleResolutionKind, NewLineKind, NodeFlags, ObjectFlags, ScriptKind, ScriptTarget, SymbolFlags, SyntaxKind, TypeFlags, TypeFormatFlags, TypePredicateKind } from "@ts-morph/common";
-export { ts, CompilerOptions, DiagnosticCategory, EditorSettings, ElementFlags, EmitHint, ImportPhaseModifierSyntaxKind, IndexKind, LanguageVariant, ModuleKind, ModuleResolutionKind, NewLineKind, NodeFlags, ObjectFlags, ScriptKind, ScriptTarget, SymbolFlags, SyntaxKind, TypeFlags, TypeFormatFlags, TypePredicateKind };
+import { CompilerOptions, DiagnosticCategory, EditorSettings, ElementFlags, EmitHint, ImportPhaseModifierSyntaxKind, IndexKind, LanguageVariant, ModuleKind, ModuleResolutionKind, NewLineKind, NodeFlags, ObjectFlags, ResolutionMode, ScriptKind, ScriptTarget, SymbolFlags, SyntaxKind, TypeFlags, TypeFormatFlags, TypePredicateKind } from "@ts-morph/common";
+export { ts, CompilerOptions, DiagnosticCategory, EditorSettings, ElementFlags, EmitHint, ImportPhaseModifierSyntaxKind, IndexKind, LanguageVariant, ModuleKind, ModuleResolutionKind, NewLineKind, NodeFlags, ObjectFlags, ResolutionMode, ScriptKind, ScriptTarget, SymbolFlags, SyntaxKind, TypeFlags, TypeFormatFlags, TypePredicateKind };
 
 /** Code writer that assists with formatting and visualizing blocks of JavaScript or TypeScript code. */
 export declare class CodeBlockWriter {

@@ -7,6 +7,7 @@ import {
   LanguageVariant,
   libFolderInMemoryPath,
   ModuleResolutionKind,
+  ResolutionMode,
   ScriptKind,
   ScriptTarget,
   StandardizedFilePath,
@@ -60,7 +61,7 @@ export interface ResolveModuleSpecifierOptions {
    * Resolution mode to use when resolving conditional exports (ex. under Node16, NodeNext, or Bundler module resolution).
    * Defaults to the containing file's implied module format.
    */
-  resolutionMode?: ts.ResolutionMode;
+  resolutionMode?: ResolutionMode;
 }
 
 /** @internal */
@@ -792,6 +793,25 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
     // todo: open issue on typescript repo about making this not internal?
     // otherwise, store a collection of what each source file should be.
     return (this.compilerNode as any).scriptKind;
+  }
+
+  /**
+   * Gets the implied module format of the source file (ex. `ModuleKind.ESNext` or `ModuleKind.CommonJS`), if any.
+   */
+  getImpliedNodeFormat(): ResolutionMode {
+    return this.compilerNode.impliedNodeFormat;
+  }
+
+  /**
+   * Gets the implied module format of the source file, or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getImpliedNodeFormatOrThrow(message?: string | (() => string)): NonNullable<ResolutionMode> {
+    return errors.throwIfNullOrUndefined(
+      this.getImpliedNodeFormat(),
+      message ?? (() => `Expected to find an implied node format for source file '${this.getFilePath()}'.`),
+      this,
+    );
   }
 
   /**
