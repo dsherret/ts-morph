@@ -25,11 +25,15 @@ export class NamedImportExportSpecifierStructurePrinter extends NodePrinter<Name
   }
 
   printTextsWithBraces(writer: CodeBlockWriter, structures: ReadonlyArray<NamedImportExportSpecifierStructureToTextItem> | WriterFunction) {
+    const simpleText = this._tryFormatSimpleTextsWithBraces(structures);
+    if (simpleText != null) {
+      writer.write(simpleText);
+      return;
+    }
+
     const insertSpace = this.factory.getFormatCodeSettings().insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces;
     if (Array.isArray(structures) && structures.length > 0 && this.#areAllSimpleSpecifiers(structures)) {
-      writer.write("{");
-      if (insertSpace)
-        writer.space();
+      writer.write(insertSpace ? "{ " : "{");
       for (let i = 0; i < structures.length; i++) {
         if (i > 0)
           writer.write(", ");
@@ -39,9 +43,7 @@ export class NamedImportExportSpecifierStructurePrinter extends NodePrinter<Name
         else
           this.#writeSpecifier(writer, structure as OptionalKind<ImportSpecifierStructure> | OptionalKind<ExportSpecifierStructure>);
       }
-      if (insertSpace)
-        writer.space();
-      writer.write("}");
+      writer.write(insertSpace ? " }" : "}");
       return;
     }
 
@@ -55,6 +57,45 @@ export class NamedImportExportSpecifierStructurePrinter extends NodePrinter<Name
     if (insertSpace && !StringUtils.endsWithNewLine(specifierText))
       writer.space();
     writer.write("}");
+  }
+
+  /** @internal */
+  _tryFormatSimpleTextsWithBraces(
+    structures: ReadonlyArray<NamedImportExportSpecifierStructureToTextItem> | WriterFunction,
+  ): string | undefined {
+    if (!Array.isArray(structures) || structures.length === 0)
+      return undefined;
+    const insertSpace = this.factory.getFormatCodeSettings().insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces;
+    let result = insertSpace ? "{ " : "{";
+    for (let i = 0; i < structures.length; i++) {
+      if (i > 0)
+        result += ", ";
+      const item = structures[i];
+      if (typeof item === "string") {
+        if (!isAsciiIdentifier(item))
+          return undefined;
+        result += item;
+        continue;
+      }
+      if (item instanceof Function || item == null)
+        return undefined;
+      if (item.leadingTrivia != null || item.trailingTrivia != null)
+        return undefined;
+      if ("docs" in item && item.docs != null && item.docs.length > 0)
+        return undefined;
+      if (!isAsciiIdentifier(item.name))
+        return undefined;
+      if (item.isTypeOnly)
+        result += "type ";
+      result += item.name;
+      if (!StringUtils.isNullOrWhitespace(item.alias)) {
+        if (!isAsciiIdentifier(item.alias!))
+          return undefined;
+        result += ` as ${item.alias}`;
+      }
+    }
+    result += insertSpace ? " }" : "}";
+    return result;
   }
 
   printTexts(writer: CodeBlockWriter, structures: ReadonlyArray<NamedImportExportSpecifierStructureToTextItem> | WriterFunction) {

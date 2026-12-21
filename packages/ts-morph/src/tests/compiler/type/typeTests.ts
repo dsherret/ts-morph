@@ -1157,6 +1157,42 @@ let realRoArr: readonly string[];
     it("should return undefined when not exists", () => {
       doTest("let myType: { str: string; other: number; };", "test", undefined);
     });
+
+    it("should handle global Object/Function properties, escaped underscores, private identifiers, and unique symbols", () => {
+      const { sourceFile } = getInfoFromTextWithTypeChecking(`
+declare const sym: unique symbol;
+class Sample {
+  public pub = 1;
+  #priv = 2;
+  __escaped = 3;
+  [sym] = 4;
+}
+let obj: { a: number };
+let objWithToString: { a: number; toString(): string };
+let fn: () => void;
+let fnWithTag: (() => void) & { tag: string };
+let sample: Sample;
+let globalObj: Object;
+`);
+      const typeOf = (name: string) => sourceFile.getVariableDeclarationOrThrow(name).getType();
+
+      expect(typeOf("obj").getProperty("toString")).to.be.undefined;
+      expect(typeOf("obj").getProperty("valueOf")).to.be.undefined;
+      expect(typeOf("obj").getProperty("hasOwnProperty")).to.be.undefined;
+      expect(typeOf("objWithToString").getProperty("toString")?.getName()).to.equal("toString");
+      expect(typeOf("globalObj").getProperty("toString")?.getName()).to.equal("toString");
+
+      expect(typeOf("fn").getProperty("bind")).to.be.undefined;
+      expect(typeOf("fn").getProperty("length")).to.be.undefined;
+      expect(typeOf("fnWithTag").getProperty("tag")?.getName()).to.equal("tag");
+      expect(typeOf("fnWithTag").getProperty("bind")).to.be.undefined;
+      expect(typeOf("fnWithTag").getProperty("toString")).to.be.undefined;
+
+      expect(typeOf("sample").getProperty("__escaped")?.getName()).to.equal("__escaped");
+      expect(typeOf("sample").getProperty("#priv")?.getName()).to.equal("#priv");
+      const symPropName = typeOf("sample").getProperties().find(p => p.getName().startsWith("__@sym"))!.getName();
+      expect(typeOf("sample").getProperty(symPropName)?.getName()).to.equal(symPropName);
+    });
   });
 
   describe(nameof<Type>("getApparentProperties"), () => {
@@ -1208,6 +1244,34 @@ let realRoArr: readonly string[];
       const { firstType } = getTypeFromText("let myType: { str: string; other: number; };");
       const prop = firstType.getApparentProperty(p => p.getName() === "other")!;
       expect(prop.getName()).to.equal("other");
+    });
+
+    it("should match getApparentProperties semantics for Object/Function augmentation and intersections", () => {
+      const { sourceFile } = getInfoFromTextWithTypeChecking(`
+let obj: { a: number };
+let fn: () => void;
+let fnWithTag: (() => void) & { tag: string };
+let numLit: 42;
+`);
+      const typeOf = (name: string) => sourceFile.getVariableDeclarationOrThrow(name).getType();
+
+      expect(typeOf("obj").getApparentProperty("a")?.getName()).to.equal("a");
+      expect(typeOf("obj").getApparentProperty("toString")).to.be.undefined;
+      expect(typeOf("obj").getApparentProperty("hasOwnProperty")).to.be.undefined;
+
+      expect(typeOf("fn").getApparentProperty("bind")?.getName()).to.equal("bind");
+      expect(typeOf("fn").getApparentProperty("toString")?.getName()).to.equal("toString");
+      expect(typeOf("fn").getApparentProperty("hasOwnProperty")).to.be.undefined;
+
+      expect(typeOf("fnWithTag").getApparentProperty("tag")?.getName()).to.equal("tag");
+      expect(typeOf("fnWithTag").getApparentProperty("bind")?.getName()).to.equal("bind");
+      expect(typeOf("fnWithTag").getApparentProperty("toString")).to.equal(
+        typeOf("fnWithTag").getApparentProperties().find(p => p.getName() === "toString"),
+      );
+      expect(typeOf("fnWithTag").getApparentProperty("hasOwnProperty")).to.be.undefined;
+
+      expect(typeOf("numLit").getApparentProperty("toFixed")?.getName()).to.equal("toFixed");
+      expect(typeOf("numLit").getApparentProperty("hasOwnProperty")).to.be.undefined;
     });
   });
 

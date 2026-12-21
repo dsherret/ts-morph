@@ -1,11 +1,16 @@
 import { StringUtils } from "@ts-morph/common";
 import { CodeBlockWriter } from "../../codeBlockWriter";
+import { StructurePrinterFactory } from "../../factories";
 import { InterfaceDeclarationStructure, OptionalKind } from "../../structures";
 import { BlankLineFormattingStructuresPrinter } from "../formatting";
+import { getModifierPrefix, isSingleLineText } from "../helpers";
 import { NodePrinter } from "../NodePrinter";
 
 export class InterfaceDeclarationStructurePrinter extends NodePrinter<OptionalKind<InterfaceDeclarationStructure>> {
   readonly #multipleWriter = new BlankLineFormattingStructuresPrinter(this);
+  #jsDocPrinter: ReturnType<StructurePrinterFactory["forJSDoc"]> | undefined;
+  #typeParameterPrinter: ReturnType<StructurePrinterFactory["forTypeParameterDeclaration"]> | undefined;
+  #typeElementMemberedPrinter: ReturnType<StructurePrinterFactory["forTypeElementMemberedNode"]> | undefined;
 
   printTexts(writer: CodeBlockWriter, structures: ReadonlyArray<OptionalKind<InterfaceDeclarationStructure>> | undefined) {
     this.#multipleWriter.printText(writer, structures);
@@ -13,22 +18,29 @@ export class InterfaceDeclarationStructurePrinter extends NodePrinter<OptionalKi
 
   protected printTextInternal(writer: CodeBlockWriter, structure: OptionalKind<InterfaceDeclarationStructure>) {
     if (structure.docs != null && structure.docs.length > 0)
-      this.factory.forJSDoc().printDocs(writer, structure.docs);
+      (this.#jsDocPrinter ??= this.factory.forJSDoc()).printDocs(writer, structure.docs);
 
-    this.factory.forModifierableNode().printText(writer, structure);
-    writer.write(`interface ${structure.name}`);
-    if (structure.typeParameters != null && structure.typeParameters.length > 0)
-      this.factory.forTypeParameterDeclaration().printTextsWithBrackets(writer, structure.typeParameters);
-    writer.space();
+    const prefix = getModifierPrefix(structure);
+    if (structure.typeParameters != null && structure.typeParameters.length > 0) {
+      writer.write(`${prefix}interface ${structure.name}`);
+      (this.#typeParameterPrinter ??= this.factory.forTypeParameterDeclaration()).printTextsWithBrackets(writer, structure.typeParameters);
+      writer.space();
+    } else {
+      writer.write(`${prefix}interface ${structure.name} `);
+    }
 
     if (structure.extends != null) {
       const extendsText = this.#getExtendsText(writer, structure.extends);
-      if (!StringUtils.isNullOrWhitespace(extendsText))
-        writer.hangingIndent(() => writer.write(`extends ${extendsText} `));
+      if (!StringUtils.isNullOrWhitespace(extendsText)) {
+        if (isSingleLineText(extendsText))
+          writer.write(`extends ${extendsText} `);
+        else
+          writer.hangingIndent(() => writer.write(`extends ${extendsText} `));
+      }
     }
 
     writer.inlineBlock(() => {
-      this.factory.forTypeElementMemberedNode().printText(writer, structure);
+      (this.#typeElementMemberedPrinter ??= this.factory.forTypeElementMemberedNode()).printText(writer, structure);
     });
   }
 

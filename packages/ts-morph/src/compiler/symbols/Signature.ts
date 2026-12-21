@@ -5,6 +5,8 @@ import { SymbolDisplayPart } from "../tools";
 import { Type, TypeParameter, TypePredicate } from "../types";
 import { Symbol } from "./Symbol";
 
+const NODE_FLAG_SYNTHESIZED = ts.NodeFlags.Synthesized;
+
 export class Signature {
   /** @internal */
   readonly #context: ProjectContext;
@@ -155,8 +157,11 @@ export class Signature {
     const { compilerFactory } = this.#context;
     // the compiler types getDeclaration() as non-nullable, and synthesized declarations have no source file
     const compilerSignatureDeclaration = this.compilerSignature.getDeclaration() as ts.SignatureDeclaration | undefined;
-    if (compilerSignatureDeclaration == null || (compilerSignatureDeclaration.flags & ts.NodeFlags.Synthesized) !== 0)
+    if (compilerSignatureDeclaration == null || (compilerSignatureDeclaration.flags & NODE_FLAG_SYNTHESIZED) !== 0)
       return undefined;
+    const existing = compilerFactory.getExistingNodeFromCompilerNode(compilerSignatureDeclaration);
+    if (existing != null)
+      return existing as ReturnType<typeof compilerFactory.getNodeFromCompilerNode<ts.SignatureDeclaration>>;
     const sourceFile = compilerFactory.getSourceFileForNode(compilerSignatureDeclaration);
     if (sourceFile == null)
       return undefined;

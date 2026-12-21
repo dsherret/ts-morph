@@ -1,22 +1,47 @@
 import { errors } from "@ts-morph/common";
 import { CodeBlockWriter } from "../../codeBlockWriter";
+import { StructurePrinterFactory } from "../../factories";
 import { OptionalKind, ParameterDeclarationStructure } from "../../structures";
 import { CommaSeparatedStructuresPrinter } from "../formatting";
+import { tryFormatSimpleParameters } from "../helpers";
 import { NodePrinter } from "../NodePrinter";
 
 export class ParameterDeclarationStructurePrinter extends NodePrinter<OptionalKind<ParameterDeclarationStructure>> {
   readonly #multipleWriter = new CommaSeparatedStructuresPrinter(this);
+  #jsDocPrinter: ReturnType<StructurePrinterFactory["forJSDoc"]> | undefined;
+  #decoratorPrinter: ReturnType<StructurePrinterFactory["forDecorator"]> | undefined;
+  #modifierPrinter: ReturnType<StructurePrinterFactory["forModifierableNode"]> | undefined;
+  #typedPrinter: ReturnType<StructurePrinterFactory["forTypedNode"]> | undefined;
+  #alwaysTypedPrinter: ReturnType<StructurePrinterFactory["forTypedNode"]> | undefined;
+  #initializerPrinter: ReturnType<StructurePrinterFactory["forInitializerExpressionableNode"]> | undefined;
 
   printTextsWithParenthesis(writer: CodeBlockWriter, structures: ReadonlyArray<OptionalKind<ParameterDeclarationStructure>> | undefined) {
+    if (structures == null || structures.length === 0) {
+      writer.write("()");
+      return;
+    }
+    if (!writer.isInComment()) {
+      const simpleText = tryFormatSimpleParameters(structures);
+      if (simpleText != null) {
+        writer.write(`(${simpleText})`);
+        return;
+      }
+    }
     writer.write("(");
-    if (structures != null && structures.length > 0)
-      this.printTexts(writer, structures);
+    this.printTexts(writer, structures);
     writer.write(")");
   }
 
   printTexts(writer: CodeBlockWriter, structures: ReadonlyArray<OptionalKind<ParameterDeclarationStructure>> | undefined) {
     if (structures == null || structures.length === 0)
       return;
+    if (!writer.isInComment()) {
+      const simpleText = tryFormatSimpleParameters(structures);
+      if (simpleText != null) {
+        writer.write(simpleText);
+        return;
+      }
+    }
     writer.hangingIndent(() => {
       this.#multipleWriter.printText(writer, structures);
     });
@@ -31,16 +56,22 @@ export class ParameterDeclarationStructurePrinter extends NodePrinter<OptionalKi
     }
 
     if (structure.docs != null && structure.docs.length > 0)
-      this.factory.forJSDoc().printDocs(writer, structure.docs);
+      (this.#jsDocPrinter ??= this.factory.forJSDoc()).printDocs(writer, structure.docs);
     if (structure.decorators != null && structure.decorators.length > 0)
-      this.factory.forDecorator().printTextsInline(writer, structure.decorators);
-    this.factory.forModifierableNode().printText(writer, structure);
-    writer.conditionalWrite(structure.isRestParameter, "...");
+      (this.#decoratorPrinter ??= this.factory.forDecorator()).printTextsInline(writer, structure.decorators);
+    (this.#modifierPrinter ??= this.factory.forModifierableNode()).printText(writer, structure);
+    if (structure.isRestParameter)
+      writer.write("...");
     writer.write(structure.name);
-    writer.conditionalWrite(structure.hasQuestionToken, "?");
-    if (structure.type != null || structure.hasQuestionToken)
-      this.factory.forTypedNode(":", structure.hasQuestionToken).printText(writer, structure);
+    if (structure.hasQuestionToken)
+      writer.write("?");
+    if (structure.type != null || structure.hasQuestionToken) {
+      const typedPrinter = structure.hasQuestionToken
+        ? (this.#alwaysTypedPrinter ??= this.factory.forTypedNode(":", true))
+        : (this.#typedPrinter ??= this.factory.forTypedNode(":", false));
+      typedPrinter.printText(writer, structure);
+    }
     if (structure.initializer != null)
-      this.factory.forInitializerExpressionableNode().printText(writer, structure);
+      (this.#initializerPrinter ??= this.factory.forInitializerExpressionableNode()).printText(writer, structure);
   }
 }
