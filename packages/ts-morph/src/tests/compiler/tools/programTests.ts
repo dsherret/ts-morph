@@ -1,5 +1,8 @@
-import { errors, ModuleKind, ModuleResolutionKind, nameof, ts } from "@ts-morph/common";
+import { errors, InMemoryFileSystemHost, ModuleKind, ModuleResolutionKind, nameof, ScriptTarget, ts } from "@ts-morph/common";
 import { expect } from "chai";
+import { readdirSync, readFileSync } from "fs";
+import * as path from "path";
+import { fileURLToPath } from "url";
 import { Program } from "../../../compiler";
 import { Project } from "../../../Project";
 import { getFileSystemHostWithFiles } from "../../testHelpers";
@@ -253,6 +256,144 @@ describe("Program", () => {
       project.addSourceFileAtPath("/main.ts");
       project.resolveSourceFileDependencies();
       return { project };
+    }
+  });
+
+  describe(nameof<Program>("isSourceFileDefaultLibrary"), () => {
+    it("should not be for a normal user source file", () => {
+      const { project, sourceFile } = getInfoFromText("const x = 1;", { includeLibDts: true });
+      expect(project.getProgram().isSourceFileDefaultLibrary(sourceFile)).to.be.false;
+    });
+
+    it("should be for virtual default library files", () => {
+      const { program, sourceFile, libSourceFile } = virtualLibSetup();
+      expect(libSourceFile.getFilePath()).to.equal("bundled:///libs/lib.es5.d.ts");
+      expect(program.isSourceFileDefaultLibrary(libSourceFile)).to.be.true;
+      expect(program.isSourceFileFromExternalLibrary(libSourceFile)).to.be.false;
+      expect(program.isSourceFileDefaultLibrary(sourceFile)).to.be.false;
+
+      const es2015Project = new Project({ useInMemoryFileSystem: true, compilerOptions: { target: ScriptTarget.ES2015 } });
+      const es2015SourceFile = es2015Project.createSourceFile("file.ts", "const t: String = '';");
+      const es2015Program = es2015Project.getProgram();
+      const libEs5Dts = es2015SourceFile.getVariableDeclarationOrThrow("t").getType().getSymbolOrThrow().getDeclarations()[0].getSourceFile();
+      expect(es2015Program.isSourceFileDefaultLibrary(libEs5Dts)).to.be.true;
+      expect(es2015Program.isSourceFileDefaultLibrary(es2015SourceFile)).to.be.false;
+    });
+
+    it("should be for default library files loaded from a custom libFolderPath", () => {
+      const { project, sourceFile, libSourceFile } = customLibSetup();
+      expect(libSourceFile.getFilePath()).to.equal("/other/lib.es5.d.ts");
+      expect(project.getProgram().isSourceFileDefaultLibrary(libSourceFile)).to.be.true;
+      expect(project.getProgram().isSourceFileDefaultLibrary(sourceFile)).to.be.false;
+    });
+
+    it("should be for default library files loaded from real bundled libs on disk", () => {
+      const realLibFolderPath = fileURLToPath(new URL("../../../../../../submodules/typescript-go/tsc/internal/bundled/libs", import.meta.url));
+      const project = new Project({ libFolderPath: realLibFolderPath });
+      const sourceFile = project.createSourceFile("virtual-test.ts", "const t: String = '';");
+      const libSourceFile = sourceFile.getVariableDeclarationOrThrow("t").getType().getSymbolOrThrow().getDeclarations()[0].getSourceFile();
+      expect(libSourceFile.getFilePath().endsWith("/lib.es5.d.ts")).to.be.true;
+      expect(project.getProgram().isSourceFileDefaultLibrary(libSourceFile)).to.be.true;
+      expect(project.getProgram().isSourceFileDefaultLibrary(sourceFile)).to.be.false;
+    });
+
+    it("should not be for a user file with a no-default-lib triple-slash directive", () => {
+      const { project, sourceFile } = getInfoFromText("/// <reference no-default-lib=\"true\"/>\ndeclare const x: number;", {
+        isDefinitionFile: true,
+        includeLibDts: true,
+      });
+      expect(project.getProgram().isSourceFileDefaultLibrary(sourceFile)).to.be.false;
+    });
+
+    it("should not be for an external library file", () => {
+      const fileSystem = getFileSystemHostWithFiles([
+        { filePath: "package.json", text: `{ "name": "testing", "version": "0.0.1" }` },
+        {
+          filePath: "node_modules/library/package.json",
+          text: `{ "name": "library", "version": "0.0.1", "main": "index.js", `
+            + `"typings": "index.d.ts", "typescript": { "definition": "index.d.ts" } }`,
+        },
+        { filePath: "node_modules/library/index.js", text: "export class Test {}" },
+        { filePath: "node_modules/library/index.d.ts", text: "export class Test {}" },
+      ], ["node_modules", "node_modules/library"]);
+      const { sourceFile, project } = getInfoFromText("import { Test } from 'library';", { host: fileSystem, includeLibDts: true });
+      const librarySourceFile = sourceFile.getImportDeclarations()[0].getModuleSpecifierSourceFileOrThrow();
+      expect(project.getProgram().isSourceFileDefaultLibrary(librarySourceFile)).to.be.false;
+      expect(project.getProgram().isSourceFileFromExternalLibrary(librarySourceFile)).to.be.true;
+    });
+
+    it("should not be when noLib is true", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      seedBundledLibFiles(fileSystem, "/other");
+      const project = new Project({ fileSystem, libFolderPath: "/other", compilerOptions: { noLib: true } });
+      const libSourceFile = project.addSourceFileAtPath("/other/lib.es5.d.ts");
+      expect(project.getProgram().isSourceFileDefaultLibrary(libSourceFile)).to.be.false;
+    });
+
+    it("should respect compilerOptions.lib and triple-slash lib references", () => {
+      const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { lib: ["lib.es5.d.ts"] } });
+      const sourceFile = project.createSourceFile("file.ts", "/// <reference lib=\"dom\" />\nconst s: String = '';\nconst w: Window = null!;");
+      const es5Lib = sourceFile.getVariableDeclarationOrThrow("s").getType().getSymbolOrThrow().getDeclarations()[0].getSourceFile();
+      const domLib = sourceFile.getVariableDeclarationOrThrow("w").getType().getSymbolOrThrow().getDeclarations()[0].getSourceFile();
+      expect(project.getProgram().isSourceFileDefaultLibrary(es5Lib)).to.be.true;
+      expect(project.getProgram().isSourceFileDefaultLibrary(domLib)).to.be.true;
+
+      sourceFile.replaceWithText("const x = 1;");
+      expect(project.getProgram().isSourceFileDefaultLibrary(es5Lib)).to.be.true;
+      expect(project.getProgram().isSourceFileDefaultLibrary(domLib)).to.be.false;
+    });
+
+    it("should be after manipulating a custom default library file", () => {
+      const { project, libSourceFile } = customLibSetup();
+      libSourceFile.addStatements("declare const customGlobal: number;");
+      expect(project.getProgram().isSourceFileDefaultLibrary(libSourceFile)).to.be.true;
+    });
+
+    it("should be after manipulating another source file in the project", () => {
+      const { program, sourceFile, libSourceFile } = virtualLibSetup();
+      sourceFile.addStatements("const y = 1;");
+      expect(program.isSourceFileDefaultLibrary(libSourceFile)).to.be.true;
+    });
+
+    it("should open the program on demand before any snapshot has been created", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      seedBundledLibFiles(fileSystem, "/other");
+      const project = new Project({ fileSystem, libFolderPath: "/other", compilerOptions: { target: ScriptTarget.ES2015 } });
+      const mainFile = project.createSourceFile("/main.ts", "const t: String = '';");
+      expect(project._context.compilerFactory.documentRegistry.snapshotsOpened).to.equal(0);
+      expect(project.getProgram().isSourceFileDefaultLibrary(mainFile)).to.be.false;
+      expect(project._context.compilerFactory.documentRegistry.snapshotsOpened).to.equal(1);
+    });
+
+    it("should throw after the program is disposed", () => {
+      const { project, sourceFile } = getInfoFromText("const x = 1;", { includeLibDts: true });
+      const program = project.getProgram();
+      project.dispose();
+      expect(() => program.isSourceFileDefaultLibrary(sourceFile)).to.throw(errors.InvalidOperationError);
+    });
+
+    function virtualLibSetup() {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const sourceFile = project.createSourceFile("file.ts", "const t: String = '';");
+      const libSourceFile = sourceFile.getVariableDeclarationOrThrow("t").getType().getSymbolOrThrow().getDeclarations()[0].getSourceFile();
+      return { project, program: project.getProgram(), sourceFile, libSourceFile };
+    }
+
+    function customLibSetup() {
+      const fileSystem = new InMemoryFileSystemHost();
+      seedBundledLibFiles(fileSystem, "/other");
+      const project = new Project({ fileSystem, libFolderPath: "/other" });
+      const sourceFile = project.createSourceFile("/test.ts", "const t: String = '';");
+      const libSourceFile = sourceFile.getVariableDeclarationOrThrow("t").getType().getSymbolOrThrow().getDeclarations()[0].getSourceFile();
+      return { project, sourceFile, libSourceFile };
+    }
+
+    function seedBundledLibFiles(fileSystem: InMemoryFileSystemHost, folderPath: string) {
+      const libFolderPath = fileURLToPath(new URL("../../../../../../submodules/typescript-go/tsc/internal/bundled/libs", import.meta.url));
+      for (const name of readdirSync(libFolderPath)) {
+        if (name.endsWith(".d.ts"))
+          fileSystem.writeFileSync(`${folderPath}/${name}`, readFileSync(path.join(libFolderPath, name), "utf-8"));
+      }
     }
   });
 

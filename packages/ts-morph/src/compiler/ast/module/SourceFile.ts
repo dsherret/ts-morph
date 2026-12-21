@@ -820,6 +820,13 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
   }
 
   /**
+   * Gets if the source file is a default library.
+   */
+  isFromDefaultLibrary(): boolean {
+    return this._context.program.compilerObject.isSourceFileDefaultLibrary(this.compilerNode);
+  }
+
+  /**
    * Gets if the source file is a descendant of a node_modules directory.
    */
   isInNodeModules() {
