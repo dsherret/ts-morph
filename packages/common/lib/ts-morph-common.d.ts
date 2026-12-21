@@ -977,6 +977,48 @@ export interface RuntimePath {
     relative(from: string, to: string): string;
 }
 
+export import CompilerOptions = ts.CompilerOptions;
+
+export import DiagnosticCategory = ts.DiagnosticCategory;
+
+export import EditorSettings = ts.EditorSettings;
+
+export import ElementFlags = ts.ElementFlags;
+
+export import EmitHint = ts.EmitHint;
+
+export import ImportPhaseModifierSyntaxKind = ts.ImportPhaseModifierSyntaxKind;
+
+export import IndexKind = ts.IndexKind;
+
+export import LanguageVariant = ts.LanguageVariant;
+
+export import ModuleKind = ts.ModuleKind;
+
+export import ModuleResolutionKind = ts.ModuleResolutionKind;
+
+export import NewLineKind = ts.NewLineKind;
+
+export import NodeFlags = ts.NodeFlags;
+
+export import ObjectFlags = ts.ObjectFlags;
+
+export import ResolutionMode = ts.ResolutionMode;
+
+export import ScriptKind = ts.ScriptKind;
+
+export import ScriptTarget = ts.ScriptTarget;
+
+export import SymbolFlags = ts.SymbolFlags;
+
+export import SyntaxKind = ts.SyntaxKind;
+
+export import TypeFlags = ts.TypeFlags;
+
+export import TypeFormatFlags = ts.TypeFormatFlags;
+
+export import TypePredicateKind = ts.TypePredicateKind;
+
 export declare function matchFiles(this: any, path: string, extensions: ReadonlyArray<string> | undefined, excludes: ReadonlyArray<string> | undefined, includes: ReadonlyArray<string> | undefined, useCaseSensitiveFileNames: boolean, currentDirectory: string, depth: number | undefined, getEntries: (path: string) => FileSystemEntries, realpath: (path: string) => string, directoryExists: (path: string) => boolean): string[];
 
 export declare function getFileMatcherPatterns(this: any, path: string, excludes: ReadonlyArray<string> | undefined, includes: ReadonlyArray<string> | undefined, useCaseSensitiveFileNames: boolean, currentDirectory: string): FileMatcherPatterns;
@@ -1096,25 +1138,4 @@ export declare class StringUtils {
     }): string;
 }
 
-export import CompilerOptions = ts.CompilerOptions;
-export import DiagnosticCategory = ts.DiagnosticCategory;
-export import EditorSettings = ts.EditorSettings;
-export import ElementFlags = ts.ElementFlags;
-export import EmitHint = ts.EmitHint;
-export import ImportPhaseModifierSyntaxKind = ts.ImportPhaseModifierSyntaxKind;
-export import IndexKind = ts.IndexKind;
-export import LanguageVariant = ts.LanguageVariant;
-export import ModuleKind = ts.ModuleKind;
-export import ModuleResolutionKind = ts.ModuleResolutionKind;
-export import NewLineKind = ts.NewLineKind;
-export import NodeFlags = ts.NodeFlags;
-export import ObjectFlags = ts.ObjectFlags;
-export import ResolutionMode = ts.ResolutionMode;
-export import ScriptKind = ts.ScriptKind;
-export import ScriptTarget = ts.ScriptTarget;
-export import SymbolFlags = ts.SymbolFlags;
-export import SyntaxKind = ts.SyntaxKind;
-export import TypeFlags = ts.TypeFlags;
-export import TypeFormatFlags = ts.TypeFormatFlags;
-export import TypePredicateKind = ts.TypePredicateKind;
 export { ts };

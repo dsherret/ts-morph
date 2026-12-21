@@ -1,6 +1,8 @@
 import { SyntaxKind, ts } from "@ts-morph/common";
 import { SyntaxList } from "../../compiler";
 import { isComment } from "../../compiler/ast/utils";
+import { CharCodes } from "../../utils";
+import { getFastChildIndentationText, getFastIndentationText, hasPotentialTrailingComment } from "../helpers";
 import { TextManipulator } from "./TextManipulator";
 
 export interface ChangingCommaSeparatedChildOrderTextManipulatorOptions {
@@ -115,9 +117,16 @@ export class ChangingCommaSeparatedChildOrderTextManipulator implements TextMani
     const hasRealEntryAfterRange = hasRealEntryAfter(entries, rangeEndIndex);
     const lastRealInRange = findLastRealSpanIndex(reorderedSpans);
 
+    let cachedParentIndent: string | undefined;
+    let cachedParentChildIndent: string | undefined;
+    const parentOwner = parent.getParent();
+    const getParentIndent = () => cachedParentIndent ?? (cachedParentIndent = getFastIndentationText(parentOwner ?? parent.getParentOrThrow()));
+    const getParentChildIndent = () =>
+      cachedParentChildIndent ?? (cachedParentChildIndent = getFastChildIndentationText(parentOwner ?? parent.getParentOrThrow()));
+
     let prefix = fullText.substring(0, spans[0].start);
     if (reorderedSpans[0].entry.isComment && !endsWithNewLineIgnoringHorizontalWhitespace(prefix))
-      prefix = trimTrailingHorizontalWhitespace(prefix) + newLineKind + parent.getParentOrThrow().getChildIndentationText();
+      prefix = trimTrailingHorizontalWhitespace(prefix) + newLineKind + getParentChildIndent();
 
     const suffixStart = orphanedTrailingComma != null
       ? orphanedTrailingComma.end
@@ -143,7 +152,7 @@ export class ChangingCommaSeparatedChildOrderTextManipulator implements TextMani
         // comment nodes must sit on their own line to remain comment nodes after reparsing
         const requiresNewLine = itemEndsWithLineComment || span.entry.isComment || nextSpan.entry.isComment;
         if (requiresNewLine && !hasNewLine(gap))
-          gap = newLineKind + parent.getParentOrThrow().getChildIndentationText();
+          gap = newLineKind + getParentChildIndent();
         parts.push(gap);
       } else {
         const requiresNewLine = itemEndsWithLineComment
@@ -153,8 +162,8 @@ export class ChangingCommaSeparatedChildOrderTextManipulator implements TextMani
           const trimmedSuffix = trimLeadingHorizontalWhitespace(suffix);
           const isCommentSuffix = trimmedSuffix.startsWith("//") || trimmedSuffix.startsWith("/*");
           const indent = nextEntryAfterRange != null || isCommentSuffix
-            ? parent.getParentOrThrow().getChildIndentationText()
-            : parent.getParentOrThrow().getIndentationText();
+            ? getParentChildIndent()
+            : getParentIndent();
           suffix = newLineKind + indent + trimmedSuffix;
         }
       }
@@ -242,16 +251,20 @@ function getRenderedEndsWithLineComment(span: ItemSpan, needsComma: boolean) {
 }
 
 function getFirstCommentPosInRange(fullText: string, start: number, end: number) {
-  const trailing = ts.getTrailingCommentRanges(fullText, start);
+  if (start >= end)
+    return undefined;
+  const trailing = hasPotentialTrailingComment(fullText, start) ? ts.getTrailingCommentRanges(fullText, start) : undefined;
   if (trailing != null) {
-    for (const comment of trailing) {
+    for (let i = 0; i < trailing.length; i++) {
+      const comment = trailing[i];
       if (comment.pos >= start && comment.end <= end)
         return comment.pos;
     }
   }
   const leading = ts.getLeadingCommentRanges(fullText, start);
   if (leading != null) {
-    for (const comment of leading) {
+    for (let i = 0; i < leading.length; i++) {
+      const comment = leading[i];
       if (comment.pos >= start && comment.end <= end)
         return comment.pos;
     }
@@ -260,13 +273,16 @@ function getFirstCommentPosInRange(fullText: string, start: number, end: number)
 }
 
 function getTrailingCommentEnd(fullText: string, basePos: number, nextItemStart: number | undefined) {
+  if (!hasPotentialTrailingComment(fullText, basePos))
+    return { end: basePos, endsWithLineComment: false };
   const trailingComments = ts.getTrailingCommentRanges(fullText, basePos);
   if (trailingComments == null || trailingComments.length === 0)
     return { end: basePos, endsWithLineComment: false };
 
   let end = basePos;
   let endsWithLineComment = false;
-  for (const comment of trailingComments) {
+  for (let i = 0; i < trailingComments.length; i++) {
+    const comment = trailingComments[i];
     // exclude comments owned by the next item (ex. JSDoc)
     if (nextItemStart != null && comment.end > nextItemStart)
       break;
@@ -280,17 +296,21 @@ function getTrailingCommentEnd(fullText: string, basePos: number, nextItemStart:
 }
 
 function endsWithLineCommentInRange(fullText: string, start: number, end: number) {
+  if (start >= end)
+    return false;
   let lastComment: ts.CommentRange | undefined;
-  const trailing = ts.getTrailingCommentRanges(fullText, start);
+  const trailing = hasPotentialTrailingComment(fullText, start) ? ts.getTrailingCommentRanges(fullText, start) : undefined;
   if (trailing != null) {
-    for (const c of trailing) {
+    for (let i = 0; i < trailing.length; i++) {
+      const c = trailing[i];
       if (c.end <= end && (lastComment == null || c.end > lastComment.end))
         lastComment = c;
     }
   }
   const leading = ts.getLeadingCommentRanges(fullText, start);
   if (leading != null) {
-    for (const c of leading) {
+    for (let i = 0; i < leading.length; i++) {
+      const c = leading[i];
       if (c.pos >= start && c.end <= end && (lastComment == null || c.end > lastComment.end))
         lastComment = c;
     }
@@ -324,13 +344,13 @@ function findLastRealSpanIndex(spans: ItemSpan[]) {
 
 function skipWhitespace(text: string, start: number, limit: number) {
   let pos = start;
-  while (pos < limit && isWhitespaceChar(text[pos]))
+  while (pos < limit && isWhitespaceCharCode(text.charCodeAt(pos)))
     pos++;
   return pos;
 }
 
-function isWhitespaceChar(ch: string) {
-  return ch === " " || ch === "\t" || ch === "\n" || ch === "\r";
+function isWhitespaceCharCode(ch: number) {
+  return ch === CharCodes.SPACE || ch === CharCodes.TAB || ch === CharCodes.NEWLINE || ch === CharCodes.CARRIAGE_RETURN;
 }
 
 function hasNewLine(text: string) {
@@ -339,8 +359,8 @@ function hasNewLine(text: string) {
 
 function hasNewLineBetween(text: string, start: number, end: number) {
   for (let i = start; i < end; i++) {
-    const ch = text[i];
-    if (ch === "\n" || ch === "\r")
+    const ch = text.charCodeAt(i);
+    if (ch === CharCodes.NEWLINE || ch === CharCodes.CARRIAGE_RETURN)
       return true;
   }
   return false;
@@ -348,30 +368,48 @@ function hasNewLineBetween(text: string, start: number, end: number) {
 
 function endsWithNewLineIgnoringHorizontalWhitespace(text: string) {
   let i = text.length - 1;
-  while (i >= 0 && (text[i] === " " || text[i] === "\t"))
+  while (i >= 0) {
+    const ch = text.charCodeAt(i);
+    if (ch !== CharCodes.SPACE && ch !== CharCodes.TAB)
+      return ch === CharCodes.NEWLINE || ch === CharCodes.CARRIAGE_RETURN;
     i--;
-  return i >= 0 && (text[i] === "\n" || text[i] === "\r");
+  }
+  return false;
 }
 
 function startsWithNewLineIgnoringHorizontalWhitespace(text: string) {
   let i = 0;
-  while (i < text.length && (text[i] === " " || text[i] === "\t"))
+  const len = text.length;
+  while (i < len) {
+    const ch = text.charCodeAt(i);
+    if (ch !== CharCodes.SPACE && ch !== CharCodes.TAB)
+      return ch === CharCodes.NEWLINE || ch === CharCodes.CARRIAGE_RETURN;
     i++;
-  return i < text.length && (text[i] === "\n" || text[i] === "\r");
+  }
+  return false;
 }
 
 function trimLeadingHorizontalWhitespace(text: string) {
   let i = 0;
-  while (i < text.length && (text[i] === " " || text[i] === "\t"))
+  const len = text.length;
+  while (i < len) {
+    const ch = text.charCodeAt(i);
+    if (ch !== CharCodes.SPACE && ch !== CharCodes.TAB)
+      break;
     i++;
-  return text.substring(i);
+  }
+  return i === 0 ? text : text.substring(i);
 }
 
 function trimTrailingHorizontalWhitespace(text: string) {
   let i = text.length - 1;
-  while (i >= 0 && (text[i] === " " || text[i] === "\t"))
+  while (i >= 0) {
+    const ch = text.charCodeAt(i);
+    if (ch !== CharCodes.SPACE && ch !== CharCodes.TAB)
+      break;
     i--;
-  return text.substring(0, i + 1);
+  }
+  return i === text.length - 1 ? text : text.substring(0, i + 1);
 }
 
 function endsWithIdentifierPart(text: string) {

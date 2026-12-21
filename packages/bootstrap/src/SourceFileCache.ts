@@ -236,6 +236,12 @@ function getImpliedNodeFormatOption(
 }
 
 function isPackageJsonFilePath(filePath: StandardizedFilePath, isCaseSensitive: boolean) {
+  const len = filePath.length;
+  if (len < 12)
+    return false;
+  const lastChar = filePath.charCodeAt(len - 1);
+  if (lastChar !== 110 && lastChar !== 78) // 'n' or 'N'
+    return false;
   const baseName = FileUtils.getBaseName(filePath);
   return isCaseSensitive ? baseName === "package.json" : baseName.toLowerCase() === "package.json";
 }

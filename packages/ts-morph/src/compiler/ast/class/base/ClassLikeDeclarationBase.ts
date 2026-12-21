@@ -35,6 +35,7 @@ import {
 } from "../../base";
 import { Node } from "../../common";
 import { ParameterDeclaration } from "../../function";
+import { getTextWithQueuedChildIndentation } from "../../general/helpers/writerHelpers";
 import { IndexSignatureDeclaration } from "../../interface";
 import { bindingNameMatches, compilerNodeTextEquals, hasCompilerModifier, isParameterPropertyCompilerNode } from "../../name/helpers/compilerNodeNameHelpers";
 import { ExpressionWithTypeArguments } from "../../type";
@@ -631,7 +632,7 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
 ): Constructor<ClassLikeDeclarationBaseSpecific> & T {
   return class extends Base implements ClassLikeDeclarationBaseSpecific {
     setExtends(text: string | WriterFunction) {
-      text = this._getTextWithQueuedChildIndentation(text);
+      text = getTextWithQueuedChildIndentation(this, text);
 
       if (StringUtils.isNullOrWhitespace(text))
         return this.removeExtends();
@@ -1421,13 +1422,18 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
 
     getDerivedClasses() {
       const classes = getImmediateDerivedClasses(this);
+      const seen = new Set<ClassDeclaration>(classes);
+      seen.add(this as unknown as ClassDeclaration);
 
       for (let i = 0; i < classes.length; i++) {
         const derivedClasses = getImmediateDerivedClasses(classes[i]);
-        for (const derivedClass of derivedClasses) {
+        for (let j = 0; j < derivedClasses.length; j++) {
+          const derivedClass = derivedClasses[j];
           // don't allow circular references
-          if (derivedClass !== (this as ClassLikeDeclarationBaseSpecific) && classes.indexOf(derivedClass) === -1)
+          if (!seen.has(derivedClass)) {
+            seen.add(derivedClass);
             classes.push(derivedClass);
+          }
         }
       }
 
@@ -1719,19 +1725,22 @@ function getImmediateDerivedClasses(classDec: ClassLikeDeclarationBaseSpecific &
   if (nameNode == null)
     return classes;
 
-  for (let node of nameNode.findReferencesAsNodes()) {
-    node = node.getParentWhileKind(SyntaxKind.PropertyAccessExpression) ?? node;
-    const nodeParent = node.getParentIfKind(SyntaxKind.ExpressionWithTypeArguments);
-    if (nodeParent == null)
+  const refs = nameNode.findReferencesAsNodes();
+  for (let i = 0; i < refs.length; i++) {
+    let compilerNode: ts.Node = refs[i].compilerNode;
+    while (compilerNode.parent != null && compilerNode.parent.kind === SyntaxKind.PropertyAccessExpression)
+      compilerNode = compilerNode.parent;
+    const exprWithTypeArgs = compilerNode.parent;
+    if (exprWithTypeArgs == null || exprWithTypeArgs.kind !== SyntaxKind.ExpressionWithTypeArguments)
       continue;
-    const heritageClause = nodeParent.getParentIfKind(SyntaxKind.HeritageClause);
-    if (heritageClause == null || heritageClause.getToken() !== SyntaxKind.ExtendsKeyword)
+    const heritageClause = exprWithTypeArgs.parent;
+    if (heritageClause == null || !ts.isHeritageClause(heritageClause) || heritageClause.token !== SyntaxKind.ExtendsKeyword)
       continue;
-    const derivedClass = heritageClause.getParentIfKind(SyntaxKind.ClassDeclaration);
-    if (derivedClass == null)
+    const derivedClass = heritageClause.parent;
+    if (derivedClass == null || !ts.isClassDeclaration(derivedClass))
       continue;
 
-    classes.push(derivedClass);
+    classes.push(refs[i]._getNodeFromCompilerNode(derivedClass));
   }
 
   return classes;

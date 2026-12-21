@@ -4,7 +4,6 @@ import * as compiler from "../../../compiler";
 import {
   getNextMatchingPos,
   getNextNonWhitespacePos,
-  getPreviousMatchingPos,
   getPreviousNonWhitespacePos,
   getRealEnd,
   getTextFromTextChanges,
@@ -27,7 +26,7 @@ import { Expression } from "../expression";
 import { KindToNodeMappings } from "../kindToNodeMappings.generated";
 import { SourceFile } from "../module";
 import { Statement } from "../statement";
-import { ExtendedParser, isComment } from "../utils";
+import { CommentNodeParser, ExtendedParser, isComment } from "../utils";
 import { SyntaxList } from "./SyntaxList";
 import { TextRange } from "./TextRange";
 import { ForEachDescendantTraversalControl, transformRemoveResult, TransformRemoveResult, TransformTraversalControl } from "./TraversalControl";
@@ -119,7 +118,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * This is useful if you want to improve the performance of manipulation by not tracking this node anymore.
    */
   forget() {
-    if (this.wasForgotten())
+    if (this.#compilerNode == null)
       return;
 
     this.forgetDescendants();
@@ -130,21 +129,48 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * Forgets the descendants of this node.
    */
   forgetDescendants() {
-    this.compilerNode;
+    const compilerNode = this.compilerNode;
     if (!this._hasWrappedChildren())
       return;
 
     const compilerFactory = this._context.compilerFactory;
     const sourceFile = this._sourceFile.compilerNode;
-    const children = this._getCompilerChildrenFast();
-    for (let i = 0; i < children.length; i++) {
-      const child = children[i];
+    if (ExtendedParser.hasParsedTokens(compilerNode)) {
+      const children = ExtendedParser.getCompilerChildren(compilerNode, sourceFile);
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i];
+        const existing = compilerFactory.getExistingNodeFromCompilerNode(child);
+        if (existing != null)
+          existing.forget();
+        else if (child.kind === SyntaxKind.SyntaxList) {
+          // syntax lists can contain wrapped children even when the syntax list itself is not in cache
+          forgetCachedChildrenOfSyntaxList(child, sourceFile, compilerFactory);
+        }
+      }
+      return;
+    }
+
+    const forgetChild = (child: ts.Node) => {
       const existing = compilerFactory.getExistingNodeFromCompilerNode(child);
       if (existing != null)
         existing.forget();
-      else if (child.kind === SyntaxKind.SyntaxList) {
-        // syntax lists can contain wrapped children even when the syntax list itself is not in cache
-        forgetCachedChildrenOfSyntaxList(child, sourceFile, compilerFactory);
+    };
+
+    const jsDocs = (compilerNode as NodeWithJsDoc).jsDoc;
+    if (jsDocs != null) {
+      for (let i = 0; i < jsDocs.length; i++)
+        forgetChild(jsDocs[i]);
+    }
+    if (compilerNode.kind >= SyntaxKind.FirstNode) {
+      compilerNode.forEachChild(forgetChild);
+      // only check comments when already parsed since unparsed comment nodes cannot exist in cache
+      if (CommentNodeParser.shouldParseChildren(compilerNode) && CommentNodeParser.hasParsedChildren(compilerNode)) {
+        const containerChildren = CommentNodeParser.getOrParseChildren(compilerNode, sourceFile);
+        for (let i = 0; i < containerChildren.length; i++) {
+          const child = containerChildren[i];
+          if (isComment(child))
+            forgetChild(child);
+        }
       }
     }
   }
@@ -154,18 +180,20 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * @internal
    */
   _forgetOnlyThis() {
-    if (this.wasForgotten())
+    const compilerNode = this.#compilerNode;
+    if (compilerNode == null)
       return;
 
-    const compilerParent = this.#compilerNode!.parent;
+    const compilerFactory = this._context.compilerFactory;
+    const compilerParent = compilerNode.parent;
     if (compilerParent != null) {
-      const parent = this._context.compilerFactory.getExistingNodeFromCompilerNode(compilerParent);
+      const parent = compilerFactory.getExistingNodeFromCompilerNode(compilerParent);
       if (parent != null)
         parent._wrappedChildCount--;
     }
 
     this.#storeTextForForgetting();
-    this._context.compilerFactory.removeNodeFromCache(this);
+    compilerFactory.removeNodeFromCache(this);
     this._clearInternals();
   }
 
@@ -211,7 +239,8 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   /** @internal */
   #storeTextForForgetting() {
     // check for undefined here just in case
-    const sourceFileCompilerNode = this._sourceFile && this._sourceFile.compilerNode;
+    const sourceFile = this.__sourceFile;
+    const sourceFileCompilerNode = sourceFile == null ? undefined : sourceFile.#compilerNode;
     const compilerNode = this.#compilerNode;
 
     if (sourceFileCompilerNode == null || compilerNode == null)
@@ -380,8 +409,9 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * @param pos - Position.
    */
   isInStringAtPos(pos: number) {
-    const start = this.getPos();
-    const end = this.getEnd();
+    const compilerNode = this.compilerNode;
+    const start = compilerNode.pos;
+    const end = compilerNode.end;
     if (pos < start || pos > end)
       errors.throwIfOutOfRange(pos, [start, end], "pos");
 
@@ -389,19 +419,25 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     if (ranges == null) {
       ranges = [];
       const sourceFile = this._sourceFile.compilerNode;
-      const compilerNode = this.compilerNode;
       const collectStringRanges = (node: ts.Node) => {
-        const jsDocs = (node as ts.Node & { jsDoc?: ts.NodeArray<ts.JSDoc> }).jsDoc;
+        if (node.kind < SyntaxKind.FirstNode) {
+          if (isStringKind(node.kind)) {
+            ranges!.push(node.getStart(sourceFile), node.end);
+          } else if (node.kind === SyntaxKind.EndOfFileToken) {
+            const jsDocs = (node as NodeWithJsDoc).jsDoc;
+            if (jsDocs != null) {
+              for (let i = 0; i < jsDocs.length; i++)
+                collectStringRanges(jsDocs[i]);
+            }
+          }
+          return;
+        }
+        const jsDocs = (node as NodeWithJsDoc).jsDoc;
         if (jsDocs != null) {
           for (let i = 0; i < jsDocs.length; i++)
             collectStringRanges(jsDocs[i]);
         }
-        if (isStringKind(node.kind)) {
-          ranges!.push(node.getStart(sourceFile), node.end);
-          return;
-        }
-        if (node.kind >= SyntaxKind.FirstNode)
-          node.forEachChild(collectStringRanges);
+        node.forEachChild(collectStringRanges);
       };
 
       if (compilerNode.kind === SyntaxKind.SyntaxList) {
@@ -409,7 +445,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
         for (let i = 0; i < children.length; i++)
           collectStringRanges(children[i]);
       } else {
-        const jsDocs = (compilerNode as ts.Node & { jsDoc?: ts.NodeArray<ts.JSDoc> }).jsDoc;
+        const jsDocs = (compilerNode as NodeWithJsDoc).jsDoc;
         if (jsDocs != null) {
           for (let i = 0; i < jsDocs.length; i++)
             collectStringRanges(jsDocs[i]);
@@ -494,11 +530,17 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   getFirstChild(condition?: (node: Node) => boolean): Node | undefined;
   getFirstChild(condition?: (node: Node) => boolean) {
     const children = this._getCompilerChildren();
-    if (condition == null)
-      return children.length > 0 ? this._getNodeFromCompilerNode(children[0]) : undefined;
+    const len = children.length;
+    if (len === 0)
+      return undefined;
 
-    for (let i = 0; i < children.length; i++) {
-      const child = this._getNodeFromCompilerNode(children[i]);
+    const compilerFactory = this._context.compilerFactory;
+    const sourceFile = this._sourceFile;
+    if (condition == null)
+      return compilerFactory.getNodeFromCompilerNode(children[0], sourceFile);
+
+    for (let i = 0; i < len; i++) {
+      const child = compilerFactory.getNodeFromCompilerNode(children[i], sourceFile);
       if (condition(child))
         return child;
     }
@@ -531,11 +573,17 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   getLastChild(condition?: (node: Node) => boolean): Node | undefined;
   getLastChild(condition?: (node: Node) => boolean): Node | undefined {
     const children = this._getCompilerChildren();
-    if (condition == null)
-      return children.length > 0 ? this._getNodeFromCompilerNode(children[children.length - 1]) : undefined;
+    const len = children.length;
+    if (len === 0)
+      return undefined;
 
-    for (let i = children.length - 1; i >= 0; i--) {
-      const child = this._getNodeFromCompilerNode(children[i]);
+    const compilerFactory = this._context.compilerFactory;
+    const sourceFile = this._sourceFile;
+    if (condition == null)
+      return compilerFactory.getNodeFromCompilerNode(children[len - 1], sourceFile);
+
+    for (let i = len - 1; i >= 0; i--) {
+      const child = compilerFactory.getNodeFromCompilerNode(children[i], sourceFile);
       if (condition(child))
         return child;
     }
@@ -574,12 +622,15 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     if (condition == null)
       return this.getFirstChild();
 
-    const sourceFile = this._sourceFile.compilerNode;
+    const compilerNode = this.compilerNode;
+    const sourceFileNode = this._sourceFile;
+    const sourceFile = sourceFileNode.compilerNode;
+    const compilerFactory = this._context.compilerFactory;
     const findFirst = (node: ts.Node): Node | undefined => {
       const children = ExtendedParser.getCompilerChildren(node, sourceFile);
       for (let i = 0; i < children.length; i++) {
         const compilerChild = children[i];
-        const child = this._getNodeFromCompilerNode(compilerChild);
+        const child = compilerFactory.getNodeFromCompilerNode(compilerChild, sourceFileNode);
         if (condition(child))
           return child;
         if (compilerChild.kind >= SyntaxKind.FirstNode || compilerChild.kind === SyntaxKind.EndOfFileToken) {
@@ -591,7 +642,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       return undefined;
     };
 
-    return findFirst(this.compilerNode);
+    return findFirst(compilerNode);
   }
 
   /**
@@ -621,14 +672,18 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   getPreviousSibling(condition?: (node: Node) => boolean): Node | undefined {
     const compilerNode = this.compilerNode;
     const children = this.#getSiblingCompilerChildren();
-    const index = children.indexOf(compilerNode);
+    const index = indexOfCompilerChild(children, compilerNode);
     const end = index === -1 ? children.length : index;
+    if (end === 0)
+      return undefined;
 
+    const compilerFactory = this._context.compilerFactory;
+    const sourceFile = this._sourceFile;
     if (condition == null)
-      return end > 0 ? this._getNodeFromCompilerNode(children[end - 1]) : undefined;
+      return compilerFactory.getNodeFromCompilerNode(children[end - 1], sourceFile);
 
     for (let i = end - 1; i >= 0; i--) {
-      const sibling = this._getNodeFromCompilerNode(children[i]);
+      const sibling = compilerFactory.getNodeFromCompilerNode(children[i], sourceFile);
       if (condition(sibling))
         return sibling;
     }
@@ -662,15 +717,17 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   getNextSibling(condition?: (node: Node) => boolean): Node | undefined {
     const compilerNode = this.compilerNode;
     const children = this.#getSiblingCompilerChildren();
-    const index = children.indexOf(compilerNode);
-    if (index === -1)
+    const index = indexOfCompilerChild(children, compilerNode);
+    if (index === -1 || index + 1 >= children.length)
       return undefined;
 
+    const compilerFactory = this._context.compilerFactory;
+    const sourceFile = this._sourceFile;
     if (condition == null)
-      return index + 1 < children.length ? this._getNodeFromCompilerNode(children[index + 1]) : undefined;
+      return compilerFactory.getNodeFromCompilerNode(children[index + 1], sourceFile);
 
     for (let i = index + 1; i < children.length; i++) {
-      const sibling = this._getNodeFromCompilerNode(children[i]);
+      const sibling = compilerFactory.getNodeFromCompilerNode(children[i], sourceFile);
       if (condition(sibling))
         return sibling;
     }
@@ -685,11 +742,15 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   getPreviousSiblings(): Node[] {
     const compilerNode = this.compilerNode;
     const children = this.#getSiblingCompilerChildren();
-    const index = children.indexOf(compilerNode);
+    const index = indexOfCompilerChild(children, compilerNode);
     const end = index === -1 ? children.length : index;
+    if (end === 0)
+      return [];
+    const compilerFactory = this._context.compilerFactory;
+    const sourceFile = this._sourceFile;
     const result = new Array<Node>(end);
     for (let i = end - 1, j = 0; i >= 0; i--, j++)
-      result[j] = this._getNodeFromCompilerNode(children[i]);
+      result[j] = compilerFactory.getNodeFromCompilerNode(children[i], sourceFile);
     return result;
   }
 
@@ -701,13 +762,15 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   getNextSiblings(): Node[] {
     const compilerNode = this.compilerNode;
     const children = this.#getSiblingCompilerChildren();
-    const index = children.indexOf(compilerNode);
+    const index = indexOfCompilerChild(children, compilerNode);
     if (index === -1 || index + 1 >= children.length)
       return [];
+    const compilerFactory = this._context.compilerFactory;
+    const sourceFile = this._sourceFile;
     const count = children.length - index - 1;
     const result = new Array<Node>(count);
     for (let i = 0; i < count; i++)
-      result[i] = this._getNodeFromCompilerNode(children[index + 1 + i]);
+      result[i] = compilerFactory.getNodeFromCompilerNode(children[index + 1 + i], sourceFile);
     return result;
   }
 
@@ -719,9 +782,11 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     const len = compilerChildren.length;
     if (len === 0)
       return [];
+    const compilerFactory = this._context.compilerFactory;
+    const sourceFile = this._sourceFile;
     const result = new Array<Node>(len);
     for (let i = 0; i < len; i++)
-      result[i] = this._getNodeFromCompilerNode(compilerChildren[i]);
+      result[i] = compilerFactory.getNodeFromCompilerNode(compilerChildren[i], sourceFile);
     return result;
   }
 
@@ -745,20 +810,55 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * @internal
    */
   *_getChildrenInCacheIterator(): IterableIterator<Node> {
-    this.compilerNode;
+    const compilerNode = this.compilerNode;
     if (!this._hasWrappedChildren())
       return;
 
     const compilerFactory = this._context.compilerFactory;
-    const children = this._getCompilerChildrenFast();
-    for (let i = 0; i < children.length; i++) {
-      const child = children[i];
-      const existing = compilerFactory.getExistingNodeFromCompilerNode(child);
-      if (existing != null)
-        yield existing;
-      else if (child.kind === SyntaxKind.SyntaxList) {
-        // always return syntax lists because their children could be in the cache
-        yield this._getNodeFromCompilerNode(child);
+    const sourceFile = this._sourceFile;
+    const compilerSourceFile = sourceFile.compilerNode;
+
+    if (ExtendedParser.hasParsedTokens(compilerNode)) {
+      const children = ExtendedParser.getCompilerChildren(compilerNode, compilerSourceFile);
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i];
+        const existing = compilerFactory.getExistingNodeFromCompilerNode(child);
+        if (existing != null)
+          yield existing;
+        else if (child.kind === SyntaxKind.SyntaxList) {
+          // always return syntax lists because their children could be in the cache
+          yield compilerFactory.getNodeFromCompilerNode(child, sourceFile);
+        }
+      }
+      return;
+    }
+
+    const jsDocs = (compilerNode as NodeWithJsDoc).jsDoc;
+    if (jsDocs != null) {
+      for (let i = 0; i < jsDocs.length; i++) {
+        const existing = compilerFactory.getExistingNodeFromCompilerNode(jsDocs[i]);
+        if (existing != null)
+          yield existing;
+      }
+    }
+
+    if (compilerNode.kind >= SyntaxKind.FirstNode) {
+      if (CommentNodeParser.shouldParseChildren(compilerNode) && CommentNodeParser.hasParsedChildren(compilerNode)) {
+        const children = ExtendedParser.getCompilerForEachChildren(compilerNode, compilerSourceFile);
+        for (let i = 0; i < children.length; i++) {
+          const existing = compilerFactory.getExistingNodeFromCompilerNode(children[i]);
+          if (existing != null)
+            yield existing;
+        }
+      } else {
+        const cachedChildren: Node[] = [];
+        compilerNode.forEachChild(child => {
+          const existing = compilerFactory.getExistingNodeFromCompilerNode(child);
+          if (existing != null)
+            cachedChildren.push(existing);
+        });
+        for (let i = 0; i < cachedChildren.length; i++)
+          yield cachedChildren[i];
       }
     }
   }
@@ -790,23 +890,50 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     if (compilerNode.kind < SyntaxKind.FirstNode)
       return undefined;
 
-    let snapshots: (Node | Node[])[] | undefined;
+    const compilerFactory = this._context.compilerFactory;
+    const sourceFile = this.__sourceFile;
 
     // Get all the nodes from the compiler's forEachChild. Taking this snapshot prevents the results of
     // .forEachChild from returning out of date nodes due to a manipulation or deletion
+    if (cbNodeArray == null) {
+      let snapshots: Node[] | undefined;
+      compilerNode.forEachChild(node => {
+        // use function block to ensure a truthy value is not returned
+        const wrapped = compilerFactory.getNodeFromCompilerNode(node, sourceFile ?? this._sourceFile);
+        if (snapshots == null)
+          snapshots = [wrapped];
+        else
+          snapshots.push(wrapped);
+      });
+
+      if (snapshots == null)
+        return undefined;
+
+      for (let i = 0; i < snapshots.length; i++) {
+        const snapshot = snapshots[i];
+        if (snapshot.#compilerNode != null) {
+          const returnValue = cbNode(snapshot);
+          if (returnValue)
+            return returnValue;
+        }
+      }
+      return undefined;
+    }
+
+    let snapshots: (Node | Node[])[] | undefined;
     compilerNode.forEachChild(
       node => {
-        // use function block to ensure a truthy value is not returned
-        const wrapped = this._getNodeFromCompilerNode(node);
+        const wrapped = compilerFactory.getNodeFromCompilerNode(node, sourceFile ?? this._sourceFile);
         if (snapshots == null)
           snapshots = [wrapped];
         else
           snapshots.push(wrapped);
       },
-      cbNodeArray == null ? undefined : nodes => {
+      nodes => {
+        const sf = sourceFile ?? this._sourceFile;
         const wrappedNodes = new Array<Node>(nodes.length);
         for (let i = 0; i < nodes.length; i++)
-          wrappedNodes[i] = this._getNodeFromCompilerNode(nodes[i]);
+          wrappedNodes[i] = compilerFactory.getNodeFromCompilerNode(nodes[i], sf);
         if (snapshots == null)
           snapshots = [wrappedNodes];
         else
@@ -823,11 +950,11 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       if (snapshot instanceof Array) {
         const filteredNodes = filterForgottenNodes(snapshot);
         if (filteredNodes.length > 0) {
-          const returnValue = cbNodeArray!(filteredNodes);
+          const returnValue = cbNodeArray(filteredNodes);
           if (returnValue)
             return returnValue;
         }
-      } else if (!snapshot.wasForgotten()) {
+      } else if (snapshot.#compilerNode != null) {
         const returnValue = cbNode(snapshot);
         if (returnValue)
           return returnValue;
@@ -891,178 +1018,403 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       return errors.throwNotImplementedForNeverValueError(order);
 
     // verify this node is not forgotten before entering traversal tracking
-    this.compilerNode;
-
-    const stopReturnValue: any = {};
-    const upReturnValue: any = {};
-    let stop = false;
-    let up = false;
-    let skip = false;
-    const stopFunc = () => {
-      stop = true;
-    };
-    const upFunc = () => {
-      up = true;
-    };
-    const traversalControl: ForEachDescendantTraversalControl = order === TreeOrder.Pre
-      ? {
-        stop: stopFunc,
-        up: upFunc,
-        skip: () => {
-          skip = true;
-        },
-      }
-      : {
-        stop: stopFunc,
-        up: upFunc,
-        // descendants are already visited before the callback runs in post-order
-        skip: () => {},
-      };
-    const nodeCallback: (node: Node) => T | undefined = order === TreeOrder.Pre
-      ? (node: Node) => {
-        if (stop)
-          return stopReturnValue;
-
-        skip = false;
-        const returnValue = cbNode(node, traversalControl);
-
-        if (returnValue)
-          return returnValue;
-
-        if (stop)
-          return stopReturnValue;
-
-        if (skip || up)
-          return undefined;
-
-        if (!node.wasForgotten())
-          return forEachChildForNode(node);
-        return undefined;
-      }
-      : (node: Node) => {
-        if (stop)
-          return stopReturnValue;
-
-        if (!node.wasForgotten()) {
-          const childReturnValue = forEachChildForNode(node);
-          if (childReturnValue)
-            return childReturnValue;
-        }
-
-        if (stop)
-          return stopReturnValue;
-
-        if (node.wasForgotten())
-          return undefined;
-
-        const returnValue = cbNode(node, traversalControl);
-
-        if (returnValue)
-          return returnValue;
-
-        if (stop)
-          return stopReturnValue;
-
-        return undefined;
-      };
-    const arrayCallback: ((nodes: Node[]) => T | undefined) | undefined = cbNodeArray == null
-      ? undefined
-      : order === TreeOrder.Pre
-      ? (nodes: Node[]) => {
-        if (stop)
-          return stopReturnValue;
-
-        skip = false;
-        const returnValue = cbNodeArray(nodes, traversalControl);
-
-        if (returnValue)
-          return returnValue;
-
-        if (stop)
-          return stopReturnValue;
-
-        if (skip || up)
-          return undefined;
-
-        for (let i = 0; i < nodes.length; i++) {
-          if (stop)
-            return stopReturnValue;
-          if (up)
-            return undefined;
-
-          const node = nodes[i];
-          if (!node.wasForgotten()) {
-            const innerReturnValue = forEachChildForNode(node);
-            if (innerReturnValue)
-              return innerReturnValue;
-          }
-        }
-
-        return undefined;
-      }
-      : (nodes: Node[]) => {
-        if (stop)
-          return stopReturnValue;
-
-        for (let i = 0; i < nodes.length; i++) {
-          if (stop)
-            return stopReturnValue;
-
-          const node = nodes[i];
-          if (!node.wasForgotten()) {
-            const innerReturnValue = forEachChildForNode(node);
-            if (innerReturnValue)
-              return innerReturnValue;
-          }
-        }
-
-        if (stop)
-          return stopReturnValue;
-
-        const filteredNodes = filterForgottenNodes(nodes);
-        if (filteredNodes.length === 0)
-          return undefined;
-
-        const returnValue = cbNodeArray(filteredNodes, traversalControl);
-
-        if (returnValue)
-          return returnValue;
-
-        if (stop)
-          return stopReturnValue;
-
-        return undefined;
-      };
-
-    const innerNodeCallback = (innerNode: Node) => {
-      const returnValue = nodeCallback(innerNode);
-      if (up) {
-        up = false;
-        return returnValue || upReturnValue;
-      }
-      return returnValue;
-    };
-    const innerArrayCallback = arrayCallback == null ? undefined : (nodes: Node[]) => {
-      const returnValue = arrayCallback(nodes);
-      if (up) {
-        up = false;
-        return returnValue || upReturnValue;
-      }
-      return returnValue;
-    };
+    const rootCompilerNode = this.compilerNode;
+    if (rootCompilerNode.kind < SyntaxKind.FirstNode)
+      return undefined;
 
     this._context.enterTraversal(order);
     try {
-      const finalResult = forEachChildForNode(this);
-      return finalResult === stopReturnValue ? undefined : finalResult;
+      if (cbNodeArray == null) {
+        return order === TreeOrder.Pre
+          ? this.#forEachDescendantPre(rootCompilerNode, cbNode)
+          : this.#forEachDescendantPost(rootCompilerNode, cbNode);
+      }
+      return this.#forEachDescendantWithArray(rootCompilerNode, order, cbNode, cbNodeArray);
     } finally {
       this._context.exitTraversal();
     }
+  }
 
-    function forEachChildForNode(node: Node): T | undefined {
-      const result = node.forEachChild<T>(innerNodeCallback, innerArrayCallback);
-      return result === upReturnValue ? undefined : result;
+  /** @internal */
+  #forEachDescendantPre<T>(
+    rootCompilerNode: ts.Node,
+    cbNode: (node: Node, traversal: ForEachDescendantTraversalControl) => T | undefined,
+  ): T | undefined {
+    const compilerFactory = this._context.compilerFactory;
+    const sourceFile = this._sourceFile;
+    // reuse a single flat stack for child snapshots across the traversal without shrinking its backing store
+    const stack: Node[] = [];
+    let stackLen = 0;
+    // bitmask: 1 = stop, 2 = up, 4 = skip
+    let flags = 0;
+    const traversalControl: ForEachDescendantTraversalControl = {
+      stop: () => {
+        flags |= 1;
+      },
+      up: () => {
+        flags |= 2;
+      },
+      skip: () => {
+        flags |= 4;
+      },
+    };
+    const pushChild = (compilerChild: ts.Node) => {
+      stack[stackLen++] = compilerFactory.getNodeFromCompilerNode(compilerChild, sourceFile);
+    };
+
+    const visit = (compilerParent: ts.Node): T | undefined => {
+      const start = stackLen;
+      compilerParent.forEachChild(pushChild);
+      const end = stackLen;
+      if (start === end)
+        return undefined;
+
+      for (let i = start; i < end; i++) {
+        const child = stack[i];
+        if (child.#compilerNode == null)
+          continue;
+
+        const returnValue = cbNode(child, traversalControl);
+        if (returnValue) {
+          flags &= ~6;
+          stackLen = start;
+          return returnValue;
+        }
+        if (flags !== 0) {
+          if ((flags & 1) !== 0) {
+            stackLen = start;
+            return undefined;
+          }
+          if ((flags & 2) !== 0) {
+            flags = 0;
+            stackLen = start;
+            return undefined;
+          }
+          flags = 0;
+          continue;
+        }
+
+        const childCompilerNode = child.#compilerNode;
+        if (childCompilerNode != null && childCompilerNode.kind >= SyntaxKind.FirstNode) {
+          const childResult = visit(childCompilerNode);
+          if (childResult || flags !== 0) {
+            stackLen = start;
+            return childResult;
+          }
+        }
+      }
+
+      stackLen = start;
+      return undefined;
+    };
+
+    return visit(rootCompilerNode);
+  }
+
+  /** @internal */
+  #forEachDescendantPost<T>(
+    rootCompilerNode: ts.Node,
+    cbNode: (node: Node, traversal: ForEachDescendantTraversalControl) => T | undefined,
+  ): T | undefined {
+    const compilerFactory = this._context.compilerFactory;
+    const sourceFile = this._sourceFile;
+    const stack: Node[] = [];
+    let stackLen = 0;
+    // bitmask: 1 = stop, 2 = up
+    let flags = 0;
+    const traversalControl: ForEachDescendantTraversalControl = {
+      stop: () => {
+        flags |= 1;
+      },
+      up: () => {
+        flags |= 2;
+      },
+      // descendants are already visited before the callback runs in post-order
+      skip: () => {},
+    };
+    const pushChild = (compilerChild: ts.Node) => {
+      stack[stackLen++] = compilerFactory.getNodeFromCompilerNode(compilerChild, sourceFile);
+    };
+
+    const visit = (compilerParent: ts.Node): T | undefined => {
+      const start = stackLen;
+      compilerParent.forEachChild(pushChild);
+      const end = stackLen;
+      if (start === end)
+        return undefined;
+
+      for (let i = start; i < end; i++) {
+        const child = stack[i];
+        const childCompilerNode = child.#compilerNode;
+        if (childCompilerNode == null)
+          continue;
+
+        if (childCompilerNode.kind >= SyntaxKind.FirstNode) {
+          const childResult = visit(childCompilerNode);
+          if (childResult || flags !== 0) {
+            stackLen = start;
+            return childResult;
+          }
+        }
+
+        if (child.#compilerNode == null)
+          continue;
+
+        const returnValue = cbNode(child, traversalControl);
+        if (returnValue) {
+          flags &= ~2;
+          stackLen = start;
+          return returnValue;
+        }
+        if (flags !== 0) {
+          if ((flags & 1) !== 0) {
+            stackLen = start;
+            return undefined;
+          }
+          flags = 0;
+          stackLen = start;
+          return undefined;
+        }
+      }
+
+      stackLen = start;
+      return undefined;
+    };
+
+    return visit(rootCompilerNode);
+  }
+
+  /** @internal */
+  #forEachDescendantWithArray<T>(
+    rootCompilerNode: ts.Node,
+    order: TreeOrder,
+    cbNode: (node: Node, traversal: ForEachDescendantTraversalControl) => T | undefined,
+    cbNodeArray: (nodes: Node[], traversal: ForEachDescendantTraversalControl) => T | undefined,
+  ): T | undefined {
+    const compilerFactory = this._context.compilerFactory;
+    const sourceFile = this._sourceFile;
+    const stack: (Node | Node[])[] = [];
+    let stackLen = 0;
+    let flags = 0;
+    const traversalControl: ForEachDescendantTraversalControl = order === TreeOrder.Pre
+      ? {
+        stop: () => {
+          flags |= 1;
+        },
+        up: () => {
+          flags |= 2;
+        },
+        skip: () => {
+          flags |= 4;
+        },
+      }
+      : {
+        stop: () => {
+          flags |= 1;
+        },
+        up: () => {
+          flags |= 2;
+        },
+        skip: () => {},
+      };
+    const pushChild = (compilerChild: ts.Node) => {
+      stack[stackLen++] = compilerFactory.getNodeFromCompilerNode(compilerChild, sourceFile);
+    };
+    const pushChildArray = (compilerChildren: ts.NodeArray<ts.Node>) => {
+      const wrappedNodes = new Array<Node>(compilerChildren.length);
+      for (let i = 0; i < compilerChildren.length; i++)
+        wrappedNodes[i] = compilerFactory.getNodeFromCompilerNode(compilerChildren[i], sourceFile);
+      stack[stackLen++] = wrappedNodes;
+    };
+
+    if (order === TreeOrder.Pre) {
+      const visitPreWithArray = (compilerParent: ts.Node): T | undefined => {
+        const start = stackLen;
+        compilerParent.forEachChild(pushChild, pushChildArray);
+        const end = stackLen;
+        if (start === end)
+          return undefined;
+
+        for (let i = start; i < end; i++) {
+          const item = stack[i];
+          if (item instanceof Array) {
+            const filteredNodes = filterForgottenNodes(item);
+            if (filteredNodes.length === 0)
+              continue;
+
+            const returnValue = cbNodeArray(filteredNodes, traversalControl);
+            if (returnValue) {
+              flags &= ~6;
+              stackLen = start;
+              return returnValue;
+            }
+            if (flags !== 0) {
+              if ((flags & 1) !== 0) {
+                stackLen = start;
+                return undefined;
+              }
+              if ((flags & 2) !== 0) {
+                flags = 0;
+                stackLen = start;
+                return undefined;
+              }
+              flags = 0;
+              continue;
+            }
+
+            for (let j = 0; j < filteredNodes.length; j++) {
+              if (flags !== 0) {
+                if ((flags & 1) !== 0) {
+                  stackLen = start;
+                  return undefined;
+                }
+                flags = 0;
+                stackLen = start;
+                return undefined;
+              }
+              const cn = filteredNodes[j].#compilerNode;
+              if (cn != null && cn.kind >= SyntaxKind.FirstNode) {
+                const innerResult = visitPreWithArray(cn);
+                if (innerResult || flags !== 0) {
+                  stackLen = start;
+                  return innerResult;
+                }
+              }
+            }
+          } else {
+            if (item.#compilerNode == null)
+              continue;
+
+            const returnValue = cbNode(item, traversalControl);
+            if (returnValue) {
+              flags &= ~6;
+              stackLen = start;
+              return returnValue;
+            }
+            if (flags !== 0) {
+              if ((flags & 1) !== 0) {
+                stackLen = start;
+                return undefined;
+              }
+              if ((flags & 2) !== 0) {
+                flags = 0;
+                stackLen = start;
+                return undefined;
+              }
+              flags = 0;
+              continue;
+            }
+
+            const cn = item.#compilerNode;
+            if (cn != null && cn.kind >= SyntaxKind.FirstNode) {
+              const innerResult = visitPreWithArray(cn);
+              if (innerResult || flags !== 0) {
+                stackLen = start;
+                return innerResult;
+              }
+            }
+          }
+        }
+
+        stackLen = start;
+        return undefined;
+      };
+
+      return visitPreWithArray(rootCompilerNode);
     }
+
+    const visitPostWithArray = (compilerParent: ts.Node): T | undefined => {
+      const start = stackLen;
+      compilerParent.forEachChild(pushChild, pushChildArray);
+      const end = stackLen;
+      if (start === end)
+        return undefined;
+
+      for (let i = start; i < end; i++) {
+        const item = stack[i];
+        if (item instanceof Array) {
+          const filteredNodes = filterForgottenNodes(item);
+          if (filteredNodes.length === 0)
+            continue;
+
+          for (let j = 0; j < filteredNodes.length; j++) {
+            if (flags !== 0) {
+              stackLen = start;
+              return undefined;
+            }
+            const cn = filteredNodes[j].#compilerNode;
+            if (cn != null && cn.kind >= SyntaxKind.FirstNode) {
+              const innerResult = visitPostWithArray(cn);
+              if (innerResult || flags !== 0) {
+                stackLen = start;
+                return innerResult;
+              }
+            }
+          }
+
+          if (flags !== 0) {
+            stackLen = start;
+            return undefined;
+          }
+
+          const finalNodes = filterForgottenNodes(filteredNodes);
+          if (finalNodes.length === 0)
+            continue;
+
+          const returnValue = cbNodeArray(finalNodes, traversalControl);
+          if (returnValue) {
+            flags &= ~2;
+            stackLen = start;
+            return returnValue;
+          }
+          if (flags !== 0) {
+            if ((flags & 1) !== 0) {
+              stackLen = start;
+              return undefined;
+            }
+            flags = 0;
+            stackLen = start;
+            return undefined;
+          }
+        } else {
+          const cn = item.#compilerNode;
+          if (cn == null)
+            continue;
+
+          if (cn.kind >= SyntaxKind.FirstNode) {
+            const innerResult = visitPostWithArray(cn);
+            if (innerResult || flags !== 0) {
+              stackLen = start;
+              return innerResult;
+            }
+          }
+
+          if (item.#compilerNode == null)
+            continue;
+
+          const returnValue = cbNode(item, traversalControl);
+          if (returnValue) {
+            flags &= ~2;
+            stackLen = start;
+            return returnValue;
+          }
+          if (flags !== 0) {
+            if ((flags & 1) !== 0) {
+              stackLen = start;
+              return undefined;
+            }
+            flags = 0;
+            stackLen = start;
+            return undefined;
+          }
+        }
+      }
+
+      stackLen = start;
+      return undefined;
+    };
+
+    return visitPostWithArray(rootCompilerNode);
   }
 
   /**
@@ -1072,9 +1424,11 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     const compilerNode = this.compilerNode;
     if (compilerNode.kind < SyntaxKind.FirstNode)
       return [];
+    const compilerFactory = this._context.compilerFactory;
+    const sourceFile = this._sourceFile;
     const children: Node[] = [];
     compilerNode.forEachChild(child => {
-      children.push(this._getNodeFromCompilerNode(child));
+      children.push(compilerFactory.getNodeFromCompilerNode(child, sourceFile));
     });
     return children;
   }
@@ -1091,10 +1445,12 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     if (compilerNode.kind < SyntaxKind.FirstNode)
       return [];
 
+    const compilerFactory = this._context.compilerFactory;
+    const sourceFile = this._sourceFile;
     const descendants: Node[] = [];
     if (order === TreeOrder.Pre) {
       const visitPre = (child: ts.Node) => {
-        descendants.push(this._getNodeFromCompilerNode(child));
+        descendants.push(compilerFactory.getNodeFromCompilerNode(child, sourceFile));
         if (child.kind >= SyntaxKind.FirstNode)
           child.forEachChild(visitPre);
       };
@@ -1103,7 +1459,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       const visitPost = (child: ts.Node) => {
         if (child.kind >= SyntaxKind.FirstNode)
           child.forEachChild(visitPost);
-        descendants.push(this._getNodeFromCompilerNode(child));
+        descendants.push(compilerFactory.getNodeFromCompilerNode(child, sourceFile));
       };
       compilerNode.forEachChild(visitPost);
     }
@@ -1120,7 +1476,9 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       return errors.throwNotImplementedForNeverValueError(order);
 
     const compilerNode = this.compilerNode;
-    const sourceFile = this._sourceFile.compilerNode;
+    const sourceFileNode = this._sourceFile;
+    const sourceFile = sourceFileNode.compilerNode;
+    const compilerFactory = this._context.compilerFactory;
     const descendants: Node[] = [];
 
     if (order === TreeOrder.Pre) {
@@ -1128,7 +1486,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
         const children = ExtendedParser.getCompilerChildren(node, sourceFile);
         for (let i = 0; i < children.length; i++) {
           const child = children[i];
-          descendants.push(this._getNodeFromCompilerNode(child));
+          descendants.push(compilerFactory.getNodeFromCompilerNode(child, sourceFileNode));
           if (child.kind >= SyntaxKind.FirstNode || child.kind === SyntaxKind.EndOfFileToken)
             collectPre(child);
         }
@@ -1141,7 +1499,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
           const child = children[i];
           if (child.kind >= SyntaxKind.FirstNode || child.kind === SyntaxKind.EndOfFileToken)
             collectPost(child);
-          descendants.push(this._getNodeFromCompilerNode(child));
+          descendants.push(compilerFactory.getNodeFromCompilerNode(child, sourceFileNode));
         }
       };
       collectPost(compilerNode);
@@ -1168,6 +1526,9 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       return errors.throwNotImplementedForNeverValueError(order);
 
     type NodeWithStatements = ts.Node & { statements?: ts.NodeArray<ts.Statement> };
+    const compilerNode = this.compilerNode;
+    const compilerFactory = this._context.compilerFactory;
+    const sourceFile = this._sourceFile;
     const statements: (Statement | Expression)[] = [];
     const handleNode = (node: ts.Node) => {
       const nodeStatements = (node as NodeWithStatements).statements;
@@ -1175,10 +1536,10 @@ export class Node<NodeType extends ts.Node = ts.Node> {
         for (let i = 0; i < nodeStatements.length; i++) {
           const statement = nodeStatements[i];
           if (order === TreeOrder.Pre)
-            statements.push(this._getNodeFromCompilerNode(statement));
+            statements.push(compilerFactory.getNodeFromCompilerNode(statement, sourceFile));
           handleNode(statement);
           if (order === TreeOrder.Post)
-            statements.push(this._getNodeFromCompilerNode(statement));
+            statements.push(compilerFactory.getNodeFromCompilerNode(statement, sourceFile));
         }
         return;
       }
@@ -1189,10 +1550,10 @@ export class Node<NodeType extends ts.Node = ts.Node> {
           handleNode(arrowFunction.parameters[i]);
         if (arrowFunction.body.kind !== SyntaxKind.Block) {
           if (order === TreeOrder.Pre)
-            statements.push(this._getNodeFromCompilerNode(arrowFunction.body));
+            statements.push(compilerFactory.getNodeFromCompilerNode(arrowFunction.body, sourceFile));
           handleNode(arrowFunction.body);
           if (order === TreeOrder.Post)
-            statements.push(this._getNodeFromCompilerNode(arrowFunction.body));
+            statements.push(compilerFactory.getNodeFromCompilerNode(arrowFunction.body, sourceFile));
         } else {
           handleNode(arrowFunction.body);
         }
@@ -1201,7 +1562,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       }
     };
 
-    handleNode(this.compilerNode);
+    handleNode(compilerNode);
 
     return statements;
   }
@@ -1220,15 +1581,13 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * @param pos - Text position to search for.
    */
   getChildAtPos(pos: number): Node | undefined {
-    if (pos < this.getPos() || pos >= this.getEnd())
+    const compilerNode = this.compilerNode;
+    if (pos < compilerNode.pos || pos >= compilerNode.end)
       return undefined;
 
-    for (const child of this._getCompilerChildren()) {
-      if (pos >= child.pos && pos < child.end)
-        return this._getNodeFromCompilerNode(child);
-    }
-
-    return undefined;
+    const sourceFile = this._sourceFile;
+    const child = getCompilerChildAtPosInRange(compilerNode, pos, sourceFile.compilerNode);
+    return child == null ? undefined : this._context.compilerFactory.getNodeFromCompilerNode(child, sourceFile);
   }
 
   /**
@@ -1236,15 +1595,21 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * @param pos - Text position to search for.
    */
   getDescendantAtPos(pos: number): Node | undefined {
-    const sourceFile = this._sourceFile.compilerNode;
+    const sourceFileNode = this._sourceFile;
+    const sourceFile = sourceFileNode.compilerNode;
     let current: ts.Node = this.compilerNode;
+    if (pos < current.pos || pos >= current.end)
+      return undefined;
+
     let found: ts.Node | undefined;
 
     while (true) {
-      const nextNode = getCompilerChildAtPos(current, pos, sourceFile);
+      const nextNode = getCompilerChildAtPosInRange(current, pos, sourceFile);
       if (nextNode == null)
-        return found == null ? undefined : this._getNodeFromCompilerNode(found);
+        return found == null ? undefined : this._context.compilerFactory.getNodeFromCompilerNode(found, sourceFileNode);
       found = nextNode;
+      if (nextNode.kind < SyntaxKind.FirstNode && nextNode.kind !== SyntaxKind.EndOfFileToken)
+        return this._context.compilerFactory.getNodeFromCompilerNode(found, sourceFileNode);
       current = nextNode;
     }
   }
@@ -1255,22 +1620,29 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * @param width - Text length of the node to search for.
    */
   getDescendantAtStartWithWidth(start: number, width: number): Node | undefined {
-    const sourceFile = this._sourceFile.compilerNode;
-    let nextNode: ts.Node | undefined = sourceFile;
+    const sourceFileNode = this._sourceFile;
+    const sourceFile = sourceFileNode.compilerNode;
+    if (start < sourceFile.pos || start >= sourceFile.end)
+      return undefined;
+
+    const targetEnd = start + width;
+    let current: ts.Node = sourceFile;
     let foundNode: ts.Node | undefined;
 
-    do {
-      nextNode = getCompilerChildAtPos(nextNode, start, sourceFile);
-      if (nextNode != null) {
-        const nodeStart = nextNode.getStart(sourceFile);
-        if (nodeStart === start && nextNode.end - nodeStart === width)
-          foundNode = nextNode;
-        else if (foundNode != null)
-          break; // no need to keep looking
-      }
-    } while (nextNode != null);
+    while (true) {
+      const nextNode = getCompilerChildAtPosInRange(current, start, sourceFile);
+      if (nextNode == null)
+        break;
+      if (nextNode.end === targetEnd && nextNode.getStart(sourceFile) === start)
+        foundNode = nextNode;
+      else if (foundNode != null || nextNode.end < targetEnd)
+        break; // no need to keep looking
+      if (nextNode.kind < SyntaxKind.FirstNode && nextNode.kind !== SyntaxKind.EndOfFileToken)
+        break;
+      current = nextNode;
+    }
 
-    return foundNode == null ? undefined : this._getNodeFromCompilerNode(foundNode);
+    return foundNode == null ? undefined : this._context.compilerFactory.getNodeFromCompilerNode(foundNode, sourceFileNode);
   }
 
   /**
@@ -1470,10 +1842,12 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       const len = property.length;
       if (len === 0)
         return [] as any;
+      const compilerFactory = this._context.compilerFactory;
+      const sourceFile = this._sourceFile;
       const result = new Array(len);
       for (let i = 0; i < len; i++) {
         const p = property[i];
-        result[i] = isCompilerNodeProperty(p) ? this._getNodeFromCompilerNode(p) : p;
+        result[i] = isCompilerNodeProperty(p) ? compilerFactory.getNodeFromCompilerNode(p, sourceFile) : p;
       }
       return result as any;
     } else if (isCompilerNodeProperty(property))
@@ -1492,10 +1866,28 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   getAncestors(includeSyntaxLists: boolean): Node[];
   getAncestors(includeSyntaxLists = false) {
     const ancestors: Node[] = [];
-    let parent = includeSyntaxLists ? this.getParentSyntaxList() || this.getParent() : this.getParent();
+    if (!includeSyntaxLists) {
+      let parent = this.compilerNode.parent;
+      if (parent == null)
+        return ancestors;
+      const compilerFactory = this._context.compilerFactory;
+      const sourceFile = this._sourceFile;
+      const sourceFileCompilerNode = sourceFile.#compilerNode;
+      while (parent != null) {
+        ancestors.push(
+          parent === sourceFileCompilerNode
+            ? sourceFile
+            : compilerFactory.getNodeFromCompilerNode(parent, sourceFile),
+        );
+        parent = parent.parent;
+      }
+      return ancestors;
+    }
+
+    let parent = this.getParentSyntaxList() || this.getParent();
     while (parent != null) {
       ancestors.push(parent);
-      parent = includeSyntaxLists ? parent.getParentSyntaxList() || parent.getParent() : parent.getParent();
+      parent = parent.getParentSyntaxList() || parent.getParent();
     }
     return ancestors;
   }
@@ -1558,12 +1950,23 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    */
   getParentWhile(condition: (parent: Node, child: Node) => boolean): Node | undefined;
   getParentWhile(condition: (parent: Node, child: Node) => boolean) {
-    let node: Node | undefined = undefined;
-    let parent: Node | undefined = this.getParent();
+    let compilerParent = this.compilerNode.parent;
+    if (compilerParent == null)
+      return undefined;
 
-    while (parent && condition(parent, node || this)) {
+    const compilerFactory = this._context.compilerFactory;
+    const sourceFile = this._sourceFile;
+    const sourceFileCompilerNode = sourceFile.#compilerNode;
+    let node: Node | undefined = undefined;
+
+    while (compilerParent != null) {
+      const parent = compilerParent === sourceFileCompilerNode
+        ? sourceFile
+        : compilerFactory.getNodeFromCompilerNode(compilerParent, sourceFile);
+      if (!condition(parent, node ?? this))
+        break;
       node = parent;
-      parent = node.getParent();
+      compilerParent = compilerParent.parent;
     }
 
     return node;
@@ -1643,7 +2046,8 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * Note: For an insertion index that excludes separator tokens like commas, use `#getOrder` on child-orderable nodes instead.
    */
   getChildIndex(): number {
-    const index = this.#getSiblingCompilerChildren().indexOf(this.compilerNode);
+    const compilerNode = this.compilerNode;
+    const index = indexOfCompilerChild(this.#getSiblingCompilerChildren(), compilerNode);
 
     if (index === -1)
       throw new errors.NotImplementedError("For some reason the child's parent did not contain the child.");
@@ -1697,12 +2101,17 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * @param includeJsDocComments - Whether to include the JS doc comments or not.
    */
   getStartLinePos(includeJsDocComments?: boolean) {
-    const sourceFileText = this._sourceFile.getFullText();
-    return getPreviousMatchingPos(
-      sourceFileText,
-      this.getStart(includeJsDocComments),
-      isNewLineCharCode,
-    );
+    const compilerNode = this.compilerNode;
+    const sourceFile = this._sourceFile.compilerNode;
+    const sourceFileText = sourceFile.text;
+    let pos = compilerNode.getStart(sourceFile, includeJsDocComments);
+    while (pos > 0) {
+      const charCode = sourceFileText.charCodeAt(pos - 1);
+      if (charCode === CharCodes.NEWLINE || charCode === CharCodes.CARRIAGE_RETURN)
+        break;
+      pos--;
+    }
+    return pos;
   }
 
   /**
@@ -1710,16 +2119,18 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * @param includeJsDocComments - Whether to include the JS doc comments or not.
    */
   getStartLineNumber(includeJsDocComments?: boolean) {
-    return StringUtils.getLineNumberAtPos(this._sourceFile.getFullText(), this.getStartLinePos(includeJsDocComments));
+    const compilerNode = this.compilerNode;
+    const sourceFile = this._sourceFile.compilerNode;
+    return getLineNumberAtPos(sourceFile, compilerNode.getStart(sourceFile, includeJsDocComments));
   }
 
   /**
    * Gets the line number of the end of the node.
    */
   getEndLineNumber() {
-    const sourceFileText = this._sourceFile.getFullText();
-    const endLinePos = getPreviousMatchingPos(sourceFileText, this.getEnd(), isNewLineCharCode);
-    return StringUtils.getLineNumberAtPos(sourceFileText, endLinePos);
+    const compilerNode = this.compilerNode;
+    const sourceFile = this._sourceFile.compilerNode;
+    return getLineNumberAtPos(sourceFile, compilerNode.end);
   }
 
   /**
@@ -1950,21 +2361,22 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   getChildrenOfKind<TKind extends SyntaxKind>(kind: TKind): KindToNodeMappings[TKind][] {
     const compilerNode = this.compilerNode;
     const result: KindToNodeMappings[TKind][] = [];
+    const compilerFactory = this._context.compilerFactory;
+    const sourceFile = this._sourceFile;
     if (useParseTreeSearchForChildrenOfKind(this, kind)) {
-      this._sourceFile;
       if (compilerNode.kind < SyntaxKind.FirstNode)
         return result;
       compilerNode.forEachChild(child => {
         if (child.kind === kind)
-          result.push(this._getNodeFromCompilerNode(child) as KindToNodeMappings[TKind]);
+          result.push(compilerFactory.getNodeFromCompilerNode(child, sourceFile) as KindToNodeMappings[TKind]);
       });
       return result;
     }
 
-    const children = this._getCompilerChildren();
+    const children = ExtendedParser.getCompilerChildren(compilerNode, sourceFile.compilerNode);
     for (let i = 0; i < children.length; i++) {
       if (children[i].kind === kind)
-        result.push(this._getNodeFromCompilerNode(children[i]) as KindToNodeMappings[TKind]);
+        result.push(compilerFactory.getNodeFromCompilerNode(children[i], sourceFile) as KindToNodeMappings[TKind]);
     }
     return result;
   }
@@ -2236,8 +2648,15 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       return this.getParent();
 
     let parent = this.compilerNode.parent;
+    if (parent == null)
+      return undefined;
+    const compilerFactory = this._context.compilerFactory;
+    const sourceFile = this._sourceFile;
+    const sourceFileCompilerNode = sourceFile.#compilerNode;
     while (parent != null) {
-      const wrapped = this._getNodeFromCompilerNode(parent);
+      const wrapped = parent === sourceFileCompilerNode
+        ? sourceFile
+        : compilerFactory.getNodeFromCompilerNode(parent, sourceFile);
       if (condition(wrapped))
         return wrapped;
       parent = parent.parent;
@@ -2255,7 +2674,9 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       return errors.throwNotImplementedForNeverValueError(order);
 
     const compilerNode = this.compilerNode;
-    const sourceFile = this._sourceFile.compilerNode;
+    const sourceFileNode = this._sourceFile;
+    const sourceFile = sourceFileNode.compilerNode;
+    const compilerFactory = this._context.compilerFactory;
     const descendants: KindToNodeMappings[TKind][] = [];
 
     if (kind >= SyntaxKind.FirstNode && kind < SyntaxKind.FirstJSDocNode) {
@@ -2264,7 +2685,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       const visit = order === TreeOrder.Pre
         ? (node: ts.Node) => {
           if (node.kind === kind)
-            descendants.push(this._getNodeFromCompilerNode(node) as KindToNodeMappings[TKind]);
+            descendants.push(compilerFactory.getNodeFromCompilerNode(node, sourceFileNode) as KindToNodeMappings[TKind]);
           if (node.kind >= SyntaxKind.FirstNode)
             node.forEachChild(visit);
         }
@@ -2272,7 +2693,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
           if (node.kind >= SyntaxKind.FirstNode)
             node.forEachChild(visit);
           if (node.kind === kind)
-            descendants.push(this._getNodeFromCompilerNode(node) as KindToNodeMappings[TKind]);
+            descendants.push(compilerFactory.getNodeFromCompilerNode(node, sourceFileNode) as KindToNodeMappings[TKind]);
         };
 
       if (compilerNode.kind === SyntaxKind.SyntaxList) {
@@ -2285,13 +2706,79 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       return descendants;
     }
 
+    if (kind === SyntaxKind.Identifier) {
+      // identifiers are always leaves, so pre-order and post-order yield the same sequence
+      collectIdentifierDescendants(compilerNode, sourceFile, compilerFactory, sourceFileNode, descendants as unknown as Node[]);
+      return descendants;
+    }
+
+    if (kind >= SyntaxKind.FirstJSDocNode && kind <= SyntaxKind.LastJSDocNode) {
+      const visit = order === TreeOrder.Pre
+        ? (node: ts.Node) => {
+          if (node.kind === kind)
+            descendants.push(compilerFactory.getNodeFromCompilerNode(node, sourceFileNode) as KindToNodeMappings[TKind]);
+          if (node.kind >= SyntaxKind.FirstNode) {
+            const jsDocs = (node as NodeWithJsDoc).jsDoc;
+            if (jsDocs != null) {
+              for (let i = 0; i < jsDocs.length; i++)
+                visit(jsDocs[i]);
+            }
+            node.forEachChild(visit);
+          } else if (node.kind === SyntaxKind.EndOfFileToken) {
+            const jsDocs = (node as NodeWithJsDoc).jsDoc;
+            if (jsDocs != null) {
+              for (let i = 0; i < jsDocs.length; i++)
+                visit(jsDocs[i]);
+            }
+          }
+        }
+        : (node: ts.Node) => {
+          if (node.kind >= SyntaxKind.FirstNode) {
+            const jsDocs = (node as NodeWithJsDoc).jsDoc;
+            if (jsDocs != null) {
+              for (let i = 0; i < jsDocs.length; i++)
+                visit(jsDocs[i]);
+            }
+            node.forEachChild(visit);
+          } else if (node.kind === SyntaxKind.EndOfFileToken) {
+            const jsDocs = (node as NodeWithJsDoc).jsDoc;
+            if (jsDocs != null) {
+              for (let i = 0; i < jsDocs.length; i++)
+                visit(jsDocs[i]);
+            }
+          }
+          if (node.kind === kind)
+            descendants.push(compilerFactory.getNodeFromCompilerNode(node, sourceFileNode) as KindToNodeMappings[TKind]);
+        };
+
+      if (compilerNode.kind === SyntaxKind.SyntaxList) {
+        const children = ExtendedParser.getCompilerChildren(compilerNode, sourceFile);
+        for (let i = 0; i < children.length; i++)
+          visit(children[i]);
+      } else if (compilerNode.kind >= SyntaxKind.FirstNode) {
+        const jsDocs = (compilerNode as NodeWithJsDoc).jsDoc;
+        if (jsDocs != null) {
+          for (let i = 0; i < jsDocs.length; i++)
+            visit(jsDocs[i]);
+        }
+        compilerNode.forEachChild(visit);
+      } else if (compilerNode.kind === SyntaxKind.EndOfFileToken) {
+        const jsDocs = (compilerNode as NodeWithJsDoc).jsDoc;
+        if (jsDocs != null) {
+          for (let i = 0; i < jsDocs.length; i++)
+            visit(jsDocs[i]);
+        }
+      }
+      return descendants;
+    }
+
     if (order === TreeOrder.Pre) {
       const collectPre = (node: ts.Node) => {
         const children = ExtendedParser.getCompilerChildren(node, sourceFile);
         for (let i = 0; i < children.length; i++) {
           const child = children[i];
           if (child.kind === kind)
-            descendants.push(this._getNodeFromCompilerNode(child) as KindToNodeMappings[TKind]);
+            descendants.push(compilerFactory.getNodeFromCompilerNode(child, sourceFileNode) as KindToNodeMappings[TKind]);
           if (child.kind >= SyntaxKind.FirstNode || child.kind === SyntaxKind.EndOfFileToken)
             collectPre(child);
         }
@@ -2305,7 +2792,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
           if (child.kind >= SyntaxKind.FirstNode || child.kind === SyntaxKind.EndOfFileToken)
             collectPost(child);
           if (child.kind === kind)
-            descendants.push(this._getNodeFromCompilerNode(child) as KindToNodeMappings[TKind]);
+            descendants.push(compilerFactory.getNodeFromCompilerNode(child, sourceFileNode) as KindToNodeMappings[TKind]);
         }
       };
       collectPost(compilerNode);
@@ -2363,7 +2850,8 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       return errors.throwNotImplementedForNeverValueError(order);
 
     const compilerNode = this.compilerNode;
-    const sourceFile = this._sourceFile.compilerNode;
+    const sourceFileNode = this._sourceFile;
+    const sourceFile = sourceFileNode.compilerNode;
     let found: ts.Node | undefined;
 
     if (kind >= SyntaxKind.FirstNode && kind < SyntaxKind.FirstJSDocNode) {
@@ -2396,7 +2884,92 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       } else {
         found = compilerNode.forEachChild(find);
       }
-      return found == null ? undefined : (this._getNodeFromCompilerNode(found) as KindToNodeMappings[TKind]);
+      return found == null ? undefined : (this._context.compilerFactory.getNodeFromCompilerNode(found, sourceFileNode) as KindToNodeMappings[TKind]);
+    }
+
+    if (canUseFastDescendantSearchWithJsDoc(kind)) {
+      const find = order === TreeOrder.Pre
+        ? (node: ts.Node): ts.Node | undefined => {
+          if (node.kind === kind)
+            return node;
+          if (node.kind >= SyntaxKind.FirstNode) {
+            const jsDocs = (node as NodeWithJsDoc).jsDoc;
+            if (jsDocs != null) {
+              for (let i = 0; i < jsDocs.length; i++) {
+                const match = find(jsDocs[i]);
+                if (match != null)
+                  return match;
+              }
+            }
+            return node.forEachChild(find);
+          }
+          if (node.kind === SyntaxKind.EndOfFileToken) {
+            const jsDocs = (node as NodeWithJsDoc).jsDoc;
+            if (jsDocs != null) {
+              for (let i = 0; i < jsDocs.length; i++) {
+                const match = find(jsDocs[i]);
+                if (match != null)
+                  return match;
+              }
+            }
+          }
+          return undefined;
+        }
+        : (node: ts.Node): ts.Node | undefined => {
+          if (node.kind >= SyntaxKind.FirstNode) {
+            const jsDocs = (node as NodeWithJsDoc).jsDoc;
+            if (jsDocs != null) {
+              for (let i = 0; i < jsDocs.length; i++) {
+                const match = find(jsDocs[i]);
+                if (match != null)
+                  return match;
+              }
+            }
+            const match = node.forEachChild(find);
+            if (match != null)
+              return match;
+          } else if (node.kind === SyntaxKind.EndOfFileToken) {
+            const jsDocs = (node as NodeWithJsDoc).jsDoc;
+            if (jsDocs != null) {
+              for (let i = 0; i < jsDocs.length; i++) {
+                const match = find(jsDocs[i]);
+                if (match != null)
+                  return match;
+              }
+            }
+          }
+          return node.kind === kind ? node : undefined;
+        };
+
+      if (compilerNode.kind === SyntaxKind.SyntaxList) {
+        const children = ExtendedParser.getCompilerChildren(compilerNode, sourceFile);
+        for (let i = 0; i < children.length; i++) {
+          found = find(children[i]);
+          if (found != null)
+            break;
+        }
+      } else if (compilerNode.kind >= SyntaxKind.FirstNode) {
+        const jsDocs = (compilerNode as NodeWithJsDoc).jsDoc;
+        if (jsDocs != null) {
+          for (let i = 0; i < jsDocs.length; i++) {
+            found = find(jsDocs[i]);
+            if (found != null)
+              break;
+          }
+        }
+        if (found == null)
+          found = compilerNode.forEachChild(find);
+      } else if (compilerNode.kind === SyntaxKind.EndOfFileToken) {
+        const jsDocs = (compilerNode as NodeWithJsDoc).jsDoc;
+        if (jsDocs != null) {
+          for (let i = 0; i < jsDocs.length; i++) {
+            found = find(jsDocs[i]);
+            if (found != null)
+              break;
+          }
+        }
+      }
+      return found == null ? undefined : (this._context.compilerFactory.getNodeFromCompilerNode(found, sourceFileNode) as KindToNodeMappings[TKind]);
     }
 
     if (order === TreeOrder.Pre) {
@@ -2433,7 +3006,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       found = findPost(compilerNode);
     }
 
-    return found == null ? undefined : (this._getNodeFromCompilerNode(found) as KindToNodeMappings[TKind]);
+    return found == null ? undefined : (this._context.compilerFactory.getNodeFromCompilerNode(found, sourceFileNode) as KindToNodeMappings[TKind]);
   }
 
   /**
@@ -2580,7 +3153,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   _getCompilerPreviousSiblings() {
     const compilerNode = this.compilerNode;
     const children = this.#getSiblingCompilerChildren();
-    const index = children.indexOf(compilerNode);
+    const index = indexOfCompilerChild(children, compilerNode);
     const end = index === -1 ? children.length : index;
     const previousSiblings = new Array<ts.Node>(end);
     for (let i = end - 1, j = 0; i >= 0; i--, j++)
@@ -2597,7 +3170,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   _getCompilerNextSiblings() {
     const compilerNode = this.compilerNode;
     const children = this.#getSiblingCompilerChildren();
-    const index = children.indexOf(compilerNode);
+    const index = indexOfCompilerChild(children, compilerNode);
     if (index === -1 || index + 1 >= children.length)
       return [];
     return children.slice(index + 1);
@@ -2611,7 +3184,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   _getCompilerPreviousSibling(condition?: (node: ts.Node) => boolean) {
     const compilerNode = this.compilerNode;
     const children = this.#getSiblingCompilerChildren();
-    const index = children.indexOf(compilerNode);
+    const index = indexOfCompilerChild(children, compilerNode);
     const end = index === -1 ? children.length : index;
 
     if (condition == null)
@@ -2633,7 +3206,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   _getCompilerNextSibling(condition?: (node: ts.Node) => boolean) {
     const compilerNode = this.compilerNode;
     const children = this.#getSiblingCompilerChildren();
-    const index = children.indexOf(compilerNode);
+    const index = indexOfCompilerChild(children, compilerNode);
     if (index === -1)
       return undefined;
 
@@ -2744,7 +3317,10 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   _getNodeFromCompilerNode<LocalCompilerNodeType extends ts.Node = ts.Node>(
     compilerNode: LocalCompilerNodeType,
   ): CompilerNodeToWrappedType<LocalCompilerNodeType> {
-    return this._context.compilerFactory.getNodeFromCompilerNode(compilerNode, this._sourceFile);
+    const sourceFile = this._sourceFile;
+    if ((compilerNode as ts.Node) === sourceFile.#compilerNode)
+      return sourceFile as unknown as CompilerNodeToWrappedType<LocalCompilerNodeType>;
+    return this._context.compilerFactory.getNodeFromCompilerNode(compilerNode, sourceFile);
   }
 
   /**
@@ -2900,7 +3476,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   /** Creates a type guard for syntax kinds. */
   static is<TKind extends keyof KindToNodeMappings>(kind: TKind): (node: compiler.Node | undefined) => node is KindToNodeMappings[TKind] {
     return (node: compiler.Node | undefined): node is KindToNodeMappings[TKind] => {
-      return node?.getKind() == kind;
+      return node != null && node.compilerNode.kind === kind;
     };
   }
 
@@ -5104,19 +5680,155 @@ function isNotSpaceOrTab(char: number) {
   return char !== CharCodes.SPACE && char !== CharCodes.TAB;
 }
 
-function isNewLineCharCode(char: number) {
-  return char === CharCodes.NEWLINE || char === CharCodes.CARRIAGE_RETURN;
+type NodeWithJsDoc = ts.Node & { jsDoc?: ts.NodeArray<ts.JSDoc> };
+
+const lineStartsCache = new WeakMap<ts.SourceFile, number[]>();
+
+function getLineNumberAtPos(sourceFile: ts.SourceFile, pos: number): number {
+  const text = sourceFile.text;
+  if (pos < 0 || pos > text.length)
+    return StringUtils.getLineNumberAtPos(text, pos);
+
+  const lineStarts = getNewLineLineStarts(sourceFile);
+  let low = 0;
+  let high = lineStarts.length - 1;
+  while (low <= high) {
+    const mid = (low + high) >>> 1;
+    if (lineStarts[mid] <= pos)
+      low = mid + 1;
+    else
+      high = mid - 1;
+  }
+  return high + 1;
 }
 
-function getCompilerChildAtPos(node: ts.Node, pos: number, sourceFile: ts.SourceFile): ts.Node | undefined {
-  if (pos < node.pos || pos >= node.end)
-    return undefined;
+function getNewLineLineStarts(sourceFile: ts.SourceFile): number[] {
+  let lineStarts = lineStartsCache.get(sourceFile);
+  if (lineStarts == null) {
+    const text = sourceFile.text;
+    lineStarts = [0];
+    let index = text.indexOf("\n");
+    while (index !== -1) {
+      lineStarts.push(index + 1);
+      index = text.indexOf("\n", index + 1);
+    }
+    lineStartsCache.set(sourceFile, lineStarts);
+  }
+  return lineStarts;
+}
 
+function collectIdentifierDescendants(
+  root: ts.Node,
+  sourceFile: ts.SourceFile,
+  compilerFactory: ProjectContext["compilerFactory"],
+  sourceFileNode: SourceFile,
+  out: Node[],
+) {
+  const visit = (node: ts.Node) => {
+    if (node.kind === SyntaxKind.Identifier) {
+      out.push(compilerFactory.getNodeFromCompilerNode(node, sourceFileNode));
+      return;
+    }
+    if (node.kind >= SyntaxKind.FirstNode) {
+      const jsDocs = (node as NodeWithJsDoc).jsDoc;
+      if (jsDocs != null) {
+        for (let i = 0; i < jsDocs.length; i++)
+          visit(jsDocs[i]);
+      }
+      node.forEachChild(visit);
+    } else if (node.kind === SyntaxKind.EndOfFileToken) {
+      const jsDocs = (node as NodeWithJsDoc).jsDoc;
+      if (jsDocs != null) {
+        for (let i = 0; i < jsDocs.length; i++)
+          visit(jsDocs[i]);
+      }
+    }
+  };
+
+  if (root.kind === SyntaxKind.SyntaxList) {
+    const children = ExtendedParser.getCompilerChildren(root, sourceFile);
+    for (let i = 0; i < children.length; i++)
+      visit(children[i]);
+  } else if (root.kind >= SyntaxKind.FirstNode) {
+    const jsDocs = (root as NodeWithJsDoc).jsDoc;
+    if (jsDocs != null) {
+      for (let i = 0; i < jsDocs.length; i++)
+        visit(jsDocs[i]);
+    }
+    root.forEachChild(visit);
+  } else if (root.kind === SyntaxKind.EndOfFileToken) {
+    const jsDocs = (root as NodeWithJsDoc).jsDoc;
+    if (jsDocs != null) {
+      for (let i = 0; i < jsDocs.length; i++)
+        visit(jsDocs[i]);
+    }
+  }
+}
+
+function canUseFastDescendantSearchWithJsDoc(kind: SyntaxKind) {
+  // synthetic token scanning never emits Identifiers or JSDoc nodes, so forEachChild + jsDoc visits all of them
+  return kind === SyntaxKind.Identifier
+    || (kind >= SyntaxKind.FirstJSDocNode && kind <= SyntaxKind.LastJSDocNode);
+}
+
+function indexOfCompilerChild(children: readonly ts.Node[], target: ts.Node): number {
+  const len = children.length;
+  if (len <= 16)
+    return children.indexOf(target);
+
+  const targetEnd = target.end;
+  let low = 0;
+  let high = len;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (children[mid].end < targetEnd)
+      low = mid + 1;
+    else
+      high = mid;
+  }
+
+  for (let i = low; i < len && children[i].end === targetEnd; i++) {
+    if (children[i] === target)
+      return i;
+  }
+  return -1;
+}
+
+function getCompilerChildAtPosInRange(node: ts.Node, pos: number, sourceFile: ts.SourceFile): ts.Node | undefined {
   const children = ExtendedParser.getCompilerChildren(node, sourceFile);
-  for (let i = 0; i < children.length; i++) {
+  const len = children.length;
+  if (len <= 8) {
+    for (let i = 0; i < len; i++) {
+      const child = children[i];
+      if (pos >= child.pos && pos < child.end)
+        return child;
+    }
+    return undefined;
+  }
+
+  let low = 0;
+  let high = len;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (children[mid].end <= pos)
+      low = mid + 1;
+    else
+      high = mid;
+  }
+
+  for (let i = low; i < len; i++) {
     const child = children[i];
     if (pos >= child.pos && pos < child.end)
       return child;
+    // comments and JSDoc nodes exclude leading whitespace from .pos even though the following node's .pos includes it
+    if (
+      child.pos > pos
+      && child.kind !== SyntaxKind.JSDoc
+      && child.kind !== SyntaxKind.SingleLineCommentTrivia
+      && child.kind !== SyntaxKind.MultiLineCommentTrivia
+    ) {
+      break;
+    }
   }
 
   return undefined;

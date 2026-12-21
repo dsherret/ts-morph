@@ -12,6 +12,7 @@ import {
 import { WriterFunction } from "../../../../types";
 import { CharCodes, printTextFromStringOrWriter } from "../../../../utils";
 import { Node } from "../../common";
+import { hasLineBreakInRange, hasNewLineInRange } from "../../general/helpers/whitespaceHelpers";
 import { IntersectionTypeNode } from "../IntersectionTypeNode";
 import { TypeNode } from "../TypeNode";
 import { UnionTypeNode } from "../UnionTypeNode";
@@ -36,7 +37,7 @@ export function insertIntoUnionOrIntersectionType(
   const useNewLines = getUseNewLines(syntaxList, typeNodes, separatorKind, options);
   const hasLeadingSeparator = syntaxList.getFirstChild()?.getKind() === separatorKind;
   const isTrailingSeparator = useNewLines && !hasLeadingSeparator
-    && isTrailingSeparatorStyle(typeNodes, separatorKind);
+    && isTrailingSeparatorStyle(syntaxList, typeNodes, separatorKind);
   const newLine = node._context.manipulationSettings.getNewLineKindAsString();
   const lineIndent = getMultiLineIndent(node, syntaxList, typeNodes, separatorKind, isTrailingSeparator);
 
@@ -184,15 +185,23 @@ function printTypeItems(
     return StringUtils.isNullOrWhitespace(text) ? [] : [text];
   }
 
-  return textsOrWriterFunction.map(item => {
-    const writer = node._getWriter();
-    writer.queueIndentationLevel(queuedIndent);
-    printTextFromStringOrWriter(writer, item);
-    const text = writer.toString();
+  const result = new Array<string>(textsOrWriterFunction.length);
+  for (let i = 0; i < textsOrWriterFunction.length; i++) {
+    const item = textsOrWriterFunction[i];
+    let text: string;
+    if (typeof item === "string" && !item.includes("\n"))
+      text = item;
+    else {
+      const writer = node._getWriter();
+      writer.queueIndentationLevel(queuedIndent);
+      printTextFromStringOrWriter(writer, item);
+      text = writer.toString();
+    }
     if (StringUtils.isNullOrWhitespace(text))
       throw new errors.InvalidOperationError("Cannot insert an empty or whitespace type node.");
-    return parenthesizeIfNeeded(text, isIntersection);
-  });
+    result[i] = parenthesizeIfNeeded(text, isIntersection);
+  }
+  return result;
 }
 
 function parenthesizeIfNeeded(text: string, isIntersection: boolean) {
@@ -282,13 +291,13 @@ function getInsertionEdit(opts: {
       let insertPos: number;
       let replacingLength = 0;
       let newText: string;
-      if (lastSameLineComment?.getKind() === SyntaxKind.SingleLineCommentTrivia) {
+      if (lastSameLineComment?.kind === SyntaxKind.SingleLineCommentTrivia) {
         insertPos = prevNode.getEnd();
-        replacingLength = lastSameLineComment.getEnd() - insertPos;
-        const commentText = fullText.substring(insertPos, lastSameLineComment.getEnd());
+        replacingLength = lastSameLineComment.end - insertPos;
+        const commentText = fullText.substring(insertPos, lastSameLineComment.end);
         newText = ` ${separatorText}${commentText}${newLine}${lineIndent}${joined}`;
       } else {
-        insertPos = lastSameLineComment?.getEnd() ?? prevNode.getEnd();
+        insertPos = lastSameLineComment?.end ?? prevNode.getEnd();
         newText = ` ${separatorText}${newLine}${lineIndent}${joined}`;
       }
       if (endsWithSingleLineComment(newText) && hasNonWhitespaceOnSameLineAfter(fullText, insertPos + replacingLength))
@@ -352,10 +361,10 @@ function getInsertionEdit(opts: {
 
   const prevNode = typeNodes[index - 1];
   const lastTrailingComment = getLastSameLineTrailingComment(prevNode);
-  const insertPos = lastTrailingComment?.getEnd() ?? prevNode.getEnd();
+  const insertPos = lastTrailingComment?.end ?? prevNode.getEnd();
 
   let prefix = ` ${separatorText} `;
-  if (lastTrailingComment?.getKind() === SyntaxKind.SingleLineCommentTrivia)
+  if (lastTrailingComment?.kind === SyntaxKind.SingleLineCommentTrivia)
     prefix = `${newLine}${lineIndent}${separatorText} `;
 
   let newText = `${prefix}${joined}`;
@@ -401,25 +410,38 @@ function getUseNewLines(
     return firstChild != null && firstChild.getKind() === separatorKind && firstChild.isFirstNodeOnLine();
   }
 
+  const fullText = syntaxList._sourceFile.getFullText();
   for (let i = 1; i < typeNodes.length; i++) {
-    if (typeNodes[i - 1].getEndLineNumber() >= typeNodes[i].getStartLineNumber())
+    if (!hasNewLineInRange(fullText, typeNodes[i - 1].getEnd(), typeNodes[i].getStart()))
       return false;
   }
   return true;
 }
 
 function isTrailingSeparatorStyle(
+  syntaxList: Node,
   typeNodes: TypeNode[],
   separatorKind: SyntaxKind.BarToken | SyntaxKind.AmpersandToken,
 ) {
   if (typeNodes.length < 2)
     return false;
 
+  const compilerSourceFile = syntaxList._sourceFile.compilerNode;
+  const fullText = compilerSourceFile.text;
+  const children = syntaxList._getCompilerChildren();
+  let childIdx = 0;
+
   for (let i = 1; i < typeNodes.length; i++) {
-    const sep = typeNodes[i].getPreviousSiblingIfKind(separatorKind);
-    if (sep == null)
+    const targetCompilerNode = typeNodes[i].compilerNode;
+    while (childIdx < children.length && children[childIdx] !== targetCompilerNode)
+      childIdx++;
+    if (childIdx <= 0 || childIdx >= children.length)
       return false;
-    if (sep.getStartLineNumber() === typeNodes[i - 1].getEndLineNumber() && sep.getStartLineNumber() < typeNodes[i].getStartLineNumber())
+    const sep = children[childIdx - 1];
+    if (sep.kind !== separatorKind)
+      return false;
+    const sepStart = sep.getStart(compilerSourceFile);
+    if (!hasNewLineInRange(fullText, typeNodes[i - 1].getEnd(), sepStart) && hasNewLineInRange(fullText, sepStart, typeNodes[i].getStart()))
       return true;
   }
   return false;
@@ -435,31 +457,60 @@ function getMultiLineIndent(
   if (isTrailingSeparator && typeNodes.length >= 2)
     return getLineIndentation(typeNodes[1]);
 
-  for (const child of syntaxList.getChildren()) {
-    if (child.getKind() === separatorKind && child.isFirstNodeOnLine())
-      return getLineIndentation(child);
+  const compilerSourceFile = syntaxList._sourceFile.compilerNode;
+  const fullText = compilerSourceFile.text;
+  const children = syntaxList._getCompilerChildren();
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    if (child.kind !== separatorKind)
+      continue;
+    const start = child.getStart(compilerSourceFile);
+    const lineStart = getLineStartBeforeHorizontalSpaces(fullText, start);
+    if (lineStart !== -1)
+      return fullText.substring(lineStart, start);
   }
 
   return getLineIndentation(node) + node._context.manipulationSettings.getIndentationText();
+}
+
+// returns the start of the line when only horizontal whitespace precedes pos (matching Node#isFirstNodeOnLine), or -1 otherwise
+function getLineStartBeforeHorizontalSpaces(fullText: string, pos: number): number {
+  let i = pos - 1;
+  while (i >= 0) {
+    const charCode = fullText.charCodeAt(i);
+    if (charCode === CharCodes.SPACE || charCode === CharCodes.TAB) {
+      i--;
+      continue;
+    }
+    if (charCode === CharCodes.NEWLINE || charCode === CharCodes.CARRIAGE_RETURN)
+      return i + 1;
+    return -1;
+  }
+  return 0;
 }
 
 function getLineStartPos(fullText: string, pos: number) {
   return getPreviousMatchingPos(fullText, pos, isLineBreakCharCode);
 }
 
-function getLastSameLineTrailingComment(node: Node) {
-  const endLine = node.getEndLineNumber();
-  const trailingComments = node.getTrailingCommentRanges();
-  let lastComment: typeof trailingComments[number] | undefined;
-  for (const comment of trailingComments) {
-    if (node._sourceFile.getLineAndColumnAtPos(comment.getPos()).line === endLine)
-      lastComment = comment;
+function getLastSameLineTrailingComment(node: Node): ts.CommentRange | undefined {
+  const fullText = node._sourceFile.getFullText();
+  const nodeEnd = node.getEnd();
+  const trailingComments = ts.getTrailingCommentRanges(fullText, nodeEnd);
+  if (trailingComments == null)
+    return undefined;
+  let lastComment: ts.CommentRange | undefined;
+  for (let i = 0; i < trailingComments.length; i++) {
+    const comment = trailingComments[i];
+    if (hasLineBreakInRange(fullText, nodeEnd, comment.pos))
+      break;
+    lastComment = comment;
   }
   return lastComment;
 }
 
 function getEndAfterSameLineTrailingComments(node: Node) {
-  return getLastSameLineTrailingComment(node)?.getEnd() ?? node.getEnd();
+  return getLastSameLineTrailingComment(node)?.end ?? node.getEnd();
 }
 
 function getFirstCommentBetween(fullText: string, start: number, end: number) {

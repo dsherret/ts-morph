@@ -60,6 +60,7 @@ export function createHosts(options: CreateHostsOptions) {
     isKnownTypesPackageName,
   } = options;
   let version = 0;
+  const snapshotCache = new WeakMap<ts.SourceFile, DiffingScriptSnapshot>();
   const libFolderPath = transactionalFileSystem.getStandardizedAbsolutePath(getLibFolderPath(options));
   const isFileSystemCaseSensitive = transactionalFileSystem.getFileSystem().isCaseSensitive?.() ?? true;
 
@@ -138,11 +139,15 @@ export function createHosts(options: CreateHostsOptions) {
     },
     getScriptSnapshot: fileName => {
       const filePath = transactionalFileSystem.getStandardizedAbsolutePath(fileName);
-      const sourceFile = sourceFileContainer.addOrGetSourceFileFromFilePathSync(filePath, {
-        markInProject: false,
-        scriptKind: undefined,
-      });
-      return sourceFile ? ts.ScriptSnapshot.fromString(sourceFile.getFullText()) : undefined;
+      const sourceFile = sourceFileContainer.addOrGetSourceFileFromFilePathSync(filePath, NO_MARK_IN_PROJECT_OPTIONS);
+      if (sourceFile == null)
+        return undefined;
+      let snapshot = snapshotCache.get(sourceFile);
+      if (snapshot == null || snapshot.filePath !== filePath) {
+        snapshot = new DiffingScriptSnapshot(filePath, sourceFile.getFullText());
+        snapshotCache.set(sourceFile, snapshot);
+      }
+      return snapshot;
     },
     getCurrentDirectory: () => transactionalFileSystem.getCurrentDirectory(),
     getDefaultLibFileName: options => {
@@ -295,4 +300,70 @@ function attachConfigFile(
       value: parsedCommandLine.options.configFile,
     });
   }
+}
+
+const NO_MARK_IN_PROJECT_OPTIONS = {
+  markInProject: false,
+  scriptKind: undefined,
+} as const;
+
+class DiffingScriptSnapshot implements ts.IScriptSnapshot {
+  readonly filePath: StandardizedFilePath;
+  readonly #text: string;
+
+  constructor(filePath: StandardizedFilePath, text: string) {
+    this.filePath = filePath;
+    this.#text = text;
+  }
+
+  getText(start: number, end: number): string {
+    return start === 0 && end === this.#text.length ? this.#text : this.#text.substring(start, end);
+  }
+
+  getLength(): number {
+    return this.#text.length;
+  }
+
+  getChangeRange(oldSnapshot: ts.IScriptSnapshot): ts.TextChangeRange | undefined {
+    if (!(oldSnapshot instanceof DiffingScriptSnapshot) || oldSnapshot.filePath !== this.filePath)
+      return undefined;
+    return computeTextChangeRange(oldSnapshot.#text, this.#text);
+  }
+}
+
+function computeTextChangeRange(oldText: string, newText: string): ts.TextChangeRange {
+  if (oldText === newText)
+    return { span: { start: 0, length: 0 }, newLength: 0 };
+
+  const oldLen = oldText.length;
+  const newLen = newText.length;
+  const minLen = oldLen < newLen ? oldLen : newLen;
+
+  let prefixLen = 0;
+  while (prefixLen < minLen && oldText.charCodeAt(prefixLen) === newText.charCodeAt(prefixLen))
+    prefixLen++;
+  if (prefixLen > 0) {
+    const prevCode = oldText.charCodeAt(prefixLen - 1);
+    if (prevCode >= 0xD800 && prevCode <= 0xDBFF)
+      prefixLen--;
+  }
+
+  const maxSuffixLen = minLen - prefixLen;
+  let suffixLen = 0;
+  while (
+    suffixLen < maxSuffixLen
+    && oldText.charCodeAt(oldLen - 1 - suffixLen) === newText.charCodeAt(newLen - 1 - suffixLen)
+  ) {
+    suffixLen++;
+  }
+  if (suffixLen > 0) {
+    const firstSuffixCode = oldText.charCodeAt(oldLen - suffixLen);
+    if (firstSuffixCode >= 0xDC00 && firstSuffixCode <= 0xDFFF)
+      suffixLen--;
+  }
+
+  return {
+    span: { start: prefixLen, length: oldLen - prefixLen - suffixLen },
+    newLength: newLen - prefixLen - suffixLen,
+  };
 }

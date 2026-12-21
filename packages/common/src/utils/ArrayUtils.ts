@@ -13,14 +13,18 @@ export class ArrayUtils {
   }
 
   static getUniqueItems<T>(a: ReadonlyArray<T>) {
-    if (a.length <= 1)
-      return a.length === 0 ? [] : [a[0]];
-    if (a.length <= 16) {
-      const result: T[] = [];
-      for (let i = 0; i < a.length; i++) {
+    const len = a.length;
+    if (len <= 1)
+      return len === 0 ? [] : [a[0]];
+    if (len <= 16) {
+      const result: T[] = [a[0]];
+      outer: for (let i = 1; i < len; i++) {
         const item = a[i];
-        if (!result.includes(item))
-          result.push(item);
+        for (let j = 0; j < result.length; j++) {
+          if (result[j] === item || (item !== item && result[j] !== result[j]))
+            continue outer;
+        }
+        result.push(item);
       }
       return result;
     }

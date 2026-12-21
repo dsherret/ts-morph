@@ -75,9 +75,11 @@ export function ModifierableNode<T extends Constructor<ModifierableNodeExtension
       const modifiers = getCompilerModifiers(this.compilerNode);
       if (modifiers == null || modifiers.length === 0)
         return [];
+      const compilerFactory = this._context.compilerFactory;
+      const sourceFile = this._sourceFile;
       const result = new Array<Node<ts.Modifier>>(modifiers.length);
       for (let i = 0; i < modifiers.length; i++)
-        result[i] = this._getNodeFromCompilerNode(modifiers[i]) as Node<ts.Modifier>;
+        result[i] = compilerFactory.getNodeFromCompilerNode(modifiers[i], sourceFile) as Node<ts.Modifier>;
       return result;
     }
 
@@ -110,25 +112,26 @@ export function ModifierableNode<T extends Constructor<ModifierableNodeExtension
       if (modifiers == null || modifiers.length === 0)
         return false;
 
-      if (typeof textOrKind === "string") {
-        const kind = getModifierSyntaxKindFromText(textOrKind);
-        if (kind != null) {
-          for (let i = 0; i < modifiers.length; i++) {
-            if (modifiers[i].kind === kind)
-              return true;
-          }
-          return false;
-        }
-        const sourceFile = this._sourceFile.compilerNode;
+      if (typeof textOrKind === "number") {
         for (let i = 0; i < modifiers.length; i++) {
-          if (modifiers[i].getText(sourceFile) === textOrKind)
+          if (modifiers[i].kind === textOrKind)
             return true;
         }
         return false;
       }
 
+      const kind = getModifierSyntaxKindFromText(textOrKind);
+      if (kind != null) {
+        for (let i = 0; i < modifiers.length; i++) {
+          if (modifiers[i].kind === kind)
+            return true;
+        }
+        return false;
+      }
+      const sourceFile = this._sourceFile.compilerNode;
       for (let i = 0; i < modifiers.length; i++) {
-        if (modifiers[i].kind === textOrKind)
+        const modifier = modifiers[i];
+        if (sourceFile.text.substring(modifier.getStart(sourceFile), modifier.end) === textOrKind)
           return true;
       }
       return false;

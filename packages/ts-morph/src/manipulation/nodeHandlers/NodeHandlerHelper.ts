@@ -1,9 +1,18 @@
 import { ArrayUtils, SyntaxKind, ts } from "@ts-morph/common";
 import { Node, SourceFile } from "../../compiler";
-import { ExtendedParser } from "../../compiler/ast/utils";
+import { CommentNodeParser, ExtendedParser } from "../../compiler/ast/utils";
 import { CompilerFactory } from "../../factories";
 import { AdvancedIterator } from "../../utils";
 import { NodeHandler } from "./NodeHandler";
+
+/**
+ * Checks whether a container node has previously had comment children parsed and at least one comment node exists.
+ */
+export function hasParsedCommentChildren(node: ts.Node, sourceFile: ts.SourceFile): boolean {
+  if (!CommentNodeParser.shouldParseChildren(node) || !CommentNodeParser.hasParsedChildren(node))
+    return false;
+  return CommentNodeParser.getOrParseChildren(node, sourceFile).length > CommentNodeParser.getContainerChildren(node).length;
+}
 
 export class NodeHandlerHelper {
   readonly #compilerFactory: CompilerFactory;

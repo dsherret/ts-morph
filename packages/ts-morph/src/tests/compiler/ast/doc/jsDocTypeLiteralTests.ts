@@ -41,6 +41,15 @@ describe("JSDocTypeLiteral", () => {
       expect(descendant.getPropertyTag("a.missing")).to.be.undefined;
     });
 
+    it("should get a property tag by name when the name spans multiple lines", () => {
+      const { descendant } = getInfo("/**\n * @param {Object} a\n * @param {string} a.\n   b\n */\nfunction f(a: unknown) {}");
+      const tags = descendant.getPropertyTagsOrThrow();
+      expect(tags.length).to.equal(1);
+      const tag = tags[0];
+      expect(tag.getName()).to.equal(tag.getNameNode().getText());
+      expect(descendant.getPropertyTag(tag.getName())).to.equal(tag);
+    });
+
     it("should get a property tag by find function", () => {
       const { descendant } = getInfo("/** @typedef {Object} Foo\n * @property {string} a - first\n * @property {number} b - second\n */\nlet x;");
       const tag = descendant.getPropertyTag(t => t.getCommentText() === "- second");

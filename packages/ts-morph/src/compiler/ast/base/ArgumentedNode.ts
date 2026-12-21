@@ -61,9 +61,11 @@ export function ArgumentedNode<T extends Constructor<ArgumentedNodeExtensionType
       const args = this.compilerNode.arguments;
       if (args == null || args.length === 0)
         return [];
+      const compilerFactory = this._context.compilerFactory;
+      const sourceFile = this._sourceFile;
       const result = new Array<Node>(args.length);
       for (let i = 0; i < args.length; i++)
-        result[i] = this._getNodeFromCompilerNode(args[i]);
+        result[i] = compilerFactory.getNodeFromCompilerNode(args[i], sourceFile);
       return result;
     }
 

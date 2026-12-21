@@ -3,6 +3,7 @@ import { CodeBlockWriter } from "../../codeBlockWriter";
 import { StructurePrinterFactory } from "../../factories";
 import { ClassDeclarationStructure, OptionalKind } from "../../structures";
 import { BlankLineFormattingStructuresPrinter } from "../formatting";
+import { getModifierPrefix } from "../helpers";
 import { NodePrinter } from "../NodePrinter";
 import { GetAndSetAccessorStructurePrinter } from "./GetAndSetAccessorStructurePrinter";
 
@@ -12,6 +13,16 @@ const NON_AMBIENT_OPTIONS = { isAmbient: false } as const;
 export class ClassDeclarationStructurePrinter extends NodePrinter<OptionalKind<ClassDeclarationStructure>> {
   readonly #options: { isAmbient: boolean };
   readonly #multipleWriter = new BlankLineFormattingStructuresPrinter(this);
+  #jsDocPrinter: ReturnType<StructurePrinterFactory["forJSDoc"]> | undefined;
+  #decoratorPrinter: ReturnType<StructurePrinterFactory["forDecorator"]> | undefined;
+  #typeParameterPrinter: ReturnType<StructurePrinterFactory["forTypeParameterDeclaration"]> | undefined;
+  #indexSignaturePrinter: ReturnType<StructurePrinterFactory["forIndexSignatureDeclaration"]> | undefined;
+  #propertyPrinter: ReturnType<StructurePrinterFactory["forPropertyDeclaration"]> | undefined;
+  #staticBlockPrinter: ReturnType<StructurePrinterFactory["forClassStaticBlockDeclaration"]> | undefined;
+  #ambientCtorPrinter: ReturnType<StructurePrinterFactory["forConstructorDeclaration"]> | undefined;
+  #nonAmbientCtorPrinter: ReturnType<StructurePrinterFactory["forConstructorDeclaration"]> | undefined;
+  #ambientMethodPrinter: ReturnType<StructurePrinterFactory["forMethodDeclaration"]> | undefined;
+  #nonAmbientMethodPrinter: ReturnType<StructurePrinterFactory["forMethodDeclaration"]> | undefined;
   #ambientGetAndSetPrinter: GetAndSetAccessorStructurePrinter | undefined;
   #nonAmbientGetAndSetPrinter: GetAndSetAccessorStructurePrinter | undefined;
 
@@ -27,18 +38,18 @@ export class ClassDeclarationStructurePrinter extends NodePrinter<OptionalKind<C
   protected printTextInternal(writer: CodeBlockWriter, structure: OptionalKind<ClassDeclarationStructure>) {
     const isAmbient = Boolean(structure.hasDeclareKeyword || this.#options.isAmbient);
     if (structure.docs != null && structure.docs.length > 0)
-      this.factory.forJSDoc().printDocs(writer, structure.docs);
+      (this.#jsDocPrinter ??= this.factory.forJSDoc()).printDocs(writer, structure.docs);
     if (structure.decorators != null && structure.decorators.length > 0)
-      this.factory.forDecorator().printTexts(writer, structure.decorators);
+      (this.#decoratorPrinter ??= this.factory.forDecorator()).printTexts(writer, structure.decorators);
     this.#printHeader(writer, structure);
 
     writer.inlineBlock(() => {
       if (!ArrayUtils.isNullOrEmpty(structure.indexSignatures))
-        this.factory.forIndexSignatureDeclaration().printTexts(writer, structure.indexSignatures);
+        (this.#indexSignaturePrinter ??= this.factory.forIndexSignatureDeclaration()).printTexts(writer, structure.indexSignatures);
       if (!ArrayUtils.isNullOrEmpty(structure.properties)) {
         if (!writer.isAtStartOfFirstLineOfBlock())
           writer.newLine();
-        this.factory.forPropertyDeclaration().printTexts(writer, structure.properties);
+        (this.#propertyPrinter ??= this.factory.forPropertyDeclaration()).printTexts(writer, structure.properties);
       }
       this.#printStaticBlocks(writer, structure);
       this.#printCtors(writer, structure, isAmbient);
@@ -46,20 +57,26 @@ export class ClassDeclarationStructurePrinter extends NodePrinter<OptionalKind<C
 
       if (!ArrayUtils.isNullOrEmpty(structure.methods)) {
         this.#conditionalSeparator(writer, isAmbient);
-        this.factory.forMethodDeclaration(isAmbient ? AMBIENT_OPTIONS : NON_AMBIENT_OPTIONS).printTexts(writer, structure.methods);
+        const methodPrinter = isAmbient
+          ? (this.#ambientMethodPrinter ??= this.factory.forMethodDeclaration(AMBIENT_OPTIONS))
+          : (this.#nonAmbientMethodPrinter ??= this.factory.forMethodDeclaration(NON_AMBIENT_OPTIONS));
+        methodPrinter.printTexts(writer, structure.methods);
       }
     });
   }
 
   #printHeader(writer: CodeBlockWriter, structure: OptionalKind<ClassDeclarationStructure>) {
-    this.factory.forModifierableNode().printText(writer, structure);
-    writer.write("class");
+    let header = `${getModifierPrefix(structure)}class`;
     // can be null, ex. `export default class { ... }`
     if (!StringUtils.isNullOrWhitespace(structure.name))
-      writer.space().write(structure.name);
-    if (structure.typeParameters != null && structure.typeParameters.length > 0)
-      this.factory.forTypeParameterDeclaration().printTextsWithBrackets(writer, structure.typeParameters);
-    writer.space();
+      header += ` ${structure.name}`;
+    if (structure.typeParameters != null && structure.typeParameters.length > 0) {
+      writer.write(header);
+      (this.#typeParameterPrinter ??= this.factory.forTypeParameterDeclaration()).printTextsWithBrackets(writer, structure.typeParameters);
+      writer.space();
+    } else {
+      writer.write(`${header} `);
+    }
 
     if (structure.extends != null || structure.implements != null) {
       writer.hangingIndent(() => {
@@ -96,10 +113,12 @@ export class ClassDeclarationStructurePrinter extends NodePrinter<OptionalKind<C
     if (ArrayUtils.isNullOrEmpty(structure.ctors))
       return;
 
-    const ctorPrinter = this.factory.forConstructorDeclaration(isAmbient ? AMBIENT_OPTIONS : NON_AMBIENT_OPTIONS);
-    for (const ctor of structure.ctors) {
+    const ctorPrinter = isAmbient
+      ? (this.#ambientCtorPrinter ??= this.factory.forConstructorDeclaration(AMBIENT_OPTIONS))
+      : (this.#nonAmbientCtorPrinter ??= this.factory.forConstructorDeclaration(NON_AMBIENT_OPTIONS));
+    for (let i = 0; i < structure.ctors.length; i++) {
       this.#conditionalSeparator(writer, isAmbient);
-      ctorPrinter.printText(writer, ctor);
+      ctorPrinter.printText(writer, structure.ctors[i]);
     }
   }
 
@@ -107,10 +126,10 @@ export class ClassDeclarationStructurePrinter extends NodePrinter<OptionalKind<C
     if (ArrayUtils.isNullOrEmpty(structure.staticBlocks))
       return;
 
-    const staticBlockPrinter = this.factory.forClassStaticBlockDeclaration();
-    for (const block of structure.staticBlocks) {
+    const staticBlockPrinter = this.#staticBlockPrinter ??= this.factory.forClassStaticBlockDeclaration();
+    for (let i = 0; i < structure.staticBlocks.length; i++) {
       this.#conditionalSeparator(writer, /* is ambient */ false);
-      staticBlockPrinter.printText(writer, block);
+      staticBlockPrinter.printText(writer, structure.staticBlocks[i]);
     }
   }
 

@@ -6,6 +6,7 @@ import { Printer } from "../Printer";
 export class StatementedNodeStructurePrinter extends Printer<StatementedNodeStructure> {
   readonly #options: { isAmbient: boolean };
   readonly #factory: StructurePrinterFactory;
+  #statementPrinter: ReturnType<StructurePrinterFactory["forStatement"]> | undefined;
 
   constructor(factory: StructurePrinterFactory, options: { isAmbient: boolean }) {
     super();
@@ -14,6 +15,6 @@ export class StatementedNodeStructurePrinter extends Printer<StatementedNodeStru
   }
 
   printText(writer: CodeBlockWriter, structure: StatementedNodeStructure) {
-    this.#factory.forStatement(this.#options).printTexts(writer, structure.statements);
+    (this.#statementPrinter ??= this.#factory.forStatement(this.#options)).printTexts(writer, structure.statements);
   }
 }

@@ -31,6 +31,17 @@ import { findDocumentSpanNode } from "./results/PreModificationSpanCache";
 
 const NO_MARK_IN_PROJECT_OPTIONS = { markInProject: false, scriptKind: undefined } as const;
 
+interface TsFormattingInternal {
+  SmartIndenter?: {
+    getIndentation?: (position: number, sourceFile: ts.SourceFile, options: ts.EditorSettings) => number;
+  };
+  formatDocument?: (sourceFile: ts.SourceFile, formatContext: unknown) => ts.TextChange[];
+  formatSelection?: (start: number, end: number, sourceFile: ts.SourceFile, formatContext: unknown) => ts.TextChange[];
+  getFormatContext?: (options: ts.FormatCodeSettings, host: ts.LanguageServiceHost) => unknown;
+}
+
+const tsFormatting = (ts as unknown as { formatting?: TsFormattingInternal }).formatting;
+
 /** @internal */
 export interface LanguageServiceCreationParams {
   context: ProjectContext;
@@ -46,6 +57,8 @@ export class LanguageService {
   #compilerObject: ts.LanguageService | undefined;
   /** @internal */
   #compilerHost: ts.CompilerHost | undefined;
+  /** @internal */
+  #languageServiceHost: ts.LanguageServiceHost | undefined;
   /** @internal */
   #program: Program;
   /** @internal */
@@ -97,6 +110,7 @@ export class LanguageService {
     };
 
     this.#compilerHost = compilerHost;
+    this.#languageServiceHost = languageServiceHost;
     this.#compilerObject = ts.createLanguageService(languageServiceHost, this.#context.compilerFactory.documentRegistry);
     this.#program = new Program({
       context: this.#context,
@@ -712,12 +726,24 @@ export class LanguageService {
    * @param formatSettings - Format code settings.
    */
   getFormattingEditsForRange(filePath: string, range: [number, number], formatSettings: FormatCodeSettings) {
-    const edits = this.compilerObject.getFormattingEditsForRange(
-      filePath,
-      range[0],
-      range[1],
-      this.#getFilledSettings(formatSettings),
-    );
+    const filledSettings = this.#getFilledSettings(formatSettings);
+    const standardizedFilePath = this.#context.fileSystemWrapper.getStandardizedAbsolutePath(filePath);
+    const sourceFile = this.#context.compilerFactory.getSourceFileFromCacheFromFilePath(standardizedFilePath);
+    let edits: readonly ts.TextChange[] | undefined;
+    const formatSelection = tsFormatting?.formatSelection;
+    const getFormatContext = tsFormatting?.getFormatContext;
+    if (sourceFile != null && formatSelection != null && getFormatContext != null && this.#languageServiceHost != null) {
+      this.#ensureNotDisposed();
+      const formatContext = getFormatContext(normalizeEditorSettings(filledSettings), this.#languageServiceHost);
+      edits = formatSelection(range[0], range[1], sourceFile.compilerNode, formatContext);
+    } else {
+      edits = this.compilerObject.getFormattingEditsForRange(
+        filePath,
+        range[0],
+        range[1],
+        filledSettings,
+      );
+    }
     if (edits == null || edits.length === 0)
       return [];
     const mapped = new Array<TextChange>(edits.length);
@@ -733,13 +759,8 @@ export class LanguageService {
    */
   getFormattingEditsForDocument(filePath: string, formatSettings: FormatCodeSettings) {
     const standardizedFilePath = this.#context.fileSystemWrapper.getStandardizedAbsolutePath(filePath);
-    const edits = this.compilerObject.getFormattingEditsForDocument(standardizedFilePath, this.#getFilledSettings(formatSettings));
-    if (edits == null || edits.length === 0)
-      return [];
-    const mapped = new Array<TextChange>(edits.length);
-    for (let i = 0; i < edits.length; i++)
-      mapped[i] = new TextChange(edits[i]);
-    return mapped;
+    const sourceFile = this.#context.compilerFactory.getSourceFileFromCacheFromFilePath(standardizedFilePath);
+    return this.#getFormattingEditsForDocument(sourceFile, standardizedFilePath, this.#getFilledSettings(formatSettings));
   }
 
   /**
@@ -754,9 +775,11 @@ export class LanguageService {
       throw new errors.FileNotFoundError(standardizedFilePath);
 
     formatSettings = this.#getFilledSettings(formatSettings);
-    const formattingEdits = this.getFormattingEditsForDocument(standardizedFilePath, formatSettings);
+    const formattingEdits = this.#getFormattingEditsForDocument(sourceFile, standardizedFilePath, formatSettings);
     const newLineChar = formatSettings.newLineCharacter!;
-    let newText = getTextFromTextChanges(sourceFile, formattingEdits).replace(/\r?\n/g, newLineChar);
+    let newText = getTextFromTextChanges(sourceFile, formattingEdits);
+    if (newLineChar !== "\n" || newText.includes("\r"))
+      newText = newText.replace(/\r?\n/g, newLineChar);
 
     if (formatSettings.ensureNewLineAtEndOfFile && !newText.endsWith(newLineChar))
       newText += newLineChar;
@@ -806,17 +829,28 @@ export class LanguageService {
   getIdentationAtPosition(filePath: string, position: number, settings?: EditorSettings): number;
   getIdentationAtPosition(filePathOrSourceFile: SourceFile | string, position: number, settings?: EditorSettings): number {
     const filePath = this.#getFilePathFromFilePathOrSourceFile(filePathOrSourceFile);
+    let hasCustomSettings = false;
     if (settings == null)
       settings = this.#context.manipulationSettings.getEditorSettings();
-    else
+    else {
+      hasCustomSettings = true;
       fillDefaultEditorSettings(settings, this.#context.manipulationSettings);
+    }
     const sourceFile = typeof filePathOrSourceFile === "string"
       ? this.#context.compilerFactory.getSourceFileFromCacheFromFilePath(filePath)
       : filePathOrSourceFile;
     if (sourceFile != null) {
-      const indentation = getIndentationAfterLocalExport(sourceFile.compilerNode, position, settings);
+      const normalizedSettings = hasCustomSettings ? normalizeEditorSettings(settings) : settings;
+      const indentation = getIndentationAfterLocalExport(sourceFile.compilerNode, position, normalizedSettings);
       if (indentation != null)
         return indentation;
+
+      // bypass ts.LanguageService#getIndentationAtPosition to avoid re-parsing the source file via syntaxTreeCache
+      const getSmartIndentation = tsFormatting?.SmartIndenter?.getIndentation;
+      if (getSmartIndentation != null) {
+        this.#ensureNotDisposed();
+        return getSmartIndentation(position, sourceFile.compilerNode, normalizedSettings);
+      }
     }
     return this.compilerObject.getIndentationAtPosition(filePath, position, settings);
   }
@@ -1047,6 +1081,7 @@ export class LanguageService {
     const compilerObject = this.#compilerObject;
     this.#compilerObject = undefined;
     this.#compilerHost = undefined;
+    this.#languageServiceHost = undefined;
     this.#synchronizedProjectVersion = undefined;
     try {
       compilerObject?.dispose();
@@ -1060,6 +1095,36 @@ export class LanguageService {
    */
   [disposeSymbol](): void {
     this.dispose();
+  }
+
+  /** @internal */
+  #ensureNotDisposed() {
+    if (this.#compilerObject == null)
+      throw new errors.InvalidOperationError("Cannot perform this operation on a disposed LanguageService.");
+  }
+
+  /** @internal */
+  #getFormattingEditsForDocument(
+    sourceFile: SourceFile | undefined,
+    standardizedFilePath: StandardizedFilePath,
+    filledSettings: FormatCodeSettings,
+  ): TextChange[] {
+    let edits: readonly ts.TextChange[] | undefined;
+    const formatDocument = tsFormatting?.formatDocument;
+    const getFormatContext = tsFormatting?.getFormatContext;
+    if (sourceFile != null && formatDocument != null && getFormatContext != null && this.#languageServiceHost != null) {
+      this.#ensureNotDisposed();
+      const formatContext = getFormatContext(normalizeEditorSettings(filledSettings), this.#languageServiceHost);
+      edits = formatDocument(sourceFile.compilerNode, formatContext);
+    } else {
+      edits = this.compilerObject.getFormattingEditsForDocument(standardizedFilePath, filledSettings);
+    }
+    if (edits == null || edits.length === 0)
+      return [];
+    const mapped = new Array<TextChange>(edits.length);
+    for (let i = 0; i < edits.length; i++)
+      mapped[i] = new TextChange(edits[i]);
+    return mapped;
   }
 
   /** @internal */
@@ -1116,6 +1181,24 @@ export class LanguageService {
     const base = this.#context.getUserPreferences();
     return userPreferences != null ? Object.assign(base, userPreferences) : base;
   }
+}
+
+function normalizeEditorSettings<T extends EditorSettings>(options: T): T {
+  for (const key in options) {
+    if (Object.prototype.hasOwnProperty.call(options, key) && key.length > 0 && key.charCodeAt(0) >= 65 && key.charCodeAt(0) <= 90) {
+      const normalized: Record<string, unknown> = {};
+      for (const k in options) {
+        if (Object.prototype.hasOwnProperty.call(options, k)) {
+          const normalizedKey = k.length > 0 && k.charCodeAt(0) >= 65 && k.charCodeAt(0) <= 90
+            ? k.charAt(0).toLowerCase() + k.slice(1)
+            : k;
+          normalized[normalizedKey] = (options as Record<string, unknown>)[k];
+        }
+      }
+      return normalized as T;
+    }
+  }
+  return options;
 }
 
 function isErrorMessage(value: unknown): value is string | (() => string) {

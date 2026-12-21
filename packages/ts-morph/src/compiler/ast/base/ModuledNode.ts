@@ -334,11 +334,13 @@ export function ModuledNode<T extends Constructor<ModuledNodeExtensionType>>(Bas
       const statements = getCompilerStatements(this.compilerNode);
       if (statements == null || statements.length === 0)
         return [];
+      const compilerFactory = this._context.compilerFactory;
+      const sourceFile = this._sourceFile;
       const result: ImportDeclaration[] = [];
       for (let i = 0; i < statements.length; i++) {
         const statement = statements[i];
         if (statement.kind === SyntaxKind.ImportDeclaration)
-          result.push(this._getNodeFromCompilerNode(statement as ts.ImportDeclaration));
+          result.push(compilerFactory.getNodeFromCompilerNode(statement as ts.ImportDeclaration, sourceFile));
       }
       return result;
     }
@@ -445,11 +447,13 @@ export function ModuledNode<T extends Constructor<ModuledNodeExtensionType>>(Bas
       const statements = getCompilerStatements(this.compilerNode);
       if (statements == null || statements.length === 0)
         return [];
+      const compilerFactory = this._context.compilerFactory;
+      const sourceFile = this._sourceFile;
       const result: ImportEqualsDeclaration[] = [];
       for (let i = 0; i < statements.length; i++) {
         const statement = statements[i];
         if (statement.kind === SyntaxKind.ImportEqualsDeclaration)
-          result.push(this._getNodeFromCompilerNode(statement as ts.ImportEqualsDeclaration));
+          result.push(compilerFactory.getNodeFromCompilerNode(statement as ts.ImportEqualsDeclaration, sourceFile));
       }
       return result;
     }
@@ -527,11 +531,13 @@ export function ModuledNode<T extends Constructor<ModuledNodeExtensionType>>(Bas
       const statements = getCompilerStatements(this.compilerNode);
       if (statements == null || statements.length === 0)
         return [];
+      const compilerFactory = this._context.compilerFactory;
+      const sourceFile = this._sourceFile;
       const result: ExportDeclaration[] = [];
       for (let i = 0; i < statements.length; i++) {
         const statement = statements[i];
         if (statement.kind === SyntaxKind.ExportDeclaration)
-          result.push(this._getNodeFromCompilerNode(statement as ts.ExportDeclaration));
+          result.push(compilerFactory.getNodeFromCompilerNode(statement as ts.ExportDeclaration, sourceFile));
       }
       return result;
     }
@@ -593,11 +599,13 @@ export function ModuledNode<T extends Constructor<ModuledNodeExtensionType>>(Bas
       const statements = getCompilerStatements(this.compilerNode);
       if (statements == null || statements.length === 0)
         return [];
+      const compilerFactory = this._context.compilerFactory;
+      const sourceFile = this._sourceFile;
       const result: ExportAssignment[] = [];
       for (let i = 0; i < statements.length; i++) {
         const statement = statements[i];
         if (statement.kind === SyntaxKind.ExportAssignment)
-          result.push(this._getNodeFromCompilerNode(statement as ts.ExportAssignment));
+          result.push(compilerFactory.getNodeFromCompilerNode(statement as ts.ExportAssignment, sourceFile));
       }
       return result;
     }

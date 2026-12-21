@@ -54,9 +54,11 @@ export function ExtendsClauseableNode<T extends Constructor<ExtendsClauseableNod
       const types = getExtendsCompilerTypes(this.compilerNode);
       if (types == null || types.length === 0)
         return [];
+      const compilerFactory = this._context.compilerFactory;
+      const sourceFile = this._sourceFile;
       const result = new Array<ExpressionWithTypeArguments>(types.length);
       for (let i = 0; i < types.length; i++)
-        result[i] = this._getNodeFromCompilerNode(types[i]);
+        result[i] = compilerFactory.getNodeFromCompilerNode(types[i], sourceFile);
       return result;
     }
 
@@ -145,7 +147,7 @@ export function ExtendsClauseableNode<T extends Constructor<ExtendsClauseableNod
       const extendsTexts: string[] = types == null || types.length === 0 ? [] : new Array(types.length);
       if (types != null) {
         for (let i = 0; i < types.length; i++)
-          extendsTexts[i] = types[i].getText(sourceFile);
+          extendsTexts[i] = sourceFile.text.substring(types[i].getStart(sourceFile), types[i].end);
       }
       return callBaseGetStructure<ExtendsClauseableNodeStructure>(Base.prototype, this, {
         extends: extendsTexts,

@@ -29,9 +29,10 @@ export function NamedNodeBase<TCompilerNode extends ts.Node, U extends Construct
 
     getName() {
       const name = this.compilerNode.name;
-      return ts.isIdentifier(name) || ts.isPrivateIdentifier(name)
-        ? name.text
-        : name.getText(this._sourceFile.compilerNode);
+      if (ts.isIdentifier(name) || ts.isPrivateIdentifier(name))
+        return name.text;
+      const sourceFile = this._sourceFile.compilerNode;
+      return sourceFile.text.substring(name.getStart(sourceFile), name.end);
     }
 
     set(structure: Partial<NamedNodeStructure>) {

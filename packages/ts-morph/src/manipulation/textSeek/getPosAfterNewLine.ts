@@ -1,8 +1,6 @@
 export function getPosAfterNewLine(text: string, pos: number) {
-  while (pos < text.length) {
-    if (text[pos] === "\n")
-      return pos + 1;
-    pos++;
-  }
-  return pos;
+  if (pos >= text.length)
+    return pos;
+  const idx = text.indexOf("\n", pos);
+  return idx === -1 ? text.length : idx + 1;
 }

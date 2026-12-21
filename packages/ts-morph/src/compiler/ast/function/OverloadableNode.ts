@@ -1,6 +1,6 @@
 import { errors, SyntaxKind, ts } from "@ts-morph/common";
 import { CodeBlockWriter } from "../../../codeBlockWriter";
-import { getRangeWithoutCommentsFromArray, insertIntoParentTextRange, verifyAndGetIndex } from "../../../manipulation";
+import { getRangeWithoutCommentsFromArray, insertIntoParentTextRange, removeChildren, verifyAndGetIndex } from "../../../manipulation";
 import { Structure } from "../../../structures";
 import { Constructor } from "../../../types";
 import { withStructureDefaults } from "../../../utils";
@@ -150,6 +150,98 @@ function isMatchingOverloadSibling(
   return fn.name != null && compilerNodeTextEquals(fn.name, name, sourceFile);
 }
 
+/** @internal */
+export function getOverloadsCount(node: OverloadableNode & Node): number {
+  const compilerParent = getCompilerParentOrThrow(node);
+  const kind = node.compilerNode.kind;
+  const sourceFile = node._sourceFile.compilerNode;
+  const compilerName = (node.compilerNode as ts.FunctionLikeDeclaration).name;
+  const name = compilerName != null ? getCompilerNodeText(compilerName, sourceFile) : undefined;
+  const checkStatic = kind === SyntaxKind.MethodDeclaration;
+  const isStatic = checkStatic && hasCompilerModifier(node.compilerNode, SyntaxKind.StaticKeyword);
+
+  let count = 0;
+  const list = getDirectSiblingList(compilerParent);
+  if (list != null) {
+    for (let i = 0; i < list.length; i++) {
+      if (isMatchingOverloadSibling(list[i], kind, false, name, checkStatic, isStatic, sourceFile))
+        count++;
+    }
+    return count;
+  }
+
+  compilerParent.forEachChild(child => {
+    if (isMatchingOverloadSibling(child, kind, false, name, checkStatic, isStatic, sourceFile))
+      count++;
+  });
+  return count;
+}
+
+/** @internal */
+export function removeOverloads(overloads: ReadonlyArray<OverloadableNode & Node & { remove(): void }>) {
+  if (overloads.length === 0)
+    return;
+  if (overloads.length === 1) {
+    overloads[0].remove();
+    return;
+  }
+
+  const first = overloads[0];
+  const compilerParent = first.compilerNode.parent;
+  const parent = first.getParent();
+  if (
+    compilerParent == null
+    || ts.isIfStatement(compilerParent)
+    || ts.isObjectLiteralExpression(compilerParent)
+    || ts.isInterfaceDeclaration(compilerParent)
+    || (parent != null && ts.isClassLike(compilerParent) && Node.isAmbientable(parent) && parent.isAmbient())
+  ) {
+    for (let i = 0; i < overloads.length; i++)
+      overloads[i].remove();
+    return;
+  }
+
+  const parentSyntaxList = first.getParentSyntaxList();
+  if (parentSyntaxList == null) {
+    for (let i = 0; i < overloads.length; i++)
+      overloads[i].remove();
+    return;
+  }
+
+  const siblings = parentSyntaxList._getCompilerChildren();
+  const runs: Node[][] = [];
+  let currentRun: Node[] = [];
+  let prevSiblingIndex = -2;
+
+  for (let i = 0; i < overloads.length; i++) {
+    const overload = overloads[i];
+    const siblingIndex = siblings.indexOf(overload.compilerNode, prevSiblingIndex >= 0 ? prevSiblingIndex + 1 : 0);
+    if (siblingIndex === -1) {
+      for (let j = 0; j < overloads.length; j++)
+        overloads[j].remove();
+      return;
+    }
+    if (siblingIndex === prevSiblingIndex + 1)
+      currentRun.push(overload);
+    else {
+      if (currentRun.length > 0)
+        runs.push(currentRun);
+      currentRun = [overload];
+    }
+    prevSiblingIndex = siblingIndex;
+  }
+  if (currentRun.length > 0)
+    runs.push(currentRun);
+
+  for (let i = runs.length - 1; i >= 0; i--) {
+    removeChildren({
+      children: runs[i],
+      removeFollowingSpaces: true,
+      removeFollowingNewLines: true,
+    });
+  }
+}
+
 /**
  * @internal
  */
@@ -172,8 +264,8 @@ export function insertOverloads<TNode extends OverloadableNode & Node, TStructur
     return [];
 
   const parentSyntaxList = opts.node.getParentSyntaxListOrThrow();
-  const implementationNode = opts.node.getImplementation() || opts.node;
-  const overloads = opts.node.getOverloads();
+  const { implementation, overloads } = getOverloadsAndImplementation(opts.node);
+  const implementationNode = (implementation || opts.node) as TNode;
   const overloadsCount = overloads.length;
   const firstIndex = overloads.length > 0 ? overloads[0].getChildIndex() : implementationNode.getChildIndex();
   const index = verifyAndGetIndex(opts.index, overloadsCount);
@@ -199,6 +291,45 @@ export function insertOverloads<TNode extends OverloadableNode & Node, TStructur
   });
 
   return getRangeWithoutCommentsFromArray<TNode>(parentSyntaxList.getChildren(), mainIndex, structures.length, opts.expectedSyntaxKind);
+}
+
+function getOverloadsAndImplementation(node: OverloadableNode & Node) {
+  const compilerParent = getCompilerParentOrThrow(node);
+  const kind = node.compilerNode.kind;
+  const sourceFile = node._sourceFile.compilerNode;
+  const compilerName = (node.compilerNode as ts.FunctionLikeDeclaration).name;
+  const name = compilerName != null ? getCompilerNodeText(compilerName, sourceFile) : undefined;
+  const checkStatic = kind === SyntaxKind.MethodDeclaration;
+  const isStatic = checkStatic && hasCompilerModifier(node.compilerNode, SyntaxKind.StaticKeyword);
+
+  let implementation: (OverloadableNode & Node) | undefined = node.isImplementation() ? node : undefined;
+  const overloads: (OverloadableNode & Node)[] = [];
+
+  const visit = (child: ts.Node) => {
+    if (child.kind !== kind)
+      return;
+    const fn = child as ts.FunctionLikeDeclaration;
+    if (checkStatic && hasCompilerModifier(fn, SyntaxKind.StaticKeyword) !== isStatic)
+      return;
+    if (name === undefined ? fn.name != null : (fn.name == null || !compilerNodeTextEquals(fn.name, name, sourceFile)))
+      return;
+    if (fn.body != null) {
+      if (implementation == null)
+        implementation = node._getNodeFromCompilerNode(child) as OverloadableNode & Node;
+    } else {
+      overloads.push(node._getNodeFromCompilerNode(child) as OverloadableNode & Node);
+    }
+  };
+
+  const list = getDirectSiblingList(compilerParent);
+  if (list != null) {
+    for (let i = 0; i < list.length; i++)
+      visit(list[i]);
+  } else {
+    compilerParent.forEachChild(visit);
+  }
+
+  return { implementation, overloads };
 }
 
 // own enumerable properties, even when undefined, don't use the implementation's value

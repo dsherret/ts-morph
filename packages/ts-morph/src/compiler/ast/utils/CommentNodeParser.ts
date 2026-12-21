@@ -44,6 +44,7 @@ type CommentNodeCtor = new(
 
 const SLASH = "/".charCodeAt(0);
 const COMMA = ",".charCodeAt(0);
+const COLON = ":".charCodeAt(0);
 const childrenSaver = new WeakMap<ContainerNodes, readonly (ts.Node | CompilerCommentNode)[]>();
 
 export class CommentNodeParser {
@@ -117,46 +118,41 @@ export class CommentNodeParser {
   }
 
   static getContainerChildren(container: ContainerNodes): ts.NodeArray<ts.Node> {
-    if (ts.isSourceFile(container) || ts.isBlock(container) || ts.isModuleBlock(container) || ts.isCaseClause(container) || ts.isDefaultClause(container))
-      return container.statements;
-
-    if (
-      ts.isClassDeclaration(container)
-      || ts.isClassExpression(container)
-      || ts.isEnumDeclaration(container)
-      || ts.isInterfaceDeclaration(container)
-      || ts.isTypeLiteralNode(container)
-    ) {
-      return container.members;
+    switch (container.kind) {
+      case SyntaxKind.SourceFile:
+      case SyntaxKind.Block:
+      case SyntaxKind.ModuleBlock:
+      case SyntaxKind.CaseClause:
+      case SyntaxKind.DefaultClause:
+        return container.statements;
+      case SyntaxKind.ClassDeclaration:
+      case SyntaxKind.ClassExpression:
+      case SyntaxKind.EnumDeclaration:
+      case SyntaxKind.InterfaceDeclaration:
+      case SyntaxKind.TypeLiteral:
+        return container.members;
+      case SyntaxKind.ObjectLiteralExpression:
+        return container.properties;
+      default:
+        return errors.throwNotImplementedForNeverValueError(container);
     }
-
-    if (ts.isObjectLiteralExpression(container))
-      return container.properties;
-
-    return errors.throwNotImplementedForNeverValueError(container);
   }
 
   static getContainerBodyPos(container: ContainerNodes, sourceFile: ts.SourceFile) {
-    if (ts.isSourceFile(container))
+    if (container.kind === SyntaxKind.SourceFile)
       return 0;
 
-    if (
-      ts.isClassDeclaration(container)
-      || ts.isEnumDeclaration(container)
-      || ts.isInterfaceDeclaration(container)
-      || ts.isTypeLiteralNode(container)
-      || ts.isClassExpression(container)
-      || ts.isBlock(container)
-      || ts.isModuleBlock(container)
-      || ts.isObjectLiteralExpression(container)
-    ) {
-      return getTokenEnd(container, SyntaxKind.OpenBraceToken, sourceFile);
-    }
+    const isCaseOrDefault = container.kind === SyntaxKind.CaseClause || container.kind === SyntaxKind.DefaultClause;
+    const expectedCharCode = isCaseOrDefault ? COLON : CharCodes.OPEN_BRACE;
+    const childrenPos = CommentNodeParser.getContainerChildren(container).pos;
+    if (childrenPos > container.pos && childrenPos < container.end && sourceFile.text.charCodeAt(childrenPos - 1) === expectedCharCode)
+      return childrenPos;
 
-    if (ts.isCaseClause(container) || ts.isDefaultClause(container))
-      return getTokenEnd(container, SyntaxKind.ColonToken, sourceFile);
-
-    return errors.throwNotImplementedForNeverValueError(container);
+    return getTokenEnd(
+      container,
+      isCaseOrDefault ? SyntaxKind.ColonToken : SyntaxKind.OpenBraceToken,
+      sourceFile,
+    );
   }
 }
 
@@ -173,26 +169,58 @@ function getTokenEnd(node: ts.Node, kind: SyntaxKind.OpenBraceToken | SyntaxKind
 function parseNodes(container: ContainerNodes, sourceFile: ts.SourceFile): readonly (ts.Node | CompilerCommentNode)[] {
   const sourceFileText = sourceFile.text;
   const childNodes = CommentNodeParser.getContainerChildren(container);
-  const stopAtJsDocForTrailing = shouldStopAtJsDocForTrailing(container);
+  const childCount = childNodes.length;
+  const searchStart = childCount > 0 ? childNodes[0].pos : container.pos;
+
+  // every comment starts with '/', so containers without one in range cannot contain comment nodes
+  let nextSlash = sourceFileText.indexOf("/", searchStart);
+  if (nextSlash === -1)
+    return childNodes;
+
+  const isCaseOrDefault = container.kind === SyntaxKind.CaseClause || container.kind === SyntaxKind.DefaultClause;
+  const hasClosingBoundary = !isCaseOrDefault
+    && (container.kind === SyntaxKind.SourceFile || sourceFileText.charCodeAt(container.end - 1) === CharCodes.CLOSE_BRACE);
+  if (hasClosingBoundary && nextSlash >= container.end)
+    return childNodes;
+
+  const stopAtJsDocForTrailing = isCaseOrDefault && shouldStopAtJsDocForTrailing(container);
   let commentCtor: CommentNodeCtor | undefined;
   let result: (ts.Node | CompilerCommentNode)[] | undefined;
 
-  if (childNodes.length === 0) {
+  if (childCount === 0) {
     // it might not have a position if the code has syntax errors, so just ignore
     const bodyStartPos = CommentNodeParser.getContainerBodyPos(container, sourceFile);
-    if (bodyStartPos != null)
-      collectCommentNodes(bodyStartPos, stopAtJsDocForTrailing, 0); // only skip js docs if attached to a following CaseClause
+    if (bodyStartPos != null) {
+      if (nextSlash < bodyStartPos)
+        nextSlash = sourceFileText.indexOf("/", bodyStartPos);
+      if (nextSlash !== -1 && (!hasClosingBoundary || nextSlash < container.end))
+        collectCommentNodes(bodyStartPos, stopAtJsDocForTrailing, 0); // only skip js docs if attached to a following CaseClause
+    }
   } else {
-    for (let i = 0; i < childNodes.length; i++) {
+    for (let i = 0; i < childCount; i++) {
       const childNode = childNodes[i];
-      collectCommentNodes(childNode.pos, true, i);
+      if (nextSlash !== -1 && nextSlash < childNode.pos)
+        nextSlash = sourceFileText.indexOf("/", childNode.pos);
+      if (nextSlash === -1) {
+        if (result != null) {
+          for (let j = i; j < childCount; j++)
+            result.push(childNodes[j]);
+          return result;
+        }
+        return childNodes;
+      }
+      if (childNode.pos >= childNode.end || nextSlash < childNode.end)
+        collectCommentNodes(childNode.pos, true, i);
       if (result != null)
         result.push(childNode);
     }
 
     // get the comments on a newline after the last node
-    const lastChild = childNodes[childNodes.length - 1];
-    collectCommentNodes(lastChild.end, stopAtJsDocForTrailing, childNodes.length);
+    const lastChild = childNodes[childCount - 1];
+    if (nextSlash < lastChild.end)
+      nextSlash = sourceFileText.indexOf("/", lastChild.end);
+    if (nextSlash !== -1 && (!hasClosingBoundary || nextSlash < container.end))
+      collectCommentNodes(lastChild.end, stopAtJsDocForTrailing, childCount);
   }
 
   return result ?? childNodes;
@@ -208,9 +236,10 @@ function parseNodes(container: ContainerNodes, sourceFile: ts.SourceFile): reado
     let extraComments: CompilerCommentNode[] | undefined;
 
     while (pos < textLen) {
-      const commentKind = getCommentKind(sourceFileText, pos);
-      if (commentKind != null) {
-        if (commentKind === CommentKind.JsDoc && stopAtJsDoc)
+      const charCode = sourceFileText.charCodeAt(pos);
+      if (charCode === SLASH) {
+        const commentKind = getCommentKindAfterSlash(sourceFileText, pos);
+        if (commentKind == null || (commentKind === CommentKind.JsDoc && stopAtJsDoc))
           break;
 
         const start = pos;
@@ -234,10 +263,17 @@ function parseNodes(container: ContainerNodes, sourceFile: ts.SourceFile): reado
 
         // treat comments on same line as trailing
         pos = skipTrailingLine(sourceFileText, pos);
-      } else if (!StringUtils.isWhitespaceCharCode(sourceFileText.charCodeAt(pos)))
-        break;
-      else
+      } else if (
+        charCode === CharCodes.SPACE
+        || charCode === CharCodes.NEWLINE
+        || charCode === CharCodes.TAB
+        || charCode === CharCodes.CARRIAGE_RETURN
+        || StringUtils.isWhitespaceCharCode(charCode)
+      ) {
         pos++;
+      } else {
+        break;
+      }
     }
 
     if (firstStart === -1)
@@ -277,33 +313,36 @@ function skipTrailingLine(sourceFileText: string, pos: number) {
   if (pos === 0)
     return pos;
 
-  let lineEnd = StringUtils.getLineEndFromPos(sourceFileText, pos);
-
-  while (pos < lineEnd) {
-    const commentKind = getCommentKind(sourceFileText, pos);
-    if (commentKind != null) {
-      pos = skipComment(sourceFileText, pos, commentKind);
-      if (commentKind === CommentKind.SingleLine)
-        return pos;
-      lineEnd = StringUtils.getLineEndFromPos(sourceFileText, pos);
-    } else {
-      const charCode = sourceFileText.charCodeAt(pos);
-      if (!StringUtils.isWhitespaceCharCode(charCode) && charCode !== COMMA)
-        return pos;
+  const textLen = sourceFileText.length;
+  while (pos < textLen) {
+    const charCode = sourceFileText.charCodeAt(pos);
+    if (charCode === CharCodes.NEWLINE) {
       pos++;
+      while (pos < textLen && sourceFileText.charCodeAt(pos) === CharCodes.NEWLINE)
+        pos++;
+      return pos;
     }
-  }
-
-  while (pos < sourceFileText.length && sourceFileText.charCodeAt(pos) === CharCodes.NEWLINE)
+    if (charCode === CharCodes.CARRIAGE_RETURN)
+      return pos;
+    if (charCode === SLASH) {
+      const commentKind = getCommentKindAfterSlash(sourceFileText, pos);
+      if (commentKind != null) {
+        pos = skipComment(sourceFileText, pos, commentKind);
+        if (commentKind === CommentKind.SingleLine)
+          return pos;
+        continue;
+      }
+      return pos;
+    }
+    if (charCode !== CharCodes.SPACE && charCode !== CharCodes.TAB && charCode !== COMMA && !StringUtils.isWhitespaceCharCode(charCode))
+      return pos;
     pos++;
+  }
 
   return pos;
 }
 
-function getCommentKind(sourceFileText: string, pos: number) {
-  if (sourceFileText.charCodeAt(pos) !== SLASH)
-    return undefined;
-
+function getCommentKindAfterSlash(sourceFileText: string, pos: number) {
   const nextChar = sourceFileText.charCodeAt(pos + 1);
   if (nextChar === SLASH)
     return CommentKind.SingleLine;
@@ -327,63 +366,42 @@ function skipComment(sourceFileText: string, pos: number, commentKind: CommentKi
     return pos;
   }
 
-  pos += commentKind === CommentKind.JsDoc ? 3 : 2; // skip slash star star or slash star
-  const textLen = sourceFileText.length;
-  while (pos < textLen) {
-    if (sourceFileText.charCodeAt(pos) === CharCodes.ASTERISK && sourceFileText.charCodeAt(pos + 1) === SLASH)
-      return pos + 2; // skip star slash
-    pos++;
-  }
-  return pos;
+  const closeIndex = sourceFileText.indexOf("*/", pos + (commentKind === CommentKind.JsDoc ? 3 : 2));
+  return closeIndex === -1 ? sourceFileText.length : closeIndex + 2;
 }
 
 function getCommentNodeCtor(container: ContainerNodes): CommentNodeCtor {
-  if (isStatementContainerNode(container))
-    return CompilerCommentStatement;
-  if (ts.isClassLike(container))
-    return CompilerCommentClassElement;
-  if (ts.isInterfaceDeclaration(container) || ts.isTypeLiteralNode(container))
-    return CompilerCommentTypeElement;
-  if (ts.isObjectLiteralExpression(container))
-    return CompilerCommentObjectLiteralElement;
-  if (ts.isEnumDeclaration(container))
-    return CompilerCommentEnumMember;
-
-  throw new errors.NotImplementedError(`Not implemented comment node container type: ${getSyntaxKindName(container.kind)}`);
+  switch (container.kind) {
+    case SyntaxKind.SourceFile:
+    case SyntaxKind.Block:
+    case SyntaxKind.ModuleBlock:
+    case SyntaxKind.CaseClause:
+    case SyntaxKind.DefaultClause:
+      return CompilerCommentStatement;
+    case SyntaxKind.ClassDeclaration:
+    case SyntaxKind.ClassExpression:
+      return CompilerCommentClassElement;
+    case SyntaxKind.InterfaceDeclaration:
+    case SyntaxKind.TypeLiteral:
+      return CompilerCommentTypeElement;
+    case SyntaxKind.ObjectLiteralExpression:
+      return CompilerCommentObjectLiteralElement;
+    case SyntaxKind.EnumDeclaration:
+      return CompilerCommentEnumMember;
+    default:
+      throw new errors.NotImplementedError(`Not implemented comment node container type: ${getSyntaxKindName((container as ts.Node).kind)}`);
+  }
 }
 
-function shouldStopAtJsDocForTrailing(container: ContainerNodes) {
-  if (!ts.isCaseClause(container) && !ts.isDefaultClause(container))
-    return false;
+function shouldStopAtJsDocForTrailing(container: ts.CaseClause | ts.DefaultClause) {
   const parent = container.parent;
-  if (parent == null || !ts.isCaseBlock(parent))
+  if (parent == null || parent.kind !== SyntaxKind.CaseBlock)
     return false;
-  const clauses = parent.clauses;
+  const clauses = (parent as ts.CaseBlock).clauses;
   const index = clauses.indexOf(container);
-  return index >= 0 && index + 1 < clauses.length && ts.isCaseClause(clauses[index + 1]);
+  return index >= 0 && index + 1 < clauses.length && clauses[index + 1].kind === SyntaxKind.CaseClause;
 }
 
 function isSyntaxList(node: ts.Node): node is ts.SyntaxList {
   return node.kind === SyntaxKind.SyntaxList;
-}
-
-function isStatementContainerNode(node: ts.Node) {
-  return getStatementContainerNode(node) != null;
-}
-
-function getStatementContainerNode(node: ts.Node): StatementContainerNodes | undefined {
-  // this is a bit of a hack so the type checker ensures this is correct
-  const container = node as any as StatementContainerNodes;
-  if (
-    ts.isSourceFile(container)
-    || ts.isBlock(container)
-    || ts.isModuleBlock(container)
-    || ts.isCaseClause(container)
-    || ts.isDefaultClause(container)
-  ) {
-    return container;
-  }
-
-  const assertNever: never = container;
-  return undefined;
 }

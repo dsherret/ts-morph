@@ -27,7 +27,8 @@ export class RangeParentHandler implements NodeHandler {
   readonly #start: number;
   readonly #end: number;
   readonly #replacingLength: number | undefined;
-  readonly #replacingNodes: ts.Node[] | undefined;
+  #singleReplacingNode: ts.Node | undefined;
+  readonly #replacingNodes: Set<ts.Node> | undefined;
   readonly #customMappings?: (newParentNode: ts.Node, newSourceFile: ts.SourceFile) => { currentNode: Node; newNode: ts.Node }[];
   readonly #recurseAncestors: ReadonlySet<ts.Node> | undefined;
   #nestedHandler: NodeHandler | undefined;
@@ -38,7 +39,17 @@ export class RangeParentHandler implements NodeHandler {
     this.#start = opts.start;
     this.#end = opts.end;
     this.#replacingLength = opts.replacingLength;
-    this.#replacingNodes = toCompilerNodes(opts.replacingNodes);
+    const replacingNodes = opts.replacingNodes;
+    if (replacingNodes != null && replacingNodes.length > 0) {
+      if (replacingNodes.length === 1)
+        this.#singleReplacingNode = replacingNodes[0].compilerNode;
+      else {
+        const set = new Set<ts.Node>();
+        for (let i = 0; i < replacingNodes.length; i++)
+          set.add(replacingNodes[i].compilerNode);
+        this.#replacingNodes = set;
+      }
+    }
     this.#customMappings = opts.customMappings;
     this.#recurseAncestors = opts.recurseAncestors;
     this.#compilerFactory = compilerFactory;
@@ -55,6 +66,8 @@ export class RangeParentHandler implements NodeHandler {
     const newChildren = ExtendedParser.getCompilerChildren(newNode, newSourceFile);
     const currentLen = currentChildren.length;
     const newLen = newChildren.length;
+    const start = this.#start;
+    const recurseAncestors = this.#recurseAncestors;
     let currentIndex = 0;
     let newIndex = 0;
 
@@ -63,20 +76,29 @@ export class RangeParentHandler implements NodeHandler {
       this.#handleCustomMappings(newNode, newSourceFile);
 
     // straight-replace unaffected leading children strictly before the edited range
-    while (
-      currentIndex < currentLen
-      && newIndex < newLen
-      && currentChildren[currentIndex].kind === newChildren[newIndex].kind
-      && !this.#recurseAncestors?.has(currentChildren[currentIndex])
-      && getRealStart(newChildren[newIndex], newSourceFile) < this.#start
-      && getRealEnd(newChildren[newIndex], newSourceFile) <= this.#start
-      && getRealEnd(currentChildren[currentIndex], currentSourceFile) <= this.#start
-    ) {
-      this.#straightReplace(currentChildren[currentIndex++], newChildren[newIndex++], currentSourceFile, newSourceFile);
+    while (currentIndex < currentLen && newIndex < newLen) {
+      const currentChild = currentChildren[currentIndex];
+      const newChild = newChildren[newIndex];
+      if (currentChild.kind !== newChild.kind)
+        break;
+      if (recurseAncestors != null && recurseAncestors.has(currentChild))
+        break;
+      // when end < start, getRealStart <= end < start and getRealEnd <= end < start without scanning trivia
+      if (newChild.end >= start) {
+        if (getRealStart(newChild, newSourceFile) >= start || getRealEnd(newChild, newSourceFile) > start)
+          break;
+      }
+      if (currentChild.end > start && getRealEnd(currentChild, currentSourceFile) > start)
+        break;
+
+      currentIndex++;
+      newIndex++;
+      this.#straightReplace(currentChild, newChild, currentSourceFile, newSourceFile);
     }
 
     // collect affected new and old children, expanding bounds when edits merge adjacent siblings (ex. JsxText)
-    const replacingEnd = this.#start + (this.#replacingLength ?? 0);
+    const hasReplacingLength = this.#replacingLength != null;
+    const replacingEnd = start + (this.#replacingLength ?? 0);
     const delta = this.#end - replacingEnd;
     let newRangeEnd = this.#end;
     let oldRangeEnd = replacingEnd;
@@ -89,9 +111,11 @@ export class RangeParentHandler implements NodeHandler {
 
       while (newIndex < newLen) {
         const peek = newChildren[newIndex];
+        if (hasReplacingLength ? peek.pos > newRangeEnd : peek.pos >= newRangeEnd)
+          break;
         const peekStart = getRealStart(peek, newSourceFile);
         const peekEnd = getRealEnd(peek, newSourceFile);
-        const isInNewRange = this.#replacingLength != null
+        const isInNewRange = hasReplacingLength
           ? peekStart < newRangeEnd || peekEnd <= newRangeEnd
           : peekStart < newRangeEnd;
         if (!isInNewRange)
@@ -107,9 +131,11 @@ export class RangeParentHandler implements NodeHandler {
 
       while (currentIndex < currentLen) {
         const peek = currentChildren[currentIndex];
+        if (hasReplacingLength ? peek.pos > oldRangeEnd : peek.pos >= oldRangeEnd)
+          break;
         const peekStart = getRealStart(peek, currentSourceFile);
         const peekEnd = getRealEnd(peek, currentSourceFile);
-        const isInOldRange = this.#replacingLength != null
+        const isInOldRange = hasReplacingLength
           ? peekStart < oldRangeEnd || peekEnd <= oldRangeEnd
           : peekStart < oldRangeEnd;
         if (!isInOldRange)
@@ -144,7 +170,7 @@ export class RangeParentHandler implements NodeHandler {
           const newChild = newChildren[newStartIndex + i];
           if (this.#tryReplaceNode(oldChild, currentSourceFile))
             continue;
-          if (this.#recurseAncestors?.has(oldChild)) {
+          if (recurseAncestors != null && recurseAncestors.has(oldChild)) {
             this.#helper.handleForValues(
               this.#getNestedHandler(),
               oldChild,
@@ -199,20 +225,24 @@ export class RangeParentHandler implements NodeHandler {
 
   #straightReplace(currentNode: ts.Node, nextNode: ts.Node, currentSourceFile: ts.SourceFile, newSourceFile: ts.SourceFile) {
     if (!this.#tryReplaceNode(currentNode, currentSourceFile))
-      this.#helper.handleForValues(this.#straightReplacementNodeHandler, currentNode, nextNode, newSourceFile, currentSourceFile);
+      this.#straightReplacementNodeHandler.handleCompilerNode(currentNode, nextNode, currentSourceFile, newSourceFile);
   }
 
   #tryReplaceNode(currentCompilerNode: ts.Node, currentSourceFile: ts.SourceFile) {
-    if (this.#replacingNodes == null || this.#replacingNodes.length === 0)
-      return false;
-    const index = this.#replacingNodes.indexOf(currentCompilerNode);
+    if (this.#singleReplacingNode != null) {
+      if (currentCompilerNode !== this.#singleReplacingNode)
+        return false;
+      this.#singleReplacingNode = undefined;
+      this.#helper.forgetNodeIfNecessary(currentCompilerNode, currentSourceFile);
+      return true;
+    }
 
-    if (index === -1)
+    if (this.#replacingNodes == null || this.#replacingNodes.size === 0)
+      return false;
+    if (!this.#replacingNodes.delete(currentCompilerNode))
       return false;
 
-    this.#replacingNodes.splice(index, 1);
     this.#helper.forgetNodeIfNecessary(currentCompilerNode, currentSourceFile);
-
     return true;
   }
 }
@@ -234,13 +264,4 @@ export function getRealEnd(node: ts.Node, sourceFile: ts.SourceFile) {
 
 function isNotAsteriskOrWhitespace(charCode: number) {
   return charCode !== CharCodes.ASTERISK && !StringUtils.isWhitespaceCharCode(charCode);
-}
-
-function toCompilerNodes(nodes: Node[] | undefined) {
-  if (nodes == null || nodes.length === 0)
-    return undefined;
-  const result = new Array<ts.Node>(nodes.length);
-  for (let i = 0; i < nodes.length; i++)
-    result[i] = nodes[i].compilerNode;
-  return result;
 }

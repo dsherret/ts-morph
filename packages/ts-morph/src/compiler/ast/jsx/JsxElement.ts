@@ -1,5 +1,5 @@
 import { errors, nameof, SyntaxKind, ts } from "@ts-morph/common";
-import { insertIntoParentTextRange, removeJsxElement, replaceJsxElementTagName } from "../../../manipulation";
+import { insertIntoParentTextRange, removeChildren, removeJsxElement, replaceJsxElementTagName } from "../../../manipulation";
 import { JsxChildStructure, JsxElementSpecificStructure, JsxElementStructure, StructureKind } from "../../../structures";
 import { WriterFunction } from "../../../types";
 import { CharCodes } from "../../../utils";
@@ -218,17 +218,33 @@ export class JsxElement extends JsxElementBase<ts.JsxElement> {
 
     if (structure.attributes != null) {
       const openingElement = this.getOpeningElement();
-      openingElement.getAttributes().forEach(a => a.remove());
+      const existingAttributes = openingElement.getAttributes();
+      if (existingAttributes.length === 1)
+        existingAttributes[0].remove();
+      else if (existingAttributes.length > 1) {
+        const firstStart = existingAttributes[0].getStart();
+        const lastEnd = existingAttributes[existingAttributes.length - 1].getEnd();
+        const slashIdx = this._sourceFile.compilerNode.text.indexOf("/", firstStart);
+        if (slashIdx !== -1 && slashIdx < lastEnd) {
+          for (const attr of existingAttributes)
+            attr.remove();
+        } else {
+          removeChildren({
+            children: existingAttributes,
+            removePrecedingNewLines: true,
+            removePrecedingSpaces: true,
+          });
+        }
+      }
       openingElement.addAttributes(structure.attributes);
     }
 
     if (structure.typeArguments != null) {
       const openingElement = this.getOpeningElement();
-      openingElement.getTypeArguments().forEach(a => openingElement.removeTypeArgument(a));
+      removeAllTypeArguments(openingElement);
       openingElement.addTypeArguments(structure.typeArguments);
     } else if (Object.prototype.hasOwnProperty.call(structure, nameof(structure, "typeArguments"))) {
-      const openingElement = this.getOpeningElement();
-      openingElement.getTypeArguments().forEach(a => openingElement.removeTypeArgument(a));
+      removeAllTypeArguments(this.getOpeningElement());
     }
 
     setJsxBodyFromStructure(this, structure);
@@ -259,6 +275,20 @@ export class JsxElement extends JsxElementBase<ts.JsxElement> {
     delete structure.children;
     return structure;
   }
+}
+
+function removeAllTypeArguments(openingElement: JsxOpeningElement) {
+  const typeArgs = openingElement.compilerNode.typeArguments;
+  if (typeArgs == null || typeArgs.length === 0)
+    return;
+  const childSyntaxList = openingElement._getNodeFromCompilerNode(typeArgs[0]).getParentSyntaxListOrThrow();
+  removeChildren({
+    children: [
+      childSyntaxList.getPreviousSiblingIfKindOrThrow(SyntaxKind.LessThanToken),
+      childSyntaxList,
+      childSyntaxList.getNextSiblingIfKindOrThrow(SyntaxKind.GreaterThanToken),
+    ],
+  });
 }
 
 function isJsxWhitespace(charCode: number) {

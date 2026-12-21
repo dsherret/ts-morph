@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { appendCommaToText, endsWithSingleLineComment, isOnlyTrivia } from "../../../manipulation/helpers";
+import { appendCommaToText, endsWithSingleLineComment, hasPotentialTrailingComment, isOnlyTrivia } from "../../../manipulation/helpers";
 
 describe("appendCommaToText", () => {
   function runTest(inputText: string, expectedText: string) {
@@ -49,6 +49,26 @@ describe("appendCommaToText", () => {
 
   it("should append when only a comment", () => {
     runTest(" // a", " // a");
+  });
+  it("should handle trailing whitespace, quotes, templates, and unicode whitespace", () => {
+    runTest("testing   \n", "testing,   \n");
+    runTest("testing,   \n", "testing,   \n");
+    runTest(`a: "hello"`, `a: "hello",`);
+    runTest(`a: "hello" `, `a: "hello", `);
+    runTest(`a: "hello,"`, `a: "hello,",`);
+    runTest("a: `${p}/*`", "a: `${p}/*`,");
+    runTest("a\u00A0", "a,\u00A0");
+    runTest("\u00A0", "\u00A0");
+  });
+});
+
+describe("hasPotentialTrailingComment", () => {
+  it("should detect potential trailing comments after horizontal whitespace", () => {
+    expect(hasPotentialTrailingComment("a // comment", 1)).to.be.true;
+    expect(hasPotentialTrailingComment("a\t/* block */", 1)).to.be.true;
+    expect(hasPotentialTrailingComment("a\n// next line", 1)).to.be.false;
+    expect(hasPotentialTrailingComment("a, b", 1)).to.be.false;
+    expect(hasPotentialTrailingComment("a   ", 1)).to.be.false;
   });
 });
 

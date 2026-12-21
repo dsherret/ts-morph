@@ -8,12 +8,14 @@ import { NodePrinter } from "../NodePrinter";
 const NO_STARS_ON_NEW_LINE_OPTIONS = { printStarsOnNewLine: false } as const;
 
 export class JSDocStructurePrinter extends NodePrinter<OptionalKind<JSDocStructure> | string | WriterFunction> {
+  #tagPrinter: ReturnType<import("../../factories").StructurePrinterFactory["forJSDocTag"]> | undefined;
+
   printDocs(writer: CodeBlockWriter, structures: ReadonlyArray<OptionalKind<JSDocStructure> | string | WriterFunction> | undefined) {
     if (structures == null)
       return;
 
-    for (const structure of structures) {
-      this.printText(writer, structure);
+    for (let i = 0; i < structures.length; i++) {
+      this.printText(writer, structures[i]);
       writer.newLine();
     }
   }
@@ -22,31 +24,38 @@ export class JSDocStructurePrinter extends NodePrinter<OptionalKind<JSDocStructu
     const text = this.#getText(writer, structure);
 
     if (!text.includes("\n")) {
-      writer.write("/** ");
-      if (text.length > 0)
-        writer.write(text);
-      writer.spaceIfLastNot();
-      writer.write("*/");
+      if (text.length === 0)
+        writer.write("/** */");
+      else if (text.charCodeAt(text.length - 1) === 32)
+        writer.write(`/** ${text}*/`);
+      else
+        writer.write(`/** ${text} */`);
       return;
     }
 
-    const lines = text.split(/\r?\n/);
-    const startIndex = lines[0].length === 0 ? 1 : 0;
+    let output = "/**";
+    let lineStart = 0;
+    const textLen = text.length;
+    let isFirstLine = true;
+    while (true) {
+      const nlIndex = text.indexOf("\n", lineStart);
+      const rawEnd = nlIndex === -1 ? textLen : nlIndex;
+      const lineEnd = rawEnd > lineStart && text.charCodeAt(rawEnd - 1) === 13 ? rawEnd - 1 : rawEnd;
 
-    writer.write("/**");
-    writer.newLine();
+      if (!isFirstLine || lineEnd > lineStart) {
+        if (lineEnd > lineStart)
+          output += `\n * ${text.slice(lineStart, lineEnd)}`;
+        else
+          output += "\n *";
+      }
+      isFirstLine = false;
 
-    for (let i = startIndex; i < lines.length; i++) {
-      writer.write(" *");
-
-      if (lines[i].length > 0)
-        writer.write(` ${lines[i]}`);
-
-      writer.newLine();
+      if (nlIndex === -1)
+        break;
+      lineStart = nlIndex + 1;
     }
 
-    writer.spaceIfLastNot();
-    writer.write("*/");
+    writer.write(`${output}\n */`);
   }
 
   #getText(writer: CodeBlockWriter, structure: OptionalKind<JSDocStructure> | string | WriterFunction): string {
@@ -91,7 +100,7 @@ export class JSDocStructurePrinter extends NodePrinter<OptionalKind<JSDocStructu
     if (hasTags) {
       if (tempWriter.getLength() > 0)
         tempWriter.newLine();
-      this.factory.forJSDocTag(NO_STARS_ON_NEW_LINE_OPTIONS).printTexts(tempWriter, tags);
+      (this.#tagPrinter ??= this.factory.forJSDocTag(NO_STARS_ON_NEW_LINE_OPTIONS)).printTexts(tempWriter, tags);
     }
     return tempWriter.toString();
   }

@@ -1,4 +1,4 @@
-import { FileUtils, KeyValueCache, LocaleStringComparer, SortedKeyValueArray, StandardizedFilePath } from "@ts-morph/common";
+import { FileUtils, LocaleStringComparer, SortedKeyValueArray, StandardizedFilePath } from "@ts-morph/common";
 import { SourceFile } from "../compiler";
 import { Directory } from "../fileSystem/Directory";
 import { ProjectContext } from "../ProjectContext";
@@ -9,10 +9,10 @@ import { ProjectContext } from "../ProjectContext";
  */
 export class DirectoryCache {
   readonly #context: ProjectContext;
-  readonly #directoriesByPath = new KeyValueCache<StandardizedFilePath, Directory>();
-  readonly #sourceFilesByDirPath = new KeyValueCache<StandardizedFilePath, SortedKeyValueArray<string, SourceFile>>();
-  readonly #directoriesByDirPath = new KeyValueCache<StandardizedFilePath, SortedKeyValueArray<string, Directory>>();
-  readonly #orphanDirs = new KeyValueCache<StandardizedFilePath, Directory>();
+  readonly #directoriesByPath = new Map<StandardizedFilePath, Directory>();
+  readonly #sourceFilesByDirPath = new Map<StandardizedFilePath, SortedKeyValueArray<string, SourceFile>>();
+  readonly #directoriesByDirPath = new Map<StandardizedFilePath, SortedKeyValueArray<string, Directory>>();
+  readonly #orphanDirs = new Map<StandardizedFilePath, Directory>();
 
   constructor(context: ProjectContext) {
     this.#context = context;
@@ -27,7 +27,7 @@ export class DirectoryCache {
     if (dir != null)
       return dir;
 
-    for (const orphanDir of this.#orphanDirs.getValues()) {
+    for (const orphanDir of this.#orphanDirs.values()) {
       if (FileUtils.pathStartsWith(orphanDir.getPath(), dirPath))
         return this.createOrAddIfExists(dirPath);
     }
@@ -35,60 +35,68 @@ export class DirectoryCache {
   }
 
   getOrphans() {
-    return this.#orphanDirs.getValues();
+    return this.#orphanDirs.values();
   }
 
   getAll() {
-    return this.#directoriesByPath.getValuesAsArray();
+    return Array.from(this.#directoriesByPath.values());
   }
 
   *getAllByDepth() {
-    const dirLevels = new Map<number, Directory[]>();
-    let depth = Infinity;
-    for (const orphanDir of this.getOrphans()) {
+    if (this.#orphanDirs.size === 0)
+      return;
+
+    const dirLevels: (Directory[] | undefined)[] = [];
+    let minDepth = Infinity;
+    let maxDepth = -1;
+    for (const orphanDir of this.#orphanDirs.values()) {
       const dirDepth = orphanDir._getDepth();
-      if (dirDepth < depth)
-        depth = dirDepth;
-      let dirs = dirLevels.get(dirDepth);
+      if (dirDepth < minDepth)
+        minDepth = dirDepth;
+      if (dirDepth > maxDepth)
+        maxDepth = dirDepth;
+      let dirs = dirLevels[dirDepth];
       if (dirs == null) {
         dirs = [];
-        dirLevels.set(dirDepth, dirs);
+        dirLevels[dirDepth] = dirs;
       }
       dirs.push(orphanDir);
     }
 
-    while (dirLevels.size > 0) {
-      const dirsAtDepth = dirLevels.get(depth);
-      if (dirsAtDepth != null) {
-        for (let i = 0; i < dirsAtDepth.length; i++) {
-          const dir = dirsAtDepth[i];
-          yield dir;
-          const childDirs = this.#directoriesByDirPath.get(dir.getPath());
-          if (childDirs != null) {
-            for (const childDir of childDirs.entries()) {
-              const childDepth = childDir._getDepth();
-              /* istanbul ignore if */
-              if (depth > childDepth)
-                throw new Error(`For some reason a subdirectory had a lower depth than the parent directory: ${childDir.getPath()}`);
-              let childLevelDirs = dirLevels.get(childDepth);
-              if (childLevelDirs == null) {
-                childLevelDirs = [];
-                dirLevels.set(childDepth, childLevelDirs);
-              }
-              childLevelDirs.push(childDir);
+    for (let depth = minDepth; depth <= maxDepth; depth++) {
+      const dirsAtDepth = dirLevels[depth];
+      if (dirsAtDepth == null)
+        continue;
+
+      for (let i = 0; i < dirsAtDepth.length; i++) {
+        const dir = dirsAtDepth[i];
+        yield dir;
+        const childDirs = this.#directoriesByDirPath.get(dir.getPath());
+        if (childDirs != null) {
+          for (const childDir of childDirs.entries()) {
+            const childDepth = childDir._getDepth();
+            /* istanbul ignore if */
+            if (depth > childDepth)
+              throw new Error(`For some reason a subdirectory had a lower depth than the parent directory: ${childDir.getPath()}`);
+            if (childDepth > maxDepth)
+              maxDepth = childDepth;
+            let childLevelDirs = dirLevels[childDepth];
+            if (childLevelDirs == null) {
+              childLevelDirs = [];
+              dirLevels[childDepth] = childLevelDirs;
             }
+            childLevelDirs.push(childDir);
           }
         }
-        dirLevels.delete(depth);
       }
-      depth++;
+      dirLevels[depth] = undefined;
     }
   }
 
   remove(dirPath: StandardizedFilePath) {
     this.#removeFromDirectoriesByDirPath(dirPath);
-    this.#directoriesByPath.removeByKey(dirPath);
-    this.#orphanDirs.removeByKey(dirPath);
+    this.#directoriesByPath.delete(dirPath);
+    this.#orphanDirs.delete(dirPath);
   }
 
   getChildDirectoriesOfDirectory(dirPath: StandardizedFilePath): Generator<Directory, void, unknown> {
@@ -121,7 +129,7 @@ export class DirectoryCache {
 
     // clean up
     if (!sourceFiles.hasItems())
-      this.#sourceFilesByDirPath.removeByKey(dirPath);
+      this.#sourceFilesByDirPath.delete(dirPath);
   }
 
   createOrAddIfExists(dirPath: StandardizedFilePath): Directory {
@@ -145,12 +153,14 @@ export class DirectoryCache {
     const isRootDir = parentDirPath === path;
 
     // remove any orphans that have a loaded parent
-    for (const orphanDir of this.#orphanDirs.getValues()) {
-      const orphanDirPath = orphanDir.getPath();
-      const orphanDirParentPath = FileUtils.getDirPath(orphanDirPath);
-      const isOrphanRootDir = orphanDirParentPath === orphanDirPath;
-      if (!isOrphanRootDir && orphanDirParentPath === path)
-        this.#orphanDirs.removeByKey(orphanDirPath);
+    if (this.#orphanDirs.size > 0) {
+      for (const orphanDir of this.#orphanDirs.values()) {
+        const orphanDirPath = orphanDir.getPath();
+        const orphanDirParentPath = FileUtils.getDirPath(orphanDirPath);
+        const isOrphanRootDir = orphanDirParentPath === orphanDirPath;
+        if (!isOrphanRootDir && orphanDirParentPath === path)
+          this.#orphanDirs.delete(orphanDirPath);
+      }
     }
 
     if (!isRootDir)
@@ -163,8 +173,8 @@ export class DirectoryCache {
     if (!this.#context.fileSystemWrapper.directoryExistsSync(path))
       this.#context.fileSystemWrapper.queueMkdir(path);
 
-    for (const orphanDir of this.#orphanDirs.getValues()) {
-      if (directory.isAncestorOf(orphanDir))
+    for (const orphanDir of this.#orphanDirs.values()) {
+      if (orphanDir !== directory && directory.isAncestorOf(orphanDir))
         this.#fillParentsOfDirPath(orphanDir.getPath());
     }
   }
@@ -200,7 +210,7 @@ export class DirectoryCache {
 
     // clean up
     if (!directories.hasItems())
-      this.#directoriesByDirPath.removeByKey(parentDirPath);
+      this.#directoriesByDirPath.delete(parentDirPath);
   }
 
   #fillParentsOfDirPath(dirPath: StandardizedFilePath) {

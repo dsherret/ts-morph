@@ -4,9 +4,11 @@ import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { glob, globSync } from "tinyglobby";
-import { Runtime, RuntimeFileInfo, RuntimeFileSystem, RuntimePath } from "./Runtime";
+import { compileSimpleGlobPattern, getOrCreateCachedMatcher, PathPatternMatcher, RuntimeWithCompiledPatternMatcher } from "./compileGlobPattern";
+import { RuntimeFileInfo, RuntimeFileSystem, RuntimePath } from "./Runtime";
 
-export class NodeRuntime implements Runtime {
+export class NodeRuntime implements RuntimeWithCompiledPatternMatcher {
+  readonly #patternMatcherCache = new Map<string, PathPatternMatcher>();
   fs = new NodeRuntimeFileSystem();
   path = new NodeRuntimePath();
 
@@ -19,7 +21,20 @@ export class NodeRuntime implements Runtime {
   }
 
   getPathMatchesPattern(path: string, pattern: string) {
-    return minimatch.minimatch(path, pattern);
+    return this.createPathPatternMatcher(pattern)(path);
+  }
+
+  createPathPatternMatcher(pattern: string): PathPatternMatcher {
+    return getOrCreateCachedMatcher(this.#patternMatcherCache, pattern, p => {
+      const fastMatcher = compileSimpleGlobPattern(p, () => {
+        const mm = new minimatch.Minimatch(p);
+        return path => mm.match(path);
+      });
+      if (fastMatcher != null)
+        return fastMatcher;
+      const mm = new minimatch.Minimatch(p);
+      return path => mm.match(path);
+    });
   }
 }
 

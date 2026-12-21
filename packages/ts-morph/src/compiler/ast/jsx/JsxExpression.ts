@@ -1,11 +1,12 @@
 import { errors, StringUtils, SyntaxKind, ts } from "@ts-morph/common";
 import { insertIntoParentTextRange, removeChildren, removeJsxExpression } from "../../../manipulation";
 import { WriterFunction } from "../../../types";
-import { CharCodes, getTextFromStringOrWriter } from "../../../utils";
+import { CharCodes } from "../../../utils";
 import { DotDotDotTokenableNode } from "../base";
 import { Node } from "../common";
 import { Expression, ExpressionableNode } from "../expression";
 import { isWhitespaceInRange } from "../general/helpers/whitespaceHelpers";
+import { getTextWithQueuedChildIndentation } from "../general/helpers/writerHelpers";
 
 export const JsxExpressionBase = ExpressionableNode(DotDotDotTokenableNode(Expression));
 export class JsxExpression extends JsxExpressionBase<ts.JsxExpression> {
@@ -55,7 +56,7 @@ export class JsxExpression extends JsxExpressionBase<ts.JsxExpression> {
    * @param textOrWriterFunction - Text or writer function to set the expression with.
    */
   setExpression(textOrWriterFunction: string | WriterFunction): this {
-    const text = getTextFromStringOrWriter(this._getWriterWithQueuedChildIndentation(), textOrWriterFunction);
+    const text = getTextWithQueuedChildIndentation(this, textOrWriterFunction);
     if (StringUtils.isNullOrWhitespace(text)) {
       this.removeExpression();
       return this;
@@ -63,7 +64,10 @@ export class JsxExpression extends JsxExpressionBase<ts.JsxExpression> {
 
     const expression = this.getExpression();
     if (expression != null) {
-      expression.replaceWithText(text);
+      if (!text.includes("\n"))
+        expression.replaceWithText(text, this._getWriter());
+      else
+        expression.replaceWithText(text);
       return this;
     }
 

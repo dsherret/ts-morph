@@ -1087,16 +1087,34 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
       else {
         const statements = getCompilerStatements(this);
         const result: (string | StatementStructures)[] = [];
-        if (statements != null) {
+        if (statements != null && statements.length > 0) {
+          const sourceFile = this._sourceFile.compilerNode;
+          const functionOverloads = collectFunctionOverloads(statements, sourceFile);
           for (let i = 0; i < statements.length; i++) {
             const compilerStmt = statements[i];
-            const s = this._getNodeFromCompilerNode(compilerStmt);
-            if (
-              compilerStmt.kind === SyntaxKind.FunctionDeclaration && (compilerStmt as ts.FunctionDeclaration).body == null
-              && (s as FunctionDeclaration).getImplementation() != null
-            ) {
+            if (compilerStmt.kind === SyntaxKind.FunctionDeclaration) {
+              const fnCompiler = compilerStmt as ts.FunctionDeclaration;
+              if (fnCompiler.body == null) {
+                const group = functionOverloads?.get(getFunctionOverloadKey(fnCompiler, sourceFile));
+                if (group?.hasImpl)
+                  continue;
+                result.push(this._getNodeFromCompilerNode(fnCompiler)._getStructureWithOverloads(undefined));
+                continue;
+              }
+              const fnNode = this._getNodeFromCompilerNode(fnCompiler);
+              let overloads: FunctionDeclaration[];
+              if (functionOverloads == null)
+                overloads = [];
+              else {
+                const group = functionOverloads.get(getFunctionOverloadKey(fnCompiler, sourceFile));
+                overloads = group != null && group.overloads.length > 0
+                  ? group.overloads.map(o => this._getNodeFromCompilerNode(o))
+                  : [];
+              }
+              result.push(fnNode._getStructureWithOverloads(overloads));
               continue;
             }
+            const s = this._getNodeFromCompilerNode(compilerStmt);
             if (Node.hasStructure(s))
               result.push(s.getStructure() as any); // todo: resolve this
             else
@@ -1292,4 +1310,48 @@ function getEndStatementIndex(node: Node & { _getCompilerStatementsWithComments(
   if (isConciseArrowFunction(node))
     return 1;
   return node._getCompilerStatementsWithComments().length;
+}
+
+interface FunctionOverloadGroup {
+  hasImpl: boolean;
+  overloads: ts.FunctionDeclaration[];
+}
+
+function getFunctionOverloadKey(fn: ts.FunctionDeclaration, sourceFile: ts.SourceFile): string | undefined {
+  return fn.name != null ? getCompilerNodeText(fn.name, sourceFile) : undefined;
+}
+
+function collectFunctionOverloads(
+  statements: ts.NodeArray<ts.Statement>,
+  sourceFile: ts.SourceFile,
+): Map<string | undefined, FunctionOverloadGroup> | undefined {
+  let hasBodylessFn = false;
+  for (let i = 0; i < statements.length; i++) {
+    const stmt = statements[i];
+    if (stmt.kind === SyntaxKind.FunctionDeclaration && (stmt as ts.FunctionDeclaration).body == null) {
+      hasBodylessFn = true;
+      break;
+    }
+  }
+  if (!hasBodylessFn)
+    return undefined;
+
+  const groups = new Map<string | undefined, FunctionOverloadGroup>();
+  for (let i = 0; i < statements.length; i++) {
+    const stmt = statements[i];
+    if (stmt.kind !== SyntaxKind.FunctionDeclaration)
+      continue;
+    const fn = stmt as ts.FunctionDeclaration;
+    const key = getFunctionOverloadKey(fn, sourceFile);
+    let group = groups.get(key);
+    if (group == null) {
+      group = { hasImpl: false, overloads: [] };
+      groups.set(key, group);
+    }
+    if (fn.body != null)
+      group.hasImpl = true;
+    else
+      group.overloads.push(fn);
+  }
+  return groups;
 }

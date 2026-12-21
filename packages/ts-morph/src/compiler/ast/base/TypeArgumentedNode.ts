@@ -64,9 +64,11 @@ export function TypeArgumentedNode<T extends Constructor<TypeArgumentedNodeExten
       const typeArguments = this.compilerNode.typeArguments;
       if (typeArguments == null || typeArguments.length === 0)
         return [];
+      const compilerFactory = this._context.compilerFactory;
+      const sourceFile = this._sourceFile;
       const result = new Array<TypeNode>(typeArguments.length);
       for (let i = 0; i < typeArguments.length; i++)
-        result[i] = this._getNodeFromCompilerNode(typeArguments[i]);
+        result[i] = compilerFactory.getNodeFromCompilerNode(typeArguments[i], sourceFile);
       return result;
     }
 

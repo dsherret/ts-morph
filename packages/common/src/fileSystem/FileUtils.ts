@@ -66,6 +66,8 @@ export class FileUtils {
    * @param relativeBase - Base path to be relative from.
    */
   static getStandardizedAbsolutePath(fileSystem: FileSystemHost, fileOrDirPath: string, relativeBase?: string): StandardizedFilePath {
+    if (isNormalizedPosixAbsolutePath(fileOrDirPath))
+      return fileOrDirPath as StandardizedFilePath;
     let absolutePath: string;
     if (isAbsolutePath(fileOrDirPath))
       absolutePath = fileOrDirPath;
@@ -209,10 +211,14 @@ export class FileUtils {
    * @param startsWithPath - Starts with path.
    */
   static pathStartsWith(fileOrDirPath: string | undefined, startsWithPath: string | undefined) {
-    const isfileOrDirPathEmpty = StringUtils.isNullOrWhitespace(fileOrDirPath);
-    const isStartsWithPathEmpty = StringUtils.isNullOrWhitespace(startsWithPath);
+    const isFileOrDirPathEmpty = typeof fileOrDirPath !== "string"
+      || fileOrDirPath.length === 0
+      || (StringUtils.isWhitespaceCharCode(fileOrDirPath.charCodeAt(0)) && StringUtils.isWhitespace(fileOrDirPath));
+    const isStartsWithPathEmpty = typeof startsWithPath !== "string"
+      || startsWithPath.length === 0
+      || (StringUtils.isWhitespaceCharCode(startsWithPath.charCodeAt(0)) && StringUtils.isWhitespace(startsWithPath));
 
-    if (isfileOrDirPathEmpty && isStartsWithPathEmpty)
+    if (isFileOrDirPathEmpty && isStartsWithPathEmpty)
       return true;
 
     if (isStartsWithPathEmpty)
@@ -238,7 +244,8 @@ export class FileUtils {
       if (sLen < pLen && pathStr.charCodeAt(pStart + sLen) !== CharCodes.SLASH)
         return false;
 
-      for (let i = 0; i < sLen; i++) {
+      // compare from the end so paths sharing a long common directory prefix mismatch immediately
+      for (let i = sLen - 1; i >= 0; i--) {
         if (pathStr.charCodeAt(pStart + i) !== startsStr.charCodeAt(sStart + i))
           return false;
       }
@@ -444,6 +451,18 @@ function hasSimpleForwardSlashes(pathStr: string) {
       return false;
   }
   return true;
+}
+
+function isNormalizedPosixAbsolutePath(filePath: string) {
+  const len = filePath.length;
+  if (len === 0 || filePath.charCodeAt(0) !== CharCodes.SLASH)
+    return false;
+  if (len === 1)
+    return true;
+  return filePath.charCodeAt(len - 1) !== CharCodes.SLASH
+    && filePath.indexOf("\\") === -1
+    && filePath.indexOf("//") === -1
+    && filePath.indexOf("/.") === -1;
 }
 
 // Code adapted from https://github.com/jonschlinkert/is-absolute/blob/master/index.js

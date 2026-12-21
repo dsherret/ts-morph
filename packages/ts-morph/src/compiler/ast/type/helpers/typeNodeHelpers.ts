@@ -1,8 +1,9 @@
 import { errors, ts } from "@ts-morph/common";
 import { endsWithSingleLineComment, insertIntoParentTextRange } from "../../../../manipulation";
 import { WriterFunction } from "../../../../types";
-import { CharCodes, getTextFromStringOrWriter } from "../../../../utils";
+import { CharCodes } from "../../../../utils";
 import { Node } from "../../common";
+import { getTextWithQueuedIndentation } from "../../general/helpers/writerHelpers";
 import { TypeNode } from "../TypeNode";
 
 export type TypeNodePrecedenceContext =
@@ -22,7 +23,7 @@ export interface ReplaceTypeNodeChildOptions {
 
 export function replaceTypeNodeChild(opts: ReplaceTypeNodeChildOptions) {
   const { parent, child, textOrWriterFunction, precedence, disallowLineBreakAfter = false } = opts;
-  const text = getTextFromStringOrWriter(child._getWriterWithQueuedIndentation(), textOrWriterFunction);
+  const text = getTextWithQueuedIndentation(child, textOrWriterFunction);
   errors.throwIfWhitespaceOrNotString(text, "textOrWriterFunction");
 
   const effectiveDisallowLineBreakAfter = disallowLineBreakAfter
@@ -59,7 +60,7 @@ export function replaceTypeNodeChild(opts: ReplaceTypeNodeChildOptions) {
 }
 
 export function replaceEntityNameChild(parent: TypeNode, child: Node, textOrWriterFunction: string | WriterFunction, hasTypeArguments: boolean) {
-  let text = getTextFromStringOrWriter(child._getWriterWithQueuedIndentation(), textOrWriterFunction);
+  let text = getTextWithQueuedIndentation(child, textOrWriterFunction);
   errors.throwIfWhitespaceOrNotString(text, "textOrWriterFunction");
 
   const disallowLineBreakAfter = hasTypeArguments || hasAncestorDisallowingLineBreakAfter(parent.compilerNode);

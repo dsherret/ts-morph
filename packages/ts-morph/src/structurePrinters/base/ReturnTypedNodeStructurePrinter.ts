@@ -1,6 +1,7 @@
 import { StringUtils } from "@ts-morph/common";
 import { CodeBlockWriter } from "../../codeBlockWriter";
 import { ReturnTypedNodeStructure } from "../../structures";
+import { isSingleLineText } from "../helpers";
 import { Printer } from "../Printer";
 
 export class ReturnTypedNodeStructurePrinter extends Printer<ReturnTypedNodeStructure> {
@@ -20,9 +21,13 @@ export class ReturnTypedNodeStructurePrinter extends Printer<ReturnTypedNodeStru
 
     const returnTypeText = this.getText(writer, returnType);
     if (!StringUtils.isNullOrWhitespace(returnTypeText)) {
-      writer.hangingIndent(() => {
+      if (isSingleLineText(returnTypeText))
         writer.write(`: ${returnTypeText}`);
-      });
+      else {
+        writer.hangingIndent(() => {
+          writer.write(`: ${returnTypeText}`);
+        });
+      }
     }
   }
 }

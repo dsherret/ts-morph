@@ -4,6 +4,7 @@ import { BindingElementStructure, OptionalKind } from "../../../structures";
 import { WriterFunction } from "../../../types";
 import { getNotFoundErrorMessageForNameOrFindFunction } from "../../../utils";
 import { Node } from "../common";
+import { hasNewLineInRange } from "../general/helpers/whitespaceHelpers";
 import { bindingNameMatches } from "../name/helpers/compilerNodeNameHelpers";
 import { BindingElement } from "./BindingElement";
 
@@ -128,7 +129,11 @@ export class ObjectBindingPattern extends Node<ts.ObjectBindingPattern> {
     index = verifyAndGetIndex(index, elements.length);
     const useNewLines = getUseNewLines(this, elements, options);
 
-    const writer = useNewLines ? this._getWriterWithChildIndentation() : this._getWriterWithQueuedChildIndentation();
+    const writer = useNewLines
+      ? this._getWriterWithChildIndentation()
+      : needsQueuedIndentationForObjectBindingElements(structuresOrTexts)
+      ? this._getWriterWithQueuedChildIndentation()
+      : this._getWriter();
     const structurePrinter = this._context.structurePrinterFactory.forBindingElement();
     structurePrinter.printTexts(writer, structuresOrTexts, { useNewLines });
 
@@ -164,20 +169,49 @@ export class ObjectBindingPattern extends Node<ts.ObjectBindingPattern> {
   }
 }
 
+function needsQueuedIndentationForObjectBindingElements(
+  structuresOrTexts: ReadonlyArray<OptionalKind<BindingElementStructure> | string | WriterFunction> | string | WriterFunction,
+): boolean {
+  if (typeof structuresOrTexts === "string")
+    return structuresOrTexts.includes("\n") || structuresOrTexts.includes("//");
+  if (structuresOrTexts instanceof Function)
+    return true;
+  for (let i = 0; i < structuresOrTexts.length; i++) {
+    const item = structuresOrTexts[i];
+    if (typeof item === "string") {
+      if (item.includes("\n") || item.includes("//"))
+        return true;
+      continue;
+    }
+    if (item instanceof Function || item == null)
+      return true;
+    if (item.leadingTrivia != null || item.trailingTrivia != null)
+      return true;
+    if (item.name.includes("\n") || item.name.includes("//"))
+      return true;
+    if (item.propertyName != null && (item.propertyName.includes("\n") || item.propertyName.includes("//")))
+      return true;
+    if (item.initializer != null && (typeof item.initializer !== "string" || item.initializer.includes("\n") || item.initializer.includes("//")))
+      return true;
+  }
+  return false;
+}
+
 function getUseNewLines(node: ObjectBindingPattern, elements: BindingElement[], options: { useNewLines?: boolean }) {
   if (options.useNewLines != null)
     return options.useNewLines;
+  const fullText = node._sourceFile.getFullText();
   if (elements.length === 0)
-    return node.getStartLineNumber() !== node.getEndLineNumber();
+    return hasNewLineInRange(fullText, node.getStart(), node.getEnd());
   if (elements.length === 1)
-    return elements[0].getStartLineNumber() !== node.getStartLineNumber();
+    return hasNewLineInRange(fullText, node.getStart(), elements[0].getStart());
 
-  let previousEndLine = elements[0].getEndLineNumber();
+  let previousEnd = elements[0].getEnd();
   for (let i = 1; i < elements.length; i++) {
-    const currentStartLine = elements[i].getStartLineNumber();
-    if (previousEndLine === currentStartLine)
+    const currentStart = elements[i].getStart();
+    if (!hasNewLineInRange(fullText, previousEnd, currentStart))
       return false;
-    previousEndLine = elements[i].getEndLineNumber();
+    previousEnd = elements[i].getEnd();
   }
   return true;
 }

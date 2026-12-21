@@ -1,5 +1,5 @@
 import { ArrayUtils, errors, ImportPhaseModifierSyntaxKind, nameof, StringUtils, SyntaxKind, ts } from "@ts-morph/common";
-import { getNodesToReturn, insertIntoCommaSeparatedNodes, insertIntoParentTextRange, removeChildren, verifyAndGetIndex } from "../../../manipulation";
+import { insertIntoCommaSeparatedNodes, insertIntoParentTextRange, removeChildren, verifyAndGetIndex } from "../../../manipulation";
 import {
   ImportAttributeStructure,
   ImportDeclarationSpecificStructure,
@@ -390,7 +390,9 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
       throw new errors.InvalidOperationError("Cannot add a named import to a deferred import declaration.");
 
     const originalNamedImports = this.getNamedImports();
-    const writer = this._getWriterWithQueuedIndentation();
+    const writer = needsQueuedIndentationForNamedImports(namedImports)
+      ? this._getWriterWithQueuedIndentation()
+      : this._getWriter();
     const namedImportStructurePrinter = this._context.structurePrinterFactory.forNamedImportExportSpecifier({ allowStringLiteralAlias: false });
     const importClause = this.getImportClause();
     index = verifyAndGetIndex(index, originalNamedImports.length);
@@ -437,8 +439,14 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
       });
     }
 
-    const newNamedImports = this.getNamedImports();
-    return getNodesToReturn(originalNamedImports, newNamedImports, index, false);
+    const namedBindings = this.compilerNode.importClause?.namedBindings;
+    if (namedBindings == null || !ts.isNamedImports(namedBindings))
+      return [];
+    const newLength = namedBindings.elements.length - originalNamedImports.length;
+    const result: ImportSpecifier[] = [];
+    for (let i = 0; i < newLength; i++)
+      result.push(this._getNodeFromCompilerNode(namedBindings.elements[index + i]));
+    return result;
   }
 
   /**
@@ -716,7 +724,7 @@ function hasNamedImportStructures(
 
 function setEmptyNamedImport(node: ImportDeclaration) {
   const importClause = node.getNodeProperty("importClause");
-  const writer = node._getWriterWithQueuedChildIndentation();
+  const writer = node._getWriter();
   const namedImportStructurePrinter = node._context.structurePrinterFactory.forNamedImportExportSpecifier({ allowStringLiteralAlias: false });
   namedImportStructurePrinter.printTextsWithBraces(writer, []);
   const emptyBracesText = writer.toString();
@@ -757,6 +765,30 @@ function setEmptyNamedImport(node: ImportDeclaration) {
     });
     return;
   }
+}
+
+function needsQueuedIndentationForNamedImports(
+  namedImports: ReadonlyArray<OptionalKind<ImportSpecifierStructure> | string | WriterFunction> | WriterFunction,
+): boolean {
+  if (namedImports instanceof Function)
+    return true;
+  for (let i = 0; i < namedImports.length; i++) {
+    const item = namedImports[i];
+    if (typeof item === "string") {
+      if (item.includes("\n") || item.includes("//"))
+        return true;
+      continue;
+    }
+    if (item instanceof Function || item == null)
+      return true;
+    if (item.leadingTrivia != null || item.trailingTrivia != null)
+      return true;
+    if (item.name.includes("\n") || item.name.includes("//"))
+      return true;
+    if (item.alias != null && (item.alias.includes("\n") || item.alias.includes("//")))
+      return true;
+  }
+  return false;
 }
 
 function getNamedImportsCount(node: ImportDeclaration) {

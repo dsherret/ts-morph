@@ -10,12 +10,27 @@ import { TypeNode } from "../ast/type";
 import { Signature, Symbol } from "../symbols";
 import { IndexInfo, Type, TypePredicate } from "../types";
 
+const GLOBAL_AUGMENTED_TYPE_NAMES = ["Object", "Function", "CallableFunction", "NewableFunction"] as const;
+const SYMBOL_FLAG_ALIAS = SymbolFlags.Alias;
+const SYMBOL_FLAG_TYPE = SymbolFlags.Type;
+const TYPE_FLAG_OBJECT = TypeFlags.Object;
+const TYPE_FLAG_ANY_OR_NEVER = TypeFlags.Any | TypeFlags.Never;
+const SYNTAX_KIND_TYPE_ALIAS_DECLARATION = SyntaxKind.TypeAliasDeclaration;
+const SYNTAX_KIND_SUPER_KEYWORD = SyntaxKind.SuperKeyword;
+const DEFAULT_TYPE_FORMAT_FLAGS = (TypeFormatFlags.UseTypeOfFunction | TypeFormatFlags.NoTruncation | TypeFormatFlags.UseFullyQualifiedType
+  | TypeFormatFlags.WriteTypeArgumentsOfSignature) as TypeFormatFlags;
+const DEFAULT_TYPE_ALIAS_FORMAT_FLAGS = (DEFAULT_TYPE_FORMAT_FLAGS | TypeFormatFlags.InTypeAlias) as TypeFormatFlags;
+
 /**
  * Wrapper around the TypeChecker.
  */
 export class TypeChecker {
   /** @internal */
   readonly #context: ProjectContext;
+  /** @internal */
+  #compilerObject: ts.TypeChecker | undefined;
+  /** @internal */
+  #globalAugmentedPropertyInfo: { symbols: Set<ts.Symbol>; names: Set<string> } | undefined;
   /** @internal */
   #getCompilerObject!: () => ts.TypeChecker;
 
@@ -28,7 +43,7 @@ export class TypeChecker {
    * Gets the compiler's TypeChecker.
    */
   get compilerObject() {
-    return this.#getCompilerObject();
+    return this.#compilerObject ??= this.#getCompilerObject();
   }
 
   /**
@@ -36,7 +51,33 @@ export class TypeChecker {
    * @internal
    */
   _reset(getTypeChecker: () => ts.TypeChecker) {
+    this.#compilerObject = undefined;
+    this.#globalAugmentedPropertyInfo = undefined;
     this.#getCompilerObject = getTypeChecker;
+  }
+
+  /** @internal */
+  _getGlobalAugmentedPropertyInfo(): { symbols: Set<ts.Symbol>; names: Set<string> } {
+    if (this.#globalAugmentedPropertyInfo == null) {
+      const checker = this.compilerObject;
+      const symbols = new Set<ts.Symbol>();
+      const names = new Set<string>();
+      for (let i = 0; i < GLOBAL_AUGMENTED_TYPE_NAMES.length; i++) {
+        const symbol = checker.resolveName(GLOBAL_AUGMENTED_TYPE_NAMES[i], undefined, SYMBOL_FLAG_TYPE, false);
+        if (symbol == null)
+          continue;
+        const declaredType = checker.getDeclaredTypeOfSymbol(symbol);
+        if ((declaredType.flags & TYPE_FLAG_OBJECT) === 0 || ((declaredType as ts.InterfaceType).typeParameters?.length ?? 0) !== 0)
+          continue;
+        const props = checker.getPropertiesOfType(declaredType);
+        for (let j = 0; j < props.length; j++) {
+          symbols.add(props[j]);
+          names.add(props[j].getName());
+        }
+      }
+      this.#globalAugmentedPropertyInfo = { symbols, names };
+    }
+    return this.#globalAugmentedPropertyInfo;
   }
 
   /**
@@ -183,7 +224,7 @@ export class TypeChecker {
    * @remarks Use `getImmediatelyAliasedSymbol()` to follow only a single alias.
    */
   getAliasedSymbol(symbol: Symbol): Symbol | undefined {
-    if (!symbol.hasFlags(SymbolFlags.Alias))
+    if (!symbol.hasFlags(SYMBOL_FLAG_ALIAS))
       return undefined;
 
     const tsAliasSymbol = this.compilerObject.getAliasedSymbol(symbol.compilerSymbol);
@@ -753,13 +794,10 @@ export class TypeChecker {
 
   /** @internal */
   #getDefaultTypeFormatFlags(enclosingNode?: Node) {
-    let formatFlags = (TypeFormatFlags.UseTypeOfFunction | TypeFormatFlags.NoTruncation | TypeFormatFlags.UseFullyQualifiedType
-      | TypeFormatFlags.WriteTypeArgumentsOfSignature) as TypeFormatFlags;
+    if (enclosingNode != null && enclosingNode.getKind() === SYNTAX_KIND_TYPE_ALIAS_DECLARATION)
+      return DEFAULT_TYPE_ALIAS_FORMAT_FLAGS;
 
-    if (enclosingNode != null && enclosingNode.getKind() === SyntaxKind.TypeAliasDeclaration)
-      formatFlags |= TypeFormatFlags.InTypeAlias;
-
-    return formatFlags;
+    return DEFAULT_TYPE_FORMAT_FLAGS;
   }
 
   /**
@@ -804,11 +842,11 @@ function isUnresolvedSignature(checker: ts.TypeChecker, node: ts.CallLikeExpress
     return false;
   }
 
-  if ((signature.getReturnType().flags & (TypeFlags.Any | TypeFlags.Never)) === 0)
+  if ((signature.getReturnType().flags & TYPE_FLAG_ANY_OR_NEVER) === 0)
     return false;
 
   // synthesized mixin construct signatures can have no declaration and collapse to returning any/never
-  const constructTarget = ts.isNewExpression(node) || (ts.isCallExpression(node) && node.expression.kind === SyntaxKind.SuperKeyword)
+  const constructTarget = ts.isNewExpression(node) || (ts.isCallExpression(node) && node.expression.kind === SYNTAX_KIND_SUPER_KEYWORD)
     ? node.expression
     : ts.isJsxOpeningLikeElement(node)
     ? node.tagName

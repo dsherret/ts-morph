@@ -53,13 +53,15 @@ export function ChildOrderableNode<T extends Constructor<ChildOrderableNodeExten
     }
 
     setOrder(order: number) {
+      const compilerNode = this.compilerNode;
       const parent = this.getParentSyntaxListOrThrow();
       const children = parent._getCompilerChildren();
-      if (isCommaSeparated(this.compilerNode, parent.compilerNode, children)) {
+      if (isCommaSeparated(compilerNode, parent.compilerNode, children)) {
         let oldIndex = -1;
         let count = 0;
-        for (const child of children) {
-          if (child === this.compilerNode)
+        for (let i = 0; i < children.length; i++) {
+          const child = children[i];
+          if (child === compilerNode)
             oldIndex = count;
           if (child.kind !== SyntaxKind.CommaToken)
             count++;
@@ -81,7 +83,7 @@ export function ChildOrderableNode<T extends Constructor<ChildOrderableNodeExten
         return this;
       }
 
-      const childIndex = children.indexOf(this.compilerNode);
+      const childIndex = children.indexOf(compilerNode);
       if (childIndex === -1)
         throw new errors.NotImplementedError("For some reason the child's parent did not contain the child.");
 
@@ -102,29 +104,34 @@ export function ChildOrderableNode<T extends Constructor<ChildOrderableNodeExten
 }
 
 function isCommaSeparated(node: ts.Node, parentSyntaxList: ts.SyntaxList, children: readonly ts.Node[]) {
+  const grandParent = parentSyntaxList.parent;
+  if (grandParent != null) {
+    switch (grandParent.kind) {
+      case SyntaxKind.ObjectLiteralExpression:
+      case SyntaxKind.ArrayLiteralExpression:
+      case SyntaxKind.NamedImports:
+      case SyntaxKind.NamedExports:
+      case SyntaxKind.ObjectBindingPattern:
+      case SyntaxKind.ArrayBindingPattern:
+      case SyntaxKind.VariableDeclarationList:
+      case SyntaxKind.HeritageClause:
+      case SyntaxKind.ImportAttributes:
+        return true;
+      case SyntaxKind.EnumDeclaration:
+        if (node.kind === SyntaxKind.EnumMember || CommentNodeParser.isCommentEnumMember(node))
+          return true;
+        break;
+      default:
+        if (node.kind === SyntaxKind.Parameter || node.kind === SyntaxKind.TypeParameter)
+          return true;
+        break;
+    }
+  }
+
   for (let i = 0; i < children.length; i++) {
     if (children[i].kind === SyntaxKind.CommaToken)
       return true;
   }
 
-  const grandParent = parentSyntaxList.parent;
-  if (grandParent == null)
-    return false;
-
-  switch (grandParent.kind) {
-    case SyntaxKind.ObjectLiteralExpression:
-    case SyntaxKind.ArrayLiteralExpression:
-    case SyntaxKind.NamedImports:
-    case SyntaxKind.NamedExports:
-    case SyntaxKind.ObjectBindingPattern:
-    case SyntaxKind.ArrayBindingPattern:
-    case SyntaxKind.VariableDeclarationList:
-    case SyntaxKind.HeritageClause:
-    case SyntaxKind.ImportAttributes:
-      return true;
-    case SyntaxKind.EnumDeclaration:
-      return node.kind === SyntaxKind.EnumMember || CommentNodeParser.isCommentEnumMember(node);
-    default:
-      return node.kind === SyntaxKind.Parameter || node.kind === SyntaxKind.TypeParameter;
-  }
+  return false;
 }

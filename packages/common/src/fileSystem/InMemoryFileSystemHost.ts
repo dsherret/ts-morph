@@ -13,12 +13,13 @@ interface VirtualDirectory {
 /** An implementation of a file system that exists in memory only. */
 export class InMemoryFileSystemHost implements FileSystemHost {
   readonly #directories = new Map<StandardizedFilePath, VirtualDirectory>();
+  readonly #rootDir: VirtualDirectory;
 
   /**
    * Constructor.
    */
   constructor() {
-    this.#getOrCreateDir("/" as StandardizedFilePath);
+    this.#rootDir = this.#getOrCreateDir("/" as StandardizedFilePath);
   }
 
   /** @inheritdoc */
@@ -217,6 +218,8 @@ export class InMemoryFileSystemHost implements FileSystemHost {
 
   /** @inheritdoc */
   fileExistsSync(filePath: string) {
+    if (this.#directories.size === 1 && this.#rootDir.files.size === 0)
+      return false;
     const standardizedFilePath = FileUtils.getStandardizedAbsolutePath(this, filePath);
     const dirPath = FileUtils.getDirPath(standardizedFilePath);
     const dir = this.#directories.get(dirPath);

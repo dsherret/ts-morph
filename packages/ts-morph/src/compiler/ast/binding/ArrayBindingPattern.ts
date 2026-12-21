@@ -13,6 +13,8 @@ import { BindingElementStructure, OptionalKind } from "../../../structures";
 import { WriterFunction } from "../../../types";
 import { ArrayBindingElement } from "../aliases";
 import { Node } from "../common";
+import { hasNewLineInRange } from "../general/helpers/whitespaceHelpers";
+import { getWriterWithIndentationLevel, getWriterWithQueuedIndentationLevel } from "../general/helpers/writerHelpers";
 
 export class ArrayBindingPattern extends Node<ts.ArrayBindingPattern> {
   /**
@@ -82,7 +84,10 @@ export class ArrayBindingPattern extends Node<ts.ArrayBindingPattern> {
     index = verifyAndGetIndex(index, elements.length);
     const useNewLines = getUseNewLines(this, elements, options);
 
-    const newText = printElements(this, structuresOrTexts, useNewLines);
+    let indentLevel: number | undefined;
+    const getIndentLevel = () => indentLevel ??= this.getIndentationLevel();
+
+    const newText = printElements(this, structuresOrTexts, useNewLines, getIndentLevel);
     if (StringUtils.isNullOrWhitespace(newText))
       return [];
 
@@ -104,6 +109,7 @@ export class ArrayBindingPattern extends Node<ts.ArrayBindingPattern> {
         newText,
         useNewLines,
         useTrailingCommas,
+        getIndentLevel,
       });
     } else {
       insertIntoCommaSeparatedNodes({
@@ -163,16 +169,21 @@ function printElements(
   node: ArrayBindingPattern,
   structuresOrTexts: ReadonlyArray<OptionalKind<BindingElementStructure> | string | WriterFunction> | WriterFunction,
   useNewLines: boolean,
+  getIndentLevel: () => number,
 ): string {
   const structurePrinter = node._context.structurePrinterFactory.forBindingElement();
 
   if (structuresOrTexts instanceof Function) {
-    const writer = useNewLines ? node._getWriterWithChildIndentation() : node._getWriterWithQueuedChildIndentation();
+    const childIndentLevel = getIndentLevel() + 1;
+    const writer = useNewLines
+      ? getWriterWithIndentationLevel(node, childIndentLevel)
+      : getWriterWithQueuedIndentationLevel(node, childIndentLevel);
     structurePrinter.printTexts(writer, structuresOrTexts, { useNewLines });
     return writer.toString();
   }
 
-  for (const item of structuresOrTexts) {
+  for (let i = 0; i < structuresOrTexts.length; i++) {
+    const item = structuresOrTexts[i];
     if (typeof item === "object") {
       if (!StringUtils.isNullOrWhitespace(item.propertyName))
         throw new errors.InvalidOperationError("Cannot add a binding element with a property name to an array binding pattern.");
@@ -182,13 +193,20 @@ function printElements(
   }
 
   const newLine = node._context.manipulationSettings.getNewLineKindAsString();
-  const childIndent = node.getChildIndentationText();
+  const indentUnit = node._context.manipulationSettings.getIndentationText();
+  let childIndent: string | undefined;
+  const getChildIndent = () => childIndent ??= indentUnit.repeat(getIndentLevel() + 1);
   const combinedParts: string[] = [];
   let prevEndedWithLineComment = false;
 
   for (let i = 0; i < structuresOrTexts.length; i++) {
-    const writer = useNewLines ? node._getWriterWithChildIndentation() : node._getWriterWithQueuedChildIndentation();
-    structurePrinter.printText(writer, structuresOrTexts[i]);
+    const item = structuresOrTexts[i];
+    const writer = useNewLines
+      ? getWriterWithIndentationLevel(node, getIndentLevel() + 1)
+      : needsQueuedIndentationForBindingItem(item)
+      ? getWriterWithQueuedIndentationLevel(node, getIndentLevel() + 1)
+      : node._getWriter();
+    structurePrinter.printText(writer, item);
     const raw = writer.toString();
     const isOmitted = StringUtils.isNullOrWhitespace(raw);
     const isLast = i === structuresOrTexts.length - 1;
@@ -197,14 +215,14 @@ function printElements(
       if (useNewLines)
         combinedParts.push(newLine);
       else if (prevEndedWithLineComment)
-        combinedParts.push(newLine + childIndent);
+        combinedParts.push(newLine + getChildIndent());
       else
         combinedParts.push(" ");
     }
 
     if (isOmitted) {
       // every omitted element needs its own terminating comma so TS parses it as an OmittedExpression
-      combinedParts.push(useNewLines ? `${childIndent},` : ",");
+      combinedParts.push(useNewLines ? `${getChildIndent()},` : ",");
       prevEndedWithLineComment = false;
     } else {
       const part = isLast ? raw : appendCommaToText(raw);
@@ -216,6 +234,22 @@ function printElements(
   return combinedParts.join("");
 }
 
+function needsQueuedIndentationForBindingItem(item: OptionalKind<BindingElementStructure> | string | WriterFunction): boolean {
+  if (typeof item === "string")
+    return item.includes("\n") || item.includes("//");
+  if (item instanceof Function || item == null)
+    return true;
+  if (item.leadingTrivia != null || item.trailingTrivia != null)
+    return true;
+  if (item.name.includes("\n") || item.name.includes("//"))
+    return true;
+  if (item.propertyName != null && (item.propertyName.includes("\n") || item.propertyName.includes("//")))
+    return true;
+  if (item.initializer != null && (typeof item.initializer !== "string" || item.initializer.includes("\n") || item.initializer.includes("//")))
+    return true;
+  return false;
+}
+
 function insertAroundOmittedElement(opts: {
   pattern: ArrayBindingPattern;
   syntaxList: Node;
@@ -224,11 +258,14 @@ function insertAroundOmittedElement(opts: {
   newText: string;
   useNewLines: boolean;
   useTrailingCommas: boolean;
+  getIndentLevel: () => number;
 }) {
-  const { pattern, syntaxList, previousNode, nextNode, useNewLines, useTrailingCommas } = opts;
+  const { pattern, syntaxList, previousNode, nextNode, useNewLines, useTrailingCommas, getIndentLevel } = opts;
   const newLine = pattern._context.manipulationSettings.getNewLineKindAsString();
+  const indentUnit = pattern._context.manipulationSettings.getIndentationText();
   const separator = useNewLines ? newLine : " ";
-  const childIndent = pattern.getChildIndentationText();
+  let childIndent: string | undefined;
+  const getChildIndent = () => childIndent ??= indentUnit.repeat(getIndentLevel() + 1);
   let newText = opts.newText;
 
   let insertPos: number;
@@ -240,7 +277,7 @@ function insertAroundOmittedElement(opts: {
     insertPos = lastTrailingComment?.getEnd() ?? prevComma.getEnd();
 
     if (lastTrailingComment?.getKind() === SyntaxKind.SingleLineCommentTrivia && !useNewLines && !StringUtils.startsWithNewLine(newText))
-      newText = newLine + childIndent + newText;
+      newText = newLine + getChildIndent() + newText;
     else if (!StringUtils.startsWithNewLine(newText))
       newText = separator + newText;
   } else {
@@ -262,7 +299,7 @@ function insertAroundOmittedElement(opts: {
     if (!StringUtils.endsWithNewLine(newText))
       newText += needsTrailingNewLine ? newLine : separator;
     if (useNewLines || StringUtils.endsWithNewLine(newText))
-      newText += childIndent;
+      newText += getChildIndent();
   } else {
     const closeBracket = syntaxList.getNextSiblingOrThrow();
     const firstTrailingComment = findFirstCommentAtOrAfter(closeBracket.getLeadingCommentRanges(), insertPos);
@@ -275,7 +312,7 @@ function insertAroundOmittedElement(opts: {
     if (useNewLines || needsTrailingNewLine) {
       if (!StringUtils.endsWithNewLine(newText))
         newText += newLine;
-      newText += hasTrailingComment ? childIndent : pattern.getIndentationText();
+      newText += hasTrailingComment ? getChildIndent() : indentUnit.repeat(getIndentLevel());
     } else if (hasTrailingComment) {
       newText += " ";
     }
@@ -300,33 +337,26 @@ function findFirstCommentAtOrAfter<T extends { getPos(): number }>(comments: Rea
 function getUseNewLines(node: ArrayBindingPattern, elements: ArrayBindingElement[], options: { useNewLines?: boolean }) {
   if (options.useNewLines != null)
     return options.useNewLines;
+  const fullText = node._sourceFile.getFullText();
   if (elements.length === 0)
-    return node.getStartLineNumber() !== node.getEndLineNumber();
+    return hasNewLineInRange(fullText, node.getStart(), node.getEnd());
   if (elements.length === 1)
-    return getElementStartLineNumber(elements[0]) !== node.getStartLineNumber();
+    return hasNewLineInRange(fullText, node.getStart(), getElementVisualNode(elements[0]).getStart());
 
-  let previousEndLine = getElementEndLineNumber(elements[0]);
+  let previousEnd = getElementVisualNode(elements[0]).getEnd();
   for (let i = 1; i < elements.length; i++) {
-    const currentStartLine = getElementStartLineNumber(elements[i]);
-    if (previousEndLine === currentStartLine)
+    const visualNode = getElementVisualNode(elements[i]);
+    if (!hasNewLineInRange(fullText, previousEnd, visualNode.getStart()))
       return false;
-    previousEndLine = getElementEndLineNumber(elements[i]);
+    previousEnd = visualNode.getEnd();
   }
   return true;
 }
 
-function getElementStartLineNumber(element: ArrayBindingElement) {
-  const visualNode = Node.isOmittedExpression(element)
+function getElementVisualNode(element: ArrayBindingElement) {
+  return Node.isOmittedExpression(element)
     ? element.getNextSiblingIfKindOrThrow(SyntaxKind.CommaToken)
     : element;
-  return visualNode.getStartLineNumber();
-}
-
-function getElementEndLineNumber(element: ArrayBindingElement) {
-  const visualNode = Node.isOmittedExpression(element)
-    ? element.getNextSiblingIfKindOrThrow(SyntaxKind.CommaToken)
-    : element;
-  return visualNode.getEndLineNumber();
 }
 
 function endsWithRestElement(text: string) {

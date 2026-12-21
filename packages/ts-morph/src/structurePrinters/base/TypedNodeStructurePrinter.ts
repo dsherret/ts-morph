@@ -1,16 +1,17 @@
 import { StringUtils } from "@ts-morph/common";
 import { CodeBlockWriter } from "../../codeBlockWriter";
 import { TypedNodeStructure } from "../../structures";
+import { isSingleLineText } from "../helpers";
 import { Printer } from "../Printer";
 
 export class TypedNodeStructurePrinter extends Printer<TypedNodeStructure> {
-  readonly #separator: string;
+  readonly #separatorPrefix: string;
   readonly #alwaysWrite: boolean;
 
   constructor(separator: string, alwaysWrite = false) {
     super();
     this.#alwaysWrite = alwaysWrite;
-    this.#separator = separator;
+    this.#separatorPrefix = `${separator} `;
   }
 
   printText(writer: CodeBlockWriter, structure: TypedNodeStructure) {
@@ -22,9 +23,13 @@ export class TypedNodeStructurePrinter extends Printer<TypedNodeStructure> {
 
     const typeText = this.getText(writer, type);
     if (!StringUtils.isNullOrWhitespace(typeText)) {
-      writer.hangingIndent(() => {
-        writer.write(`${this.#separator} ${typeText}`);
-      });
+      if (isSingleLineText(typeText))
+        writer.write(this.#separatorPrefix + typeText);
+      else {
+        writer.hangingIndent(() => {
+          writer.write(this.#separatorPrefix + typeText);
+        });
+      }
     }
   }
 }

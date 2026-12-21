@@ -1,5 +1,5 @@
 import { ArrayUtils, errors, StringUtils, SyntaxKind, ts } from "@ts-morph/common";
-import { getNodesToReturn, insertIntoCommaSeparatedNodes, isOnlyTrivia, verifyAndGetIndex } from "../../../../manipulation";
+import { insertIntoCommaSeparatedNodes, isOnlyTrivia, verifyAndGetIndex } from "../../../../manipulation";
 import { CommaNewLineSeparatedStructuresPrinter, CommaSeparatedStructuresPrinter, Printer } from "../../../../structurePrinters";
 import {
   GetAccessorDeclarationStructure,
@@ -16,6 +16,7 @@ import { getNotFoundErrorMessageForNameOrFindFunction } from "../../../../utils"
 import { ObjectLiteralElementLike } from "../../aliases";
 import { GetAccessorDeclaration, MethodDeclaration, SetAccessorDeclaration } from "../../class";
 import { Node } from "../../common";
+import { hasNewLineInRange } from "../../general/helpers/whitespaceHelpers";
 import { compilerNodeTextEquals } from "../../name/helpers/compilerNodeNameHelpers";
 import { ExtendedParser } from "../../utils";
 import { PrimaryExpression } from "../PrimaryExpression";
@@ -158,7 +159,11 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
     let useNewLines = getUseNewLines(this, properties, options);
 
     const print = () => {
-      const writer = useNewLines ? this._getWriterWithChildIndentation() : this._getWriterWithQueuedChildIndentation();
+      const writer = useNewLines
+        ? this._getWriterWithChildIndentation()
+        : needsQueuedIndentationForObjectPropertyStructures(structures)
+        ? this._getWriterWithQueuedChildIndentation()
+        : this._getWriter();
       const structurePrinter = this._context.structurePrinterFactory.forObjectLiteralExpressionProperty();
       structurePrinter.printTexts(writer, structures, { useNewLines });
       return writer.toString();
@@ -186,7 +191,7 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
     });
 
     // get the properties
-    return getNodesToReturn(properties, this.getPropertiesWithComments(), index, true);
+    return getInsertedProperties(this, properties.length, index, true);
   }
 
   /* Property Assignments */
@@ -230,7 +235,13 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
     structures: ReadonlyArray<OptionalKind<PropertyAssignmentStructure>>,
     options?: { useNewLines?: boolean },
   ) {
-    return this.#insertProperty(index, structures, () => this._context.structurePrinterFactory.forPropertyAssignment(), options) as PropertyAssignment[];
+    return this.#insertProperty(
+      index,
+      structures,
+      () => this._context.structurePrinterFactory.forPropertyAssignment(),
+      options,
+      needsQueuedIndentationForPropertyAssignments,
+    ) as PropertyAssignment[];
   }
 
   /* Shorthand Property Assignments */
@@ -279,6 +290,7 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
       structures,
       () => this._context.structurePrinterFactory.forShorthandPropertyAssignment(),
       options,
+      needsQueuedIndentationForShorthandProperties,
     ) as ShorthandPropertyAssignment[];
   }
 
@@ -323,7 +335,13 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
     structures: ReadonlyArray<OptionalKind<SpreadAssignmentStructure>>,
     options?: { useNewLines?: boolean },
   ) {
-    return this.#insertProperty(index, structures, () => this._context.structurePrinterFactory.forSpreadAssignment(), options) as SpreadAssignment[];
+    return this.#insertProperty(
+      index,
+      structures,
+      () => this._context.structurePrinterFactory.forSpreadAssignment(),
+      options,
+      needsQueuedIndentationForSpreadAssignments,
+    ) as SpreadAssignment[];
   }
 
   /* Method Declarations */
@@ -481,6 +499,7 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
     structures: ReadonlyArray<T>,
     createStructurePrinter: () => Printer<T>,
     options: { useNewLines?: boolean } = {},
+    needsQueuedIndent?: (structures: ReadonlyArray<T>) => boolean,
   ) {
     if (ArrayUtils.isNullOrEmpty(structures))
       return [];
@@ -488,7 +507,11 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
     const oldProperties = this.getPropertiesWithComments();
     index = verifyAndGetIndex(index, oldProperties.length);
     const useNewLines = getUseNewLines(this, oldProperties, options);
-    const writer = useNewLines ? this._getWriterWithChildIndentation() : this._getWriterWithQueuedChildIndentation();
+    const writer = useNewLines
+      ? this._getWriterWithChildIndentation()
+      : (needsQueuedIndent == null || needsQueuedIndent(structures))
+      ? this._getWriterWithQueuedChildIndentation()
+      : this._getWriter();
     const structurePrinter = useNewLines
       ? new CommaNewLineSeparatedStructuresPrinter(createStructurePrinter())
       : new CommaSeparatedStructuresPrinter(createStructurePrinter());
@@ -505,8 +528,97 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
       useTrailingCommas: useNewLines && this._context.manipulationSettings.getUseTrailingCommas(),
     });
 
-    return getNodesToReturn(oldProperties, this.getPropertiesWithComments(), index, false);
+    return getInsertedProperties(this, oldProperties.length, index, false) as ObjectLiteralElementLike[];
   }
+}
+
+function getInsertedProperties(
+  node: ObjectLiteralExpression,
+  oldCount: number,
+  index: number,
+  allowCommentNodes: boolean,
+): (ObjectLiteralElementLike | CommentObjectLiteralElement)[] {
+  const members = ExtendedParser.getContainerArray(node.compilerNode, node._sourceFile.compilerNode);
+  const newLength = members.length - oldCount;
+  const result: (ObjectLiteralElementLike | CommentObjectLiteralElement)[] = [];
+  for (let i = 0; i < newLength; i++) {
+    const member = members[index + i];
+    if (allowCommentNodes || (member.kind !== SyntaxKind.SingleLineCommentTrivia && member.kind !== SyntaxKind.MultiLineCommentTrivia))
+      result.push(node._getNodeFromCompilerNode(member) as ObjectLiteralElementLike | CommentObjectLiteralElement);
+  }
+  return result;
+}
+
+function hasNewLineOrLineComment(value: string | WriterFunction | undefined): boolean {
+  if (value == null)
+    return false;
+  if (typeof value !== "string")
+    return true;
+  return value.includes("\n") || value.includes("//");
+}
+
+function needsQueuedIndentationForPropertyAssignments(structures: ReadonlyArray<OptionalKind<PropertyAssignmentStructure>>): boolean {
+  for (let i = 0; i < structures.length; i++) {
+    const s = structures[i];
+    if (
+      s.leadingTrivia != null
+      || s.trailingTrivia != null
+      || (s.docs != null && s.docs.length > 0)
+      || hasNewLineOrLineComment(s.name)
+      || hasNewLineOrLineComment(s.initializer)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function needsQueuedIndentationForShorthandProperties(structures: ReadonlyArray<OptionalKind<ShorthandPropertyAssignmentStructure>>): boolean {
+  for (let i = 0; i < structures.length; i++) {
+    const s = structures[i];
+    if (
+      s.leadingTrivia != null
+      || s.trailingTrivia != null
+      || (s.docs != null && s.docs.length > 0)
+      || hasNewLineOrLineComment(s.name)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function needsQueuedIndentationForSpreadAssignments(structures: ReadonlyArray<OptionalKind<SpreadAssignmentStructure>>): boolean {
+  for (let i = 0; i < structures.length; i++) {
+    const s = structures[i];
+    if (
+      s.leadingTrivia != null
+      || s.trailingTrivia != null
+      || hasNewLineOrLineComment(s.expression)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function needsQueuedIndentationForObjectPropertyStructures(
+  structures: string | WriterFunction | ReadonlyArray<string | WriterFunction | ObjectLiteralExpressionPropertyStructures>,
+): boolean {
+  if (typeof structures === "string")
+    return structures.includes("\n") || structures.includes("//");
+  if (structures instanceof Function)
+    return true;
+  for (let i = 0; i < structures.length; i++) {
+    const item = structures[i];
+    if (typeof item === "string") {
+      if (item.includes("\n") || item.includes("//"))
+        return true;
+      continue;
+    }
+    return true;
+  }
+  return false;
 }
 
 function getUseNewLines(
@@ -519,8 +631,9 @@ function getUseNewLines(
   if (properties.length === 0)
     return true;
 
+  const fullText = node._sourceFile.getFullText();
   let firstNonComment: ObjectLiteralElementLike | undefined;
-  let previousEndLine = -1;
+  let previousEnd = -1;
   let nonCommentCount = 0;
   for (let i = 0; i < properties.length; i++) {
     const p = properties[i];
@@ -528,20 +641,20 @@ function getUseNewLines(
       continue;
     if (nonCommentCount === 0) {
       firstNonComment = p;
-      previousEndLine = p.getEndLineNumber();
+      previousEnd = p.getEnd();
     } else {
-      if (previousEndLine === p.getStartLineNumber())
+      if (!hasNewLineInRange(fullText, previousEnd, p.getStart()))
         return false;
-      previousEndLine = p.getEndLineNumber();
+      previousEnd = p.getEnd();
     }
     nonCommentCount++;
   }
 
   if (nonCommentCount === 0)
-    return node.getStartLineNumber() !== node.getEndLineNumber();
+    return hasNewLineInRange(fullText, node.getStart(), node.getEnd());
   if (nonCommentCount === 1) {
-    return firstNonComment!.getStartLineNumber() !== node.getStartLineNumber()
-      || firstNonComment!.getEndLineNumber() !== node.getEndLineNumber();
+    return hasNewLineInRange(fullText, node.getStart(), firstNonComment!.getStart())
+      || hasNewLineInRange(fullText, firstNonComment!.getEnd(), node.getEnd());
   }
   return true;
 }

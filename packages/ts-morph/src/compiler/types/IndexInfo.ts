@@ -56,7 +56,8 @@ export class IndexInfo {
     if (declaration == null)
       return undefined;
     const { compilerFactory } = this.#context;
-    return compilerFactory.getNodeFromCompilerNode(declaration, compilerFactory.getSourceFileForNode(declaration));
+    return (compilerFactory.getExistingNodeFromCompilerNode(declaration) as IndexSignatureDeclaration | undefined)
+      ?? compilerFactory.getNodeFromCompilerNode(declaration, compilerFactory.getSourceFileForNode(declaration));
   }
 
   /**

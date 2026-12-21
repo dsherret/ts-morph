@@ -49,5 +49,21 @@ describe("PropertyDeclarationStructurePrinter", () => {
         ].join("\n"),
       );
     });
+
+    it("should not emit a double space before initializer when type ends with a space", () => {
+      doTest({ name: "a", type: "string ", initializer: "1" }, "a: string = 1;");
+
+      const { writer: propSigWriter, factory: propSigFactory } = getStructureFactoryAndWriter();
+      propSigFactory.forPropertySignature().printText(propSigWriter, { name: "a", type: "string ", initializer: "1" });
+      expect(propSigWriter.toString()).to.equal("a: string = 1;");
+
+      const { writer: varWriter, factory: varFactory } = getStructureFactoryAndWriter();
+      varFactory.forVariableDeclaration().printText(varWriter, { name: "a ", initializer: "1" });
+      expect(varWriter.toString()).to.equal("a = 1");
+
+      const { writer: varTypeWriter, factory: varTypeFactory } = getStructureFactoryAndWriter();
+      varTypeFactory.forVariableDeclaration().printText(varTypeWriter, { name: "a", type: "string ", initializer: "1" });
+      expect(varTypeWriter.toString()).to.equal("a: string = 1");
+    });
   });
 });

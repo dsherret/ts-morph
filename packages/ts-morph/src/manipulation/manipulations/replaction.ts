@@ -1,6 +1,7 @@
 import { errors, getSyntaxKindName, StandardizedFilePath, ts } from "@ts-morph/common";
 import { IfStatement, JsxElement, ModuleDeclaration, Node, RenameLocation, SourceFile } from "../../compiler";
 import { CommentNodeParser, ExtendedParser } from "../../compiler/ast/utils";
+import { findCompilerChildIndex } from "../helpers";
 import {
   NodeHandler,
   NodeHandlerFactory,
@@ -176,7 +177,7 @@ export function replaceModuleDeclarationName(opts: ReplaceModuleDeclarationNameO
         && currentChildren[currentIndex].end <= start
         && newChildren[newIndex].end <= start
       ) {
-        helper.handleForValues(straightHandler, currentChildren[currentIndex++], newChildren[newIndex++], newSourceFile, currentCompilerSourceFile);
+        straightHandler.handleCompilerNode(currentChildren[currentIndex++], newChildren[newIndex++], currentCompilerSourceFile, newSourceFile);
       }
 
       const oldCompilerInnerBody = getCompilerInnerBody(currentModule.compilerNode);
@@ -262,7 +263,7 @@ export function replaceJsxElementTagName(jsxElement: JsxElement, newName: string
           else if (currentChildren[i] === currentJsx.closingElement)
             handleTagNamedChild(currentChildren[i], newChildren[i], currentJsx.closingElement.tagName, currentSourceFile, newSourceFile);
           else
-            helper.handleForValues(straightHandler, currentChildren[i], newChildren[i], newSourceFile, currentSourceFile);
+            straightHandler.handleCompilerNode(currentChildren[i], newChildren[i], currentSourceFile, newSourceFile);
         }
       }
 
@@ -325,7 +326,7 @@ export function replaceJsxElementTagName(jsxElement: JsxElement, newName: string
             helper.forgetNodeIfNecessary(currentChildren[i], currentSourceFile);
           }
         } else {
-          helper.handleForValues(straightHandler, currentChildren[i], newChildren[i], newSourceFile, currentSourceFile);
+          straightHandler.handleCompilerNode(currentChildren[i], newChildren[i], currentSourceFile, newSourceFile);
         }
       }
     }
@@ -349,7 +350,7 @@ export interface ReplaceNodePreservingChildOptions {
 export function replaceNodePreservingChild(opts: ReplaceNodePreservingChildOptions): Node {
   const { node, childToPreserve, start, end, newText, discardPreservedLeadingJsDocs = false } = opts;
   const parent = node.getParentSyntaxList() || node.getParentOrThrow();
-  const childIndex = parent._getCompilerChildren().indexOf(node.compilerNode);
+  const childIndex = findCompilerChildIndex(parent._getCompilerChildren(), node.compilerNode);
   if (childIndex === -1)
     throw new errors.NotImplementedError("For some reason the child's parent did not contain the child.");
   const compilerFactory = node._context.compilerFactory;
@@ -368,7 +369,7 @@ export function replaceNodePreservingChild(opts: ReplaceNodePreservingChildOptio
       let newIndex = 0;
 
       while (currentIndex < currentLen && newIndex < newLen && currentIndex < childIndex)
-        helper.handleForValues(straightHandler, currentChildren[currentIndex++], newChildren[newIndex++], newSourceFile, currentSourceFile);
+        straightHandler.handleCompilerNode(currentChildren[currentIndex++], newChildren[newIndex++], currentSourceFile, newSourceFile);
 
       if (currentIndex >= currentLen || newIndex >= newLen)
         throw new errors.InvalidOperationError("Cannot get the next when at the end of the iterator.");
@@ -400,7 +401,7 @@ export function replaceNodePreservingChild(opts: ReplaceNodePreservingChildOptio
       while (currentIndex < currentLen) {
         if (newIndex >= newLen)
           throw new errors.InvalidOperationError("Cannot get the next when at the end of the iterator.");
-        helper.handleForValues(straightHandler, currentChildren[currentIndex++], newChildren[newIndex++], newSourceFile, currentSourceFile);
+        straightHandler.handleCompilerNode(currentChildren[currentIndex++], newChildren[newIndex++], currentSourceFile, newSourceFile);
       }
 
       if (newIndex < newLen)
@@ -464,7 +465,7 @@ export function insertElseIfBeforeTrailingElse(opts: InsertElseIfBeforeTrailingE
       let newIndex = 0;
 
       while (currentIndex < currentChildren.length && newIndex < newChildren.length && currentChildren[currentIndex].kind !== ts.SyntaxKind.ElseKeyword)
-        helper.handleForValues(straightHandler, currentChildren[currentIndex++], newChildren[newIndex++], newSourceFile, currentCompilerSourceFile);
+        straightHandler.handleCompilerNode(currentChildren[currentIndex++], newChildren[newIndex++], currentCompilerSourceFile, newSourceFile);
 
       const newTrailingElse = newNode.elseStatement.elseStatement;
       const oldTrailingElse = compilerFactory.getExistingNodeFromCompilerNode(trailingElseCompilerNode);
@@ -549,7 +550,7 @@ export function insertIntoNodeRangeAllowingTrailingCommentSplit(opts: InsertInto
 
   const helper = new NodeHandlerHelper(compilerFactory);
   const straightHandler = new StraightReplacementNodeHandler(compilerFactory, helper);
-  const topChildIndex = parentSyntaxList._getCompilerChildren().indexOf(topStatement.compilerNode);
+  const topChildIndex = findCompilerChildIndex(parentSyntaxList._getCompilerChildren(), topStatement.compilerNode);
   if (topChildIndex === -1)
     throw new errors.NotImplementedError("For some reason the child's parent did not contain the child.");
   const rangeHandler = new RangeParentHandler(compilerFactory, {
@@ -572,7 +573,7 @@ export function insertIntoNodeRangeAllowingTrailingCommentSplit(opts: InsertInto
       let newIdx = 0;
 
       while (curIdx < topChildIndex && newIdx < newChildList.length)
-        helper.handleForValues(straightHandler, currentChildList[curIdx++], newChildList[newIdx++], newSourceFile, currentSourceFile);
+        straightHandler.handleCompilerNode(currentChildList[curIdx++], newChildList[newIdx++], currentSourceFile, newSourceFile);
 
       helper.handleForValues(topStatementHandler, currentChildList[curIdx++], newChildList[newIdx++], newSourceFile, currentSourceFile);
 
@@ -597,7 +598,7 @@ export function insertIntoNodeRangeAllowingTrailingCommentSplit(opts: InsertInto
         && CommentNodeParser.isCommentStatement(currentChildList[curIdx])
         && CommentNodeParser.isCommentStatement(newChildList[newIdx])
       ) {
-        helper.handleForValues(straightHandler, currentChildList[curIdx++], newChildList[newIdx++], newSourceFile, currentSourceFile);
+        straightHandler.handleCompilerNode(currentChildList[curIdx++], newChildList[newIdx++], currentSourceFile, newSourceFile);
       }
 
       if (curIdx < currentChildList.length && newIdx < newChildList.length) {
@@ -631,7 +632,7 @@ export function insertIntoNodeRangeAllowingTrailingCommentSplit(opts: InsertInto
       }
 
       while (curIdx < currentChildList.length)
-        helper.handleForValues(straightHandler, currentChildList[curIdx++], newChildList[newIdx++], newSourceFile, currentSourceFile);
+        straightHandler.handleCompilerNode(currentChildList[curIdx++], newChildList[newIdx++], currentSourceFile, newSourceFile);
 
       if (newIdx !== newChildList.length)
         throw new Error("Error replacing tree: Should not have children left over.");
@@ -696,7 +697,7 @@ function reconcileNodeWithLeadingJsDocs(
       );
     }
     for (let i = 0; i < currentChildren.length; i++)
-      helper.handleForValues(straightHandler, currentChildren[i], newChildren[i], newSourceFile, currentSourceFile);
+      straightHandler.handleCompilerNode(currentChildren[i], newChildren[i], currentSourceFile, newSourceFile);
     compilerFactory.replaceCompilerNode(currentNode, newNode);
     return;
   }
@@ -712,14 +713,14 @@ function reconcileNodeWithLeadingJsDocs(
   if (!discardOldJsDocs && newJsDocCount >= oldJsDocCount) {
     const prependedCount = newJsDocCount - oldJsDocCount;
     for (let i = 0; i < oldJsDocCount; i++)
-      helper.handleForValues(straightHandler, currentChildren[i], newChildren[i + prependedCount], newSourceFile, currentSourceFile);
+      straightHandler.handleCompilerNode(currentChildren[i], newChildren[i + prependedCount], currentSourceFile, newSourceFile);
   } else {
     for (let i = 0; i < oldJsDocCount; i++)
       helper.forgetNodeIfNecessary(currentChildren[i], currentSourceFile);
   }
 
   for (let i = 0; i < oldRestCount; i++)
-    helper.handleForValues(straightHandler, currentChildren[oldJsDocCount + i], newChildren[newJsDocCount + i], newSourceFile, currentSourceFile);
+    straightHandler.handleCompilerNode(currentChildren[oldJsDocCount + i], newChildren[newJsDocCount + i], currentSourceFile, newSourceFile);
 
   compilerFactory.replaceCompilerNode(currentNode, newNode);
 }

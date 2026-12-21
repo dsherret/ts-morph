@@ -424,6 +424,29 @@ describe("Node", () => {
     it("should return a the node at the specified pos when specifying a space", () => {
       expect(sourceFile.getDescendantAtPos(variableStatement.getPos() - 1)!.getKind()).to.equal(SyntaxKind.OpenBraceToken);
     });
+
+    it("should find descendants accurately in large containers with comments and jsdocs", () => {
+      const lines: string[] = [];
+      for (let i = 0; i < 20; i++) {
+        if (i % 5 === 0)
+          lines.push(`  // comment ${i}`);
+        if (i % 4 === 0)
+          lines.push(`  /** doc ${i} */`);
+        lines.push(`  const v${i} = ${i};`);
+      }
+      const text = lines.join("\n");
+      const { sourceFile: sf } = getInfoFromText(text);
+      const commentPos = text.indexOf("// comment 5");
+      expect(sf.getDescendantAtPos(commentPos)?.getText()).to.equal("// comment 5");
+      // whitespace preceding a comment still resolves to the following statement
+      expect(sf.getDescendantAtPos(commentPos - 1)?.getKind()).to.equal(SyntaxKind.ConstKeyword);
+      const jsDocPos = text.indexOf("/** doc 8 */");
+      expect(sf.getDescendantAtPos(jsDocPos)?.getKind()).to.equal(SyntaxKind.JSDoc);
+      expect(sf.getDescendantAtPos(jsDocPos - 1)?.getKind()).to.equal(SyntaxKind.ConstKeyword);
+      const v17Pos = text.indexOf("v17");
+      expect(sf.getDescendantAtPos(v17Pos)?.getText()).to.equal("v17");
+      expect(sf.getDescendantAtStartWithWidth(v17Pos, 3)?.getText()).to.equal("v17");
+    });
   });
 
   describe(nameof<Node>("getDescendantStatements"), () => {
@@ -713,6 +736,16 @@ namespace N {
     it("should get the start line number of the node not including js docs", () => {
       const { firstChild } = getInfoFromText<ClassDeclaration>("\n\n/** Testing*/\nclass MyClass {}");
       expect(firstChild.getStartLineNumber()).to.equal(4);
+    });
+
+    it("should handle CRLF, standalone CR, unicode line separators, and source file edits", () => {
+      const { sourceFile } = getInfoFromText("const a = 1;\r\nconst b = 2;\rconst c = 3;\nconst d = \"\u2028\";\nconst e = 5;");
+      const stmts = sourceFile.getStatements();
+      expect(stmts.map(s => s.getStartLineNumber())).to.deep.equal([1, 2, 2, 3, 4]);
+      expect(stmts.map(s => s.getEndLineNumber())).to.deep.equal([1, 2, 2, 3, 4]);
+
+      sourceFile.insertStatements(0, "const z = 0;");
+      expect(sourceFile.getStatements().map(s => s.getStartLineNumber())).to.deep.equal([1, 2, 3, 3, 4, 5]);
     });
   });
 
@@ -1242,6 +1275,19 @@ namespace N {
       doTest("//1", sourceFile => sourceFile, SyntaxKind.SingleLineCommentTrivia, ["//1"]);
     });
 
+    it("should get identifiers including those in jsdoc and eof jsdoc without parsing tokens", () => {
+      const text = "/** @param {Foo} a */\nfunction fn(a: number) { return a; }\n/** @see Bar */";
+      doTest(text, sourceFile => sourceFile, SyntaxKind.Identifier, ["param", "Foo", "a", "fn", "a", "a", "see", "Bar"], sourceFile => {
+        expect(hasParsedTokens(sourceFile.compilerNode)).to.be.false;
+      });
+      const { sourceFile } = getInfoFromText(text);
+      expect(sourceFile.getDescendantsOfKind(SyntaxKind.Identifier, TreeOrder.Post).map(id => id.getText()))
+        .to.deep.equal(["param", "Foo", "a", "fn", "a", "a", "see", "Bar"]);
+      expect(hasParsedTokens(sourceFile.compilerNode)).to.be.false;
+      expect(sourceFile.getChildSyntaxListOrThrow().getDescendantsOfKind(SyntaxKind.Identifier).map(id => id.getText()))
+        .to.deep.equal(["param", "Foo", "a", "fn", "a", "a"]);
+    });
+
     it("should include string literals inside jsdoc comments", () => {
       doTest("/** @import { Foo } from \"./foo\" */\nconst x = \"bar\";", sourceFile => sourceFile, SyntaxKind.StringLiteral, ["\"./foo\"", "\"bar\""]);
       doTest("/** @type {\"abc\"} */\nconst x = \"def\";", sourceFile => sourceFile, SyntaxKind.StringLiteral, ["\"abc\"", "\"def\""]);
@@ -1582,10 +1628,24 @@ namespace N {
         SyntaxKind.JSDocReturnTag,
         "@return {string}\n ",
         sourceFile => {
-          // todo: in the future it would be better for this to be false and only parse the tokens on JSDoc nodes
-          expect(hasParsedTokens(sourceFile.compilerNode)).to.be.true;
+          expect(hasParsedTokens(sourceFile.compilerNode)).to.be.false;
         },
       );
+    });
+
+    it("should get identifier descendants including jsdoc without parsing tokens", () => {
+      doTest(
+        "/** @param {Foo} a */\nfunction test(a: number) {}",
+        sourceFile => sourceFile,
+        SyntaxKind.Identifier,
+        "param",
+        sourceFile => {
+          expect(hasParsedTokens(sourceFile.compilerNode)).to.be.false;
+        },
+      );
+      const { sourceFile } = getInfoFromText("/** @see Bar */", { filePath: "test.js" });
+      expect(sourceFile.getFirstDescendantByKind(SyntaxKind.Identifier)?.getText()).to.equal("see");
+      expect(hasParsedTokens(sourceFile.compilerNode)).to.be.false;
     });
 
     it("should narrow keyword type tokens to their specific token types", () => {
@@ -1766,6 +1826,18 @@ namespace N {
       const result = sourceFile.getInterfaces()[1].getPreviousSibling(Node.isInterfaceDeclaration);
       assert<IsExact<typeof result, InterfaceDeclaration | undefined>>(true);
       expect(result).to.be.instanceOf(InterfaceDeclaration);
+    });
+    it("should get previous and next siblings accurately in large containers", () => {
+      const text = Array.from({ length: 25 }, (_, i) => `const v${i} = ${i};`).join("\n");
+      const { sourceFile } = getInfoFromText(text);
+      const stmts = sourceFile.getStatements();
+      expect(stmts[0].getChildIndex()).to.equal(0);
+      expect(stmts[0].getPreviousSibling()).to.be.undefined;
+      expect(stmts[12].getChildIndex()).to.equal(12);
+      expect(stmts[12].getPreviousSibling()).to.equal(stmts[11]);
+      expect(stmts[12].getNextSibling()).to.equal(stmts[13]);
+      expect(stmts[24].getChildIndex()).to.equal(24);
+      expect(stmts[24].getNextSibling()).to.be.undefined;
     });
   });
 

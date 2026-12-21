@@ -249,24 +249,53 @@ describe("DocumentSpan", () => {
       expect(preNextModificationCalls).to.equal(0);
 
       // count how many document span node lookups happen when the file is modified once
-      let forgetBlockCalls = 0;
-      const compilerFactory = sourceFile._context.compilerFactory;
-      const originalForgetBlock = compilerFactory.forgetNodesCreatedInBlock.bind(compilerFactory);
-      compilerFactory.forgetNodesCreatedInBlock = ((block: any) => {
-        forgetBlockCalls++;
-        return originalForgetBlock(block);
-      }) as typeof compilerFactory.forgetNodesCreatedInBlock;
+      let spanLookupCalls = 0;
+      const originalResolve = initialCache.resolve.bind(initialCache);
+      const originalGetNode = sourceFile._getNodeFromCompilerNode.bind(sourceFile);
+      initialCache.resolve = sf => {
+        sourceFile._getNodeFromCompilerNode = ((compilerNode: any) => {
+          spanLookupCalls++;
+          return originalGetNode(compilerNode);
+        }) as typeof sourceFile._getNodeFromCompilerNode;
+        try {
+          return originalResolve(sf);
+        } finally {
+          sourceFile._getNodeFromCompilerNode = originalGetNode;
+        }
+      };
 
       try {
         sourceFile.insertStatements(0, "const inserted = 0;");
       } finally {
-        compilerFactory.forgetNodesCreatedInBlock = originalForgetBlock;
+        initialCache.resolve = originalResolve;
       }
 
-      // 3 distinct spans in the file (`shared` declaration + 2 references), deduplicated across all 50 calls
-      expect(forgetBlockCalls).to.equal(3);
+      // 3 distinct node spans (`shared` declaration + 2 references) + 1 definition declaration span, deduplicated across all 50 calls
+      expect(spanLookupCalls).to.equal(4);
       expect(initialCache.isResolved()).to.be.true;
       expect(sourceFile._getPreModificationSpanCache()).to.not.equal(initialCache);
+    });
+
+    it("should resolve references and definitions in large files with comments and JSDoc nodes", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      const lines = ["/** Shared target doc. */", "export const target = 1;"];
+      for (let i = 0; i < 30; i++) {
+        lines.push(`// line comment ${i}`);
+        lines.push(`/* block comment ${i} */`);
+        lines.push(`/** jsdoc ${i} */`);
+        lines.push(`export const ref${i} = target + ${i};`);
+      }
+      const sourceFile = project.createSourceFile("large.ts", lines.join("\n"));
+      const targetDecl = sourceFile.getVariableDeclarationOrThrow("target");
+
+      const refNodes = targetDecl.findReferencesAsNodes();
+      expect(refNodes.length).to.equal(30);
+      expect(refNodes.every(n => n.getKind() === SyntaxKind.Identifier && n.getText() === "target")).to.be.true;
+
+      const lastRef = refNodes[refNodes.length - 1];
+      const defs = project.getLanguageService().getDefinitions(lastRef);
+      expect(defs.length).to.equal(1);
+      expect(defs[0].getDeclarationNode()).to.equal(targetDecl);
     });
   });
 });

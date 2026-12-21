@@ -61,24 +61,30 @@ export class EventContainer<EventArgType = undefined> {
    * Fire an event.
    */
   fire(arg: EventArgType) {
-    if (this.#singleSubscription != null) {
-      this.#singleSubscription(arg);
+    const single = this.#singleSubscription;
+    if (single != null) {
+      single(arg);
       return;
     }
 
-    if (this.#subscriptions == null || this.#subscriptions.size === 0)
-      return;
-
     let snapshot = this.#snapshot;
     if (snapshot == null) {
-      snapshot = Array.from(this.#subscriptions);
+      const subscriptions = this.#subscriptions;
+      if (subscriptions == null || subscriptions.size === 0)
+        return;
+      snapshot = Array.from(subscriptions);
       this.#snapshot = snapshot;
     }
 
     for (let i = 0; i < snapshot.length; i++) {
       const subscription = snapshot[i];
-      if (this.#subscriptions != null ? this.#subscriptions.has(subscription) : this.#singleSubscription === subscription)
+      // skip Set#has when subscriptions have not changed since snapshot was captured
+      if (this.#snapshot === snapshot || this.#hasSubscription(subscription))
         subscription(arg);
     }
+  }
+
+  #hasSubscription(subscription: EventContainerSubscription<EventArgType>) {
+    return this.#subscriptions != null ? this.#subscriptions.has(subscription) : this.#singleSubscription === subscription;
   }
 }

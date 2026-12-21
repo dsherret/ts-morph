@@ -1,7 +1,9 @@
+import { StringUtils } from "@ts-morph/common";
 import { CodeBlockWriter } from "../../codeBlockWriter";
 import { StructurePrinterFactory } from "../../factories";
 import { MethodDeclarationOverloadStructure, MethodDeclarationStructure, OptionalKind } from "../../structures";
-import { withStructureDefaults, WriterUtils } from "../../utils";
+import { isAsciiIdentifier, withStructureDefaults, WriterUtils } from "../../utils";
+import { getModifierPrefix, isSingleLineText, tryFormatSimpleParameters } from "../helpers";
 import { NodePrinter } from "../NodePrinter";
 
 const NON_AMBIENT_OPTIONS = { isAmbient: false } as const;
@@ -10,6 +12,13 @@ const DISALLOW_PRIVATE_IDENTIFIER_OPTIONS = { allowPrivateIdentifier: false } as
 
 export class MethodDeclarationStructurePrinter extends NodePrinter<OptionalKind<MethodDeclarationStructure>> {
   readonly #options: { isAmbient: boolean; allowPrivateIdentifier?: boolean };
+  #jsDocPrinter: ReturnType<StructurePrinterFactory["forJSDoc"]> | undefined;
+  #decoratorPrinter: ReturnType<StructurePrinterFactory["forDecorator"]> | undefined;
+  #modifierPrinter: ReturnType<StructurePrinterFactory["forModifierableNode"]> | undefined;
+  #typeParameterPrinter: ReturnType<StructurePrinterFactory["forTypeParameterDeclaration"]> | undefined;
+  #parameterPrinter: ReturnType<StructurePrinterFactory["forParameterDeclaration"]> | undefined;
+  #returnTypedPrinter: ReturnType<StructurePrinterFactory["forReturnTypedNode"]> | undefined;
+  #statementedPrinter: ReturnType<StructurePrinterFactory["forStatementedNode"]> | undefined;
 
   constructor(factory: StructurePrinterFactory, options: { isAmbient: boolean; allowPrivateIdentifier?: boolean }) {
     super(factory);
@@ -48,17 +57,30 @@ export class MethodDeclarationStructurePrinter extends NodePrinter<OptionalKind<
         writer.newLine();
       }
     }
-    this.#printHeader(writer, name, structure);
+    const isAmbientOrAbstract = this.#options.isAmbient || structure.isAbstract;
+    const headerSuffix = isAmbientOrAbstract ? ";" : " ";
+    const wroteSuffix = this.#printHeader(writer, name, structure, headerSuffix);
 
-    if (this.#options.isAmbient || structure.isAbstract)
-      writer.write(";");
-    else {
+    if (isAmbientOrAbstract) {
+      if (!wroteSuffix)
+        writer.write(";");
+    } else {
       const statements = structure.statements;
-      if (statements == null || (Array.isArray(statements) && statements.length === 0))
-        writer.spaceIfLastNot().inlineBlock();
-      else {
-        writer.spaceIfLastNot().inlineBlock(() => {
-          this.factory.forStatementedNode(NON_AMBIENT_OPTIONS).printText(writer, structure);
+      if (statements == null || (Array.isArray(statements) && statements.length === 0)) {
+        if (!wroteSuffix)
+          writer.spaceIfLastNot();
+        writer.inlineBlock();
+      } else if (typeof statements === "string") {
+        if (!wroteSuffix)
+          writer.spaceIfLastNot();
+        writer.inlineBlock(() => {
+          writer.write(statements);
+        });
+      } else {
+        if (!wroteSuffix)
+          writer.spaceIfLastNot();
+        writer.inlineBlock(() => {
+          (this.#statementedPrinter ??= this.factory.forStatementedNode(NON_AMBIENT_OPTIONS)).printText(writer, structure);
         });
       }
     }
@@ -66,8 +88,8 @@ export class MethodDeclarationStructurePrinter extends NodePrinter<OptionalKind<
 
   printOverload(writer: CodeBlockWriter, name: string, structure: OptionalKind<MethodDeclarationOverloadStructure>) {
     this.printLeadingTrivia(writer, structure);
-    this.#printHeader(writer, name, structure);
-    writer.write(";");
+    if (!this.#printHeader(writer, name, structure, ";"))
+      writer.write(";");
     this.printTrailingTrivia(writer, structure);
   }
 
@@ -75,25 +97,55 @@ export class MethodDeclarationStructurePrinter extends NodePrinter<OptionalKind<
     writer: CodeBlockWriter,
     name: string,
     structure: OptionalKind<MethodDeclarationOverloadStructure> | OptionalKind<MethodDeclarationStructure>,
-  ) {
+    suffix: string,
+  ): boolean {
     if (structure.docs != null && structure.docs.length > 0)
-      this.factory.forJSDoc().printDocs(writer, structure.docs);
+      (this.#jsDocPrinter ??= this.factory.forJSDoc()).printDocs(writer, structure.docs);
     const decorators = (structure as MethodDeclarationStructure).decorators;
     if (decorators != null && decorators.length > 0)
-      this.factory.forDecorator().printTexts(writer, decorators);
+      (this.#decoratorPrinter ??= this.factory.forDecorator()).printTexts(writer, decorators);
 
-    this.factory.forModifierableNode().printText(writer, structure);
-    writer.conditionalWrite(structure.isGenerator, "*");
+    const hasTypeParameters = structure.typeParameters != null && structure.typeParameters.length > 0;
+    const returnType = structure.returnType;
+    if (
+      !hasTypeParameters
+      && !writer.isInComment()
+      && isAsciiIdentifier(name)
+      && (returnType == null || (typeof returnType === "string" && isSingleLineText(returnType)))
+    ) {
+      const paramsText = structure.parameters == null || structure.parameters.length === 0
+        ? ""
+        : tryFormatSimpleParameters(structure.parameters);
+      if (paramsText != null) {
+        let header = getModifierPrefix(structure);
+        if (structure.isGenerator)
+          header += "*";
+        header += name;
+        if (structure.hasQuestionToken)
+          header += "?";
+        header += `(${paramsText})`;
+        if (returnType != null && !StringUtils.isNullOrWhitespace(returnType))
+          header += `: ${returnType}`;
+        writer.write(suffix === " " && header.charCodeAt(header.length - 1) === 32 ? header : header + suffix);
+        return true;
+      }
+    }
+
+    (this.#modifierPrinter ??= this.factory.forModifierableNode()).printText(writer, structure);
+    if (structure.isGenerator)
+      writer.write("*");
     WriterUtils.writePropertyName(
       writer,
       name,
       (this.#options.allowPrivateIdentifier ?? true) ? ALLOW_PRIVATE_IDENTIFIER_OPTIONS : DISALLOW_PRIVATE_IDENTIFIER_OPTIONS,
     );
-    writer.conditionalWrite(structure.hasQuestionToken, "?");
-    if (structure.typeParameters != null && structure.typeParameters.length > 0)
-      this.factory.forTypeParameterDeclaration().printTextsWithBrackets(writer, structure.typeParameters);
-    this.factory.forParameterDeclaration().printTextsWithParenthesis(writer, structure.parameters);
-    if (structure.returnType != null)
-      this.factory.forReturnTypedNode().printText(writer, structure);
+    if (structure.hasQuestionToken)
+      writer.write("?");
+    if (hasTypeParameters)
+      (this.#typeParameterPrinter ??= this.factory.forTypeParameterDeclaration()).printTextsWithBrackets(writer, structure.typeParameters);
+    (this.#parameterPrinter ??= this.factory.forParameterDeclaration()).printTextsWithParenthesis(writer, structure.parameters);
+    if (returnType != null)
+      (this.#returnTypedPrinter ??= this.factory.forReturnTypedNode()).printText(writer, structure);
+    return false;
   }
 }

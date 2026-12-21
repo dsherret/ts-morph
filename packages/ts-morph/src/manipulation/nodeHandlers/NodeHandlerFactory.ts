@@ -47,6 +47,7 @@ export interface ReplaceTreeWithChildIndexOptions {
   parent: Node;
   childIndex: number;
   childCount: number;
+  parentChildCount?: number;
   replacingNodes?: Node[];
   customMappings?: (newParentNode: ts.Node) => { currentNode: Node; newNode: ts.Node }[];
 }
@@ -66,7 +67,7 @@ export interface ReplaceTreeUnwrappingNodeOptions {
 export class NodeHandlerFactory {
   getDefault(opts: DefaultReplaceTreeOptions) {
     const { parent: changingParent, isFirstChild, childCount, replacingNodes, customMappings } = opts;
-    const sourceFile = changingParent.getSourceFile();
+    const sourceFile = changingParent._sourceFile;
     const compilerFactory = sourceFile._context.compilerFactory;
 
     const parentHandler = new DefaultParentHandler(compilerFactory, { childCount, isFirstChild, replacingNodes, customMappings });
@@ -79,7 +80,7 @@ export class NodeHandlerFactory {
 
   getForParentRange(opts: ReplaceTreeWithParentRangeOptions) {
     const { parent: changingParent, start, end, replacingLength, replacingNodes, customMappings, recurseAncestors } = opts;
-    const sourceFile = changingParent.getSourceFile();
+    const sourceFile = changingParent._sourceFile;
     const compilerFactory = sourceFile._context.compilerFactory;
 
     const parentHandler = new RangeParentHandler(compilerFactory, { start, end, replacingLength, replacingNodes, customMappings, recurseAncestors });
@@ -98,20 +99,19 @@ export class NodeHandlerFactory {
 
   getForChildIndex(opts: ReplaceTreeWithChildIndexOptions) {
     const { parent, childIndex, childCount, replacingNodes, customMappings } = opts;
-    const parentChildCount = parent.getChildCount();
+    const parentChildCount = opts.parentChildCount ?? parent.getChildCount();
     errors.throwIfOutOfRange(childIndex, [0, parentChildCount], "opts.childIndex");
     if (childCount < 0)
       errors.throwIfOutOfRange(childCount, [childIndex - parentChildCount, 0], "opts.childCount");
-    let i = 0;
-    const isFirstChild = () => i++ === childIndex;
 
-    return this.getDefault({
-      parent,
-      isFirstChild,
-      childCount,
-      replacingNodes,
-      customMappings,
-    });
+    const sourceFile = parent._sourceFile;
+    const compilerFactory = sourceFile._context.compilerFactory;
+    const parentHandler = new DefaultParentHandler(compilerFactory, { childCount, childIndex, replacingNodes, customMappings });
+
+    if (parent === sourceFile)
+      return parentHandler;
+    else
+      return new ParentFinderReplacementNodeHandler(compilerFactory, parentHandler, parent);
   }
 
   getForStraightReplacement(compilerFactory: CompilerFactory) {
@@ -131,7 +131,7 @@ export class NodeHandlerFactory {
   }
 
   getForCaseBlockClauseInsertion(parent: Node, opts: CaseBlockClauseInsertionHandlerOptions) {
-    const sourceFile = parent.getSourceFile();
+    const sourceFile = parent._sourceFile;
     const compilerFactory = sourceFile._context.compilerFactory;
     const parentHandler = new CaseBlockClauseInsertionHandler(compilerFactory, opts);
     return new ParentFinderReplacementNodeHandler(compilerFactory, parentHandler, parent);
@@ -139,7 +139,7 @@ export class NodeHandlerFactory {
 
   getForChangingChildOrder(opts: ReplaceTreeChangingChildOrderOptions) {
     const { parent: changingParent, oldIndex, newIndex, isCommaSeparated } = opts;
-    const sourceFile = changingParent.getSourceFile();
+    const sourceFile = changingParent._sourceFile;
     const compilerFactory = sourceFile._context.compilerFactory;
     const changeChildOrderParentHandler = new ChangeChildOrderParentHandler(compilerFactory, { oldIndex, newIndex, isCommaSeparated });
 
@@ -152,7 +152,7 @@ export class NodeHandlerFactory {
   getForUnwrappingNode(unwrappingNode: Node) {
     const changingParent: Node = unwrappingNode.getParentSyntaxList() || unwrappingNode.getParentOrThrow();
     const childIndex = unwrappingNode.getChildIndex();
-    const sourceFile = changingParent.getSourceFile();
+    const sourceFile = changingParent._sourceFile;
     const compilerFactory = sourceFile._context.compilerFactory;
     const unwrapParentHandler = new UnwrapParentHandler(compilerFactory, childIndex);
 

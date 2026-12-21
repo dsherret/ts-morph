@@ -2,11 +2,12 @@ import { ts } from "@ts-morph/common";
 import { SourceFile, TextChange } from "../../compiler";
 
 export function getTextFromTextChanges(sourceFile: SourceFile, textChanges: ReadonlyArray<TextChange | ts.TextChange>) {
-  const text = sourceFile.getFullText();
-  if (textChanges.length === 0)
+  const text = sourceFile.compilerNode.text;
+  const changeCount = textChanges.length;
+  if (changeCount === 0)
     return text;
 
-  if (textChanges.length === 1) {
+  if (changeCount === 1) {
     const first = textChanges[0];
     const change = first instanceof TextChange ? first.compilerObject : first;
     const span = change.span;
@@ -14,52 +15,58 @@ export function getTextFromTextChanges(sourceFile: SourceFile, textChanges: Read
   }
 
   const compilerChanges = getSortedCompilerTextChanges(textChanges);
-  const editResult: string[] = []; // it's faster to build up the string in an array
+  const editResult = new Array<string>(compilerChanges.length * 2 + 1);
+  let resultIndex = 0;
   let start = 0;
 
   for (let i = 0; i < compilerChanges.length; i++) {
     const edit = compilerChanges[i];
     const span = edit.span;
-    editResult.push(text.slice(start, span.start), edit.newText);
+    editResult[resultIndex++] = text.slice(start, span.start);
+    editResult[resultIndex++] = edit.newText;
     start = span.start + span.length;
   }
 
-  editResult.push(text.slice(start));
+  editResult[resultIndex] = text.slice(start);
   return editResult.join("");
 }
 
 function getSortedCompilerTextChanges(textChanges: ReadonlyArray<TextChange | ts.TextChange>): readonly ts.TextChange[] {
+  const len = textChanges.length;
   let isSorted = true;
   let prevStart = -Infinity;
-  let allCompilerObjects = true;
+  let result: ts.TextChange[] | undefined;
 
-  for (let i = 0; i < textChanges.length; i++) {
+  for (let i = 0; i < len; i++) {
     const change = textChanges[i];
     let compilerChange: ts.TextChange;
     if (change instanceof TextChange) {
-      allCompilerObjects = false;
       compilerChange = change.compilerObject;
+      if (result == null) {
+        result = new Array<ts.TextChange>(len);
+        for (let j = 0; j < i; j++)
+          result[j] = textChanges[j] as ts.TextChange;
+      }
+      result[i] = compilerChange;
     } else {
       compilerChange = change;
+      if (result != null)
+        result[i] = compilerChange;
     }
+
     const start = compilerChange.span.start;
     if (start < prevStart)
       isSorted = false;
     prevStart = start;
   }
 
-  if (isSorted && allCompilerObjects)
-    return textChanges as readonly ts.TextChange[];
+  if (isSorted)
+    return result ?? (textChanges as readonly ts.TextChange[]);
 
-  const result = new Array<ts.TextChange>(textChanges.length);
-  for (let i = 0; i < textChanges.length; i++) {
-    const change = textChanges[i];
-    result[i] = change instanceof TextChange ? change.compilerObject : change;
-  }
+  if (result == null)
+    result = (textChanges as readonly ts.TextChange[]).slice();
 
-  if (!isSorted)
-    result.sort(compareTextChanges);
-
+  result.sort(compareTextChanges);
   return result;
 }
 

@@ -325,6 +325,138 @@ describe("createHosts", () => {
       ls.dispose();
     }
   });
+
+  describe("getScriptSnapshot", () => {
+    function setupSnapshotTest() {
+      const fileSystem = new InMemoryFileSystemHost();
+      const transactionalFileSystem = new TransactionalFileSystem({
+        fileSystem,
+        libFolderPath: undefined,
+        skipLoadingLibFiles: true,
+      });
+      const sourceFiles = new Map<StandardizedFilePath, ts.SourceFile>();
+      const versions = new Map<ts.SourceFile, string>();
+      let versionCounter = 0;
+
+      const setFile = (rawPath: string, text: string) => {
+        const filePath = transactionalFileSystem.getStandardizedAbsolutePath(rawPath);
+        const sf = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true);
+        sourceFiles.set(filePath, sf);
+        versions.set(sf, (versionCounter++).toString());
+        return sf;
+      };
+
+      const sourceFileContainer: TsSourceFileContainer = {
+        containsSourceFileAtPath: path => sourceFiles.has(path),
+        getSourceFilePaths: () => sourceFiles.keys(),
+        getSourceFileVersion: sf => versions.get(sf) ?? "0",
+        getSourceFileFromCacheFromFilePath: path => sourceFiles.get(path),
+        addOrGetSourceFileFromFilePath: async path => sourceFiles.get(path),
+        addOrGetSourceFileFromFilePathSync: path => sourceFiles.get(path),
+        containsDirectoryAtPath: () => false,
+        getChildDirectoriesOfDirectory: () => [],
+      };
+
+      const { languageServiceHost } = createHosts({
+        transactionalFileSystem,
+        sourceFileContainer,
+        compilerOptions: new CompilerOptionsContainer(),
+        getNewLine: () => "\n",
+        resolutionHost: {},
+        skipLoadingLibFiles: true,
+      });
+
+      return { languageServiceHost, setFile };
+    }
+
+    it("should cache snapshots per source file and compute exact change ranges across edits", () => {
+      const { languageServiceHost, setFile } = setupSnapshotTest();
+
+      const assertChangeRange = (oldText: string, newText: string, expected: ts.TextChangeRange) => {
+        setFile("/a.ts", oldText);
+        const oldSnap = languageServiceHost.getScriptSnapshot("/a.ts")!;
+        expect(languageServiceHost.getScriptSnapshot("/a.ts")).to.equal(oldSnap);
+
+        setFile("/a.ts", newText);
+        const newSnap = languageServiceHost.getScriptSnapshot("/a.ts")!;
+        expect(newSnap).to.not.equal(oldSnap);
+        const range = newSnap.getChangeRange(oldSnap);
+        expect(range).to.deep.equal(expected);
+
+        // verify TypeScript's reconstruction invariant
+        const reconstructed = oldText.slice(0, range!.span.start)
+          + newSnap.getText(range!.span.start, range!.span.start + range!.newLength)
+          + oldText.slice(range!.span.start + range!.span.length);
+        expect(reconstructed).to.equal(newText);
+      };
+
+      // identical text
+      assertChangeRange("const a = 1;", "const a = 1;", { span: { start: 0, length: 0 }, newLength: 0 });
+      assertChangeRange("", "", { span: { start: 0, length: 0 }, newLength: 0 });
+
+      // empty to non-empty and vice versa
+      assertChangeRange("", "const a = 1;", { span: { start: 0, length: 0 }, newLength: 12 });
+      assertChangeRange("const a = 1;", "", { span: { start: 0, length: 12 }, newLength: 0 });
+
+      // pure insertion and deletion
+      assertChangeRange("const a = 1;", "const ab = 1;", { span: { start: 7, length: 0 }, newLength: 1 });
+      assertChangeRange("const ab = 1;", "const a = 1;", { span: { start: 7, length: 1 }, newLength: 0 });
+
+      // overlapping prefix and suffix with repeated characters
+      assertChangeRange("aa", "aaa", { span: { start: 2, length: 0 }, newLength: 1 });
+      assertChangeRange("aaa", "aa", { span: { start: 2, length: 1 }, newLength: 0 });
+      assertChangeRange("aba", "abba", { span: { start: 2, length: 0 }, newLength: 1 });
+
+      // replacement
+      assertChangeRange("const a = 1;", "const a = 234;", { span: { start: 10, length: 1 }, newLength: 3 });
+
+      // surrogate pairs should not be split in change ranges
+      const emojiOld = "const s = '😀';";
+      const emojiNew = "const s = '😁';";
+      setFile("/a.ts", emojiOld);
+      const snapOld = languageServiceHost.getScriptSnapshot("/a.ts")!;
+      setFile("/a.ts", emojiNew);
+      const snapNew = languageServiceHost.getScriptSnapshot("/a.ts")!;
+      const emojiRange = snapNew.getChangeRange(snapOld)!;
+      expect(emojiRange.span).to.deep.equal({ start: 11, length: 2 });
+      expect(emojiRange.newLength).to.equal(2);
+    });
+
+    it("should return undefined when comparing snapshots from different files or foreign snapshots", () => {
+      const { languageServiceHost, setFile } = setupSnapshotTest();
+      setFile("/a.ts", "const a = 1;");
+      setFile("/b.ts", "const b = 2;");
+
+      const snapA = languageServiceHost.getScriptSnapshot("/a.ts")!;
+      const snapB = languageServiceHost.getScriptSnapshot("/b.ts")!;
+      const foreign = ts.ScriptSnapshot.fromString("const a = 1;");
+
+      expect(snapA.getChangeRange(snapB)).to.be.undefined;
+      expect(snapA.getChangeRange(foreign)).to.be.undefined;
+    });
+
+    it("should work with LanguageService formatting, indentation, and rename across incremental edits", () => {
+      const { languageServiceHost, setFile } = setupSnapshotTest();
+      setFile("/a.ts", "export class Foo {\n  bar(x: number) {\n    return x;\n  }\n}\n");
+
+      const ls = ts.createLanguageService(languageServiceHost);
+      try {
+        const formatSettings = { ...ts.getDefaultFormatCodeSettings(), indentSize: 2, tabSize: 2 };
+        expect(ls.getIndentationAtPosition("/a.ts", 20, formatSettings)).to.equal(2);
+
+        setFile("/a.ts", "export class Foo {\n  baz() {\n    return 1;\n  }\n  bar(x:number){return x;}\n}\n");
+        expect(ls.getIndentationAtPosition("/a.ts", 30, formatSettings)).to.equal(4);
+
+        const edits = ls.getFormattingEditsForDocument("/a.ts", formatSettings);
+        expect(edits.length).to.be.greaterThan(0);
+
+        const renameLocations = ls.findRenameLocations("/a.ts", 13, false, false);
+        expect(renameLocations?.length).to.equal(1);
+      } finally {
+        ls.dispose();
+      }
+    });
+  });
 });
 
 function createCaseInsensitiveFileSystem(files: Record<string, string>) {

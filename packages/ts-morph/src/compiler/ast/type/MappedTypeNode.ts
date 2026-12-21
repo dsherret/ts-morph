@@ -1,8 +1,9 @@
 import { errors, StringUtils, SyntaxKind, ts } from "@ts-morph/common";
 import { getPreviousMatchingPos, insertIntoParentTextRange, removeChildren } from "../../../manipulation";
 import { WriterFunction } from "../../../types";
-import { CharCodes, getTextFromStringOrWriter } from "../../../utils";
+import { CharCodes } from "../../../utils";
 import { Node } from "../common";
+import { getTextWithQueuedChildIndentation } from "../general/helpers/writerHelpers";
 import { TypeNode } from "./TypeNode";
 import { TypeParameterDeclaration } from "./TypeParameterDeclaration";
 
@@ -24,7 +25,7 @@ export class MappedTypeNode extends TypeNode<ts.MappedTypeNode> {
    * @param textOrWriterFunction - Text or writer function to set as the name type. Removes the name type if empty or whitespace.
    */
   setNameTypeNode(textOrWriterFunction: string | WriterFunction): this {
-    const text = getTextFromStringOrWriter(this._getWriterWithQueuedChildIndentation(), textOrWriterFunction);
+    const text = getTextWithQueuedChildIndentation(this, textOrWriterFunction);
     if (StringUtils.isNullOrWhitespace(text))
       return this.removeNameTypeNode();
 
@@ -225,7 +226,7 @@ export class MappedTypeNode extends TypeNode<ts.MappedTypeNode> {
    * @param textOrWriterFunction - Text or writer function to set the type with. Removes the type if empty or whitespace.
    */
   setType(textOrWriterFunction: string | WriterFunction): this {
-    const text = getTextFromStringOrWriter(this._getWriterWithQueuedChildIndentation(), textOrWriterFunction);
+    const text = getTextWithQueuedChildIndentation(this, textOrWriterFunction);
     if (StringUtils.isNullOrWhitespace(text))
       return this.removeType();
 

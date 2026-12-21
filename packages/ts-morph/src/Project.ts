@@ -274,7 +274,7 @@ export class Project {
   addDirectoryAtPathIfExists(dirPath: string, options?: DirectoryAddOptions): Directory | undefined {
     return this._context.directoryCoordinator.addDirectoryAtPathIfExists(
       this._context.fileSystemWrapper.getStandardizedAbsolutePath(dirPath),
-      options != null ? { ...options, markInProject: true } : { markInProject: true },
+      options != null ? { ...options, markInProject: true } : MARK_IN_PROJECT_OPTIONS,
     );
   }
 
@@ -289,7 +289,7 @@ export class Project {
   addDirectoryAtPath(dirPath: string, options?: DirectoryAddOptions): Directory {
     return this._context.directoryCoordinator.addDirectoryAtPath(
       this._context.fileSystemWrapper.getStandardizedAbsolutePath(dirPath),
-      options != null ? { ...options, markInProject: true } : { markInProject: true },
+      options != null ? { ...options, markInProject: true } : MARK_IN_PROJECT_OPTIONS,
     );
   }
 
@@ -300,7 +300,7 @@ export class Project {
   createDirectory(dirPath: string): Directory {
     return this._context.directoryCoordinator.createDirectoryOrAddIfExists(
       this._context.fileSystemWrapper.getStandardizedAbsolutePath(dirPath),
-      { markInProject: true },
+      MARK_IN_PROJECT_OPTIONS,
     );
   }
 
@@ -357,7 +357,7 @@ export class Project {
    * @returns The matched source files.
    */
   addSourceFilesAtPaths(fileGlobs: string | ReadonlyArray<string>): SourceFile[] {
-    return this._context.directoryCoordinator.addSourceFilesAtPaths(fileGlobs, { markInProject: true });
+    return this._context.directoryCoordinator.addSourceFilesAtPaths(fileGlobs, MARK_IN_PROJECT_OPTIONS);
   }
 
   /**
@@ -368,9 +368,10 @@ export class Project {
    * @skipOrThrowCheck
    */
   addSourceFileAtPathIfExists(filePath: string): SourceFile | undefined {
-    return this._context.directoryCoordinator.addSourceFileAtPathIfExists(this._context.fileSystemWrapper.getStandardizedAbsolutePath(filePath), {
-      markInProject: true,
-    });
+    return this._context.directoryCoordinator.addSourceFileAtPathIfExists(
+      this._context.fileSystemWrapper.getStandardizedAbsolutePath(filePath),
+      MARK_IN_PROJECT_OPTIONS,
+    );
   }
 
   /**
@@ -381,9 +382,10 @@ export class Project {
    * @throws FileNotFoundError when the file is not found.
    */
   addSourceFileAtPath(filePath: string): SourceFile {
-    return this._context.directoryCoordinator.addSourceFileAtPath(this._context.fileSystemWrapper.getStandardizedAbsolutePath(filePath), {
-      markInProject: true,
-    });
+    return this._context.directoryCoordinator.addSourceFileAtPath(
+      this._context.fileSystemWrapper.getStandardizedAbsolutePath(filePath),
+      MARK_IN_PROJECT_OPTIONS,
+    );
   }
 
   /**
@@ -429,7 +431,7 @@ export class Project {
     return this._context.compilerFactory.createSourceFile(
       this._context.fileSystemWrapper.getStandardizedAbsolutePath(filePath),
       sourceFileText ?? "",
-      options != null ? { ...options, markInProject: true } : { markInProject: true },
+      options != null ? { ...options, markInProject: true } : MARK_IN_PROJECT_OPTIONS,
     );
   }
 
@@ -503,9 +505,18 @@ export class Project {
       return this._context.compilerFactory.getSourceFileFromCacheFromFilePath(filePath);
     }
 
+    const nameLen = fileNameOrPath.length;
+    if (nameLen === 0)
+      return undefined;
     for (const sourceFile of this.#getProjectSourceFilesByDirectoryDepth()) {
-      if (FileUtils.pathEndsWith(sourceFile.getFilePath(), fileNameOrPath))
+      const filePath = sourceFile.getFilePath();
+      if (
+        filePath.length > nameLen
+        && filePath.charCodeAt(filePath.length - nameLen - 1) === SLASH_CHAR_CODE
+        && filePath.endsWith(fileNameOrPath)
+      ) {
         return sourceFile;
+      }
     }
     return undefined;
   }
@@ -794,6 +805,9 @@ export class Project {
     this.dispose();
   }
 }
+
+const MARK_IN_PROJECT_OPTIONS = { markInProject: true };
+const SLASH_CHAR_CODE = "/".charCodeAt(0);
 
 function collectInProjectRootDirectories(inProjectCoordinator: ProjectContext["inProjectCoordinator"], dir: Directory, result: Directory[]) {
   if (inProjectCoordinator.isDirectoryInProject(dir)) {

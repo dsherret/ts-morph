@@ -9,6 +9,11 @@ const AMBIENT_NO_PRIVATE_ID_OPTIONS = { isAmbient: true, allowPrivateIdentifier:
 
 export class TypeElementMemberedNodeStructurePrinter extends Printer<TypeElementMemberedNodeStructure> {
   readonly #factory: StructurePrinterFactory;
+  #callSignaturePrinter: ReturnType<StructurePrinterFactory["forCallSignatureDeclaration"]> | undefined;
+  #constructSignaturePrinter: ReturnType<StructurePrinterFactory["forConstructSignatureDeclaration"]> | undefined;
+  #indexSignaturePrinter: ReturnType<StructurePrinterFactory["forIndexSignatureDeclaration"]> | undefined;
+  #propertySignaturePrinter: ReturnType<StructurePrinterFactory["forPropertySignature"]> | undefined;
+  #methodSignaturePrinter: ReturnType<StructurePrinterFactory["forMethodSignature"]> | undefined;
   #getAndSetPrinter: GetAndSetAccessorStructurePrinter | undefined;
 
   constructor(factory: StructurePrinterFactory) {
@@ -25,28 +30,28 @@ export class TypeElementMemberedNodeStructurePrinter extends Printer<TypeElement
 
   #printMultiLine(writer: CodeBlockWriter, structure: TypeElementMemberedNodeStructure) {
     if (!ArrayUtils.isNullOrEmpty(structure.callSignatures))
-      this.#factory.forCallSignatureDeclaration().printTexts(writer, structure.callSignatures);
+      (this.#callSignaturePrinter ??= this.#factory.forCallSignatureDeclaration()).printTexts(writer, structure.callSignatures);
 
     if (!ArrayUtils.isNullOrEmpty(structure.constructSignatures)) {
       this.#conditionalSeparator(writer);
-      this.#factory.forConstructSignatureDeclaration().printTexts(writer, structure.constructSignatures);
+      (this.#constructSignaturePrinter ??= this.#factory.forConstructSignatureDeclaration()).printTexts(writer, structure.constructSignatures);
     }
 
     if (!ArrayUtils.isNullOrEmpty(structure.indexSignatures)) {
       this.#conditionalSeparator(writer);
-      this.#factory.forIndexSignatureDeclaration().printTexts(writer, structure.indexSignatures);
+      (this.#indexSignaturePrinter ??= this.#factory.forIndexSignatureDeclaration()).printTexts(writer, structure.indexSignatures);
     }
 
     this.#printGetAndSet(writer, structure);
 
     if (!ArrayUtils.isNullOrEmpty(structure.properties)) {
       this.#conditionalSeparator(writer);
-      this.#factory.forPropertySignature().printTexts(writer, structure.properties);
+      (this.#propertySignaturePrinter ??= this.#factory.forPropertySignature()).printTexts(writer, structure.properties);
     }
 
     if (!ArrayUtils.isNullOrEmpty(structure.methods)) {
       this.#conditionalSeparator(writer);
-      this.#factory.forMethodSignature().printTexts(writer, structure.methods);
+      (this.#methodSignaturePrinter ??= this.#factory.forMethodSignature()).printTexts(writer, structure.methods);
     }
   }
 
@@ -70,16 +75,16 @@ export class TypeElementMemberedNodeStructurePrinter extends Printer<TypeElement
     };
 
     if (!ArrayUtils.isNullOrEmpty(structure.callSignatures))
-      printItems(this.#factory.forCallSignatureDeclaration(), structure.callSignatures);
+      printItems(this.#callSignaturePrinter ??= this.#factory.forCallSignatureDeclaration(), structure.callSignatures);
     if (!ArrayUtils.isNullOrEmpty(structure.constructSignatures))
-      printItems(this.#factory.forConstructSignatureDeclaration(), structure.constructSignatures);
+      printItems(this.#constructSignaturePrinter ??= this.#factory.forConstructSignatureDeclaration(), structure.constructSignatures);
     if (!ArrayUtils.isNullOrEmpty(structure.indexSignatures))
-      printItems(this.#factory.forIndexSignatureDeclaration(), structure.indexSignatures);
+      printItems(this.#indexSignaturePrinter ??= this.#factory.forIndexSignatureDeclaration(), structure.indexSignatures);
     this.#printGetAndSet(writer, structure, writeSeparator);
     if (!ArrayUtils.isNullOrEmpty(structure.properties))
-      printItems(this.#factory.forPropertySignature(), structure.properties);
+      printItems(this.#propertySignaturePrinter ??= this.#factory.forPropertySignature(), structure.properties);
     if (!ArrayUtils.isNullOrEmpty(structure.methods))
-      printItems(this.#factory.forMethodSignature(), structure.methods);
+      printItems(this.#methodSignaturePrinter ??= this.#factory.forMethodSignature(), structure.methods);
   }
 
   #printGetAndSet(writer: CodeBlockWriter, structure: TypeElementMemberedNodeStructure, separator?: () => void) {

@@ -2,10 +2,11 @@ import { StringUtils, SyntaxKind, ts } from "@ts-morph/common";
 import { getPreviousMatchingPos, insertIntoParentTextRange } from "../../../manipulation";
 import { JSDocTagSpecificStructure, JSDocTagStructure, StructureKind } from "../../../structures";
 import { WriterFunction } from "../../../types";
-import { CharCodes, getTextFromStringOrWriter } from "../../../utils";
+import { CharCodes } from "../../../utils";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
+import { getTextWithQueuedIndentation } from "../general/helpers/writerHelpers";
 import { Identifier } from "../name";
 import { getTextWithoutStars } from "./utils/getTextWithoutStars";
 
@@ -113,7 +114,7 @@ export class JSDocTag<NodeType extends ts.JSDocTag = ts.JSDocTag> extends JSDocT
   replaceWithText(textOrWriterFunction: string | WriterFunction): Node {
     // this needs to be custom implemented because of TS issue #35455 where JSDoc start and end widths are wrong
     const enclosingJsDoc = getEnclosingJsDoc(this);
-    const newText = getTextFromStringOrWriter(enclosingJsDoc._getWriterWithQueuedIndentation(), textOrWriterFunction);
+    const newText = getTextWithQueuedIndentation(enclosingJsDoc, textOrWriterFunction);
     const parent = this.getParentOrThrow();
     const childIndex = this.getChildIndex();
 

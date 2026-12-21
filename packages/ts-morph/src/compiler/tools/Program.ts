@@ -91,7 +91,7 @@ export class Program {
    * Gets the underlying compiler program.
    */
   get compilerObject() {
-    return this.#getOrCreateCompilerObject();
+    return this.#createdCompilerObject ?? this.#getOrCreateCompilerObject();
   }
 
   /**
