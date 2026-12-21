@@ -7524,7 +7524,9 @@ export declare class NoSubstitutionTemplateLiteral extends NoSubstitutionTemplat
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.NoSubstitutionTemplateLiteral>>;
 }
 
-export declare class TaggedTemplateExpression extends MemberExpression<ts.TaggedTemplateExpression> {
+declare const TaggedTemplateExpressionBase: Constructor<TypeArgumentedNode> & typeof MemberExpression;
+
+export declare class TaggedTemplateExpression extends TaggedTemplateExpressionBase<ts.TaggedTemplateExpression> {
   /** Gets the tag. */
   getTag(): LeftHandSideExpression;
   /** Gets the template literal. */
