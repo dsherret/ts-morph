@@ -74,12 +74,14 @@ describe("StatementedNode", () => {
         isDefaultExport: true,
         isExported: true,
         typeParameters: [{ name: "T" }],
+        indexSignatures: [{ keyName: "key", keyType: "string", returnType: "any" }],
         properties: [{ name: "p", type: writer => writer.write("number") }],
         methods: [{ name: "m" }],
         getAccessors: [{ name: "g" }, { name: "s" }, { name: "g2" }, { name: "g3" }],
         setAccessors: [{ name: "s" }, { name: "g" }, { name: "s2" }],
       };
       const expectedText = "/** Test */\n@D\nexport default abstract class C<T> extends Base implements IBase, IBase2 {\n"
+        + "    [key: string]: any;\n"
         + "    p: number;\n\n"
         + "    static {\n    }\n\n"
         + "    constructor() {\n    }\n\n"

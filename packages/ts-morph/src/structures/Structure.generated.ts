@@ -419,6 +419,7 @@ export const Structure = {
   isStaticable<T>(structure: T): structure is T & StaticableNodeStructure {
     switch ((structure as any)?.kind) {
       case StructureKind.GetAccessor:
+      case StructureKind.IndexSignature:
       case StructureKind.MethodOverload:
       case StructureKind.Method:
       case StructureKind.Property:

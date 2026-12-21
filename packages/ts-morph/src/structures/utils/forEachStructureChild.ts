@@ -158,6 +158,7 @@ function forClassLikeDeclarationBase<TStructure>(structure: ClassLikeDeclaration
     || forAll(structure.ctors, callback, StructureKind.Constructor)
     || forAll(structure.staticBlocks, callback, StructureKind.ClassStaticBlock)
     || forAll(structure.properties, callback, StructureKind.Property)
+    || forAll(structure.indexSignatures, callback, StructureKind.IndexSignature)
     || forAll(structure.getAccessors, callback, StructureKind.GetAccessor)
     || forAll(structure.setAccessors, callback, StructureKind.SetAccessor)
     || forAll(structure.methods, callback, StructureKind.Method);

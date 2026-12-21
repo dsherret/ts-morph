@@ -109,6 +109,7 @@ export namespace fillStructures {
     setIfNull(structure, "extends", undefined);
     setIfNull(structure, "implements", []);
     setIfNull(structure, "getAccessors", []);
+    setIfNull(structure, "indexSignatures", []);
     setIfNull(structure, "methods", []);
     setIfNull(structure, "properties", []);
     setIfNull(structure, "setAccessors", []);
@@ -119,6 +120,7 @@ export namespace fillStructures {
     fill(structure.typeParameters!, typeParameter);
     fill(structure.ctors!, constructorDeclaration);
     fill(structure.staticBlocks!, classStaticBlock);
+    fill(structure.indexSignatures!, indexSignature);
     fill(structure.methods!, method);
     fill(structure.properties!, property);
     fill(structure.getAccessors!, getAccessor);
@@ -235,7 +237,7 @@ export namespace fillStructures {
   export function indexSignature(structure: OptionalKind<IndexSignatureDeclarationStructure>): IndexSignatureDeclarationStructure {
     setIfNull(structure, "docs", []);
     setIfNull(structure, "isReadonly", false);
-    setIfNull(structure, "keyType", "string");
+    setIfNull(structure, "isStatic", false);
     setIfNull(structure, "keyType", "string");
     setIfNull(structure, "keyName", "key");
 

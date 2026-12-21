@@ -54,7 +54,8 @@ export type ClassMemberStructures =
   | SetAccessorDeclarationStructure
   | MethodDeclarationStructure
   | PropertyDeclarationStructure
-  | ClassStaticBlockDeclarationStructure;
+  | ClassStaticBlockDeclarationStructure
+  | IndexSignatureDeclarationStructure;
 
 export type TypeElementMemberStructures =
   | CallSignatureDeclarationStructure
