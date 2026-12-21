@@ -15,6 +15,7 @@ import { Node } from "../../common";
 import { IntersectionTypeNode } from "../IntersectionTypeNode";
 import { TypeNode } from "../TypeNode";
 import { UnionTypeNode } from "../UnionTypeNode";
+import { getLineIndentation, hasNonWhitespaceOnSameLineAfter, isLineBreakCharCode, needsTokenSeparation } from "./typeNodeHelpers";
 
 export function insertIntoUnionOrIntersectionType(
   node: UnionTypeNode | IntersectionTypeNode,
@@ -155,7 +156,7 @@ function collapseToRemainingType(
 
   let newText = fullText.substring(remainingStart, remaining.getEnd());
   // prevent token merging when a leading `|`/`&` directly followed a keyword or identifier (ex. `extends| A | B`)
-  if (start > 0 && isIdentifierChar(fullText[start - 1]) && newText.length > 0 && isIdentifierChar(newText[0]))
+  if (needsTokenSeparation(fullText, start, newText, 0))
     newText = " " + newText;
 
   return replaceNodePreservingChild({
@@ -433,21 +434,8 @@ function getMultiLineIndent(
   return getLineIndentation(node) + node._context.manipulationSettings.getIndentationText();
 }
 
-function getLineIndentation(node: Node) {
-  const fullText = node._sourceFile.getFullText();
-  const lineStart = node.getStartLinePos();
-  let pos = lineStart;
-  while (pos < fullText.length) {
-    const charCode = fullText.charCodeAt(pos);
-    if (charCode !== CharCodes.SPACE && charCode !== CharCodes.TAB)
-      break;
-    pos++;
-  }
-  return fullText.substring(lineStart, pos);
-}
-
 function getLineStartPos(fullText: string, pos: number) {
-  return getPreviousMatchingPos(fullText, pos, charCode => charCode === CharCodes.NEWLINE || charCode === CharCodes.CARRIAGE_RETURN);
+  return getPreviousMatchingPos(fullText, pos, isLineBreakCharCode);
 }
 
 function getLastSameLineTrailingComment(node: Node) {
@@ -465,26 +453,11 @@ function getEndAfterSameLineTrailingComments(node: Node) {
   return getLastSameLineTrailingComment(node)?.getEnd() ?? node.getEnd();
 }
 
-function hasNonWhitespaceOnSameLineAfter(fullText: string, pos: number) {
-  for (let i = pos; i < fullText.length; i++) {
-    const charCode = fullText.charCodeAt(i);
-    if (charCode === CharCodes.NEWLINE || charCode === CharCodes.CARRIAGE_RETURN)
-      return false;
-    if (charCode !== CharCodes.SPACE && charCode !== CharCodes.TAB)
-      return true;
-  }
-  return false;
-}
-
 function getFirstCommentBetween(fullText: string, start: number, end: number) {
   const trailing = ts.getTrailingCommentRanges(fullText, start)?.find(c => c.pos < end);
   if (trailing != null)
     return trailing;
   return ts.getLeadingCommentRanges(fullText, start)?.find(c => c.pos < end);
-}
-
-function isIdentifierChar(char: string) {
-  return /[\p{ID_Continue}$]/u.test(char);
 }
 
 function mightNeedParentheses(text: string) {
