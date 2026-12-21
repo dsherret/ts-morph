@@ -24,14 +24,16 @@ export class CaseBlockClauseInsertionHandler implements NodeHandler {
 
   constructor(compilerFactory: CompilerFactory, opts: CaseBlockClauseInsertionHandlerOptions) {
     this.#compilerFactory = compilerFactory;
-    this.#straightReplacementHandler = new StraightReplacementNodeHandler(compilerFactory);
     this.#helper = new NodeHandlerHelper(compilerFactory);
+    this.#straightReplacementHandler = new StraightReplacementNodeHandler(compilerFactory, this.#helper);
     this.#insertIndex = opts.insertIndex;
     this.#insertPos = opts.insertPos;
   }
 
   handleNode(currentNode: Node, newNode: ts.Node, newSourceFile: ts.SourceFile) {
-    const [currentChildren, newChildren] = this.#helper.getCompilerChildren(currentNode, newNode, newSourceFile);
+    const currentSourceFile = currentNode._sourceFile.compilerNode;
+    const currentChildren = ExtendedParser.getCompilerChildren(currentNode.compilerNode, currentSourceFile);
+    const newChildren = ExtendedParser.getCompilerChildren(newNode, newSourceFile);
     const insertedCount = newChildren.length - currentChildren.length;
     if (insertedCount < 0)
       throw new Error(`Error replacing tree: Expected at least ${currentChildren.length} clauses, but found ${newChildren.length}.`);
@@ -39,13 +41,13 @@ export class CaseBlockClauseInsertionHandler implements NodeHandler {
     const prevIndex = this.#insertIndex - 1;
 
     for (let i = 0; i < prevIndex; i++)
-      this.#helper.handleForValues(this.#straightReplacementHandler, currentChildren[i], newChildren[i], newSourceFile);
+      this.#helper.handleForValues(this.#straightReplacementHandler, currentChildren[i], newChildren[i], newSourceFile, currentSourceFile);
 
     if (prevIndex >= 0)
-      this.#reconcilePrecedingClause(currentChildren[prevIndex], newChildren[prevIndex], currentNode._sourceFile.compilerNode, newSourceFile);
+      this.#reconcilePrecedingClause(currentChildren[prevIndex], newChildren[prevIndex], currentSourceFile, newSourceFile);
 
     for (let i = this.#insertIndex; i < currentChildren.length; i++)
-      this.#helper.handleForValues(this.#straightReplacementHandler, currentChildren[i], newChildren[i + insertedCount], newSourceFile);
+      this.#helper.handleForValues(this.#straightReplacementHandler, currentChildren[i], newChildren[i + insertedCount], newSourceFile, currentSourceFile);
 
     this.#compilerFactory.replaceCompilerNode(currentNode, newNode);
   }
@@ -96,7 +98,7 @@ export class CaseBlockClauseInsertionHandler implements NodeHandler {
         if (wrappedList != null)
           this.#compilerFactory.replaceCompilerNode(wrappedList, newChild);
       } else {
-        this.#helper.handleForValues(this.#straightReplacementHandler, oldChild, newChild, newSourceFile);
+        this.#helper.handleForValues(this.#straightReplacementHandler, oldChild, newChild, newSourceFile, oldSourceFile);
       }
     }
   }
@@ -107,7 +109,7 @@ export class CaseBlockClauseInsertionHandler implements NodeHandler {
     const newJsDocs = (newClauseNode as ts.Node & { jsDoc?: ts.NodeArray<ts.JSDoc> }).jsDoc;
     if (oldJsDocs != null && newJsDocs != null && oldJsDocs.length === newJsDocs.length) {
       for (let i = 0; i < oldJsDocs.length; i++)
-        this.#helper.handleForValues(this.#straightReplacementHandler, oldJsDocs[i], newJsDocs[i], newSourceFile);
+        this.#helper.handleForValues(this.#straightReplacementHandler, oldJsDocs[i], newJsDocs[i], newSourceFile, oldSourceFile);
     }
 
     this.#reconcileStatementList(
@@ -135,7 +137,7 @@ export class CaseBlockClauseInsertionHandler implements NodeHandler {
     }
 
     for (let i = 0; i < oldTrailingStart; i++)
-      this.#helper.handleForValues(this.#straightReplacementHandler, oldChildren[i], newChildren[i], newSourceFile);
+      this.#helper.handleForValues(this.#straightReplacementHandler, oldChildren[i], newChildren[i], newSourceFile, oldSourceFile);
 
     // match trailing comments preserved before insertPos; forget detached old ones and skip newly attached ones
     let oldIdx = oldTrailingStart;
@@ -148,7 +150,7 @@ export class CaseBlockClauseInsertionHandler implements NodeHandler {
         && oldComment.kind === newComment.kind
         && oldComment.getText(oldSourceFile) === newComment.getText(newSourceFile)
       ) {
-        this.#helper.handleForValues(this.#straightReplacementHandler, oldComment, newComment, newSourceFile);
+        this.#helper.handleForValues(this.#straightReplacementHandler, oldComment, newComment, newSourceFile, oldSourceFile);
         oldIdx++;
         newIdx++;
       } else {
@@ -157,7 +159,7 @@ export class CaseBlockClauseInsertionHandler implements NodeHandler {
     }
 
     for (; oldIdx < oldChildren.length; oldIdx++)
-      this.#helper.forgetNodeIfNecessary(oldChildren[oldIdx]);
+      this.#helper.forgetNodeIfNecessary(oldChildren[oldIdx], oldSourceFile);
   }
 }
 

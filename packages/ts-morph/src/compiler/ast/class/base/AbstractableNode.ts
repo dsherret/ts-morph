@@ -31,7 +31,7 @@ export interface AbstractableNode {
 export function AbstractableNode<T extends Constructor<AbstractableNodeExtensionType>>(Base: T): Constructor<AbstractableNode> & T {
   return class extends Base implements AbstractableNode {
     isAbstract() {
-      return this.getAbstractKeyword() != null;
+      return this.hasModifier(SyntaxKind.AbstractKeyword);
     }
 
     getAbstractKeyword() {

@@ -11,11 +11,14 @@ export class TypeAliasDeclarationStructurePrinter extends NodePrinter<OptionalKi
   }
 
   protected printTextInternal(writer: CodeBlockWriter, structure: OptionalKind<TypeAliasDeclarationStructure>) {
-    this.factory.forJSDoc().printDocs(writer, structure.docs);
+    if (structure.docs != null && structure.docs.length > 0)
+      this.factory.forJSDoc().printDocs(writer, structure.docs);
     this.factory.forModifierableNode().printText(writer, structure);
     writer.write(`type ${structure.name}`);
-    this.factory.forTypeParameterDeclaration().printTextsWithBrackets(writer, structure.typeParameters);
-    this.factory.forTypedNode(" =").printText(writer, structure);
+    if (structure.typeParameters != null && structure.typeParameters.length > 0)
+      this.factory.forTypeParameterDeclaration().printTextsWithBrackets(writer, structure.typeParameters);
+    if (structure.type != null)
+      this.factory.forTypedNode(" =").printText(writer, structure);
     writer.write(";");
   }
 }

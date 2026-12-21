@@ -3,36 +3,66 @@ import { SourceFile, TextChange } from "../../compiler";
 
 export function getTextFromTextChanges(sourceFile: SourceFile, textChanges: ReadonlyArray<TextChange | ts.TextChange>) {
   const text = sourceFile.getFullText();
+  if (textChanges.length === 0)
+    return text;
+
+  if (textChanges.length === 1) {
+    const first = textChanges[0];
+    const change = first instanceof TextChange ? first.compilerObject : first;
+    const span = change.span;
+    return text.slice(0, span.start) + change.newText + text.slice(span.start + span.length);
+  }
+
+  const compilerChanges = getSortedCompilerTextChanges(textChanges);
   const editResult: string[] = []; // it's faster to build up the string in an array
   let start = 0;
 
-  for (const { edit } of getSortedTextChanges()) {
-    const span = edit.getSpan();
-    const beforeEdit = text.slice(start, span.getStart());
-    start = span.getEnd();
-    editResult.push(beforeEdit);
-    editResult.push(edit.getNewText());
+  for (let i = 0; i < compilerChanges.length; i++) {
+    const edit = compilerChanges[i];
+    const span = edit.span;
+    editResult.push(text.slice(start, span.start), edit.newText);
+    start = span.start + span.length;
   }
 
   editResult.push(text.slice(start));
   return editResult.join("");
+}
 
-  function getSortedTextChanges() {
-    // ensure the array is sorted
-    return textChanges.map((edit, index) => ({ edit: toWrappedTextChange(edit), index })).sort((a, b) => {
-      const aStart = a.edit.getSpan().getStart();
-      const bStart = b.edit.getSpan().getStart();
-      const difference = aStart - bStart;
-      if (difference === 0)
-        return a.index < b.index ? -1 : 1;
-      return difference < 0 ? -1 : 1;
-    });
+function getSortedCompilerTextChanges(textChanges: ReadonlyArray<TextChange | ts.TextChange>): readonly ts.TextChange[] {
+  let isSorted = true;
+  let prevStart = -Infinity;
+  let allCompilerObjects = true;
+
+  for (let i = 0; i < textChanges.length; i++) {
+    const change = textChanges[i];
+    let compilerChange: ts.TextChange;
+    if (change instanceof TextChange) {
+      allCompilerObjects = false;
+      compilerChange = change.compilerObject;
+    } else {
+      compilerChange = change;
+    }
+    const start = compilerChange.span.start;
+    if (start < prevStart)
+      isSorted = false;
+    prevStart = start;
   }
 
-  function toWrappedTextChange(change: TextChange | ts.TextChange) {
-    if (change instanceof TextChange)
-      return change;
-    else
-      return new TextChange(change);
+  if (isSorted && allCompilerObjects)
+    return textChanges as readonly ts.TextChange[];
+
+  const result = new Array<ts.TextChange>(textChanges.length);
+  for (let i = 0; i < textChanges.length; i++) {
+    const change = textChanges[i];
+    result[i] = change instanceof TextChange ? change.compilerObject : change;
   }
+
+  if (!isSorted)
+    result.sort(compareTextChanges);
+
+  return result;
+}
+
+function compareTextChanges(a: ts.TextChange, b: ts.TextChange) {
+  return a.span.start - b.span.start;
 }

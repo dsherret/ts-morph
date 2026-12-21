@@ -1,7 +1,10 @@
 import { SourceFile } from "../compiler";
 
 export function isBlankLineAtPos(sourceFile: SourceFile, pos: number) {
-  const fullText = sourceFile.getFullText();
+  return isBlankLineAtPosInText(sourceFile.getFullText(), pos);
+}
+
+export function isBlankLineAtPosInText(fullText: string, pos: number) {
   let foundBlankLine = false;
 
   for (let i = pos; i < fullText.length; i++) {

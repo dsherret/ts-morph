@@ -1,5 +1,4 @@
-import { Comparer, ComparerToStoredComparer, PropertyComparer, PropertyStoredComparer } from "../comparers";
-import { ArrayUtils } from "../utils";
+import { Comparer } from "../comparers";
 
 /**
  * An array where the values are sorted by a key of one of the values.
@@ -15,7 +14,28 @@ export class SortedKeyValueArray<TKey, TValue> {
   }
 
   set(value: TValue) {
-    ArrayUtils.binaryInsertWithOverwrite(this.#array, value, new PropertyComparer<TValue, TKey>(this.#getKey, this.#comparer));
+    const array = this.#array;
+    if (array.length === 0) {
+      array.push(value);
+      return;
+    }
+
+    const newKey = this.#getKey(value);
+    let top = array.length - 1;
+    let bottom = 0;
+
+    while (bottom <= top) {
+      const mid = (top + bottom) >>> 1;
+      if (this.#comparer.compareTo(newKey, this.#getKey(array[mid])) < 0)
+        top = mid - 1;
+      else
+        bottom = mid + 1;
+    }
+
+    if (top >= 0 && this.#comparer.compareTo(newKey, this.#getKey(array[top])) === 0)
+      array[top] = value;
+    else
+      array.splice(top + 1, 0, value);
   }
 
   removeByValue(value: TValue) {
@@ -23,15 +43,25 @@ export class SortedKeyValueArray<TKey, TValue> {
   }
 
   removeByKey(key: TKey) {
-    const storedComparer = new ComparerToStoredComparer<TKey>(this.#comparer, key);
-    const index = ArrayUtils.binarySearch(this.#array, new PropertyStoredComparer<TValue, TKey>(this.#getKey, storedComparer));
+    const array = this.#array;
+    let top = array.length - 1;
+    let bottom = 0;
 
-    if (index >= 0)
-      this.#array.splice(index, 1);
+    while (bottom <= top) {
+      const mid = (top + bottom) >>> 1;
+      const comparisonResult = this.#comparer.compareTo(key, this.#getKey(array[mid]));
+      if (comparisonResult === 0) {
+        array.splice(mid, 1);
+        return;
+      } else if (comparisonResult < 0)
+        top = mid - 1;
+      else
+        bottom = mid + 1;
+    }
   }
 
   getArrayCopy() {
-    return [...this.#array];
+    return this.#array.slice();
   }
 
   hasItems() {

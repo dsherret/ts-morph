@@ -6,7 +6,7 @@ export const JsxNamespacedNameBase = Node;
 export class JsxNamespacedName extends JsxNamespacedNameBase<ts.JsxNamespacedName> {
   /** Gets the namespace text. */
   getNamespace(): string {
-    return this.getNamespaceNode().getText();
+    return this.compilerNode.namespace.text;
   }
 
   /** Gets the namespace name node. */
@@ -26,7 +26,7 @@ export class JsxNamespacedName extends JsxNamespacedNameBase<ts.JsxNamespacedNam
 
   /** Gets the name text. */
   getName(): string {
-    return this.getNameNode().getText();
+    return this.compilerNode.name.text;
   }
 
   /** Gets the name node. */

@@ -1,7 +1,6 @@
 import { SyntaxKind, ts } from "@ts-morph/common";
 import * as getStructureFuncs from "../../../manipulation/helpers/getStructureFunctions";
 import {
-  MethodDeclarationOverloadSpecificStructure,
   MethodDeclarationOverloadStructure,
   MethodDeclarationSpecificStructure,
   MethodDeclarationStructure,
@@ -117,33 +116,22 @@ export class MethodDeclaration extends MethodDeclarationBase<ts.MethodDeclaratio
   getStructure(): MethodDeclarationStructure | MethodDeclarationOverloadStructure {
     const hasImplementation = this.getImplementation() != null;
     const isOverload = this.isOverload();
-    const basePrototype = isOverload && hasImplementation ? MethodDeclarationOverloadBase.prototype : MethodDeclarationBase.prototype;
-
-    return callBaseGetStructure<any>(
-      basePrototype,
-      this,
-      getStructure(this),
-    ) as any as MethodDeclarationStructure | MethodDeclarationOverloadStructure;
-
-    function getStructure(thisNode: MethodDeclaration) {
-      if (hasImplementation && isOverload)
-        return getOverloadSpecificStructure();
-      return getSpecificStructure();
-
-      function getOverloadSpecificStructure(): MethodDeclarationOverloadSpecificStructure {
-        return { kind: StructureKind.MethodOverload };
-      }
-
-      function getSpecificStructure(): MethodDeclarationSpecificStructure {
-        if (!hasImplementation)
-          return { kind: StructureKind.Method };
-        else {
-          return {
-            kind: StructureKind.Method,
-            overloads: thisNode.getOverloads().map(o => o.getStructure() as MethodDeclarationOverloadStructure),
-          };
-        }
-      }
+    if (hasImplementation && isOverload) {
+      return callBaseGetStructure<any>(MethodDeclarationOverloadBase.prototype, this, {
+        kind: StructureKind.MethodOverload,
+      }) as MethodDeclarationOverloadStructure;
     }
+
+    const specificStructure: MethodDeclarationSpecificStructure = hasImplementation
+      ? {
+        kind: StructureKind.Method,
+        overloads: this.getOverloads().map(o => o.getStructure() as MethodDeclarationOverloadStructure),
+      }
+      : { kind: StructureKind.Method };
+    return callBaseGetStructure<any>(
+      MethodDeclarationBase.prototype,
+      this,
+      specificStructure,
+    ) as MethodDeclarationStructure;
   }
 }

@@ -144,19 +144,19 @@ export class ImportClause extends ImportClauseBase<ts.ImportClause> {
    * Gets the namespace import identifier, if it exists.
    */
   getNamespaceImport() {
-    const namedBindings = this.getNamedBindings();
-    if (namedBindings == null || !Node.isNamespaceImport(namedBindings))
+    const namedBindings = this.compilerNode.namedBindings;
+    if (namedBindings == null || !ts.isNamespaceImport(namedBindings))
       return undefined;
-    return namedBindings.getNameNode();
+    return this._getNodeFromCompilerNode(namedBindings.name);
   }
 
   /**
-   * Gets the namespace import identifier, if it exists.
+   * Gets the named imports.
    */
   getNamedImports() {
-    const namedBindings = this.getNamedBindings();
-    if (namedBindings == null || !Node.isNamedImports(namedBindings))
+    const namedBindings = this.compilerNode.namedBindings;
+    if (namedBindings == null || !ts.isNamedImports(namedBindings))
       return [];
-    return namedBindings.getElements();
+    return namedBindings.elements.map(e => this._getNodeFromCompilerNode(e));
   }
 }

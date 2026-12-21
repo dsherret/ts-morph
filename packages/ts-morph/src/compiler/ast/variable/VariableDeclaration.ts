@@ -39,8 +39,7 @@ export class VariableDeclaration extends VariableDeclarationBase<ts.VariableDecl
 
     function removeFromDeclarationList(node: VariableDeclaration) {
       const variableStatement = parent.getParentIfKindOrThrow(SyntaxKind.VariableStatement);
-      const declarations = variableStatement.getDeclarations();
-      if (declarations.length === 1)
+      if (variableStatement.compilerNode.declarationList.declarations.length === 1)
         variableStatement.remove();
       else
         removeCommaSeparatedChild(node);
@@ -69,8 +68,11 @@ export class VariableDeclaration extends VariableDeclarationBase<ts.VariableDecl
    * Gets the corresponding variable statement if it exists. Returns undefined for variable declarations in for statements.
    */
   getVariableStatement() {
-    const grandParent = this.getParentOrThrow().getParentOrThrow();
-    return Node.isVariableStatement(grandParent) ? grandParent : undefined;
+    const parent = this.compilerNode.parent;
+    const grandParent = parent?.parent;
+    if (grandParent == null)
+      this.getParentOrThrow().getParentOrThrow();
+    return ts.isVariableStatement(grandParent!) ? this._getNodeFromCompilerNode(grandParent) : undefined;
   }
 
   /**

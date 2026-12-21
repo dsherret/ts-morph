@@ -1,6 +1,6 @@
 import { ElementFlags, errors, IndexKind, ObjectFlags, SymbolFlags, ts, TypeFlags, TypeFormatFlags } from "@ts-morph/common";
 import { ProjectContext } from "../../ProjectContext";
-import { getNotFoundErrorMessageForNameOrFindFunction, getSymbolByNameOrFindFunction } from "../../utils";
+import { getNotFoundErrorMessageForNameOrFindFunction } from "../../utils";
 import { NamedTupleMember, Node, ParameterDeclaration } from "../ast";
 import { Signature, Symbol } from "../symbols";
 import { IndexInfo } from "./IndexInfo";
@@ -57,8 +57,14 @@ export class Type<TType extends ts.Type = ts.Type> {
    * Gets the alias type arguments.
    */
   getAliasTypeArguments(): Type[] {
-    const aliasTypeArgs = this.compilerType.aliasTypeArguments || [];
-    return aliasTypeArgs.map(t => this._context.compilerFactory.getType(t));
+    const aliasTypeArgs = this.compilerType.aliasTypeArguments;
+    if (aliasTypeArgs == null || aliasTypeArgs.length === 0)
+      return [];
+    const { compilerFactory } = this._context;
+    const result = new Array<Type>(aliasTypeArgs.length);
+    for (let i = 0; i < aliasTypeArgs.length; i++)
+      result[i] = compilerFactory.getType(aliasTypeArgs[i]);
+    return result;
   }
 
   /**
@@ -96,15 +102,22 @@ export class Type<TType extends ts.Type = ts.Type> {
   getArrayElementType() {
     if (!this.isArray())
       return undefined;
-    return this.getTypeArguments()[0];
+    const typeArg = this._context.typeChecker.compilerObject.getTypeArguments(this.compilerType as unknown as ts.TypeReference)[0];
+    return typeArg == null ? undefined : this._context.compilerFactory.getType(typeArg);
   }
 
   /**
    * Gets the base types.
    */
   getBaseTypes() {
-    const baseTypes = this.compilerType.getBaseTypes() || [];
-    return baseTypes.map(t => this._context.compilerFactory.getType(t));
+    const baseTypes = this.compilerType.getBaseTypes();
+    if (baseTypes == null || baseTypes.length === 0)
+      return [];
+    const { compilerFactory } = this._context;
+    const result = new Array<Type<ts.BaseType>>(baseTypes.length);
+    for (let i = 0; i < baseTypes.length; i++)
+      result[i] = compilerFactory.getType(baseTypes[i]);
+    return result;
   }
 
   /**
@@ -120,14 +133,28 @@ export class Type<TType extends ts.Type = ts.Type> {
    * Gets the call signatures.
    */
   getCallSignatures(): Signature[] {
-    return this.compilerType.getCallSignatures().map(s => this._context.compilerFactory.getSignature(s));
+    const signatures = this.compilerType.getCallSignatures();
+    if (signatures.length === 0)
+      return [];
+    const { compilerFactory } = this._context;
+    const result = new Array<Signature>(signatures.length);
+    for (let i = 0; i < signatures.length; i++)
+      result[i] = compilerFactory.getSignature(signatures[i]);
+    return result;
   }
 
   /**
    * Gets the construct signatures.
    */
   getConstructSignatures(): Signature[] {
-    return this.compilerType.getConstructSignatures().map(s => this._context.compilerFactory.getSignature(s));
+    const signatures = this.compilerType.getConstructSignatures();
+    if (signatures.length === 0)
+      return [];
+    const { compilerFactory } = this._context;
+    const result = new Array<Signature>(signatures.length);
+    for (let i = 0; i < signatures.length; i++)
+      result[i] = compilerFactory.getSignature(signatures[i]);
+    return result;
   }
 
   /**
@@ -181,7 +208,14 @@ export class Type<TType extends ts.Type = ts.Type> {
    * Gets the properties of the type.
    */
   getProperties(): Symbol[] {
-    return this.compilerType.getProperties().map(s => this._context.compilerFactory.getSymbol(s));
+    const properties = this.compilerType.getProperties();
+    if (properties.length === 0)
+      return [];
+    const { compilerFactory } = this._context;
+    const result = new Array<Symbol>(properties.length);
+    for (let i = 0; i < properties.length; i++)
+      result[i] = compilerFactory.getSymbol(properties[i]);
+    return result;
   }
 
   /**
@@ -197,10 +231,10 @@ export class Type<TType extends ts.Type = ts.Type> {
   /** @internal */
   getPropertyOrThrow(nameOrFindFunction: string | ((declaration: Symbol) => boolean)): Symbol;
   getPropertyOrThrow(nameOrFindFunction: string | ((declaration: Symbol) => boolean)): Symbol {
-    return errors.throwIfNullOrUndefined(
-      this.getProperty(nameOrFindFunction),
-      () => getNotFoundErrorMessageForNameOrFindFunction("symbol property", nameOrFindFunction),
-    );
+    const property = this.getProperty(nameOrFindFunction);
+    if (property != null)
+      return property;
+    throw new errors.InvalidOperationError(getNotFoundErrorMessageForNameOrFindFunction("symbol property", nameOrFindFunction));
   }
 
   /**
@@ -216,14 +250,21 @@ export class Type<TType extends ts.Type = ts.Type> {
   /** @internal */
   getProperty(nameOrFindFunction: string | ((declaration: Symbol) => boolean)): Symbol | undefined;
   getProperty(nameOrFindFunction: string | ((declaration: Symbol) => boolean)): Symbol | undefined {
-    return getSymbolByNameOrFindFunction(this.getProperties(), nameOrFindFunction);
+    return this.#findProperty(this.compilerType.getProperties(), nameOrFindFunction);
   }
 
   /**
    * Gets the apparent properties of the type.
    */
   getApparentProperties(): Symbol[] {
-    return this.compilerType.getApparentProperties().map(s => this._context.compilerFactory.getSymbol(s));
+    const properties = this.compilerType.getApparentProperties();
+    if (properties.length === 0)
+      return [];
+    const { compilerFactory } = this._context;
+    const result = new Array<Symbol>(properties.length);
+    for (let i = 0; i < properties.length; i++)
+      result[i] = compilerFactory.getSymbol(properties[i]);
+    return result;
   }
 
   /**
@@ -241,9 +282,13 @@ export class Type<TType extends ts.Type = ts.Type> {
   /** @internal */
   getApparentPropertyOrThrow(nameOrFindFunction: string | ((declaration: Symbol) => boolean), message?: string | (() => string)): Symbol;
   getApparentPropertyOrThrow(nameOrFindFunction: string | ((declaration: Symbol) => boolean), message?: string | (() => string)): Symbol {
-    return errors.throwIfNullOrUndefined(
-      this.getApparentProperty(nameOrFindFunction),
-      message ?? (() => getNotFoundErrorMessageForNameOrFindFunction("apparent symbol property", nameOrFindFunction)),
+    const property = this.getApparentProperty(nameOrFindFunction);
+    if (property != null)
+      return property;
+    throw new errors.InvalidOperationError(
+      typeof message === "function"
+        ? message()
+        : message ?? getNotFoundErrorMessageForNameOrFindFunction("apparent symbol property", nameOrFindFunction),
     );
   }
 
@@ -257,7 +302,7 @@ export class Type<TType extends ts.Type = ts.Type> {
   /** @internal */
   getApparentProperty(nameOrFindFunction: string | ((declaration: Symbol) => boolean)): Symbol | undefined;
   getApparentProperty(nameOrFindFunction: string | ((declaration: Symbol) => boolean)): Symbol | undefined {
-    return getSymbolByNameOrFindFunction(this.getApparentProperties(), nameOrFindFunction);
+    return this.#findProperty(this.compilerType.getApparentProperties(), nameOrFindFunction);
   }
 
   /**
@@ -294,7 +339,14 @@ export class Type<TType extends ts.Type = ts.Type> {
    * Gets if the type is possibly null or undefined.
    */
   isNullable() {
-    return this.getUnionTypes().some(t => t.isNull() || t.isUndefined());
+    if (!this.isUnion())
+      return false;
+    const types = this.compilerType.types;
+    for (let i = 0; i < types.length; i++) {
+      if ((types[i].flags & (TypeFlags.Null | TypeFlags.Undefined)) !== 0)
+        return true;
+    }
+    return false;
   }
 
   /**
@@ -324,9 +376,12 @@ export class Type<TType extends ts.Type = ts.Type> {
    * Gets the symbol index type.
    */
   getSymbolIndexType(): Type | undefined {
-    const symbolIndexInfo = this._context.typeChecker.compilerObject.getIndexInfosOfType(this.compilerType)
-      .find(info => (info.keyType.flags & TypeFlags.ESSymbol) !== 0);
-    return symbolIndexInfo == null ? undefined : this._context.compilerFactory.getType(symbolIndexInfo.type);
+    const indexInfos = this._context.typeChecker.compilerObject.getIndexInfosOfType(this.compilerType);
+    for (let i = 0; i < indexInfos.length; i++) {
+      if ((indexInfos[i].keyType.flags & TypeFlags.ESSymbol) !== 0)
+        return this._context.compilerFactory.getType(indexInfos[i].type);
+    }
+    return undefined;
   }
 
   /**
@@ -435,12 +490,13 @@ export class Type<TType extends ts.Type = ts.Type> {
       return [];
 
     const declarations = tupleTarget.labeledElementDeclarations;
-    return tupleTarget.elementFlags.map((_, i) => {
+    const count = tupleTarget.elementFlags.length;
+    const result = new Array<string | undefined>(count);
+    for (let i = 0; i < count; i++) {
       const decl = declarations?.[i];
-      if (decl == null || !ts.isIdentifier(decl.name))
-        return undefined;
-      return ts.idText(decl.name);
-    });
+      result[i] = decl != null && ts.isIdentifier(decl.name) ? ts.idText(decl.name) : undefined;
+    }
+    return result;
   }
 
   /**
@@ -454,15 +510,19 @@ export class Type<TType extends ts.Type = ts.Type> {
       return [];
 
     const declarations = tupleTarget.labeledElementDeclarations;
-    return tupleTarget.elementFlags.map((_, i) => {
+    const count = tupleTarget.elementFlags.length;
+    const { compilerFactory } = this._context;
+    const result = new Array<NamedTupleMember | ParameterDeclaration | undefined>(count);
+    for (let i = 0; i < count; i++) {
       const decl = declarations?.[i];
-      if (decl == null || !ts.isIdentifier(decl.name) || (decl.flags & ts.NodeFlags.Synthesized) !== 0)
-        return undefined;
-      const sourceFile = this._context.compilerFactory.getSourceFileForNode(decl);
-      if (sourceFile == null)
-        return undefined;
-      return this._context.compilerFactory.getNodeFromCompilerNode(decl, sourceFile);
-    });
+      if (decl == null || !ts.isIdentifier(decl.name) || (decl.flags & ts.NodeFlags.Synthesized) !== 0) {
+        result[i] = undefined;
+        continue;
+      }
+      const sourceFile = compilerFactory.getSourceFileForNode(decl);
+      result[i] = sourceFile == null ? undefined : compilerFactory.getNodeFromCompilerNode(decl, sourceFile);
+    }
+    return result;
   }
 
   /**
@@ -472,7 +532,14 @@ export class Type<TType extends ts.Type = ts.Type> {
     if (!this.isUnion())
       return [];
 
-    return this.compilerType.types.map(t => this._context.compilerFactory.getType(t));
+    const types = this.compilerType.types;
+    if (types.length === 0)
+      return [];
+    const { compilerFactory } = this._context;
+    const result = new Array<Type>(types.length);
+    for (let i = 0; i < types.length; i++)
+      result[i] = compilerFactory.getType(types[i]);
+    return result;
   }
 
   /**
@@ -482,7 +549,14 @@ export class Type<TType extends ts.Type = ts.Type> {
     if (!this.isIntersection())
       return [];
 
-    return (this.compilerType as any as ts.IntersectionType).types.map(t => this._context.compilerFactory.getType(t));
+    const types = (this.compilerType as any as ts.IntersectionType).types;
+    if (types.length === 0)
+      return [];
+    const { compilerFactory } = this._context;
+    const result = new Array<Type>(types.length);
+    for (let i = 0; i < types.length; i++)
+      result[i] = compilerFactory.getType(types[i]);
+    return result;
   }
 
   /**
@@ -506,7 +580,14 @@ export class Type<TType extends ts.Type = ts.Type> {
     if (!this.isTemplateLiteral())
       return [];
 
-    return this.compilerType.types.map(t => this._context.compilerFactory.getType(t));
+    const types = this.compilerType.types;
+    if (types.length === 0)
+      return [];
+    const { compilerFactory } = this._context;
+    const result = new Array<Type>(types.length);
+    for (let i = 0; i < types.length; i++)
+      result[i] = compilerFactory.getType(types[i]);
+    return result;
   }
 
   /**
@@ -622,7 +703,7 @@ export class Type<TType extends ts.Type = ts.Type> {
    * Gets if this is a readonly array type (`ReadonlyArray<T>`).
    */
   isReadonlyArray(): boolean {
-    return this.isArray() && this.getSymbol()?.getName() === "ReadonlyArray";
+    return this.isArray() && this.compilerType.getSymbol()?.getName() === "ReadonlyArray";
   }
 
   /**
@@ -770,12 +851,12 @@ export class Type<TType extends ts.Type = ts.Type> {
       return this._context.typeChecker.compilerObject.getBaseTypeOfLiteralType(this.compilerType) === this.compilerType;
     }
 
-    const symbol = this.getSymbol();
+    const symbol = this.compilerType.getSymbol();
     if (symbol == null)
       return false;
 
-    const valueDeclaration = symbol.getValueDeclaration();
-    return valueDeclaration != null && Node.isEnumDeclaration(valueDeclaration);
+    const valueDeclaration = symbol.valueDeclaration;
+    return valueDeclaration != null && ts.isEnumDeclaration(valueDeclaration);
   }
 
   /**
@@ -897,6 +978,25 @@ export class Type<TType extends ts.Type = ts.Type> {
   }
 
   /** @internal */
+  #findProperty(properties: ts.Symbol[], nameOrFindFunction: string | ((declaration: Symbol) => boolean)): Symbol | undefined {
+    const { compilerFactory } = this._context;
+    if (typeof nameOrFindFunction === "string") {
+      for (let i = 0; i < properties.length; i++) {
+        if (properties[i].getName() === nameOrFindFunction)
+          return compilerFactory.getSymbol(properties[i]);
+      }
+      return undefined;
+    }
+
+    for (let i = 0; i < properties.length; i++) {
+      const symbol = compilerFactory.getSymbol(properties[i]);
+      if (nameOrFindFunction(symbol))
+        return symbol;
+    }
+    return undefined;
+  }
+
+  /** @internal */
   #hasTypeFlag(flag: TypeFlags) {
     return (this.compilerType.flags & flag) === flag;
   }
@@ -948,17 +1048,22 @@ interface InternalPropertyLookupCache {
 
 function getActiveUnionConstituents(checker: ts.TypeChecker, unionType: ts.UnionType): ts.Type[] {
   const neverType = checker.getNeverType();
-  const seen = new Set<ts.Type>();
+  const types = unionType.types;
+  const seen = types.length > 8 ? new Set<ts.Type>() : undefined;
   const constituents: ts.Type[] = [];
 
-  for (const constituent of unionType.types) {
-    const apparent = checker.getApparentType(constituent);
+  for (let i = 0; i < types.length; i++) {
+    const apparent = checker.getApparentType(types[i]);
     if ((apparent.flags & TypeFlags.Never) !== 0)
       continue;
     if ((apparent.flags & TypeFlags.Intersection) !== 0 && checker.isTypeAssignableTo(apparent, neverType))
       continue;
-    if (!seen.has(apparent)) {
-      seen.add(apparent);
+    if (seen != null) {
+      if (!seen.has(apparent)) {
+        seen.add(apparent);
+        constituents.push(apparent);
+      }
+    } else if (!constituents.includes(apparent)) {
       constituents.push(apparent);
     }
   }
@@ -1056,9 +1161,19 @@ function canInheritGlobalObjectProperty(checker: ts.TypeChecker, type: ts.Type, 
     }
 
     try {
-      if ((apparent.flags & TypeFlags.Intersection) !== 0)
-        return (apparent as ts.IntersectionType).types.some(t => canInheritGlobalObjectProperty(checker, t, visited));
-      return (apparent as ts.UnionType).types.every(t => canInheritGlobalObjectProperty(checker, t, visited));
+      const subTypes = (apparent as ts.UnionOrIntersectionType).types;
+      if ((apparent.flags & TypeFlags.Intersection) !== 0) {
+        for (let i = 0; i < subTypes.length; i++) {
+          if (canInheritGlobalObjectProperty(checker, subTypes[i], visited))
+            return true;
+        }
+        return false;
+      }
+      for (let i = 0; i < subTypes.length; i++) {
+        if (!canInheritGlobalObjectProperty(checker, subTypes[i], visited))
+          return false;
+      }
+      return true;
     } finally {
       visited.delete(apparent);
     }
@@ -1097,6 +1212,16 @@ function areSamePropertyType(a: ts.Type, b: ts.Type): boolean {
     const typesB = (regB as ts.UnionType).types;
     if (typesA.length !== typesB.length)
       return false;
+
+    let allMatchInOrder = true;
+    for (let i = 0; i < typesA.length; i++) {
+      if (getRegularType(typesA[i]) !== getRegularType(typesB[i])) {
+        allMatchInOrder = false;
+        break;
+      }
+    }
+    if (allMatchInOrder)
+      return true;
 
     const regularTypesA = new Set<ts.Type>();
     for (const type of typesA)
@@ -1168,8 +1293,14 @@ function isGenericType(checker: ts.TypeChecker, type: ts.Type, visited?: Set<ts.
       visited = new Set([type]);
     }
 
-    if ((type.flags & TypeFlags.UnionOrIntersection) !== 0)
-      return (type as ts.UnionOrIntersectionType).types.some(t => isGenericType(checker, t, visited));
+    if ((type.flags & TypeFlags.UnionOrIntersection) !== 0) {
+      const subTypes = (type as ts.UnionOrIntersectionType).types;
+      for (let i = 0; i < subTypes.length; i++) {
+        if (isGenericType(checker, subTypes[i], visited))
+          return true;
+      }
+      return false;
+    }
 
     const substitutionType = type as ts.SubstitutionType;
     return isGenericType(checker, substitutionType.baseType, visited)

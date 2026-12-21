@@ -4,6 +4,7 @@ import { ImportAttributeStructure, OptionalKind } from "../../../structures";
 import { CharCodes } from "../../../utils";
 import { EntityName } from "../aliases";
 import { Node } from "../common";
+import { isWhitespaceInRange } from "../general/helpers/whitespaceHelpers";
 import { NodeWithTypeArguments, TypeNode } from "./TypeNode";
 
 export class ImportTypeNode extends NodeWithTypeArguments<ts.ImportTypeNode> {
@@ -248,7 +249,7 @@ function getRemovalPosBeforeToken(previousNode: Node, token: Node): number {
   const prevEnd = previousNode.getEnd();
   const tokenStart = token.getStart();
   // remove all whitespace when there are no comments between the nodes; otherwise keep comments and newlines intact
-  if (fullText.slice(prevEnd, tokenStart).trim().length === 0)
+  if (isWhitespaceInRange(fullText, prevEnd, tokenStart))
     return prevEnd;
 
   let pos = tokenStart;

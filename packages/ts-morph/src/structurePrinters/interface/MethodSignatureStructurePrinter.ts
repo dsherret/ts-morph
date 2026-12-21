@@ -12,12 +12,15 @@ export class MethodSignatureStructurePrinter extends NodePrinter<OptionalKind<Me
   }
 
   protected printTextInternal(writer: CodeBlockWriter, structure: OptionalKind<MethodSignatureStructure>) {
-    this.factory.forJSDoc().printDocs(writer, structure.docs);
+    if (structure.docs != null && structure.docs.length > 0)
+      this.factory.forJSDoc().printDocs(writer, structure.docs);
     WriterUtils.writePropertyName(writer, structure.name);
     writer.conditionalWrite(structure.hasQuestionToken, "?");
-    this.factory.forTypeParameterDeclaration().printTextsWithBrackets(writer, structure.typeParameters);
+    if (structure.typeParameters != null && structure.typeParameters.length > 0)
+      this.factory.forTypeParameterDeclaration().printTextsWithBrackets(writer, structure.typeParameters);
     this.factory.forParameterDeclaration().printTextsWithParenthesis(writer, structure.parameters);
-    this.factory.forReturnTypedNode().printText(writer, structure);
+    if (structure.returnType != null)
+      this.factory.forReturnTypedNode().printText(writer, structure);
     writer.write(";");
   }
 }

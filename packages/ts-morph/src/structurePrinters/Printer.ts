@@ -23,12 +23,16 @@ export abstract class Printer<TStructure> {
   }
 
   protected getText(writer: CodeBlockWriter, textOrWriterFunc: string | WriterFunction) {
+    if (typeof textOrWriterFunc === "string" && !textOrWriterFunc.includes("\n"))
+      return textOrWriterFunc;
     const newWriter = this.getNewWriter(writer);
     this.printTextOrWriterFunc(newWriter, textOrWriterFunc);
     return newWriter.toString();
   }
 
   protected getTextWithQueuedChildIndentation(writer: CodeBlockWriter, textOrWriterFunc: string | WriterFunction) {
+    if (typeof textOrWriterFunc === "string" && !textOrWriterFunc.includes("\n"))
+      return textOrWriterFunc;
     const queuedChildIndentationWriter = this.getNewWriterWithQueuedChildIndentation(writer);
     this.printTextOrWriterFunc(queuedChildIndentationWriter, textOrWriterFunc);
     return queuedChildIndentationWriter.toString();

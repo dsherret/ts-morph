@@ -20,6 +20,7 @@ import { addParensToArrowFunctionIfNecessary } from "../base/helpers";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common/Node";
+import { isParameterPropertyCompilerNode } from "../name/helpers/compilerNodeNameHelpers";
 
 const createBase = <T extends typeof Node>(ctor: T) =>
   ChildOrderableNode(JSDocableNode(OverrideableNode(QuestionTokenableNode(DecoratableNode(ScopeableNode(ReadonlyableNode(ModifierableNode(
@@ -38,7 +39,7 @@ export class ParameterDeclaration extends ParameterDeclarationBase<ts.ParameterD
    * Gets if this is a property with a scope, readonly, or override keyword (found in class constructors).
    */
   isParameterProperty() {
-    return this.getScope() != null || this.isReadonly() || this.hasOverrideKeyword();
+    return isParameterPropertyCompilerNode(this.compilerNode);
   }
 
   /**

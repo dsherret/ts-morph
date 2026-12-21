@@ -2,7 +2,7 @@ import { ArrayUtils, errors, SyntaxKind, ts } from "@ts-morph/common";
 import { getEndIndexFromArray, getNodesToReturn, insertIntoCommaSeparatedNodes, verifyAndGetIndex } from "../../../manipulation";
 import { OptionalKind, ParameterDeclarationStructure, ParameteredNodeStructure } from "../../../structures";
 import { Constructor } from "../../../types";
-import { getNodeByNameOrFindFunction, getNotFoundErrorMessageForNameOrFindFunction } from "../../../utils";
+import { getNotFoundErrorMessageForNameOrFindFunction } from "../../../utils";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
@@ -63,18 +63,41 @@ export interface ParameteredNode {
 export function ParameteredNode<T extends Constructor<ParameteredNodeExtensionType>>(Base: T): Constructor<ParameteredNode> & T {
   return class extends Base implements ParameteredNode {
     getParameter(nameOrFindFunction: string | ((declaration: ParameterDeclaration) => boolean)): ParameterDeclaration | undefined {
-      return getNodeByNameOrFindFunction(this.getParameters(), nameOrFindFunction);
+      const parameters = this.compilerNode.parameters;
+      if (parameters.length === 0)
+        return undefined;
+
+      if (typeof nameOrFindFunction === "string") {
+        for (let i = 0; i < parameters.length; i++) {
+          if (bindingNameHasName(parameters[i].name, nameOrFindFunction))
+            return this._getNodeFromCompilerNode(parameters[i]);
+        }
+        return undefined;
+      }
+
+      for (let i = 0; i < parameters.length; i++) {
+        const param = this._getNodeFromCompilerNode(parameters[i]);
+        if (nameOrFindFunction(param))
+          return param;
+      }
+      return undefined;
     }
 
     getParameterOrThrow(nameOrFindFunction: string | ((declaration: ParameterDeclaration) => boolean)): ParameterDeclaration {
-      return errors.throwIfNullOrUndefined(
-        this.getParameter(nameOrFindFunction),
-        () => getNotFoundErrorMessageForNameOrFindFunction("parameter", nameOrFindFunction),
-      );
+      const param = this.getParameter(nameOrFindFunction);
+      if (param != null)
+        return param;
+      throw new errors.InvalidOperationError(getNotFoundErrorMessageForNameOrFindFunction("parameter", nameOrFindFunction));
     }
 
     getParameters() {
-      return this.compilerNode.parameters.map(p => this._getNodeFromCompilerNode(p));
+      const parameters = this.compilerNode.parameters;
+      if (parameters.length === 0)
+        return [];
+      const result = new Array<ParameterDeclaration>(parameters.length);
+      for (let i = 0; i < parameters.length; i++)
+        result[i] = this._getNodeFromCompilerNode(parameters[i]);
+      return result;
     }
 
     addParameter(structure: OptionalKind<ParameterDeclarationStructure>) {
@@ -132,9 +155,28 @@ export function ParameteredNode<T extends Constructor<ParameteredNodeExtensionTy
     }
 
     getStructure() {
+      const compilerParameters = this.compilerNode.parameters;
+      const parameters: ParameterDeclarationStructure[] = compilerParameters.length === 0
+        ? []
+        : new Array(compilerParameters.length);
+      for (let i = 0; i < compilerParameters.length; i++)
+        parameters[i] = this._getNodeFromCompilerNode(compilerParameters[i]).getStructure();
       return callBaseGetStructure<ParameteredNodeStructure>(Base.prototype, this, {
-        parameters: this.getParameters().map(p => p.getStructure()),
+        parameters,
       });
     }
   };
+}
+
+function bindingNameHasName(nameNode: ts.BindingName, name: string): boolean {
+  if (ts.isArrayBindingPattern(nameNode) || ts.isObjectBindingPattern(nameNode)) {
+    const elements = nameNode.elements;
+    for (let i = 0; i < elements.length; i++) {
+      const element = elements[i];
+      if (!ts.isOmittedExpression(element) && bindingNameHasName(element.name, name))
+        return true;
+    }
+    return false;
+  }
+  return nameNode.text === name;
 }

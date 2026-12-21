@@ -1,4 +1,4 @@
-import { errors, Memoize, ts } from "@ts-morph/common";
+import { errors, ts } from "@ts-morph/common";
 import { ProjectContext } from "../../../ProjectContext";
 import { CompletionEntry } from "./CompletionEntry";
 import { TextSpan } from "./TextSpan";
@@ -11,6 +11,10 @@ export class CompletionInfo {
   readonly #context: ProjectContext;
   /** @internal */
   readonly #compilerObject: ts.WithMetadata<ts.CompletionInfo>;
+  /** @internal */
+  #optionalReplacementSpan: TextSpan | null | undefined;
+  /** @internal */
+  #entries: CompletionEntry[] | undefined;
 
   /** @private */
   constructor(context: ProjectContext, compilerObject: ts.WithMetadata<ts.CompletionInfo>) {
@@ -61,10 +65,12 @@ export class CompletionInfo {
   /**
    * Gets the optional replacement span, if present.
    */
-  @Memoize
   getOptionalReplacementSpan(): TextSpan | undefined {
-    const span = this.compilerObject.optionalReplacementSpan;
-    return span == null ? undefined : new TextSpan(span);
+    if (this.#optionalReplacementSpan === undefined) {
+      const span = this.compilerObject.optionalReplacementSpan;
+      this.#optionalReplacementSpan = span == null ? null : new TextSpan(span);
+    }
+    return this.#optionalReplacementSpan ?? undefined;
   }
 
   /**
@@ -81,9 +87,15 @@ export class CompletionInfo {
   /**
    * Gets the completion entries.
    */
-  @Memoize
   getEntries(): CompletionEntry[] {
-    return this.compilerObject.entries.map(entry => new CompletionEntry(this.#context, entry));
+    if (this.#entries == null) {
+      const entries = this.compilerObject.entries;
+      const result = new Array<CompletionEntry>(entries.length);
+      for (let i = 0; i < entries.length; i++)
+        result[i] = new CompletionEntry(this.#context, entries[i]);
+      this.#entries = result;
+    }
+    return this.#entries;
   }
 
   /**

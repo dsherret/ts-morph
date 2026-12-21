@@ -37,19 +37,21 @@ export function InitializerExpressionGetableNode<T extends Constructor<Initializ
       return this.compilerNode.initializer != null;
     }
 
-    getInitializerIfKindOrThrow<TKind extends SyntaxKind>(kind: TKind, message?: string | (() => string)) {
-      return errors.throwIfNullOrUndefined(
-        this.getInitializerIfKind(kind),
-        message ?? `Expected to find an initializer of kind '${getSyntaxKindName(kind)}'.`,
+    getInitializerIfKindOrThrow<TKind extends SyntaxKind>(kind: TKind, message?: string | (() => string)): KindToExpressionMappings[TKind] {
+      const initializer = this.getInitializerIfKind(kind);
+      if (initializer != null)
+        return initializer;
+      throw new errors.InvalidOperationError(
+        typeof message === "function" ? message() : (message ?? `Expected to find an initializer of kind '${getSyntaxKindName(kind)}'.`),
         this,
       );
     }
 
     getInitializerIfKind<TKind extends SyntaxKind>(kind: TKind): KindToExpressionMappings[TKind] | undefined {
-      const initializer = this.getInitializer();
-      if (initializer != null && initializer.getKind() !== kind)
+      const initializer = this.compilerNode.initializer;
+      if (initializer == null || initializer.kind !== kind)
         return undefined;
-      return initializer as KindToExpressionMappings[TKind];
+      return this._getNodeFromCompilerNode(initializer) as KindToExpressionMappings[TKind];
     }
 
     getInitializerOrThrow(message?: string | (() => string)) {

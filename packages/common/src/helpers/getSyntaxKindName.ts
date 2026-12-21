@@ -16,7 +16,9 @@ function getKindCache() {
   kindCache = {};
 
   // some SyntaxKinds are repeated, so only use the first one
-  for (const name of Object.keys(ts.SyntaxKind).filter(k => isNaN(parseInt(k, 10)))) {
+  for (const name of Object.keys(ts.SyntaxKind)) {
+    if (!isNaN(parseInt(name, 10)))
+      continue;
     const value = (ts.SyntaxKind as any)[name] as number;
     if (kindCache[value] == null)
       kindCache[value] = name;

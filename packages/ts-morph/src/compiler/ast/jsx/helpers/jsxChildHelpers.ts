@@ -1,4 +1,4 @@
-import { errors } from "@ts-morph/common";
+import { errors, ts } from "@ts-morph/common";
 import { CodeBlockWriter } from "../../../../codeBlockWriter";
 import { insertIntoParentTextRange, verifyAndGetIndex } from "../../../../manipulation";
 import { printJsxBody } from "../../../../structurePrinters/jsx/printJsxBody";
@@ -22,10 +22,17 @@ type PreparedJsxChildItem =
  * @internal
  */
 export function getJsxChildren(parent: JsxElement | JsxFragment, options?: { includeTriviaWhiteSpaces?: boolean }): JsxChild[] {
-  const children = parent.compilerNode.children.map(c => parent._getNodeFromCompilerNode(c));
-  if (options?.includeTriviaWhiteSpaces === false)
-    return children.filter(c => !Node.isJsxText(c) || !c.containsOnlyTriviaWhiteSpaces());
-  return children;
+  const compilerChildren = parent.compilerNode.children;
+  if (options?.includeTriviaWhiteSpaces === false) {
+    const result: JsxChild[] = [];
+    for (let i = 0; i < compilerChildren.length; i++) {
+      const child = compilerChildren[i];
+      if (!isTriviaWhitespaceJsxText(child))
+        result.push(parent._getNodeFromCompilerNode(child));
+    }
+    return result;
+  }
+  return compilerChildren.map(c => parent._getNodeFromCompilerNode(c));
 }
 
 /**
@@ -36,7 +43,7 @@ export function addJsxChild(
   child: JsxChildStructure,
   options?: { useNewLines?: boolean },
 ): JsxChild {
-  return insertJsxChild(parent, getJsxChildren(parent, { includeTriviaWhiteSpaces: false }).length, child, options);
+  return insertJsxChild(parent, countMeaningfulJsxChildren(parent), child, options);
 }
 
 /**
@@ -47,7 +54,7 @@ export function addJsxChildren(
   children: ReadonlyArray<JsxChildStructure>,
   options?: { useNewLines?: boolean },
 ): JsxChild[] {
-  return insertJsxChildren(parent, getJsxChildren(parent, { includeTriviaWhiteSpaces: false }).length, children, options);
+  return insertJsxChildren(parent, countMeaningfulJsxChildren(parent), children, options);
 }
 
 /**
@@ -82,11 +89,22 @@ export function insertJsxChildren(
  */
 export function removeJsxChild(parent: JsxElement | JsxFragment, childOrIndex: JsxChild | number) {
   if (typeof childOrIndex === "number") {
-    const meaningfulChildren = getJsxChildren(parent, { includeTriviaWhiteSpaces: false });
-    if (meaningfulChildren.length === 0)
+    const count = countMeaningfulJsxChildren(parent);
+    if (count === 0)
       throw new errors.InvalidOperationError("Cannot remove a JSX child when none exist.");
-    const childToRemove = meaningfulChildren[verifyAndGetRemovalIndex(childOrIndex, meaningfulChildren.length)];
-    childToRemove.remove();
+    const targetIndex = verifyAndGetRemovalIndex(childOrIndex, count);
+    const compilerChildren = parent.compilerNode.children;
+    let meaningfulIndex = 0;
+    for (let i = 0; i < compilerChildren.length; i++) {
+      const child = compilerChildren[i];
+      if (isTriviaWhitespaceJsxText(child))
+        continue;
+      if (meaningfulIndex === targetIndex) {
+        parent._getNodeFromCompilerNode(child).remove();
+        return;
+      }
+      meaningfulIndex++;
+    }
     return;
   }
 
@@ -432,13 +450,21 @@ function getInsertedJsxChildren(
     return [];
 
   const fullText = parent._sourceFile.getFullText();
+  const sourceFile = parent._sourceFile.compilerNode;
   const [matchStart, matchEnd] = trimContentRange(fullText, contentStart, contentEnd, trimLeading, trimTrailing);
 
-  return getJsxChildren(parent, { includeTriviaWhiteSpaces: false }).filter(child => {
-    const childStart = getJsxChildStartAfterLeadingNewLine(child, fullText);
-    const childEnd = getJsxChildEndBeforeTrailingNewLine(child, fullText);
-    return childStart < matchEnd && childEnd > matchStart;
-  });
+  const result: JsxChild[] = [];
+  const compilerChildren = parent.compilerNode.children;
+  for (let i = 0; i < compilerChildren.length; i++) {
+    const child = compilerChildren[i];
+    if (isTriviaWhitespaceJsxText(child))
+      continue;
+    const childStart = getCompilerJsxChildStartAfterLeadingNewLine(child, fullText, sourceFile);
+    const childEnd = getCompilerJsxChildEndBeforeTrailingNewLine(child, fullText);
+    if (childStart < matchEnd && childEnd > matchStart)
+      result.push(parent._getNodeFromCompilerNode(child));
+  }
+  return result;
 }
 
 function trimContentRange(
@@ -467,11 +493,15 @@ function trimContentRange(
 }
 
 function getJsxChildEndBeforeTrailingNewLine(node: JsxChild, fullText: string): number {
-  const end = node.getEnd();
-  if (!Node.isJsxText(node))
+  return getCompilerJsxChildEndBeforeTrailingNewLine(node.compilerNode, fullText);
+}
+
+function getCompilerJsxChildEndBeforeTrailingNewLine(node: ts.JsxChild, fullText: string): number {
+  const end = node.end;
+  if (!ts.isJsxText(node))
     return end;
 
-  const pos = node.getPos();
+  const pos = node.pos;
   let lastNonWsEnd = pos;
   for (let i = end - 1; i >= pos; i--) {
     if (!isJsxWhitespace(fullText.charCodeAt(i))) {
@@ -490,11 +520,15 @@ function getJsxChildEndBeforeTrailingNewLine(node: JsxChild, fullText: string): 
 }
 
 function getJsxChildStartAfterLeadingNewLine(node: JsxChild, fullText: string): number {
-  if (!Node.isJsxText(node))
-    return node.getStart();
+  return getCompilerJsxChildStartAfterLeadingNewLine(node.compilerNode, fullText, node._sourceFile.compilerNode);
+}
 
-  const pos = node.getPos();
-  const end = node.getEnd();
+function getCompilerJsxChildStartAfterLeadingNewLine(node: ts.JsxChild, fullText: string, sourceFile: ts.SourceFile): number {
+  if (!ts.isJsxText(node))
+    return node.getStart(sourceFile);
+
+  const pos = node.pos;
+  const end = node.end;
   let firstNonWs = end;
   for (let i = pos; i < end; i++) {
     if (!isJsxWhitespace(fullText.charCodeAt(i))) {
@@ -509,6 +543,26 @@ function getJsxChildStartAfterLeadingNewLine(node: JsxChild, fullText: string): 
   }
 
   return pos;
+}
+
+function isTriviaWhitespaceJsxText(node: ts.JsxChild): boolean {
+  if (!ts.isJsxText(node))
+    return false;
+  // this is necessary for typescript < 3.4
+  const oldNode = node as { containsOnlyWhiteSpaces?: boolean };
+  if (typeof oldNode.containsOnlyWhiteSpaces === "boolean")
+    return oldNode.containsOnlyWhiteSpaces;
+  return node.containsOnlyTriviaWhiteSpaces;
+}
+
+function countMeaningfulJsxChildren(parent: JsxElement | JsxFragment): number {
+  const compilerChildren = parent.compilerNode.children;
+  let count = 0;
+  for (let i = 0; i < compilerChildren.length; i++) {
+    if (!isTriviaWhitespaceJsxText(compilerChildren[i]))
+      count++;
+  }
+  return count;
 }
 
 function trimSingleTrailingNewLine(text: string): string {

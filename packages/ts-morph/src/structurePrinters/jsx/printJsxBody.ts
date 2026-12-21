@@ -29,14 +29,24 @@ function printJsxChildrenBody(
   if (children.length === 0)
     return;
 
-  const hasGuaranteedNonEmpty = children.some(child => typeof child === "string" ? child.length > 0 : typeof child !== "function");
+  let hasGuaranteedNonEmpty = false;
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    if (typeof child === "string" ? child.length > 0 : typeof child !== "function") {
+      hasGuaranteedNonEmpty = true;
+      break;
+    }
+  }
+
+  const writerOptions = writer.getOptions();
 
   if (!hasGuaranteedNonEmpty) {
     const probedTexts: string[] = [];
-    for (const child of children) {
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i];
       if (typeof child === "string")
         continue;
-      const probeWriter = new CodeBlockWriter(writer.getOptions());
+      const probeWriter = new CodeBlockWriter(writerOptions);
       printTextFromStringOrWriter(probeWriter, child as WriterFunction);
       const text = probeWriter.toString();
       if (text.length > 0)
@@ -49,8 +59,11 @@ function printJsxChildrenBody(
     // call newLine() first so any queued indentation level is applied before computing childIndentLevel
     writer.newLine();
     const childIndentLevel = writer.getIndentationLevel() + 1;
-    const parts = probedTexts.map(text => formatInIsolatedWriter(writer, childIndentLevel, w => w.write(text))!);
-    insertBodyText(writer, parts.join(writer.getOptions().newLine));
+    for (let i = 0; i < probedTexts.length; i++) {
+      const text = probedTexts[i];
+      probedTexts[i] = formatStringInIsolatedWriter(writerOptions, childIndentLevel, text)!;
+    }
+    insertBodyText(writer, probedTexts.join(writerOptions.newLine));
     return;
   }
 
@@ -59,16 +72,20 @@ function printJsxChildrenBody(
   const childIndentLevel = writer.getIndentationLevel() + 1;
   const childPrinter = factory.forJsxChildDecider();
   const parts: string[] = [];
-  for (const child of children) {
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
     if (typeof child === "string" && child.length === 0)
       continue;
-    const text = formatInIsolatedWriter(writer, childIndentLevel, w => childPrinter.printText(w, child));
-    if (text != null)
-      parts.push(text);
+    const childWriter = new CodeBlockWriter(writerOptions);
+    childWriter.setIndentationLevel(childIndentLevel);
+    childPrinter.printText(childWriter, child);
+    const raw = childWriter.toString();
+    if (raw.length > 0)
+      parts.push(trimSingleTrailingNewLine(raw));
   }
 
   if (parts.length > 0)
-    insertBodyText(writer, parts.join(writer.getOptions().newLine));
+    insertBodyText(writer, parts.join(writerOptions.newLine));
 }
 
 function printJsxTextBody(writer: CodeBlockWriter, bodyText: string | WriterFunction) {
@@ -78,12 +95,13 @@ function printJsxTextBody(writer: CodeBlockWriter, bodyText: string | WriterFunc
 
     writer.newLine();
     const childIndentLevel = writer.getIndentationLevel() + 1;
-    const body = formatInIsolatedWriter(writer, childIndentLevel, w => w.write(bodyText))!;
+    const body = formatStringInIsolatedWriter(writer.getOptions(), childIndentLevel, bodyText)!;
     insertBodyText(writer, body);
     return;
   }
 
-  const probeWriter = new CodeBlockWriter(writer.getOptions());
+  const writerOptions = writer.getOptions();
+  const probeWriter = new CodeBlockWriter(writerOptions);
   printTextFromStringOrWriter(probeWriter, bodyText);
   const rawText = probeWriter.toString();
   if (rawText.length === 0)
@@ -91,18 +109,18 @@ function printJsxTextBody(writer: CodeBlockWriter, bodyText: string | WriterFunc
 
   writer.newLine();
   const childIndentLevel = writer.getIndentationLevel() + 1;
-  const body = formatInIsolatedWriter(writer, childIndentLevel, w => w.write(rawText))!;
+  const body = formatStringInIsolatedWriter(writerOptions, childIndentLevel, rawText)!;
   insertBodyText(writer, body);
 }
 
-function formatInIsolatedWriter(
-  parentWriter: CodeBlockWriter,
+function formatStringInIsolatedWriter(
+  writerOptions: ReturnType<CodeBlockWriter["getOptions"]>,
   indentLevel: number,
-  write: (writer: CodeBlockWriter) => void,
+  text: string,
 ): string | undefined {
-  const childWriter = new CodeBlockWriter(parentWriter.getOptions());
+  const childWriter = new CodeBlockWriter(writerOptions);
   childWriter.setIndentationLevel(indentLevel);
-  write(childWriter);
+  childWriter.write(text);
   const raw = childWriter.toString();
   if (raw.length === 0)
     return undefined;

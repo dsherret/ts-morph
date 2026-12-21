@@ -5,7 +5,6 @@ import {
   FileSystemHost,
   FileUtils,
   InMemoryFileSystemHost,
-  IterableUtils,
   matchGlobs,
   RealFileSystemHost,
   ResolutionHostFactory,
@@ -34,7 +33,7 @@ import { ManipulationSettings, ManipulationSettingsContainer } from "./options";
 import { ProjectContext } from "./ProjectContext";
 import { OptionalKind, SourceFileStructure } from "./structures";
 import { WriterFunction } from "./types";
-import { ModuleUtils } from "./utils";
+import { CharCodes, ModuleUtils } from "./utils";
 import { disposeSymbol } from "./utils/disposeSymbol";
 
 /** Options for creating a project. */
@@ -106,10 +105,13 @@ export class Project {
    * @param options - Optional options.
    */
   constructor(options: ProjectOptions = {}) {
-    verifyOptions();
+    if (options.fileSystem != null && options.useInMemoryFileSystem)
+      throw new errors.InvalidOperationError("Cannot provide a file system when specifying to use an in-memory file system.");
 
     // setup file system
-    const fileSystem = getFileSystem();
+    const fileSystem = options.useInMemoryFileSystem
+      ? new InMemoryFileSystemHost()
+      : options.fileSystem ?? new RealFileSystemHost();
     const fileSystemWrapper = new TransactionalFileSystem({
       fileSystem,
       skipLoadingLibFiles: options.skipLoadingLibFiles,
@@ -119,7 +121,11 @@ export class Project {
     // get tsconfig info
     const tsConfigResolver = options.tsConfigFilePath == null
       ? undefined
-      : new TsConfigResolver(fileSystemWrapper, fileSystemWrapper.getStandardizedAbsolutePath(options.tsConfigFilePath), getEncoding());
+      : new TsConfigResolver(
+        fileSystemWrapper,
+        fileSystemWrapper.getStandardizedAbsolutePath(options.tsConfigFilePath),
+        options.compilerOptions?.charset ?? "utf-8",
+      );
 
     // compiler options initialization
     const compilerOptionsContainer = new CompilerOptionsContainer(options.defaultCompilerOptions);
@@ -151,24 +157,6 @@ export class Project {
 
       if (!options.skipFileDependencyResolution)
         this.resolveSourceFileDependencies();
-    }
-
-    function verifyOptions() {
-      if (options.fileSystem != null && options.useInMemoryFileSystem)
-        throw new errors.InvalidOperationError("Cannot provide a file system when specifying to use an in-memory file system.");
-    }
-
-    function getFileSystem() {
-      if (options.useInMemoryFileSystem)
-        return new InMemoryFileSystemHost();
-      return options.fileSystem ?? new RealFileSystemHost();
-    }
-
-    function getEncoding() {
-      const defaultEncoding = "utf-8";
-      if (options.compilerOptions != null)
-        return options.compilerOptions.charset ?? defaultEncoding;
-      return defaultEncoding;
     }
   }
 
@@ -262,17 +250,17 @@ export class Project {
     message?: string | (() => string),
   ): SourceFile {
     const parsed = ModuleUtils.parseResolveModuleSpecifierOrThrowArgs(optionsOrMessage, message);
-    return errors.throwIfNullOrUndefined(
-      this.resolveModuleSpecifier(moduleSpecifier, parsed.options),
-      parsed.message ?? (() => {
-        if (parsed.options?.containingFile == null)
-          return `Could not resolve module specifier '${moduleSpecifier}'.`;
-        const containingFilePath = typeof parsed.options.containingFile === "string"
-          ? this._context.fileSystemWrapper.getStandardizedAbsolutePath(parsed.options.containingFile)
-          : parsed.options.containingFile.getFilePath();
-        return `Could not resolve module specifier '${moduleSpecifier}' from '${containingFilePath}'.`;
-      }),
-    );
+    const sourceFile = this.resolveModuleSpecifier(moduleSpecifier, parsed.options);
+    if (sourceFile != null)
+      return sourceFile;
+    if (parsed.message != null)
+      throw new errors.InvalidOperationError(typeof parsed.message === "string" ? parsed.message : parsed.message());
+    if (parsed.options?.containingFile == null)
+      throw new errors.InvalidOperationError(`Could not resolve module specifier '${moduleSpecifier}'.`);
+    const containingFilePath = typeof parsed.options.containingFile === "string"
+      ? this._context.fileSystemWrapper.getStandardizedAbsolutePath(parsed.options.containingFile)
+      : parsed.options.containingFile.getFilePath();
+    throw new errors.InvalidOperationError(`Could not resolve module specifier '${moduleSpecifier}' from '${containingFilePath}'.`);
   }
 
   /**
@@ -283,10 +271,10 @@ export class Project {
    * @param options - Options.
    * @skipOrThrowCheck
    */
-  addDirectoryAtPathIfExists(dirPath: string, options: DirectoryAddOptions = {}): Directory | undefined {
+  addDirectoryAtPathIfExists(dirPath: string, options?: DirectoryAddOptions): Directory | undefined {
     return this._context.directoryCoordinator.addDirectoryAtPathIfExists(
       this._context.fileSystemWrapper.getStandardizedAbsolutePath(dirPath),
-      { ...options, markInProject: true },
+      options != null ? { ...options, markInProject: true } : { markInProject: true },
     );
   }
 
@@ -298,10 +286,10 @@ export class Project {
    * @param options - Options.
    * @throws DirectoryNotFoundError when the directory does not exist.
    */
-  addDirectoryAtPath(dirPath: string, options: DirectoryAddOptions = {}): Directory {
+  addDirectoryAtPath(dirPath: string, options?: DirectoryAddOptions): Directory {
     return this._context.directoryCoordinator.addDirectoryAtPath(
       this._context.fileSystemWrapper.getStandardizedAbsolutePath(dirPath),
-      { ...options, markInProject: true },
+      options != null ? { ...options, markInProject: true } : { markInProject: true },
     );
   }
 
@@ -321,9 +309,15 @@ export class Project {
    * @param dirPath - Path to create the directory at.
    */
   getDirectoryOrThrow(dirPath: string, message?: string | (() => string)): Directory {
-    return errors.throwIfNullOrUndefined(
-      this.getDirectory(dirPath),
-      message ?? (() => `Could not find a directory at the specified path: ${this._context.fileSystemWrapper.getStandardizedAbsolutePath(dirPath)}`),
+    const directory = this.getDirectory(dirPath);
+    if (directory != null)
+      return directory;
+    throw new errors.InvalidOperationError(
+      message == null
+        ? `Could not find a directory at the specified path: ${this._context.fileSystemWrapper.getStandardizedAbsolutePath(dirPath)}`
+        : typeof message === "string"
+        ? message
+        : message(),
     );
   }
 
@@ -348,25 +342,13 @@ export class Project {
    * Gets the directories without a parent.
    */
   getRootDirectories() {
-    const { inProjectCoordinator } = this._context;
     const result: Directory[] = [];
 
-    for (const dir of this._context.compilerFactory.getOrphanDirectories()) {
-      for (const inProjectDir of findInProjectDirectories(dir))
-        result.push(inProjectDir);
-    }
+    const { inProjectCoordinator } = this._context;
+    for (const dir of this._context.compilerFactory.getOrphanDirectories())
+      collectInProjectRootDirectories(inProjectCoordinator, dir, result);
 
     return result;
-
-    function* findInProjectDirectories(dir: Directory): Iterable<Directory> {
-      if (inProjectCoordinator.isDirectoryInProject(dir)) {
-        yield dir;
-        return;
-      }
-
-      for (const childDir of dir._getDirectoriesIterator())
-        yield* findInProjectDirectories(childDir);
-    }
   }
 
   /**
@@ -447,7 +429,7 @@ export class Project {
     return this._context.compilerFactory.createSourceFile(
       this._context.fileSystemWrapper.getStandardizedAbsolutePath(filePath),
       sourceFileText ?? "",
-      { ...(options ?? {}), markInProject: true },
+      options != null ? { ...options, markInProject: true } : { markInProject: true },
     );
   }
 
@@ -506,30 +488,26 @@ export class Project {
    */
   getSourceFile(fileNameOrSearchFunction: string | ((file: SourceFile) => boolean)): SourceFile | undefined;
   getSourceFile(fileNameOrSearchFunction: string | ((file: SourceFile) => boolean)): SourceFile | undefined {
-    const filePathOrSearchFunction = getFilePathOrSearchFunction(this._context.fileSystemWrapper);
+    if (fileNameOrSearchFunction instanceof Function) {
+      for (const sourceFile of this.#getProjectSourceFilesByDirectoryDepth()) {
+        if (fileNameOrSearchFunction(sourceFile))
+          return sourceFile;
+      }
+      return undefined;
+    }
 
-    if (isStandardizedFilePath(filePathOrSearchFunction)) {
+    const fileNameOrPath = FileUtils.standardizeSlashes(fileNameOrSearchFunction);
+    if (FileUtils.pathIsAbsolute(fileNameOrPath) || fileNameOrPath.indexOf("/") >= 0) {
       // when a file path is specified, return even source files not in the project
-      return this._context.compilerFactory.getSourceFileFromCacheFromFilePath(filePathOrSearchFunction);
+      const filePath = this._context.fileSystemWrapper.getStandardizedAbsolutePath(fileNameOrPath);
+      return this._context.compilerFactory.getSourceFileFromCacheFromFilePath(filePath);
     }
 
-    return IterableUtils.find(this.#getProjectSourceFilesByDirectoryDepth(), filePathOrSearchFunction);
-
-    function getFilePathOrSearchFunction(fileSystemWrapper: TransactionalFileSystem): StandardizedFilePath | ((file: SourceFile) => boolean) {
-      if (fileNameOrSearchFunction instanceof Function)
-        return fileNameOrSearchFunction;
-
-      const fileNameOrPath = FileUtils.standardizeSlashes(fileNameOrSearchFunction);
-      if (FileUtils.pathIsAbsolute(fileNameOrPath) || fileNameOrPath.indexOf("/") >= 0)
-        return fileSystemWrapper.getStandardizedAbsolutePath(fileNameOrPath);
-      else
-        return def => FileUtils.pathEndsWith(def.getFilePath(), fileNameOrPath);
+    for (const sourceFile of this.#getProjectSourceFilesByDirectoryDepth()) {
+      if (FileUtils.pathEndsWith(sourceFile.getFilePath(), fileNameOrPath))
+        return sourceFile;
     }
-
-    // workaround to help the type checker figure this out
-    function isStandardizedFilePath(obj: any): obj is StandardizedFilePath {
-      return typeof obj === "string";
-    }
+    return undefined;
   }
 
   /**
@@ -550,23 +528,19 @@ export class Project {
     const { compilerFactory, fileSystemWrapper } = this._context;
     const sourceFiles = this.#getProjectSourceFilesByDirectoryDepth();
 
-    if (typeof globPatterns === "string" || globPatterns instanceof Array)
-      return Array.from(getFilteredSourceFiles());
-    else
-      return Array.from(sourceFiles);
+    if (typeof globPatterns === "string" || globPatterns instanceof Array) {
+      const sourceFilePaths: StandardizedFilePath[] = [];
+      for (const sourceFile of sourceFiles)
+        sourceFilePaths.push(sourceFile.getFilePath());
 
-    function* getFilteredSourceFiles() {
-      const sourceFilePaths = Array.from(getSourceFilePaths());
-      const matchedPaths = matchGlobs(sourceFilePaths, globPatterns!, fileSystemWrapper.getCurrentDirectory());
-
-      for (const matchedPath of matchedPaths)
-        yield compilerFactory.getSourceFileFromCacheFromFilePath(fileSystemWrapper.getStandardizedAbsolutePath(matchedPath))!;
-
-      function* getSourceFilePaths() {
-        for (const sourceFile of sourceFiles)
-          yield sourceFile.getFilePath();
-      }
+      const matchedPaths = matchGlobs(sourceFilePaths, globPatterns, fileSystemWrapper.getCurrentDirectory());
+      const result = new Array<SourceFile>(matchedPaths.length);
+      for (let i = 0; i < matchedPaths.length; i++)
+        result[i] = compilerFactory.getSourceFileFromCacheFromFilePath(fileSystemWrapper.getStandardizedAbsolutePath(matchedPaths[i]))!;
+      return result;
     }
+
+    return Array.from(sourceFiles);
   }
 
   /** @internal */
@@ -593,7 +567,12 @@ export class Project {
    */
   getAmbientModule(moduleName: string) {
     moduleName = normalizeAmbientModuleName(moduleName);
-    return this.getAmbientModules().find(s => s.getName() === moduleName);
+    const ambientModules = this.getAmbientModules();
+    for (let i = 0; i < ambientModules.length; i++) {
+      if (ambientModules[i].getName() === moduleName)
+        return ambientModules[i];
+    }
+    return undefined;
   }
 
   /**
@@ -601,9 +580,15 @@ export class Project {
    * @param moduleName - The ambient module name with or without quotes.
    */
   getAmbientModuleOrThrow(moduleName: string, message?: string | (() => string)) {
-    return errors.throwIfNullOrUndefined(
-      this.getAmbientModule(moduleName),
-      message ?? (() => `Could not find ambient module with name: ${normalizeAmbientModuleName(moduleName)}`),
+    const ambientModule = this.getAmbientModule(moduleName);
+    if (ambientModule != null)
+      return ambientModule;
+    throw new errors.InvalidOperationError(
+      message == null
+        ? `Could not find ambient module with name: ${normalizeAmbientModuleName(moduleName)}`
+        : typeof message === "string"
+        ? message
+        : message(),
     );
   }
 
@@ -619,7 +604,13 @@ export class Project {
    */
   async save() {
     await this._context.fileSystemWrapper.flush();
-    await Promise.all(this.#getUnsavedSourceFiles().map(f => f.save()));
+    const saveTasks: Promise<void>[] = [];
+    for (const sourceFile of this._context.compilerFactory.getSourceFilesByDirectoryDepth()) {
+      if (!sourceFile.isSaved())
+        saveTasks.push(sourceFile.save());
+    }
+    if (saveTasks.length > 0)
+      await Promise.all(saveTasks);
   }
 
   /**
@@ -632,8 +623,10 @@ export class Project {
     // sidenote: I wish I could do something like in c# where I do this all asynchronously then
     // wait synchronously on the task. It would not be as bad as this is performance wise. Maybe there
     // is a way, but people just shouldn't be using this method unless they're really lazy.
-    for (const file of this.#getUnsavedSourceFiles())
-      file.saveSync();
+    for (const file of this._context.compilerFactory.getSourceFilesByDirectoryDepth()) {
+      if (!file.isSaved())
+        file.saveSync();
+    }
   }
 
   /**
@@ -642,18 +635,6 @@ export class Project {
    */
   enableLogging(enabled = true) {
     this._context.logger.setEnabled(enabled);
-  }
-
-  /** @internal */
-  #getUnsavedSourceFiles() {
-    return Array.from(getUnsavedIterator(this._context.compilerFactory.getSourceFilesByDirectoryDepth()));
-
-    function* getUnsavedIterator(sourceFiles: IterableIterator<SourceFile>) {
-      for (const sourceFile of sourceFiles) {
-        if (!sourceFile.isSaved())
-          yield sourceFile;
-      }
-    }
   }
 
   /**
@@ -814,12 +795,22 @@ export class Project {
   }
 }
 
+function collectInProjectRootDirectories(inProjectCoordinator: ProjectContext["inProjectCoordinator"], dir: Directory, result: Directory[]) {
+  if (inProjectCoordinator.isDirectoryInProject(dir)) {
+    result.push(dir);
+    return;
+  }
+
+  for (const childDir of dir._getDirectoriesIterator())
+    collectInProjectRootDirectories(inProjectCoordinator, childDir, result);
+}
+
 function normalizeAmbientModuleName(moduleName: string) {
-  if (isQuote(moduleName[0]) && isQuote(moduleName[moduleName.length - 1]))
+  if (moduleName.length > 0 && isQuoteCharCode(moduleName.charCodeAt(0)) && isQuoteCharCode(moduleName.charCodeAt(moduleName.length - 1)))
     moduleName = moduleName.substring(1, moduleName.length - 1);
   return `"${moduleName}"`;
+}
 
-  function isQuote(char: string) {
-    return char === `"` || char === "'";
-  }
+function isQuoteCharCode(charCode: number) {
+  return charCode === CharCodes.DOUBLE_QUOTE || charCode === CharCodes.SINGLE_QUOTE;
 }

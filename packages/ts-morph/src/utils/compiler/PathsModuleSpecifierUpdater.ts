@@ -91,10 +91,10 @@ export class PathsModuleSpecifierUpdater {
   readonly #movedFileOldInfos: ReadonlyMap<SourceFile, MovedFileOldInfo>;
   readonly #moduleResolutionHost: ts.ModuleResolutionHost | undefined;
   readonly #moduleResolutionCache: ts.ModuleResolutionCache | undefined;
-  readonly #singleFileHosts = new Map<string, ts.ModuleResolutionHost>();
-  readonly #oldPathsVerificationCache = new Map<string, boolean>();
-  readonly #postMovePackageJsonScopeCache = new Map<string, PackageJsonScope | null>();
-  readonly #oldPackageJsonScopeCache = new Map<string, PackageJsonScope | null>();
+  #singleFileHosts: Map<string, ts.ModuleResolutionHost> | undefined;
+  #oldPathsVerificationCache: Map<string, boolean> | undefined;
+  #postMovePackageJsonScopeCache: Map<string, PackageJsonScope | null> | undefined;
+  #oldPackageJsonScopeCache: Map<string, PackageJsonScope | null> | undefined;
 
   constructor(context: ProjectContext, movedFileOldInfos: ReadonlyMap<SourceFile, MovedFileOldInfo>) {
     this.#context = context;
@@ -140,7 +140,7 @@ export class PathsModuleSpecifierUpdater {
       this.#compilerOptions,
       moduleResolutionHost,
       this.#isCaseSensitive,
-      this.#postMovePackageJsonScopeCache,
+      this.#postMovePackageJsonScopeCache ??= new Map(),
       this.#moduleResolutionCache?.getPackageJsonInfoCache(),
     );
     const oldImporterInfo = this.#movedFileOldInfos.get(importer);
@@ -152,7 +152,7 @@ export class PathsModuleSpecifierUpdater {
         this.#compilerOptions,
         this.#context.getModuleResolutionHost(),
         this.#isCaseSensitive,
-        this.#oldPackageJsonScopeCache,
+        this.#oldPackageJsonScopeCache ??= new Map(),
         undefined,
         {
           filePath: oldImporterInfo.oldFilePath,
@@ -173,8 +173,8 @@ export class PathsModuleSpecifierUpdater {
       this.#context.fileSystemWrapper,
       this.#isCaseSensitive,
       hasCustomResolutionHost,
-      this.#singleFileHosts,
-      this.#oldPathsVerificationCache,
+      this.#singleFileHosts ??= new Map(),
+      this.#oldPathsVerificationCache ??= new Map(),
     );
     if (oldMatch == null)
       return undefined;
@@ -503,7 +503,7 @@ function doesCandidateBasePathMatchFile(
 
   const suffixes = moduleSuffixes != null && moduleSuffixes.length > 0
     ? moduleSuffixes.map(s => canonicalizePath(s, isCaseSensitive))
-    : [""];
+    : EMPTY_SUFFIX_ARRAY;
   const canonTargetDir = canonicalizePath(FileUtils.getDirPath(targetFilePath), isCaseSensitive);
   const canonTargetBase = canonicalizePath(FileUtils.getBaseName(targetFilePath), isCaseSensitive);
 
@@ -1310,26 +1310,37 @@ function getIndexFileDirPath(
   return undefined;
 }
 
+const EMPTY_SUFFIX_ARRAY: ReadonlyArray<string> = [""];
+const MAPPED_JS_EXTENSIONS: ReadonlyArray<string> = [".ts", ".tsx", ".d.ts", ".js", ".jsx"];
+const MAPPED_JSX_EXTENSIONS: ReadonlyArray<string> = [".tsx", ".ts", ".d.ts", ".jsx"];
+const MAPPED_MJS_EXTENSIONS: ReadonlyArray<string> = [".mts", ".d.mts", ".mjs"];
+const MAPPED_CJS_EXTENSIONS: ReadonlyArray<string> = [".cts", ".d.cts", ".cjs"];
+const MAPPED_TS_EXTENSIONS: ReadonlyArray<string> = [".ts", ".d.ts"];
+const MAPPED_TSX_EXTENSIONS: ReadonlyArray<string> = [".tsx", ".d.ts"];
+const MAPPED_MTS_EXTENSIONS: ReadonlyArray<string> = [".mts", ".d.mts"];
+const MAPPED_CTS_EXTENSIONS: ReadonlyArray<string> = [".cts", ".d.cts"];
+const MAPPED_JSON_EXTENSIONS: ReadonlyArray<string> = [".json"];
+
 function getMappedModuleExtensions(ext: string): ReadonlyArray<string> | undefined {
   switch (ext) {
     case "js":
-      return [".ts", ".tsx", ".d.ts", ".js", ".jsx"];
+      return MAPPED_JS_EXTENSIONS;
     case "jsx":
-      return [".tsx", ".ts", ".d.ts", ".jsx"];
+      return MAPPED_JSX_EXTENSIONS;
     case "mjs":
-      return [".mts", ".d.mts", ".mjs"];
+      return MAPPED_MJS_EXTENSIONS;
     case "cjs":
-      return [".cts", ".d.cts", ".cjs"];
+      return MAPPED_CJS_EXTENSIONS;
     case "ts":
-      return [".ts", ".d.ts"];
+      return MAPPED_TS_EXTENSIONS;
     case "tsx":
-      return [".tsx", ".d.ts"];
+      return MAPPED_TSX_EXTENSIONS;
     case "mts":
-      return [".mts", ".d.mts"];
+      return MAPPED_MTS_EXTENSIONS;
     case "cts":
-      return [".cts", ".d.cts"];
+      return MAPPED_CTS_EXTENSIONS;
     case "json":
-      return [".json"];
+      return MAPPED_JSON_EXTENSIONS;
     default:
       return undefined;
   }

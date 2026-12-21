@@ -9,7 +9,7 @@ import {
   StructureKind,
 } from "../../../structures";
 import { WriterFunction } from "../../../types";
-import { getNodeByNameOrFindFunction, getNotFoundErrorMessageForNameOrFindFunction, ModuleUtils } from "../../../utils";
+import { getNotFoundErrorMessageForNameOrFindFunction, ModuleUtils } from "../../../utils";
 import { JSDocableNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
@@ -24,7 +24,7 @@ export const ImportDeclarationBase = JSDocableNode(Statement);
 export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaration> {
   /** Gets if this import declaration is type only. */
   isTypeOnly() {
-    return this.getImportClause()?.isTypeOnly() ?? false;
+    return this.compilerNode.importClause?.phaseModifier === SyntaxKind.TypeKeyword;
   }
 
   /** Sets if this import declaration is type only. */
@@ -43,7 +43,7 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
 
   /** Gets if this import declaration has a `defer` phase modifier. */
   isDeferred() {
-    return this.getImportClause()?.isDeferred() ?? false;
+    return this.compilerNode.importClause?.phaseModifier === SyntaxKind.DeferKeyword;
   }
 
   /**
@@ -65,7 +65,7 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
 
   /** Gets the phase modifier of the import declaration. */
   getPhaseModifier(): ImportPhaseModifierSyntaxKind | undefined {
-    return this.getImportClause()?.getPhaseModifier();
+    return this.compilerNode.importClause?.phaseModifier;
   }
 
   /**
@@ -98,7 +98,10 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
    * Gets the module specifier string literal value.
    */
   getModuleSpecifierValue() {
-    return this.getModuleSpecifier().getLiteralValue();
+    const moduleSpecifier = this.compilerNode.moduleSpecifier;
+    if (!ts.isStringLiteral(moduleSpecifier))
+      throw new errors.InvalidOperationError("Expected the module specifier to be a string literal.");
+    return moduleSpecifier.text;
   }
 
   /**
@@ -198,7 +201,7 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
    * Gets the default import or returns undefined if it doesn't exist.
    */
   getDefaultImport() {
-    return this.getImportClause()?.getDefaultImport() ?? undefined; // bug in compiler, shouldn't need this null coalescing
+    return this._getNodeFromCompilerNodeIfExists(this.compilerNode.importClause?.name);
   }
 
   /**
@@ -216,7 +219,7 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
       return this;
     }
 
-    if (this.getNamedImports().length > 0)
+    if (getNamedImportsCount(this) > 0)
       throw new errors.InvalidOperationError("Cannot add a namespace import to an import declaration that has named imports.");
 
     const importClause = this.getImportClause();
@@ -343,7 +346,10 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
    * Gets the namespace import identifier, if it exists.
    */
   getNamespaceImport() {
-    return this.getImportClause()?.getNamespaceImport() ?? undefined; // bug in compiler, shouldn't need the ??
+    const namedBindings = this.compilerNode.importClause?.namedBindings;
+    if (namedBindings == null || !ts.isNamespaceImport(namedBindings))
+      return undefined;
+    return this._getNodeFromCompilerNode(namedBindings.name);
   }
 
   /**
@@ -359,7 +365,7 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
    * @param namedImport - Structures, names, or writer function to write the named import with.
    */
   addNamedImports(namedImports: ReadonlyArray<OptionalKind<ImportSpecifierStructure> | string | WriterFunction> | WriterFunction) {
-    return this.insertNamedImports(this.getNamedImports().length, namedImports);
+    return this.insertNamedImports(getNamedImportsCount(this), namedImports);
   }
 
   /**
@@ -448,7 +454,26 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
   /** @internal */
   getNamedImport(nameOrFindFunction: string | ((importSpecifier: ImportSpecifier) => boolean)): ImportSpecifier | undefined;
   getNamedImport(nameOrFindFunction: string | ((importSpecifier: ImportSpecifier) => boolean)): ImportSpecifier | undefined {
-    return getNodeByNameOrFindFunction(this.getNamedImports(), nameOrFindFunction);
+    const namedBindings = this.compilerNode.importClause?.namedBindings;
+    if (namedBindings == null || !ts.isNamedImports(namedBindings))
+      return undefined;
+
+    const elements = namedBindings.elements;
+    if (typeof nameOrFindFunction === "string") {
+      for (let i = 0; i < elements.length; i++) {
+        const element = elements[i];
+        if ((element.propertyName ?? element.name).text === nameOrFindFunction)
+          return this._getNodeFromCompilerNode(element);
+      }
+      return undefined;
+    }
+
+    for (let i = 0; i < elements.length; i++) {
+      const node = this._getNodeFromCompilerNode(elements[i]);
+      if (nameOrFindFunction(node))
+        return node;
+    }
+    return undefined;
   }
 
   /**
@@ -478,7 +503,10 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
    * Gets the named imports.
    */
   getNamedImports(): ImportSpecifier[] {
-    return this.getImportClause()?.getNamedImports() ?? [];
+    const namedBindings = this.compilerNode.importClause?.namedBindings;
+    if (namedBindings == null || !ts.isNamedImports(namedBindings))
+      return [];
+    return namedBindings.elements.map(e => this._getNodeFromCompilerNode(e));
   }
 
   /**
@@ -504,7 +532,7 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
 
     // ex. import { Export1 } from "module-name";
     if (importClause.isTypeOnly()) {
-      if (this.getNamedImports().length === 0)
+      if (getNamedImportsCount(this) === 0)
         return this;
       insertIntoParentTextRange({
         parent: importClause,
@@ -621,19 +649,21 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
    * Gets the structure equivalent to this node.
    */
   getStructure(): ImportDeclarationStructure {
-    const namespaceImport = this.getNamespaceImport();
-    const defaultImport = this.getDefaultImport();
-    const attributes = this.getAttributes();
+    const importClause = this.compilerNode.importClause;
+    const namedBindings = importClause?.namedBindings;
+    const attributes = this.compilerNode.attributes;
+    const defaultImport = importClause?.name;
+    const namespaceImport = namedBindings != null && ts.isNamespaceImport(namedBindings) ? namedBindings.name : undefined;
 
     return callBaseGetStructure<ImportDeclarationSpecificStructure>(ImportDeclarationBase.prototype, this, {
       kind: StructureKind.ImportDeclaration,
       isTypeOnly: this.isTypeOnly(),
       isDeferred: this.isDeferred(),
-      defaultImport: defaultImport ? defaultImport.getText() : undefined,
-      moduleSpecifier: this.getModuleSpecifier().getLiteralText(),
+      defaultImport: defaultImport?.text,
+      moduleSpecifier: this.getModuleSpecifierValue(),
       namedImports: this.getNamedImports().map(node => node.getStructure()),
-      namespaceImport: namespaceImport ? namespaceImport.getText() : undefined,
-      attributes: attributes ? attributes.getElements().map(e => e.getStructure()) : undefined,
+      namespaceImport: namespaceImport?.text,
+      attributes: attributes ? attributes.elements.map(e => this._getNodeFromCompilerNode(e).getStructure()) : undefined,
     });
   }
 }
@@ -661,7 +691,7 @@ function validateSetStructure(node: ImportDeclaration, structure: Partial<Import
     ? true
     : structure.hasOwnProperty(nameof(structure, "namedImports"))
     ? false
-    : node.getNamedImports().length > 0;
+    : getNamedImportsCount(node) > 0;
 
   if (!hasNamespaceImport) {
     if (!hasDefaultImport && !hasNamedImports && node.getImportClause() == null)
@@ -727,6 +757,11 @@ function setEmptyNamedImport(node: ImportDeclaration) {
     });
     return;
   }
+}
+
+function getNamedImportsCount(node: ImportDeclaration) {
+  const namedBindings = node.compilerNode.importClause?.namedBindings;
+  return namedBindings != null && ts.isNamedImports(namedBindings) ? namedBindings.elements.length : 0;
 }
 
 function getErrorWhenNamespaceImportsExist() {

@@ -11,12 +11,15 @@ export class ConstructSignatureDeclarationStructurePrinter extends NodePrinter<O
   }
 
   protected printTextInternal(writer: CodeBlockWriter, structure: OptionalKind<ConstructSignatureDeclarationStructure>) {
-    this.factory.forJSDoc().printDocs(writer, structure.docs);
+    if (structure.docs != null && structure.docs.length > 0)
+      this.factory.forJSDoc().printDocs(writer, structure.docs);
 
     writer.write("new");
-    this.factory.forTypeParameterDeclaration().printTextsWithBrackets(writer, structure.typeParameters);
+    if (structure.typeParameters != null && structure.typeParameters.length > 0)
+      this.factory.forTypeParameterDeclaration().printTextsWithBrackets(writer, structure.typeParameters);
     this.factory.forParameterDeclaration().printTextsWithParenthesis(writer, structure.parameters);
-    this.factory.forReturnTypedNode().printText(writer, structure);
+    if (structure.returnType != null)
+      this.factory.forReturnTypedNode().printText(writer, structure);
     writer.write(";");
   }
 }

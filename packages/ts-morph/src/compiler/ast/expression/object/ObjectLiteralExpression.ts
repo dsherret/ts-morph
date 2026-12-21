@@ -1,4 +1,4 @@
-import { ArrayUtils, errors, nameof, StringUtils, SyntaxKind, ts } from "@ts-morph/common";
+import { ArrayUtils, errors, StringUtils, SyntaxKind, ts } from "@ts-morph/common";
 import { getNodesToReturn, insertIntoCommaSeparatedNodes, isOnlyTrivia, verifyAndGetIndex } from "../../../../manipulation";
 import { CommaNewLineSeparatedStructuresPrinter, CommaSeparatedStructuresPrinter, Printer } from "../../../../structurePrinters";
 import {
@@ -16,6 +16,7 @@ import { getNotFoundErrorMessageForNameOrFindFunction } from "../../../../utils"
 import { ObjectLiteralElementLike } from "../../aliases";
 import { GetAccessorDeclaration, MethodDeclaration, SetAccessorDeclaration } from "../../class";
 import { Node } from "../../common";
+import { compilerNodeTextEquals } from "../../name/helpers/compilerNodeNameHelpers";
 import { ExtendedParser } from "../../utils";
 import { PrimaryExpression } from "../PrimaryExpression";
 import { CommentObjectLiteralElement } from "./CommentObjectLiteralElement";
@@ -55,18 +56,23 @@ export class ObjectLiteralExpression extends ObjectLiteralExpressionBase<ts.Obje
   /** @internal */
   getProperty(nameOrFindFunction: string | ((property: ObjectLiteralElementLike) => boolean)): ObjectLiteralElementLike | undefined;
   getProperty(nameOrFindFunction: string | ((property: ObjectLiteralElementLike) => boolean)): ObjectLiteralElementLike | undefined {
-    let findFunc: (property: ObjectLiteralElementLike) => boolean;
+    const properties = this.compilerNode.properties;
     if (typeof nameOrFindFunction === "string") {
-      findFunc = prop => {
-        if ((prop as any)[nameof<PropertyAssignment>("getName")] == null)
-          return false;
-        return (prop as PropertyAssignment).getName() === nameOrFindFunction;
-      };
-    } else {
-      findFunc = nameOrFindFunction;
+      const sourceFile = this._sourceFile.compilerNode;
+      for (let i = 0; i < properties.length; i++) {
+        const prop = properties[i];
+        if (prop.kind !== SyntaxKind.SpreadAssignment && compilerNodeTextEquals(prop.name, nameOrFindFunction, sourceFile))
+          return this._getNodeFromCompilerNode(prop) as ObjectLiteralElementLike;
+      }
+      return undefined;
     }
 
-    return this.getProperties().find(findFunc);
+    for (let i = 0; i < properties.length; i++) {
+      const prop = this._getNodeFromCompilerNode(properties[i]) as ObjectLiteralElementLike;
+      if (nameOrFindFunction(prop))
+        return prop;
+    }
+    return undefined;
   }
 
   /**
@@ -513,20 +519,29 @@ function getUseNewLines(
   if (properties.length === 0)
     return true;
 
-  const nonCommentProperties = properties.filter(p => !Node.isCommentNode(p));
-  if (nonCommentProperties.length === 0)
-    return node.getStartLineNumber() !== node.getEndLineNumber();
-  if (nonCommentProperties.length === 1) {
-    return nonCommentProperties[0].getStartLineNumber() !== node.getStartLineNumber()
-      || nonCommentProperties[0].getEndLineNumber() !== node.getEndLineNumber();
+  let firstNonComment: ObjectLiteralElementLike | undefined;
+  let previousEndLine = -1;
+  let nonCommentCount = 0;
+  for (let i = 0; i < properties.length; i++) {
+    const p = properties[i];
+    if (Node.isCommentNode(p))
+      continue;
+    if (nonCommentCount === 0) {
+      firstNonComment = p;
+      previousEndLine = p.getEndLineNumber();
+    } else {
+      if (previousEndLine === p.getStartLineNumber())
+        return false;
+      previousEndLine = p.getEndLineNumber();
+    }
+    nonCommentCount++;
   }
 
-  let previousEndLine = nonCommentProperties[0].getEndLineNumber();
-  for (let i = 1; i < nonCommentProperties.length; i++) {
-    const currentStartLine = nonCommentProperties[i].getStartLineNumber();
-    if (previousEndLine === currentStartLine)
-      return false;
-    previousEndLine = nonCommentProperties[i].getEndLineNumber();
+  if (nonCommentCount === 0)
+    return node.getStartLineNumber() !== node.getEndLineNumber();
+  if (nonCommentCount === 1) {
+    return firstNonComment!.getStartLineNumber() !== node.getStartLineNumber()
+      || firstNonComment!.getEndLineNumber() !== node.getEndLineNumber();
   }
   return true;
 }

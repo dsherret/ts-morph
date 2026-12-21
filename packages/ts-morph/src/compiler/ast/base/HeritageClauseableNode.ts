@@ -26,19 +26,33 @@ export function HeritageClauseableNode<T extends Constructor<HeritageClauseableN
   return class extends Base implements HeritageClauseableNode {
     getHeritageClauses(): HeritageClause[] {
       const heritageClauses = this.compilerNode.heritageClauses;
-      return heritageClauses?.map(c => this._getNodeFromCompilerNode(c)) ?? [];
+      if (heritageClauses == null || heritageClauses.length === 0)
+        return [];
+      const result = new Array<HeritageClause>(heritageClauses.length);
+      for (let i = 0; i < heritageClauses.length; i++)
+        result[i] = this._getNodeFromCompilerNode(heritageClauses[i]);
+      return result;
     }
 
-    getHeritageClauseByKindOrThrow(kind: SyntaxKind.ExtendsKeyword | SyntaxKind.ImplementsKeyword, message?: string | (() => string)) {
-      return errors.throwIfNullOrUndefined(
-        this.getHeritageClauseByKind(kind),
-        message ?? (() => `Expected to have heritage clause of kind ${getSyntaxKindName(kind)}.`),
+    getHeritageClauseByKindOrThrow(kind: SyntaxKind.ExtendsKeyword | SyntaxKind.ImplementsKeyword, message?: string | (() => string)): HeritageClause {
+      const clause = this.getHeritageClauseByKind(kind);
+      if (clause != null)
+        return clause;
+      throw new errors.InvalidOperationError(
+        typeof message === "function" ? message() : (message ?? `Expected to have heritage clause of kind ${getSyntaxKindName(kind)}.`),
         this,
       );
     }
 
     getHeritageClauseByKind(kind: SyntaxKind.ExtendsKeyword | SyntaxKind.ImplementsKeyword) {
-      return this.getHeritageClauses().find(c => c.compilerNode.token === kind);
+      const heritageClauses = this.compilerNode.heritageClauses;
+      if (heritageClauses != null) {
+        for (let i = 0; i < heritageClauses.length; i++) {
+          if (heritageClauses[i].token === kind)
+            return this._getNodeFromCompilerNode(heritageClauses[i]);
+        }
+      }
+      return undefined;
     }
   };
 }

@@ -46,7 +46,12 @@ export class MemoryEmitResult extends EmitResult {
    */
   saveFiles() {
     const fileSystem = this._context.fileSystemWrapper;
-    const promises = this.#files.map(f => fileSystem.writeFile(f.filePath, f.writeByteOrderMark ? "\uFEFF" + f.text : f.text));
+    const files = this.#files;
+    const promises = new Array<Promise<void>>(files.length);
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      promises[i] = fileSystem.writeFile(f.filePath, f.writeByteOrderMark ? "\uFEFF" + f.text : f.text);
+    }
     return Promise.all(promises);
   }
 

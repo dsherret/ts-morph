@@ -4,6 +4,8 @@ import { NodeHandlerFactory } from "../nodeHandlers";
 import { ChangingChildOrderTextManipulator, ChangingCommaSeparatedChildOrderTextManipulator } from "../textManipulators";
 import { doManipulation } from "./doManipulation";
 
+const nodeHandlerFactory = new NodeHandlerFactory();
+
 export interface ChangeChildOrderOptions<TParentNode extends Node> {
   parent: TParentNode;
   getSiblingFormatting: (parent: TParentNode, sibling: Node) => FormattingKind;
@@ -21,7 +23,7 @@ export function changeChildOrder<TParentNode extends Node>(opts: ChangeChildOrde
   doManipulation(
     parent._sourceFile,
     new ChangingChildOrderTextManipulator(opts),
-    new NodeHandlerFactory().getForChangingChildOrder(opts),
+    nodeHandlerFactory.getForChangingChildOrder(opts),
   );
 }
 
@@ -41,7 +43,7 @@ export function changeCommaSeparatedChildOrder(opts: ChangeCommaSeparatedChildOr
   doManipulation(
     parent._sourceFile,
     new ChangingCommaSeparatedChildOrderTextManipulator(opts),
-    new NodeHandlerFactory().getForChangingChildOrder({
+    nodeHandlerFactory.getForChangingChildOrder({
       ...opts,
       isCommaSeparated: true,
     }),

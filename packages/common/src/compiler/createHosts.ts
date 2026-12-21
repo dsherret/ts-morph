@@ -218,20 +218,23 @@ export function createHosts(options: CreateHostsOptions) {
         return undefined;
       }
 
+      const checkedExistence = new Map<StandardizedFilePath, boolean>();
+      const readFiles = new Map<StandardizedFilePath, string | undefined>();
       let cached = cache.get(cacheKey);
       if (cached == null || cached.text !== fileText || !areConfigDependenciesUpToDate(cached, encoding)) {
         const sourceFile = ts.parseJsonText(cacheKey, fileText) as ts.TsConfigSourceFile;
         cached = {
           text: fileText,
           sourceFile,
-          checkedExistence: new Map(),
-          readFiles: new Map(),
+          checkedExistence,
+          readFiles,
         };
         cache.set(cacheKey, cached);
+      } else {
+        cached.checkedExistence = checkedExistence;
+        cached.readFiles = readFiles;
       }
 
-      const checkedExistence = new Map<StandardizedFilePath, boolean>();
-      const readFiles = new Map<StandardizedFilePath, string | undefined>();
       const trackedParseConfigHost: ts.ParseConfigHost = {
         ...parseConfigHost,
         fileExists: path => {
@@ -248,16 +251,13 @@ export function createHosts(options: CreateHostsOptions) {
         },
       };
 
-      const parsed = ts.parseJsonSourceFileConfigFileContent(
+      return ts.parseJsonSourceFileConfigFileContent(
         cached.sourceFile,
         trackedParseConfigHost,
         FileUtils.getDirPath(cacheKey),
         undefined,
         cacheKey,
       );
-      cached.checkedExistence = checkedExistence;
-      cached.readFiles = readFiles;
-      return parsed;
     };
   }
 

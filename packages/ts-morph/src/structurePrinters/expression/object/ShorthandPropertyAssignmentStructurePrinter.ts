@@ -4,7 +4,8 @@ import { NodePrinter } from "../../NodePrinter";
 
 export class ShorthandPropertyAssignmentStructurePrinter extends NodePrinter<OptionalKind<ShorthandPropertyAssignmentStructure>> {
   protected printTextInternal(writer: CodeBlockWriter, structure: OptionalKind<ShorthandPropertyAssignmentStructure>) {
-    this.factory.forJSDoc().printDocs(writer, structure.docs);
-    writer.write(`${structure.name}`);
+    if (structure.docs != null && structure.docs.length > 0)
+      this.factory.forJSDoc().printDocs(writer, structure.docs);
+    writer.write(structure.name);
   }
 }

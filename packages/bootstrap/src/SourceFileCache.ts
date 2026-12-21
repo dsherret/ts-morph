@@ -28,7 +28,7 @@ export class SourceFileCache implements TsSourceFileContainer {
     this.#compilerOptions = compilerOptions;
     this.#onCompilerOptionsModified = () => {
       const options = this.#compilerOptions.get();
-      for (const [filePath, sourceFile] of Array.from(this.#sourceFilesByFilePath.entries())) {
+      for (const [filePath, sourceFile] of this.#sourceFilesByFilePath) {
         const updatedSourceFile = this.documentRegistry.createOrUpdateSourceFile(
           filePath,
           options,
@@ -70,7 +70,7 @@ export class SourceFileCache implements TsSourceFileContainer {
     filePath: StandardizedFilePath,
     options: { scriptKind: ScriptKind | undefined; sourceFileOptions?: ts.CreateSourceFileOptions | ts.ScriptTarget },
   ): Promise<ts.SourceFile | undefined> {
-    const impliedNodeFormatOption = getImpliedNodeFormatOption(options.sourceFileOptions, this.#compilerOptions.get());
+    const impliedNodeFormatOption = getImpliedNodeFormatOption(options.sourceFileOptions, this.#compilerOptions);
     let sourceFile = this.#sourceFilesByFilePath.get(filePath);
     if (sourceFile == null) {
       const fileText = await this.#fileSystemWrapper.readFileIfExists(filePath, this.#compilerOptions.getEncoding());
@@ -92,7 +92,7 @@ export class SourceFileCache implements TsSourceFileContainer {
     filePath: StandardizedFilePath,
     options: { scriptKind: ScriptKind | undefined; sourceFileOptions?: ts.CreateSourceFileOptions | ts.ScriptTarget },
   ): ts.SourceFile | undefined {
-    const impliedNodeFormatOption = getImpliedNodeFormatOption(options.sourceFileOptions, this.#compilerOptions.get());
+    const impliedNodeFormatOption = getImpliedNodeFormatOption(options.sourceFileOptions, this.#compilerOptions);
     let sourceFile = this.#sourceFilesByFilePath.get(filePath);
     if (sourceFile == null) {
       const fileText = this.#fileSystemWrapper.readFileIfExistsSync(filePath, this.#compilerOptions.getEncoding());
@@ -208,7 +208,7 @@ export class SourceFileCache implements TsSourceFileContainer {
 
     const dirPath = FileUtils.getDirPath(filePath);
     const compilerOptions = this.#compilerOptions.get();
-    for (const [sfPath, sourceFile] of Array.from(this.#sourceFilesByFilePath.entries())) {
+    for (const [sfPath, sourceFile] of this.#sourceFilesByFilePath) {
       if (sfPath === filePath || !FileUtils.pathStartsWith(sfPath, dirPath))
         continue;
       const impliedNodeFormat = this.documentRegistry.getImpliedNodeFormat(sfPath, compilerOptions);
@@ -224,11 +224,11 @@ export class SourceFileCache implements TsSourceFileContainer {
 
 function getImpliedNodeFormatOption(
   sourceFileOptions: ts.CreateSourceFileOptions | ts.ScriptTarget | undefined,
-  compilerOptions: ts.CompilerOptions,
+  compilerOptionsContainer: CompilerOptionsContainer,
 ): ts.CreateSourceFileOptions | undefined {
   if (sourceFileOptions != null && typeof sourceFileOptions === "object" && "impliedNodeFormat" in sourceFileOptions) {
     return {
-      languageVersion: compilerOptions.target ?? ts.ScriptTarget.Latest,
+      languageVersion: compilerOptionsContainer.get().target ?? ts.ScriptTarget.Latest,
       impliedNodeFormat: sourceFileOptions.impliedNodeFormat,
     };
   }

@@ -65,10 +65,9 @@ export interface ReplaceTreeUnwrappingNodeOptions {
 
 export class NodeHandlerFactory {
   getDefault(opts: DefaultReplaceTreeOptions) {
-    const { parent: changingParent, isFirstChild, childCount, customMappings } = opts;
+    const { parent: changingParent, isFirstChild, childCount, replacingNodes, customMappings } = opts;
     const sourceFile = changingParent.getSourceFile();
     const compilerFactory = sourceFile._context.compilerFactory;
-    const replacingNodes = opts.replacingNodes == null ? undefined : [...opts.replacingNodes];
 
     const parentHandler = new DefaultParentHandler(compilerFactory, { childCount, isFirstChild, replacingNodes, customMappings });
 
@@ -99,10 +98,10 @@ export class NodeHandlerFactory {
 
   getForChildIndex(opts: ReplaceTreeWithChildIndexOptions) {
     const { parent, childIndex, childCount, replacingNodes, customMappings } = opts;
-    const parentChildren = parent.getChildren();
-    errors.throwIfOutOfRange(childIndex, [0, parentChildren.length], "opts.childIndex");
+    const parentChildCount = parent.getChildCount();
+    errors.throwIfOutOfRange(childIndex, [0, parentChildCount], "opts.childIndex");
     if (childCount < 0)
-      errors.throwIfOutOfRange(childCount, [childIndex - parentChildren.length, 0], "opts.childCount");
+      errors.throwIfOutOfRange(childCount, [childIndex - parentChildCount, 0], "opts.childCount");
     let i = 0;
     const isFirstChild = () => i++ === childIndex;
 

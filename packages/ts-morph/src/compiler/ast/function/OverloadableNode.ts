@@ -1,11 +1,12 @@
-import { errors, SyntaxKind } from "@ts-morph/common";
+import { errors, SyntaxKind, ts } from "@ts-morph/common";
 import { CodeBlockWriter } from "../../../codeBlockWriter";
 import { getRangeWithoutCommentsFromArray, insertIntoParentTextRange, verifyAndGetIndex } from "../../../manipulation";
 import { Structure } from "../../../structures";
 import { Constructor } from "../../../types";
 import { withStructureDefaults } from "../../../utils";
-import { BodyableNode, NamedNode, StaticableNode } from "../base";
+import { BodyableNode } from "../base";
 import { Node } from "../common";
+import { compilerNodeTextEquals, getCompilerNodeText, hasCompilerModifier } from "../name/helpers/compilerNodeNameHelpers";
 
 export type OverloadableNodeExtensionType = Node & BodyableNode;
 
@@ -38,13 +39,13 @@ export interface OverloadableNode {
 export function OverloadableNode<T extends Constructor<OverloadableNodeExtensionType>>(Base: T): Constructor<OverloadableNode> & T {
   return class extends Base implements OverloadableNode {
     getOverloads(): this[] {
-      return getOverloadsAndImplementation(this).filter(n => n.isOverload()) as this[];
+      return getMatchingSiblings(this, false) as this[];
     }
 
     getImplementation(): this | undefined {
       if (this.isImplementation())
         return this;
-      return getOverloadsAndImplementation(this).find(n => n.isImplementation()) as this | undefined;
+      return findMatchingImplementation(this) as this | undefined;
     }
 
     getImplementationOrThrow(message?: string | (() => string)): this {
@@ -56,35 +57,97 @@ export function OverloadableNode<T extends Constructor<OverloadableNodeExtension
     }
 
     isImplementation() {
-      return this.getBody() != null;
+      return (this.compilerNode as ts.FunctionLikeDeclaration).body != null;
     }
   };
 }
 
-function getOverloadsAndImplementation(node: OverloadableNodeExtensionType & OverloadableNode) {
-  const parent = node.getParentOrThrow();
-  const name = getNameIfNamedNode(node);
-  const isStatic = getStaticIfStaticable(node);
-  const kind = node.getKind();
-  return parent.forEachChildAsArray().filter(n => {
-    return getNameIfNamedNode(n) === name
-      && n.getKind() === kind
-      && getStaticIfStaticable(n) === isStatic;
-  }) as (OverloadableNodeExtensionType & OverloadableNode)[];
+function getMatchingSiblings(node: OverloadableNodeExtensionType & OverloadableNode, wantImplementation: boolean) {
+  const compilerParent = getCompilerParentOrThrow(node);
+  const kind = node.compilerNode.kind;
+  const sourceFile = node._sourceFile.compilerNode;
+  const compilerName = (node.compilerNode as ts.FunctionLikeDeclaration).name;
+  const name = compilerName != null ? getCompilerNodeText(compilerName, sourceFile) : undefined;
+  const checkStatic = kind === SyntaxKind.MethodDeclaration;
+  const isStatic = checkStatic && hasCompilerModifier(node.compilerNode, SyntaxKind.StaticKeyword);
+
+  const result: (OverloadableNodeExtensionType & OverloadableNode)[] = [];
+  const list = getDirectSiblingList(compilerParent);
+  if (list != null) {
+    for (let i = 0; i < list.length; i++) {
+      const child = list[i];
+      if (isMatchingOverloadSibling(child, kind, wantImplementation, name, checkStatic, isStatic, sourceFile))
+        result.push(node._getNodeFromCompilerNode(child) as OverloadableNodeExtensionType & OverloadableNode);
+    }
+    return result;
+  }
+
+  compilerParent.forEachChild(child => {
+    if (isMatchingOverloadSibling(child, kind, wantImplementation, name, checkStatic, isStatic, sourceFile))
+      result.push(node._getNodeFromCompilerNode(child) as OverloadableNodeExtensionType & OverloadableNode);
+  });
+  return result;
 }
 
-function getNameIfNamedNode(node: Node) {
-  const nodeAsNamedNode = node as any as NamedNode;
-  if (nodeAsNamedNode.getName instanceof Function)
-    return nodeAsNamedNode.getName();
+function findMatchingImplementation(node: OverloadableNodeExtensionType & OverloadableNode) {
+  const compilerParent = getCompilerParentOrThrow(node);
+  const kind = node.compilerNode.kind;
+  const sourceFile = node._sourceFile.compilerNode;
+  const compilerName = (node.compilerNode as ts.FunctionLikeDeclaration).name;
+  const name = compilerName != null ? getCompilerNodeText(compilerName, sourceFile) : undefined;
+  const checkStatic = kind === SyntaxKind.MethodDeclaration;
+  const isStatic = checkStatic && hasCompilerModifier(node.compilerNode, SyntaxKind.StaticKeyword);
+
+  const list = getDirectSiblingList(compilerParent);
+  if (list != null) {
+    for (let i = 0; i < list.length; i++) {
+      const child = list[i];
+      if (isMatchingOverloadSibling(child, kind, true, name, checkStatic, isStatic, sourceFile))
+        return node._getNodeFromCompilerNode(child) as OverloadableNodeExtensionType & OverloadableNode;
+    }
+    return undefined;
+  }
+
+  const found = compilerParent.forEachChild(child => isMatchingOverloadSibling(child, kind, true, name, checkStatic, isStatic, sourceFile) ? child : undefined);
+  return found != null ? node._getNodeFromCompilerNode(found) as OverloadableNodeExtensionType & OverloadableNode : undefined;
+}
+
+function getCompilerParentOrThrow(node: Node): ts.Node {
+  const parent = node.compilerNode.parent;
+  if (parent == null)
+    return node.getParentOrThrow().compilerNode;
+  return parent;
+}
+
+function getDirectSiblingList(parent: ts.Node): ts.NodeArray<ts.Node> | undefined {
+  if ((parent as ts.Block).statements != null)
+    return (parent as ts.Block).statements;
+  if ((parent as ts.ClassLikeDeclaration).members != null)
+    return (parent as ts.ClassLikeDeclaration).members;
+  if (parent.kind === SyntaxKind.ObjectLiteralExpression)
+    return (parent as ts.ObjectLiteralExpression).properties;
   return undefined;
 }
 
-function getStaticIfStaticable(node: Node) {
-  const nodeAsStaticableNode = node as any as StaticableNode;
-  if (nodeAsStaticableNode.isStatic instanceof Function)
-    return nodeAsStaticableNode.isStatic();
-  return false;
+function isMatchingOverloadSibling(
+  child: ts.Node,
+  kind: SyntaxKind,
+  wantImplementation: boolean,
+  name: string | undefined,
+  checkStatic: boolean,
+  isStatic: boolean,
+  sourceFile: ts.SourceFile,
+): boolean {
+  if (child.kind !== kind)
+    return false;
+  const fn = child as ts.FunctionLikeDeclaration;
+  if ((fn.body != null) !== wantImplementation)
+    return false;
+  if (checkStatic && hasCompilerModifier(fn, SyntaxKind.StaticKeyword) !== isStatic)
+    return false;
+  if (name === undefined)
+    return fn.name == null;
+  return fn.name != null && compilerNodeTextEquals(fn.name, name, sourceFile);
 }
 
 /**
@@ -140,7 +203,10 @@ export function insertOverloads<TNode extends OverloadableNode & Node, TStructur
 
 // own enumerable properties, even when undefined, don't use the implementation's value
 function getMissingProperties<T extends Record<string, any>>(defaults: T, structure: T) {
-  return Object.fromEntries(
-    Object.entries(defaults).filter(([key]) => !Object.prototype.propertyIsEnumerable.call(structure, key)),
-  ) as Partial<T>;
+  const result: Partial<T> = {};
+  for (const key in defaults) {
+    if (Object.prototype.propertyIsEnumerable.call(defaults, key) && !Object.prototype.propertyIsEnumerable.call(structure, key))
+      result[key] = defaults[key];
+  }
+  return result;
 }

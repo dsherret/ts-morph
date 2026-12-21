@@ -17,7 +17,8 @@ export class CaseClauseStructurePrinter extends NodePrinter<OptionalKind<CaseCla
   }
 
   protected printTextInternal(writer: CodeBlockWriter, structure: OptionalKind<CaseClauseStructure>) {
-    this.factory.forJSDoc().printDocs(writer, structure.docs);
+    if (structure.docs != null && structure.docs.length > 0)
+      this.factory.forJSDoc().printDocs(writer, structure.docs);
     writer.hangingIndent(() => {
       writer.write("case ");
       printTextFromStringOrWriter(writer, structure.expression);

@@ -1,8 +1,9 @@
 import { ArrayUtils, errors, SyntaxKind, ts } from "@ts-morph/common";
 import { getNodesToReturn, insertIntoCommaSeparatedNodes, insertIntoParentTextRange, removeChildren, verifyAndGetIndex } from "../../../manipulation";
 import { ImportAttributeStructure, OptionalKind } from "../../../structures";
-import { getNodeByNameOrFindFunction, getNotFoundErrorMessageForNameOrFindFunction } from "../../../utils";
+import { getNotFoundErrorMessageForNameOrFindFunction } from "../../../utils";
 import { Node } from "../common";
+import { compilerNodeTextEquals } from "../name/helpers/compilerNodeNameHelpers";
 import { ImportAttribute } from "./ImportAttribute";
 
 export const ImportAttributesBase = Node;
@@ -47,7 +48,22 @@ export class ImportAttributes extends ImportAttributesBase<ts.ImportAttributes> 
   /** @internal */
   getElement(nameOrFindFunction: string | ((element: ImportAttribute) => boolean)): ImportAttribute | undefined;
   getElement(nameOrFindFunction: string | ((element: ImportAttribute) => boolean)): ImportAttribute | undefined {
-    return getNodeByNameOrFindFunction(this.getElements(), nameOrFindFunction);
+    const elements = this.compilerNode.elements;
+    if (typeof nameOrFindFunction === "string") {
+      const sourceFile = this._sourceFile.compilerNode;
+      for (let i = 0; i < elements.length; i++) {
+        if (compilerNodeTextEquals(elements[i].name, nameOrFindFunction, sourceFile))
+          return this._getNodeFromCompilerNode(elements[i]);
+      }
+      return undefined;
+    }
+
+    for (let i = 0; i < elements.length; i++) {
+      const node = this._getNodeFromCompilerNode(elements[i]);
+      if (nameOrFindFunction(node))
+        return node;
+    }
+    return undefined;
   }
 
   /**

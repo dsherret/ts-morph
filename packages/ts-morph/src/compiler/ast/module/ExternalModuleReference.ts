@@ -16,10 +16,10 @@ export class ExternalModuleReference extends ExternalModuleReferenceBase<ts.Exte
    * Gets if the external module reference is relative.
    */
   isRelative() {
-    const expression = this.getExpression();
-    if (expression == null || !Node.isStringLiteral(expression))
+    const expression = this.compilerNode.expression;
+    if (expression == null || !ts.isStringLiteral(expression))
       return false;
-    return ModuleUtils.isModuleSpecifierRelative(expression.getLiteralText());
+    return ModuleUtils.isModuleSpecifierRelative(expression.text);
   }
 
   /**

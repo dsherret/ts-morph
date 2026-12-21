@@ -2,6 +2,7 @@ import { errors, ts } from "@ts-morph/common";
 import { insertIntoParentTextRange, removeChildren } from "../../../manipulation";
 import { ImportEqualsDeclarationSpecificStructure, ImportEqualsDeclarationStructure, StructureKind } from "../../../structures";
 import { WriterFunction } from "../../../types";
+import { ModuleUtils } from "../../../utils";
 import { ModuleReference } from "../aliases";
 import { ExportableNode, JSDocableNode, ModifierableNode, NamedNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
@@ -60,11 +61,15 @@ export class ImportEqualsDeclaration extends ImportEqualsDeclarationBase<ts.Impo
    * Gets if the external module reference is relative.
    */
   isExternalModuleReferenceRelative() {
-    const moduleReference = this.getModuleReference();
-    if (!Node.isExternalModuleReference(moduleReference))
+    const moduleReference = this.compilerNode.moduleReference;
+    if (!ts.isExternalModuleReference(moduleReference))
       return false;
 
-    return moduleReference.isRelative();
+    const expression = moduleReference.expression;
+    if (expression == null || !ts.isStringLiteral(expression))
+      return false;
+
+    return ModuleUtils.isModuleSpecifierRelative(expression.text);
   }
 
   /**
@@ -102,10 +107,10 @@ export class ImportEqualsDeclaration extends ImportEqualsDeclarationBase<ts.Impo
    * Gets the source file referenced in the external module reference or returns undefined if it doesn't exist.
    */
   getExternalModuleReferenceSourceFile() {
-    const moduleReference = this.getModuleReference();
-    if (!Node.isExternalModuleReference(moduleReference))
+    const moduleReference = this.compilerNode.moduleReference;
+    if (!ts.isExternalModuleReference(moduleReference))
       return undefined;
-    return moduleReference.getReferencedSourceFile();
+    return this._getNodeFromCompilerNode(moduleReference).getReferencedSourceFile();
   }
 
   /**

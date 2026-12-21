@@ -19,7 +19,9 @@ export class JSDoc extends JSDocBase<ts.JSDoc> {
    * Gets if this JS doc spans multiple lines.
    */
   isMultiLine() {
-    return this.getText().includes("\n");
+    const text = this._sourceFile.getFullText();
+    const nlPos = text.indexOf("\n", this.getStart());
+    return nlPos !== -1 && nlPos < this.getEnd();
   }
 
   /**
@@ -35,10 +37,24 @@ export class JSDoc extends JSDocBase<ts.JSDoc> {
   /** @internal */
   getTag(tagNameOrFindFunction: string | ((tag: JSDocTag) => boolean)): JSDocTag | undefined;
   getTag(tagNameOrFindFunction: string | ((tag: JSDocTag) => boolean)): JSDocTag | undefined {
-    const findFunction = typeof tagNameOrFindFunction === "string"
-      ? (tag: JSDocTag) => tag.getTagName() === tagNameOrFindFunction
-      : tagNameOrFindFunction;
-    return this.getTags().find(findFunction);
+    const tags = this.compilerNode.tags;
+    if (tags == null || tags.length === 0)
+      return undefined;
+
+    if (typeof tagNameOrFindFunction === "string") {
+      for (let i = 0; i < tags.length; i++) {
+        if (tags[i].tagName.text === tagNameOrFindFunction)
+          return this._getNodeFromCompilerNode(tags[i]);
+      }
+      return undefined;
+    }
+
+    for (let i = 0; i < tags.length; i++) {
+      const tag = this._getNodeFromCompilerNode(tags[i]);
+      if (tagNameOrFindFunction(tag))
+        return tag;
+    }
+    return undefined;
   }
 
   /**
@@ -75,7 +91,7 @@ export class JSDoc extends JSDocBase<ts.JSDoc> {
    * Gets the JSDoc's text without the surrounding slashes and stars.
    */
   getInnerText() {
-    return getTextWithoutStars(this.getText());
+    return getTextWithoutStars(this._sourceFile.getFullText(), this.getStart(), this.getEnd());
   }
 
   /** Gets the comment property. Use `#getCommentText()` to get the text of the JS doc comment if necessary. */
@@ -101,32 +117,24 @@ export class JSDoc extends JSDocBase<ts.JSDoc> {
    * @remarks This will contain a leading newline if the jsdoc is multi-line.
    */
   getDescription() {
-    const sourceFileText = this.getSourceFile().getFullText();
-    const endSearchStart = this.getTags()[0]?.getStart() ?? this.getEnd() - 2; // -2 for star slash
-    const start = getStart(this);
+    const sourceFileText = this._sourceFile.getFullText();
+    const firstTag = this.compilerNode.tags?.[0];
+    const endSearchStart = firstTag != null ? firstTag.getStart(this._sourceFile.compilerNode) : this.getEnd() - 2; // -2 for star slash
+    const startOrSpacePos = this.getStart() + 3; // +3 for slash star star
+    const start = sourceFileText.charCodeAt(startOrSpacePos) === CharCodes.SPACE ? startOrSpacePos + 1 : startOrSpacePos;
 
-    return getTextWithoutStars(sourceFileText.substring(start, Math.max(start, getEndPos())));
+    const endOrNewLinePos = getPreviousMatchingPos(
+      sourceFileText,
+      endSearchStart,
+      charCode => charCode === CharCodes.NEWLINE || !StringUtils.isWhitespaceCharCode(charCode) && charCode !== CharCodes.ASTERISK,
+    );
+    const endPos = getPreviousMatchingPos(
+      sourceFileText,
+      endOrNewLinePos,
+      charCode => charCode !== CharCodes.NEWLINE && charCode !== CharCodes.CARRIAGE_RETURN,
+    );
 
-    function getStart(jsDoc: JSDoc) {
-      const startOrSpacePos = jsDoc.getStart() + 3; // +3 for slash star star
-      if (sourceFileText.charCodeAt(startOrSpacePos) === CharCodes.SPACE)
-        return startOrSpacePos + 1;
-      return startOrSpacePos;
-    }
-
-    function getEndPos() {
-      const endOrNewLinePos = getPreviousMatchingPos(
-        sourceFileText,
-        endSearchStart,
-        charCode => charCode === CharCodes.NEWLINE || !StringUtils.isWhitespaceCharCode(charCode) && charCode !== CharCodes.ASTERISK,
-      );
-
-      return getPreviousMatchingPos(
-        sourceFileText,
-        endOrNewLinePos,
-        charCode => charCode !== CharCodes.NEWLINE && charCode !== CharCodes.CARRIAGE_RETURN,
-      );
-    }
+    return getTextWithoutStars(sourceFileText, start, Math.max(start, endPos));
   }
 
   /**
@@ -134,35 +142,21 @@ export class JSDoc extends JSDocBase<ts.JSDoc> {
    * @param textOrWriterFunction - Text or writer function to set.
    */
   setDescription(textOrWriterFunction: string | WriterFunction) {
-    const tags = this.getTags();
+    const firstTag = this.compilerNode.tags?.[0];
     // start at `/**` because TypeScript's leading JSDocText child for inline links starts at `this.getStart()`
     const startEditPos = this.getStart();
-    const endEditPos = tags.length > 0
-      ? getPreviousMatchingPos(this._sourceFile.getFullText(), tags[0].getStart(), c => c === CharCodes.ASTERISK) - 1
+    const endEditPos = firstTag != null
+      ? getPreviousMatchingPos(this._sourceFile.getFullText(), firstTag.getStart(this._sourceFile.compilerNode), c => c === CharCodes.ASTERISK) - 1
       : this.getEnd() - 2;
 
     replaceTextPossiblyCreatingChildNodes({
       parent: this,
-      newText: "/**" + getNewText.call(this),
+      newText: "/**" + getFormattedDescriptionText(this, textOrWriterFunction),
       replacePos: startEditPos,
       replacingLength: endEditPos - startEditPos,
     });
 
     return this;
-
-    function getNewText(this: JSDoc) {
-      const indentationText = this.getIndentationText();
-      const newLineKind = this._context.manipulationSettings.getNewLineKindAsString();
-      const rawLines = getTextFromStringOrWriter(this._getWriter(), textOrWriterFunction).split(/\r?\n/);
-      const startsWithNewLine = rawLines[0].length === 0;
-      const isSingleLine = rawLines.length === 1 && (this.compilerNode.tags?.length ?? 0) === 0;
-      const linesText = isSingleLine ? rawLines[0] : rawLines.map(l => l.length === 0 ? `${indentationText} *` : `${indentationText} * ${l}`)
-        .slice(startsWithNewLine ? 1 : 0)
-        .join(newLineKind);
-
-      // add the final spacing
-      return isSingleLine ? " " + linesText + " " : newLineKind + linesText + newLineKind + indentationText + " ";
-    }
   }
 
   /**
@@ -294,4 +288,40 @@ export class JSDoc extends JSDocBase<ts.JSDoc> {
       tags: this.getTags().map(t => t.getStructure()),
     });
   }
+}
+
+function getFormattedDescriptionText(jsDoc: JSDoc, textOrWriterFunction: string | WriterFunction) {
+  const text = getTextFromStringOrWriter(jsDoc._getWriter(), textOrWriterFunction);
+  const firstNl = text.indexOf("\n");
+  if (firstNl === -1 && (jsDoc.compilerNode.tags?.length ?? 0) === 0)
+    return " " + text + " ";
+
+  const indentationText = jsDoc.getIndentationText();
+  const newLineKind = jsDoc._context.manipulationSettings.getNewLineKindAsString();
+  const emptyLinePrefix = `${indentationText} *`;
+  const contentLinePrefix = `${indentationText} * `;
+
+  let linesText = "";
+  let lineStart = 0;
+  let lineIndex = 0;
+  let hasOutputLine = false;
+  while (true) {
+    const nlPos = text.indexOf("\n", lineStart);
+    const rawEnd = nlPos === -1 ? text.length : nlPos;
+    const lineEnd = nlPos !== -1 && rawEnd > lineStart && text.charCodeAt(rawEnd - 1) === CharCodes.CARRIAGE_RETURN ? rawEnd - 1 : rawEnd;
+
+    if (lineIndex > 0 || lineEnd > lineStart) {
+      if (hasOutputLine)
+        linesText += newLineKind;
+      hasOutputLine = true;
+      linesText += lineEnd === lineStart ? emptyLinePrefix : contentLinePrefix + text.substring(lineStart, lineEnd);
+    }
+
+    if (nlPos === -1)
+      break;
+    lineStart = nlPos + 1;
+    lineIndex++;
+  }
+
+  return newLineKind + linesText + newLineKind + indentationText + " ";
 }

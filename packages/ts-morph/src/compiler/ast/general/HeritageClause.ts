@@ -33,10 +33,13 @@ export class HeritageClause extends Node<ts.HeritageClause> {
    */
   removeExpression(expressionNodeOrIndex: ExpressionWithTypeArguments | number): this;
   removeExpression(expressionNodeOrIndex: ExpressionWithTypeArguments | number) {
-    const expressions = this.getTypeNodes();
-    const expressionNodeToRemove = typeof expressionNodeOrIndex === "number" ? getExpressionFromIndex(expressionNodeOrIndex) : expressionNodeOrIndex;
+    const compilerTypes = this.compilerNode.types;
+    const count = compilerTypes?.length ?? 0;
+    const expressionNodeToRemove = typeof expressionNodeOrIndex === "number"
+      ? this._getNodeFromCompilerNode(compilerTypes[verifyAndGetIndex(expressionNodeOrIndex, count - 1)])
+      : expressionNodeOrIndex;
 
-    if (expressions.length === 1) {
+    if (count === 1) {
       const heritageClauses = this.getParentSyntaxListOrThrow().getChildren();
       if (heritageClauses.length === 1)
         removeChildren({ children: [heritageClauses[0].getParentSyntaxListOrThrow()], removePrecedingSpaces: true });
@@ -47,9 +50,5 @@ export class HeritageClause extends Node<ts.HeritageClause> {
     }
 
     return this;
-
-    function getExpressionFromIndex(index: number) {
-      return expressions[verifyAndGetIndex(index, expressions.length - 1)];
-    }
   }
 }

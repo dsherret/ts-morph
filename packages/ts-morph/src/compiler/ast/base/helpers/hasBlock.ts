@@ -5,5 +5,5 @@ export function hasBlock(node: Node) {
     || Node.isModuleDeclaration(node)
     || Node.isInterfaceDeclaration(node)
     || Node.isEnumDeclaration(node)
-    || Node.hasBody(node);
+    || (Node.isBodyable(node) ? node.hasBody() : Node.hasBody(node));
 }

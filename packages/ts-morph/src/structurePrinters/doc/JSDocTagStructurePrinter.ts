@@ -29,14 +29,20 @@ export class JSDocTagStructurePrinter extends NodePrinter<OptionalKind<JSDocTagS
   }
 
   protected printTextInternal(writer: CodeBlockWriter, structure: OptionalKind<JSDocTagStructure> | string | WriterFunction) {
-    const text = getText(this);
+    const text = this.#getText(writer, structure);
+    if (!text.includes("\n")) {
+      if (text.length > 0)
+        writer.write(text);
+      return;
+    }
+
     const lines = text.split(/\r?\n/);
 
     for (let i = 0; i < lines.length; i++) {
       if (i > 0) {
         writer.newLine();
         if (this.#options.printStarsOnNewLine)
-          writer.write(` *`);
+          writer.write(" *");
       }
 
       if (lines[i].length > 0) {
@@ -46,21 +52,32 @@ export class JSDocTagStructurePrinter extends NodePrinter<OptionalKind<JSDocTagS
         writer.write(lines[i]);
       }
     }
+  }
 
-    function getText(tagPrinter: JSDocTagStructurePrinter) {
-      if (typeof structure === "string")
-        return structure;
-      const tempWriter = tagPrinter.getNewWriter(writer);
-      if (typeof structure === "function")
-        structure(tempWriter);
-      else {
-        if (structure.text)
-          printTextFromStringOrWriter(tempWriter, structure.text);
-        const currentText = tempWriter.toString();
-        tempWriter.unsafeInsert(0, `@${structure.tagName}` + (currentText.length > 0 && !StringUtils.startsWithNewLine(currentText) ? " " : ""));
-      }
-
+  #getText(writer: CodeBlockWriter, structure: OptionalKind<JSDocTagStructure> | string | WriterFunction): string {
+    if (typeof structure === "string")
+      return structure;
+    if (typeof structure === "function") {
+      const tempWriter = this.getNewWriter(writer);
+      structure(tempWriter);
       return tempWriter.toString();
     }
+
+    let currentText: string;
+    if (!structure.text)
+      currentText = "";
+    else if (typeof structure.text === "string")
+      currentText = structure.text;
+    else {
+      const tempWriter = this.getNewWriter(writer);
+      printTextFromStringOrWriter(tempWriter, structure.text);
+      currentText = tempWriter.toString();
+    }
+
+    if (currentText.length === 0)
+      return `@${structure.tagName}`;
+    return StringUtils.startsWithNewLine(currentText)
+      ? `@${structure.tagName}${currentText}`
+      : `@${structure.tagName} ${currentText}`;
   }
 }

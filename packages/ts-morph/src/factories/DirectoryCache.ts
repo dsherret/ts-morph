@@ -23,14 +23,15 @@ export class DirectoryCache {
   }
 
   get(dirPath: StandardizedFilePath) {
-    if (!this.#directoriesByPath.has(dirPath)) {
-      for (const orphanDir of this.#orphanDirs.getValues()) {
-        if (FileUtils.pathStartsWith(orphanDir.getPath(), dirPath))
-          return this.createOrAddIfExists(dirPath);
-      }
-      return undefined;
+    const dir = this.#directoriesByPath.get(dirPath);
+    if (dir != null)
+      return dir;
+
+    for (const orphanDir of this.#orphanDirs.getValues()) {
+      if (FileUtils.pathStartsWith(orphanDir.getPath(), dirPath))
+        return this.createOrAddIfExists(dirPath);
     }
-    return this.#directoriesByPath.get(dirPath);
+    return undefined;
   }
 
   getOrphans() {
@@ -42,30 +43,45 @@ export class DirectoryCache {
   }
 
   *getAllByDepth() {
-    const dirLevels = new KeyValueCache<number, Directory[]>();
-    let depth = 0;
-    for (const orphanDir of this.getOrphans())
-      addToDirLevels(orphanDir);
-    depth = Math.min(...Array.from(dirLevels.getKeys()));
-
-    while (dirLevels.getSize() > 0) {
-      for (const dir of dirLevels.get(depth) || []) {
-        yield dir;
-        dir.getDirectories().forEach(addToDirLevels);
+    const dirLevels = new Map<number, Directory[]>();
+    let depth = Infinity;
+    for (const orphanDir of this.getOrphans()) {
+      const dirDepth = orphanDir._getDepth();
+      if (dirDepth < depth)
+        depth = dirDepth;
+      let dirs = dirLevels.get(dirDepth);
+      if (dirs == null) {
+        dirs = [];
+        dirLevels.set(dirDepth, dirs);
       }
-      dirLevels.removeByKey(depth);
-      depth++;
+      dirs.push(orphanDir);
     }
 
-    function addToDirLevels(dir: Directory) {
-      const dirDepth = dir._getDepth();
-
-      /* istanbul ignore if */
-      if (depth > dirDepth)
-        throw new Error(`For some reason a subdirectory had a lower depth than the parent directory: ${dir.getPath()}`);
-
-      const dirs = dirLevels.getOrCreate<Directory[]>(dirDepth, () => []);
-      dirs.push(dir);
+    while (dirLevels.size > 0) {
+      const dirsAtDepth = dirLevels.get(depth);
+      if (dirsAtDepth != null) {
+        for (let i = 0; i < dirsAtDepth.length; i++) {
+          const dir = dirsAtDepth[i];
+          yield dir;
+          const childDirs = this.#directoriesByDirPath.get(dir.getPath());
+          if (childDirs != null) {
+            for (const childDir of childDirs.entries()) {
+              const childDepth = childDir._getDepth();
+              /* istanbul ignore if */
+              if (depth > childDepth)
+                throw new Error(`For some reason a subdirectory had a lower depth than the parent directory: ${childDir.getPath()}`);
+              let childLevelDirs = dirLevels.get(childDepth);
+              if (childLevelDirs == null) {
+                childLevelDirs = [];
+                dirLevels.set(childDepth, childLevelDirs);
+              }
+              childLevelDirs.push(childDir);
+            }
+          }
+        }
+        dirLevels.delete(depth);
+      }
+      depth++;
     }
   }
 
@@ -75,29 +91,24 @@ export class DirectoryCache {
     this.#orphanDirs.removeByKey(dirPath);
   }
 
-  *getChildDirectoriesOfDirectory(dirPath: StandardizedFilePath) {
-    const entries = this.#directoriesByDirPath.get(dirPath)?.entries();
-    if (entries == null)
-      return;
-    for (const dir of entries)
-      yield dir;
+  getChildDirectoriesOfDirectory(dirPath: StandardizedFilePath): Generator<Directory, void, unknown> {
+    const childDirs = this.#directoriesByDirPath.get(dirPath);
+    return childDirs != null ? childDirs.entries() : emptyGenerator();
   }
 
-  *getChildSourceFilesOfDirectory(dirPath: StandardizedFilePath) {
-    const entries = this.#sourceFilesByDirPath.get(dirPath)?.entries();
-    if (entries == null)
-      return;
-    for (const sourceFile of entries)
-      yield sourceFile;
+  getChildSourceFilesOfDirectory(dirPath: StandardizedFilePath): Generator<SourceFile, void, unknown> {
+    const sourceFiles = this.#sourceFilesByDirPath.get(dirPath);
+    return sourceFiles != null ? sourceFiles.entries() : emptyGenerator();
   }
 
   addSourceFile(sourceFile: SourceFile) {
     const dirPath = sourceFile.getDirectoryPath();
     this.createOrAddIfExists(dirPath);
-    const sourceFiles = this.#sourceFilesByDirPath.getOrCreate(
-      dirPath,
-      () => new SortedKeyValueArray<string, SourceFile>(item => item.getBaseName(), LocaleStringComparer.instance),
-    );
+    let sourceFiles = this.#sourceFilesByDirPath.get(dirPath);
+    if (sourceFiles == null) {
+      sourceFiles = new SortedKeyValueArray<string, SourceFile>(getSourceFileBaseName, LocaleStringComparer.instance);
+      this.#sourceFilesByDirPath.set(dirPath, sourceFiles);
+    }
     sourceFiles.set(sourceFile);
   }
 
@@ -114,8 +125,9 @@ export class DirectoryCache {
   }
 
   createOrAddIfExists(dirPath: StandardizedFilePath): Directory {
-    if (this.has(dirPath))
-      return this.get(dirPath)!;
+    const existing = this.#directoriesByPath.get(dirPath);
+    if (existing != null)
+      return existing;
 
     this.#fillParentsOfDirPath(dirPath);
     return this.#createDirectory(dirPath);
@@ -165,13 +177,15 @@ export class DirectoryCache {
   }
 
   #addToDirectoriesByDirPath(directory: Directory) {
-    if (FileUtils.isRootDirPath(directory.getPath()))
+    const dirPath = directory.getPath();
+    if (FileUtils.isRootDirPath(dirPath))
       return;
-    const parentDirPath = FileUtils.getDirPath(directory.getPath());
-    const directories = this.#directoriesByDirPath.getOrCreate(
-      parentDirPath,
-      () => new SortedKeyValueArray<string, Directory>(item => item.getBaseName(), LocaleStringComparer.instance),
-    );
+    const parentDirPath = FileUtils.getDirPath(dirPath);
+    let directories = this.#directoriesByDirPath.get(parentDirPath);
+    if (directories == null) {
+      directories = new SortedKeyValueArray<string, Directory>(getDirectoryBaseName, LocaleStringComparer.instance);
+      this.#directoriesByDirPath.set(parentDirPath, directories);
+    }
     directories.set(directory);
   }
 
@@ -196,12 +210,23 @@ export class DirectoryCache {
       dirPath = parentDir;
       parentDir = FileUtils.getDirPath(dirPath);
       if (this.#directoriesByPath.has(dirPath)) {
-        for (const currentDirPath of passedDirPaths)
-          this.#createDirectory(currentDirPath);
+        for (let i = passedDirPaths.length - 1; i >= 0; i--)
+          this.#createDirectory(passedDirPaths[i]);
         break;
       }
 
-      passedDirPaths.unshift(dirPath);
+      passedDirPaths.push(dirPath);
     }
   }
+}
+
+function getSourceFileBaseName(sourceFile: SourceFile) {
+  return sourceFile.getBaseName();
+}
+
+function getDirectoryBaseName(directory: Directory) {
+  return directory.getBaseName();
+}
+
+function* emptyGenerator<T>(): Generator<T, void, unknown> {
 }

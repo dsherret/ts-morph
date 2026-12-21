@@ -28,7 +28,7 @@ export class JSDocImportTag extends JSDocTag<ts.JSDocImportTag> {
    * Gets the default import or returns undefined if it doesn't exist.
    */
   getDefaultImport(): Identifier | undefined {
-    return this.getImportClause()?.getDefaultImport();
+    return this._getNodeFromCompilerNodeIfExists(this.compilerNode.importClause?.name);
   }
 
   /**
@@ -42,7 +42,10 @@ export class JSDocImportTag extends JSDocTag<ts.JSDocImportTag> {
    * Gets the namespace import identifier, if it exists.
    */
   getNamespaceImport(): Identifier | undefined {
-    return this.getImportClause()?.getNamespaceImport();
+    const namedBindings = this.compilerNode.importClause?.namedBindings;
+    if (namedBindings == null || !ts.isNamespaceImport(namedBindings))
+      return undefined;
+    return this._getNodeFromCompilerNode(namedBindings.name);
   }
 
   /**
@@ -56,7 +59,10 @@ export class JSDocImportTag extends JSDocTag<ts.JSDocImportTag> {
    * Gets the named imports.
    */
   getNamedImports(): ImportSpecifier[] {
-    return this.getImportClause()?.getNamedImports() ?? [];
+    const namedBindings = this.compilerNode.importClause?.namedBindings;
+    if (namedBindings == null || !ts.isNamedImports(namedBindings))
+      return [];
+    return namedBindings.elements.map(e => this._getNodeFromCompilerNode(e));
   }
 
   /**
@@ -94,7 +100,10 @@ export class JSDocImportTag extends JSDocTag<ts.JSDocImportTag> {
    * Gets the module specifier string literal value.
    */
   getModuleSpecifierValue() {
-    return this.getModuleSpecifier().getLiteralValue();
+    const moduleSpecifier = this.compilerNode.moduleSpecifier;
+    if (!ts.isStringLiteral(moduleSpecifier))
+      throw new errors.InvalidOperationError("Expected the module specifier to be a string literal.");
+    return moduleSpecifier.text;
   }
 
   /**

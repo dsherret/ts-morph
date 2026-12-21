@@ -36,7 +36,7 @@ export interface AmbientableNode {
 export function AmbientableNode<T extends Constructor<AmbientableNodeExtensionType>>(Base: T): Constructor<AmbientableNode> & T {
   return class extends Base implements AmbientableNode {
     hasDeclareKeyword() {
-      return this.getDeclareKeyword() != null;
+      return this.hasModifier(SyntaxKind.DeclareKeyword);
     }
 
     getDeclareKeywordOrThrow(message?: string | (() => string)) {

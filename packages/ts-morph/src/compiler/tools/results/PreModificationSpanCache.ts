@@ -3,7 +3,8 @@ import type { Node, SourceFile } from "../../ast";
 import { ExtendedParser, isComment } from "../../ast/utils";
 
 type PendingSpanEntries = Map<number, number | Set<number>>;
-type ResolvedSpanEntries<T> = Map<number, Map<number, T>>;
+type ResolvedSpanEntry<T> = { length: number; value: T } | Map<number, T>;
+type ResolvedSpanEntries<T> = Map<number, ResolvedSpanEntry<T>>;
 
 /**
  * Tracks deduplicated document and definition spans for a single unmodified state of a SourceFile
@@ -59,63 +60,89 @@ export class PreModificationSpanCache {
 
     if (pendingNodeSpans != null) {
       const resolvedNodes: ResolvedSpanEntries<Node> = new Map();
-      forEachPendingSpan(pendingNodeSpans, (start, length) => {
-        setResolvedSpan(resolvedNodes, start, length, findDocumentSpanNode(sourceFile, start, length));
-      });
+      for (const [start, lengthOrSet] of pendingNodeSpans) {
+        if (typeof lengthOrSet === "number")
+          setResolvedSpan(resolvedNodes, start, lengthOrSet, findDocumentSpanNode(sourceFile, start, lengthOrSet));
+        else {
+          for (const length of lengthOrSet)
+            setResolvedSpan(resolvedNodes, start, length, findDocumentSpanNode(sourceFile, start, length));
+        }
+      }
       this.#resolvedNodes = resolvedNodes;
     }
 
     if (pendingDeclarationSpans != null) {
       const resolvedDeclarations: ResolvedSpanEntries<Node | undefined> = new Map();
-      forEachPendingSpan(pendingDeclarationSpans, (start, length) => {
-        setResolvedSpan(resolvedDeclarations, start, length, findDefinitionDeclarationNode(sourceFile, start, length, false));
-      });
+      for (const [start, lengthOrSet] of pendingDeclarationSpans) {
+        if (typeof lengthOrSet === "number")
+          setResolvedSpan(resolvedDeclarations, start, lengthOrSet, findDefinitionDeclarationNode(sourceFile, start, lengthOrSet, false));
+        else {
+          for (const length of lengthOrSet)
+            setResolvedSpan(resolvedDeclarations, start, length, findDefinitionDeclarationNode(sourceFile, start, length, false));
+        }
+      }
       this.#resolvedDeclarations = resolvedDeclarations;
     }
 
     if (pendingModuleDeclarationSpans != null) {
       const resolvedModuleDeclarations: ResolvedSpanEntries<Node | undefined> = new Map();
-      forEachPendingSpan(pendingModuleDeclarationSpans, (start, length) => {
-        setResolvedSpan(resolvedModuleDeclarations, start, length, findDefinitionDeclarationNode(sourceFile, start, length, true));
-      });
+      for (const [start, lengthOrSet] of pendingModuleDeclarationSpans) {
+        if (typeof lengthOrSet === "number")
+          setResolvedSpan(resolvedModuleDeclarations, start, lengthOrSet, findDefinitionDeclarationNode(sourceFile, start, lengthOrSet, true));
+        else {
+          for (const length of lengthOrSet)
+            setResolvedSpan(resolvedModuleDeclarations, start, length, findDefinitionDeclarationNode(sourceFile, start, length, true));
+        }
+      }
       this.#resolvedModuleDeclarations = resolvedModuleDeclarations;
     }
   }
 
   getResolvedNode(start: number, length: number) {
-    return this.#resolvedNodes?.get(start)?.get(length);
+    return getResolvedSpan(this.#resolvedNodes, start, length);
   }
 
   getResolvedDeclarationNode(start: number, length: number, isModule: boolean) {
     const resolved = isModule ? this.#resolvedModuleDeclarations : this.#resolvedDeclarations;
-    return resolved?.get(start)?.get(length);
+    return getResolvedSpan(resolved, start, length);
   }
 }
 
 /** @internal */
 export function findDocumentSpanNode(sourceFile: SourceFile, start: number, width: number): Node {
   // more relaxed getDescendantAtStartWithWidth because the position may be within a string literal
-  let bestNode: Node | undefined;
-
-  sourceFile._context.compilerFactory.forgetNodesCreatedInBlock(remember => {
-    let foundNode: Node | undefined;
-    let nextNode: Node | undefined = sourceFile;
+  return sourceFile._context.compilerFactory.forgetNodesCreatedInBlock(() => {
+    const compilerSourceFile = sourceFile.compilerNode;
+    let bestNode: ts.Node = compilerSourceFile;
+    let foundNode: ts.Node | undefined;
+    let nextNode: ts.Node | undefined = compilerSourceFile;
 
     while (nextNode != null) {
       if (foundNode == null)
         bestNode = nextNode;
-      if (nextNode.getStart() === start && nextNode.getWidth() === width)
+      const nodeStart = nextNode.getStart(compilerSourceFile);
+      if (nodeStart === start && nextNode.end - nodeStart === width)
         bestNode = foundNode = nextNode;
       else if (foundNode != null)
         break; // no need to keep looking
-      nextNode = nextNode.getChildAtPos(start);
+
+      if (start < nextNode.pos || start >= nextNode.end)
+        break;
+
+      let childAtPos: ts.Node | undefined;
+      const children = ExtendedParser.getCompilerChildren(nextNode, compilerSourceFile);
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i];
+        if (start >= child.pos && start < child.end) {
+          childAtPos = child;
+          break;
+        }
+      }
+      nextNode = childAtPos;
     }
 
-    if (bestNode != null)
-      remember(bestNode);
+    return bestNode === compilerSourceFile ? sourceFile : sourceFile._getNodeFromCompilerNode(bestNode);
   });
-
-  return bestNode!;
 }
 
 /** @internal */
@@ -127,7 +154,7 @@ export function findDefinitionDeclarationNode(sourceFile: SourceFile, start: num
     return undefined;
 
   const compilerSourceFile = sourceFile.compilerNode;
-  const spanNode = findNode(compilerSourceFile);
+  const spanNode = findDefinitionSpanCompilerNode(compilerSourceFile, compilerSourceFile, start, end);
   if (spanNode == null)
     return undefined;
 
@@ -137,20 +164,22 @@ export function findDefinitionDeclarationNode(sourceFile: SourceFile, start: num
   if (parent != null && (spanNode.kind === SyntaxKind.Identifier || ts.getNameOfDeclaration(parent as ts.Declaration) === spanNode))
     return sourceFile._getNodeFromCompilerNode(parent);
   return sourceFile._getNodeFromCompilerNode(spanNode);
+}
 
-  function findNode(node: ts.Node): ts.Node | undefined {
-    for (const child of ExtendedParser.getCompilerChildren(node, compilerSourceFile)) {
-      if (child.pos <= start && child.end >= end) {
-        const inner = findNode(child);
-        if (inner != null)
-          return inner;
-        if (child.kind !== SyntaxKind.SyntaxList && !isComment(child) && child.getStart(compilerSourceFile) === start && child.end === end)
-          return child;
-      }
+function findDefinitionSpanCompilerNode(node: ts.Node, compilerSourceFile: ts.SourceFile, start: number, end: number): ts.Node | undefined {
+  const children = ExtendedParser.getCompilerChildren(node, compilerSourceFile);
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    if (child.pos <= start && child.end >= end) {
+      const inner = findDefinitionSpanCompilerNode(child, compilerSourceFile, start, end);
+      if (inner != null)
+        return inner;
+      if (child.kind !== SyntaxKind.SyntaxList && !isComment(child) && child.getStart(compilerSourceFile) === start && child.end === end)
+        return child;
     }
-
-    return undefined;
   }
+
+  return undefined;
 }
 
 function addPendingSpan(pending: PendingSpanEntries, start: number, length: number) {
@@ -165,22 +194,27 @@ function addPendingSpan(pending: PendingSpanEntries, start: number, length: numb
   }
 }
 
-function forEachPendingSpan(pending: PendingSpanEntries, action: (start: number, length: number) => void) {
-  for (const [start, lengthOrSet] of pending) {
-    if (typeof lengthOrSet === "number")
-      action(start, lengthOrSet);
-    else {
-      for (const length of lengthOrSet)
-        action(start, length);
-    }
-  }
+function getResolvedSpan<T>(resolved: ResolvedSpanEntries<T> | undefined, start: number, length: number): T | undefined {
+  const entry = resolved?.get(start);
+  if (entry == null)
+    return undefined;
+  if (entry instanceof Map)
+    return entry.get(length);
+  return entry.length === length ? entry.value : undefined;
 }
 
 function setResolvedSpan<T>(resolved: ResolvedSpanEntries<T>, start: number, length: number, value: T) {
-  let byLength = resolved.get(start);
-  if (byLength == null) {
-    byLength = new Map();
+  const existing = resolved.get(start);
+  if (existing == null)
+    resolved.set(start, { length, value });
+  else if (existing instanceof Map)
+    existing.set(length, value);
+  else if (existing.length === length)
+    existing.value = value;
+  else {
+    const byLength = new Map<number, T>();
+    byLength.set(existing.length, existing.value);
+    byLength.set(length, value);
     resolved.set(start, byLength);
   }
-  byLength.set(length, value);
 }

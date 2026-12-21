@@ -1,4 +1,4 @@
-import { errors, Memoize, ts } from "@ts-morph/common";
+import { errors, ts } from "@ts-morph/common";
 import { ProjectContext } from "../../../ProjectContext";
 import { Symbol } from "../../symbols";
 import { SymbolDisplayPart } from "./SymbolDisplayPart";
@@ -12,6 +12,12 @@ export class CompletionEntry {
   readonly #context: ProjectContext;
   /** @internal */
   readonly #compilerObject: ts.CompletionEntry;
+  /** @internal */
+  #replacementSpan: TextSpan | null | undefined;
+  /** @internal */
+  #sourceDisplay: SymbolDisplayPart[] | undefined;
+  /** @internal */
+  #symbol: Symbol | null | undefined;
 
   /** @private */
   constructor(context: ProjectContext, compilerObject: ts.CompletionEntry) {
@@ -92,10 +98,12 @@ export class CompletionEntry {
   /**
    * Gets the optional replacement span for this completion entry, if present.
    */
-  @Memoize
   getReplacementSpan(): TextSpan | undefined {
-    const span = this.compilerObject.replacementSpan;
-    return span == null ? undefined : new TextSpan(span);
+    if (this.#replacementSpan === undefined) {
+      const span = this.compilerObject.replacementSpan;
+      this.#replacementSpan = span == null ? null : new TextSpan(span);
+    }
+    return this.#replacementSpan ?? undefined;
   }
 
   /**
@@ -131,9 +139,20 @@ export class CompletionEntry {
   /**
    * Gets the human-readable description of the source.
    */
-  @Memoize
   getSourceDisplay(): SymbolDisplayPart[] {
-    return (this.compilerObject.sourceDisplay ?? []).map(p => this.#context.compilerFactory.getSymbolDisplayPart(p));
+    if (this.#sourceDisplay == null) {
+      const parts = this.compilerObject.sourceDisplay;
+      if (parts == null || parts.length === 0)
+        this.#sourceDisplay = [];
+      else {
+        const { compilerFactory } = this.#context;
+        const result = new Array<SymbolDisplayPart>(parts.length);
+        for (let i = 0; i < parts.length; i++)
+          result[i] = compilerFactory.getSymbolDisplayPart(parts[i]);
+        this.#sourceDisplay = result;
+      }
+    }
+    return this.#sourceDisplay;
   }
 
   /**
@@ -182,10 +201,12 @@ export class CompletionEntry {
   /**
    * Gets the symbol for this completion entry when `includeSymbol: true` was specified.
    */
-  @Memoize
   getSymbol(): Symbol | undefined {
-    const symbol = this.compilerObject.symbol;
-    return symbol == null ? undefined : this.#context.compilerFactory.getSymbol(symbol);
+    if (this.#symbol === undefined) {
+      const symbol = this.compilerObject.symbol;
+      this.#symbol = symbol == null ? null : this.#context.compilerFactory.getSymbol(symbol);
+    }
+    return this.#symbol ?? undefined;
   }
 
   /**

@@ -1,121 +1,145 @@
-import { KeyValueCache } from "@ts-morph/common";
 import { CallExpression, ExportDeclaration, ImportDeclaration, ImportEqualsDeclaration, JSDocImportTag, Node, SourceFile, StringLiteral } from "../../compiler";
 import { ModuleUtils } from "../compiler";
 export type SourceFileReferencingNodes = ImportDeclaration | ExportDeclaration | ImportEqualsDeclaration | CallExpression | JSDocImportTag;
 
+const EMPTY_LITERALS: ReadonlyArray<StringLiteral> = [];
+
 export class SourceFileReferenceContainer {
   readonly #sourceFile: SourceFile;
-  readonly #nodesInThis = new KeyValueCache<StringLiteral, SourceFile>();
-  readonly #nodesInOther = new KeyValueCache<StringLiteral, SourceFile>();
-  readonly #unresolvedLiterals: StringLiteral[] = [];
+  #nodesInThis: Map<StringLiteral, SourceFile> | undefined;
+  #nodesInOther: Map<StringLiteral, SourceFile> | undefined;
+  #unresolvedLiterals: StringLiteral[] | undefined;
 
   constructor(sourceFile: SourceFile) {
     this.#sourceFile = sourceFile;
   }
 
-  getDependentSourceFiles() {
+  getDependentSourceFiles(): IterableIterator<SourceFile> {
     this.#sourceFile._context.lazyReferenceCoordinator.refreshDirtySourceFiles();
+    if (this.#nodesInOther == null || this.#nodesInOther.size === 0)
+      return emptyIterator();
     const hashSet = new Set<SourceFile>();
-    for (const nodeInOther of this.#nodesInOther.getKeys())
+    for (const nodeInOther of this.#nodesInOther.keys())
       hashSet.add(nodeInOther._sourceFile);
     return hashSet.values();
   }
 
-  getLiteralsReferencingOtherSourceFilesEntries() {
+  getLiteralsReferencingOtherSourceFilesEntries(): IterableIterator<[StringLiteral, SourceFile]> {
     this.#sourceFile._context.lazyReferenceCoordinator.refreshSourceFileIfDirty(this.#sourceFile);
-    return this.#nodesInThis.getEntries();
+    if (this.#nodesInThis == null || this.#nodesInThis.size === 0)
+      return emptyIterator();
+    return this.#nodesInThis.entries();
   }
 
-  getReferencingLiteralsInOtherSourceFiles() {
+  getReferencingLiteralsInOtherSourceFiles(): IterableIterator<StringLiteral> {
     this.#sourceFile._context.lazyReferenceCoordinator.refreshDirtySourceFiles();
-    return this.#nodesInOther.getKeys();
+    if (this.#nodesInOther == null || this.#nodesInOther.size === 0)
+      return emptyIterator();
+    return this.#nodesInOther.keys();
   }
 
   refresh() {
     this.clear();
     this.#populateReferences();
 
-    if (this.#unresolvedLiterals.length > 0)
+    if (this.#unresolvedLiterals != null && this.#unresolvedLiterals.length > 0)
       this.#sourceFile._context.lazyReferenceCoordinator.registerUnresolvedSourceFile(this.#sourceFile);
   }
 
   clear() {
-    if (this.#unresolvedLiterals.length > 0) {
+    if (this.#unresolvedLiterals != null && this.#unresolvedLiterals.length > 0) {
       this.#unresolvedLiterals.length = 0;
       this.#sourceFile._context.lazyReferenceCoordinator.unregisterUnresolvedSourceFile(this.#sourceFile);
     }
-    for (const [node, sourceFile] of this.#nodesInThis.getEntries()) {
-      this.#nodesInThis.removeByKey(node);
-      sourceFile._referenceContainer.#nodesInOther.removeByKey(node);
+    if (this.#nodesInThis != null && this.#nodesInThis.size > 0) {
+      for (const [node, sourceFile] of this.#nodesInThis)
+        sourceFile._referenceContainer.#nodesInOther?.delete(node);
+      this.#nodesInThis.clear();
     }
   }
 
   clearForRemoval() {
     this.clear();
-    const coordinator = this.#sourceFile._context.lazyReferenceCoordinator;
-    for (const nodeInOther of this.#nodesInOther.getKeys()) {
-      this.#nodesInOther.removeByKey(nodeInOther);
-      const otherSourceFile = nodeInOther._sourceFile;
-      if (!otherSourceFile.wasForgotten()) {
-        otherSourceFile._referenceContainer.#nodesInThis.removeByKey(nodeInOther);
-        coordinator.addDirtySourceFile(otherSourceFile);
+    if (this.#nodesInOther != null && this.#nodesInOther.size > 0) {
+      const coordinator = this.#sourceFile._context.lazyReferenceCoordinator;
+      for (const nodeInOther of this.#nodesInOther.keys()) {
+        const otherSourceFile = nodeInOther._sourceFile;
+        if (!otherSourceFile.wasForgotten()) {
+          otherSourceFile._referenceContainer.#nodesInThis?.delete(nodeInOther);
+          coordinator.addDirtySourceFile(otherSourceFile);
+        }
       }
+      this.#nodesInOther.clear();
     }
   }
 
   dispose() {
-    this.#unresolvedLiterals.length = 0;
-    this.#nodesInThis.clear();
-    this.#nodesInOther.clear();
+    if (this.#unresolvedLiterals != null)
+      this.#unresolvedLiterals.length = 0;
+    this.#nodesInThis?.clear();
+    this.#nodesInOther?.clear();
   }
 
   getUnresolvedLiterals(): ReadonlyArray<StringLiteral> {
-    return this.#unresolvedLiterals;
+    return this.#unresolvedLiterals ?? EMPTY_LITERALS;
   }
 
   hasAnyForgottenLiteral() {
-    for (const literal of this.#nodesInThis.getKeys()) {
-      if (literal.wasForgotten())
-        return true;
+    if (this.#nodesInThis != null) {
+      for (const literal of this.#nodesInThis.keys()) {
+        if (literal.wasForgotten())
+          return true;
+      }
     }
-    for (const literal of this.#unresolvedLiterals) {
-      if (literal.wasForgotten())
-        return true;
+    if (this.#unresolvedLiterals != null) {
+      for (let i = 0; i < this.#unresolvedLiterals.length; i++) {
+        if (this.#unresolvedLiterals[i].wasForgotten())
+          return true;
+      }
     }
     return false;
   }
 
   hasDotOnlyResolvedLiteral() {
-    for (const literal of this.#nodesInThis.getKeys()) {
-      const text = literal.getLiteralText();
-      if (text === "." || text === "..")
-        return true;
+    if (this.#nodesInThis != null) {
+      for (const literal of this.#nodesInThis.keys()) {
+        const text = literal.getLiteralText();
+        if (text === "." || text === "..")
+          return true;
+      }
     }
     return false;
   }
 
   hasNonRelativeLiterals() {
-    for (const literal of this.#nodesInThis.getKeys()) {
-      const text = literal.getLiteralText();
-      if (!ModuleUtils.isModuleSpecifierRelative(text) && text !== "." && text !== "..")
-        return true;
+    if (this.#nodesInThis != null) {
+      for (const literal of this.#nodesInThis.keys()) {
+        const text = literal.getLiteralText();
+        if (!ModuleUtils.isModuleSpecifierRelative(text) && text !== "." && text !== "..")
+          return true;
+      }
     }
-    for (const literal of this.#unresolvedLiterals) {
-      const text = literal.getLiteralText();
-      if (!ModuleUtils.isModuleSpecifierRelative(text) && text !== "." && text !== "..")
-        return true;
+    if (this.#unresolvedLiterals != null) {
+      for (let i = 0; i < this.#unresolvedLiterals.length; i++) {
+        const text = this.#unresolvedLiterals[i].getLiteralText();
+        if (!ModuleUtils.isModuleSpecifierRelative(text) && text !== "." && text !== "..")
+          return true;
+      }
     }
     return false;
   }
 
   getUnresolvedRelativeLiterals() {
     const result: StringLiteral[] = [];
-    for (const literal of this.#unresolvedLiterals) {
-      if (literal.wasForgotten())
-        continue;
-      const text = literal.getLiteralText();
-      if (ModuleUtils.isModuleSpecifierRelative(text) || text === "." || text === "..")
-        result.push(literal);
+    if (this.#unresolvedLiterals != null) {
+      for (let i = 0; i < this.#unresolvedLiterals.length; i++) {
+        const literal = this.#unresolvedLiterals[i];
+        if (literal.wasForgotten())
+          continue;
+        const text = literal.getLiteralText();
+        if (ModuleUtils.isModuleSpecifierRelative(text) || text === "." || text === "..")
+          result.push(literal);
+      }
     }
     return result;
   }
@@ -126,10 +150,16 @@ export class SourceFileReferenceContainer {
       return;
     }
 
-    for (let i = this.#unresolvedLiterals.length - 1; i >= 0; i--) {
-      const literal = this.#unresolvedLiterals[i];
+    const unresolved = this.#unresolvedLiterals;
+    if (unresolved == null || unresolved.length === 0) {
+      this.#sourceFile._context.lazyReferenceCoordinator.unregisterUnresolvedSourceFile(this.#sourceFile);
+      return;
+    }
+
+    for (let i = unresolved.length - 1; i >= 0; i--) {
+      const literal = unresolved[i];
       if (literal.wasForgotten()) {
-        this.#unresolvedLiterals.splice(i, 1);
+        unresolved.splice(i, 1);
         this.#sourceFile._context.lazyReferenceCoordinator.addDirtySourceFile(this.#sourceFile);
         continue;
       }
@@ -139,12 +169,12 @@ export class SourceFileReferenceContainer {
 
       const sourceFile = this.#getSourceFileForLiteral(literal);
       if (sourceFile != null) {
-        this.#unresolvedLiterals.splice(i, 1);
+        unresolved.splice(i, 1);
         this.#addNodeInThis(literal, sourceFile);
       }
     }
 
-    if (this.#unresolvedLiterals.length === 0)
+    if (unresolved.length === 0)
       this.#sourceFile._context.lazyReferenceCoordinator.unregisterUnresolvedSourceFile(this.#sourceFile);
   }
 
@@ -155,7 +185,7 @@ export class SourceFileReferenceContainer {
         remember(literal);
 
         if (sourceFile == null)
-          this.#unresolvedLiterals.push(literal);
+          (this.#unresolvedLiterals ??= []).push(literal);
         else
           this.#addNodeInThis(literal, sourceFile);
       }
@@ -188,7 +218,10 @@ export class SourceFileReferenceContainer {
   }
 
   #addNodeInThis(literal: StringLiteral, sourceFile: SourceFile) {
-    this.#nodesInThis.set(literal, sourceFile);
-    sourceFile._referenceContainer.#nodesInOther.set(literal, sourceFile);
+    (this.#nodesInThis ??= new Map()).set(literal, sourceFile);
+    (sourceFile._referenceContainer.#nodesInOther ??= new Map()).set(literal, sourceFile);
   }
+}
+
+function* emptyIterator<T>(): IterableIterator<T> {
 }

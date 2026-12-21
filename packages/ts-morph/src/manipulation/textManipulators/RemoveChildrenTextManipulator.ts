@@ -33,55 +33,55 @@ export class RemoveChildrenTextManipulator implements TextManipulator {
       removeFollowingNewLines = false,
       replaceTrivia = "",
     } = opts;
-    const sourceFile = children[0].getSourceFile();
-    const fullText = sourceFile.getFullText();
-    const removalPos = getRemovalPos();
+    const fullText = inputText;
+    const removalPos = opts.customRemovalPos != null
+      ? opts.customRemovalPos
+      : getRemovalPos(fullText, children[0], removePrecedingSpaces, removePrecedingNewLines);
     this.#removalPos = removalPos;
 
-    return getPrefix() + replaceTrivia + getSuffix();
+    const removalEnd = opts.customRemovalEnd != null
+      ? opts.customRemovalEnd
+      : getRemovalEnd(fullText, children[children.length - 1], removeFollowingSpaces, removeFollowingNewLines);
 
-    function getPrefix() {
-      return fullText.substring(0, removalPos);
-    }
-
-    function getSuffix() {
-      return fullText.substring(getRemovalEnd());
-    }
-
-    function getRemovalPos() {
-      if (opts.customRemovalPos != null)
-        return opts.customRemovalPos;
-      const pos = children[0].getNonWhitespaceStart();
-      if (removePrecedingSpaces || removePrecedingNewLines)
-        return getPreviousMatchingPos(fullText, pos, getCharRemovalFunction(removePrecedingSpaces, removePrecedingNewLines));
-      return pos;
-    }
-
-    function getRemovalEnd() {
-      if (opts.customRemovalEnd != null)
-        return opts.customRemovalEnd;
-      const end = children[children.length - 1].getEnd();
-      if (removeFollowingSpaces || removeFollowingNewLines)
-        return getNextMatchingPos(fullText, end, getCharRemovalFunction(removeFollowingSpaces, removeFollowingNewLines));
-      return end;
-    }
-
-    function getCharRemovalFunction(removeSpaces: boolean, removeNewLines: boolean) {
-      return (char: number) => {
-        if (removeNewLines && (char === CharCodes.CARRIAGE_RETURN || char === CharCodes.NEWLINE))
-          return false;
-        if (removeSpaces && !charNotSpaceOrTab(char))
-          return false;
-        return true;
-      };
-    }
-
-    function charNotSpaceOrTab(charCode: number) {
-      return charCode !== CharCodes.SPACE && charCode !== CharCodes.TAB;
-    }
+    return fullText.substring(0, removalPos) + replaceTrivia + fullText.substring(removalEnd);
   }
 
   getTextForError(newText: string) {
     return getTextForError(newText, this.#removalPos!);
   }
+}
+
+function getRemovalPos(fullText: string, firstChild: Node, removeSpaces: boolean, removeNewLines: boolean) {
+  const pos = firstChild.getNonWhitespaceStart();
+  if (removeSpaces || removeNewLines)
+    return getPreviousMatchingPos(fullText, pos, getCharRemovalPredicate(removeSpaces, removeNewLines));
+  return pos;
+}
+
+function getRemovalEnd(fullText: string, lastChild: Node, removeSpaces: boolean, removeNewLines: boolean) {
+  const end = lastChild.getEnd();
+  if (removeSpaces || removeNewLines)
+    return getNextMatchingPos(fullText, end, getCharRemovalPredicate(removeSpaces, removeNewLines));
+  return end;
+}
+
+function getCharRemovalPredicate(removeSpaces: boolean, removeNewLines: boolean) {
+  if (removeSpaces && removeNewLines)
+    return isNotSpaceTabOrNewLine;
+  return removeNewLines ? isNotNewLine : isNotSpaceOrTab;
+}
+
+function isNotSpaceOrTab(charCode: number) {
+  return charCode !== CharCodes.SPACE && charCode !== CharCodes.TAB;
+}
+
+function isNotNewLine(charCode: number) {
+  return charCode !== CharCodes.CARRIAGE_RETURN && charCode !== CharCodes.NEWLINE;
+}
+
+function isNotSpaceTabOrNewLine(charCode: number) {
+  return charCode !== CharCodes.SPACE
+    && charCode !== CharCodes.TAB
+    && charCode !== CharCodes.CARRIAGE_RETURN
+    && charCode !== CharCodes.NEWLINE;
 }

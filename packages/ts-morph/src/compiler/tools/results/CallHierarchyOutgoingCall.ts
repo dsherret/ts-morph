@@ -1,4 +1,4 @@
-import { Memoize, ts } from "@ts-morph/common";
+import { ts } from "@ts-morph/common";
 import { ProjectContext } from "../../../ProjectContext";
 import { CallHierarchyItem } from "./CallHierarchyItem";
 import { TextSpan } from "./TextSpan";
@@ -11,6 +11,10 @@ export class CallHierarchyOutgoingCall {
   readonly #context: ProjectContext;
   /** @internal */
   readonly #compilerObject: ts.CallHierarchyOutgoingCall;
+  /** @internal */
+  #to: CallHierarchyItem | undefined;
+  /** @internal */
+  #fromSpans: TextSpan[] | undefined;
 
   /** @private */
   constructor(context: ProjectContext, compilerObject: ts.CallHierarchyOutgoingCall) {
@@ -26,16 +30,21 @@ export class CallHierarchyOutgoingCall {
   /**
    * Gets the item that is called.
    */
-  @Memoize
   getTo(): CallHierarchyItem {
-    return new CallHierarchyItem(this.#context, this.compilerObject.to);
+    return this.#to ??= new CallHierarchyItem(this.#context, this.compilerObject.to);
   }
 
   /**
    * Gets the text spans where the calls appear within the caller.
    */
-  @Memoize
   getFromSpans(): TextSpan[] {
-    return this.compilerObject.fromSpans.map(span => new TextSpan(span));
+    if (this.#fromSpans == null) {
+      const spans = this.compilerObject.fromSpans;
+      const result = new Array<TextSpan>(spans.length);
+      for (let i = 0; i < spans.length; i++)
+        result[i] = new TextSpan(spans[i]);
+      this.#fromSpans = result;
+    }
+    return this.#fromSpans;
   }
 }

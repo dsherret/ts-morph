@@ -4877,6 +4877,7 @@ export type CompilerNodeToWrappedType<T extends ts.Node> = T extends ts.ObjectDe
 declare const DecoratorBase: Constructor<LeftHandSideExpressionedNode> & typeof Node;
 
 export declare class Decorator extends DecoratorBase<ts.Decorator> {
+  #private;
   private _getInnerExpression;
   /** Gets the decorator name. */
   getName(): string;
@@ -8291,7 +8292,7 @@ export declare class ImportClause extends ImportClauseBase<ts.ImportClause> {
   getNamespaceImportOrThrow(message?: string | (() => string)): Identifier;
   /** Gets the namespace import identifier, if it exists. */
   getNamespaceImport(): Identifier | undefined;
-  /** Gets the namespace import identifier, if it exists. */
+  /** Gets the named imports. */
   getNamedImports(): ImportSpecifier[];
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.ImportClause>;
@@ -10313,9 +10314,9 @@ export declare class MappedTypeNode extends TypeNode<ts.MappedTypeNode> {
   /** Removes the mapped type's readonly modifier (`readonly`, `+readonly`, or `-readonly`). */
   removeReadonlyToken(): this;
   /** Gets the mapped type's question token. */
-  getQuestionToken(): Node<ts.QuestionToken> | Node<ts.PlusToken> | Node<ts.MinusToken> | undefined;
+  getQuestionToken(): Node<ts.PlusToken> | Node<ts.MinusToken> | Node<ts.QuestionToken> | undefined;
   /** Gets the mapped type's question token or throws if not exist. */
-  getQuestionTokenOrThrow(message?: string | (() => string)): Node<ts.QuestionToken> | Node<ts.PlusToken> | Node<ts.MinusToken>;
+  getQuestionTokenOrThrow(message?: string | (() => string)): Node<ts.PlusToken> | Node<ts.MinusToken> | Node<ts.QuestionToken>;
   /**
    * Sets the mapped type's question modifier (`?`, `+?`, `-?`, or removes it when `false`).
    * @param value - `true` for `?`, `"+"` for `+?`, `"-"` for `-?`, or `false` to remove.
@@ -11707,6 +11708,7 @@ export declare class DefinitionInfo<TCompilerObject extends ts.DefinitionInfo = 
 
 /** Diagnostic. */
 export declare class Diagnostic<TCompilerObject extends ts.Diagnostic = ts.Diagnostic> {
+  #private;
   protected constructor();
   /** Gets the underlying compiler diagnostic. */
   get compilerObject(): TCompilerObject;
@@ -11789,6 +11791,7 @@ export declare class EmitOutput {
 
 /** Result of an emit. */
 export declare class EmitResult {
+  #private;
   protected constructor();
   /** TypeScript compiler emit result. */
   get compilerObject(): ts.EmitResult;
@@ -11829,6 +11832,7 @@ export declare class FileTextChanges {
 }
 
 export declare class ImplementationLocation extends DocumentSpan<ts.ImplementationLocation> {
+  #private;
   private constructor();
   /** Gets the kind. */
   getKind(): ts.ScriptElementKind;
@@ -11966,6 +11970,7 @@ export declare class ReferencedSymbol {
 }
 
 export declare class ReferencedSymbolDefinitionInfo extends DefinitionInfo<ts.ReferencedSymbolDefinitionInfo> {
+  #private;
   private constructor();
   /** Gets the display parts. */
   getDisplayParts(): SymbolDisplayPart[];

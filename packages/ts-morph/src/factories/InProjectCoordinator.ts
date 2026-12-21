@@ -53,13 +53,15 @@ export class InProjectCoordinator {
    * @returns Source files that were marked as being in the project.
    */
   markSourceFilesAsInProjectForResolution() {
-    const nodeModulesSearchName = "/node_modules/";
-    const compilerFactory = this.#compilerFactory;
     const changedSourceFiles: SourceFile[] = [];
     const unchangedSourceFiles: SourceFile[] = [];
+    if (this.#notInProjectFiles.size === 0)
+      return { changedSourceFiles, unchangedSourceFiles };
 
-    for (const sourceFile of [...this.#notInProjectFiles.values()]) {
-      if (shouldMarkInProject(sourceFile)) {
+    const notInProjectFiles = Array.from(this.#notInProjectFiles);
+    for (let i = 0; i < notInProjectFiles.length; i++) {
+      const sourceFile = notInProjectFiles[i];
+      if (this.#shouldMarkInProject(sourceFile)) {
         this.#internalMarkSourceFileAsInProject(sourceFile);
         this.#notInProjectFiles.delete(sourceFile);
         changedSourceFiles.push(sourceFile);
@@ -69,32 +71,6 @@ export class InProjectCoordinator {
     }
 
     return { changedSourceFiles, unchangedSourceFiles };
-
-    function shouldMarkInProject(sourceFile: SourceFile) {
-      // check if there's a node_modules directory (use the closest one)
-      const filePath = sourceFile.getFilePath();
-      const index = filePath.toLowerCase().lastIndexOf(nodeModulesSearchName);
-      if (index === -1)
-        return !sourceFile.isFromExternalLibrary();
-
-      // see if the node_modules directory is in the project
-      const nodeModulesPath = filePath.substring(0, index + nodeModulesSearchName.length - 1) as StandardizedFilePath; // remove last slash
-      const nodeModulesDir = compilerFactory.getDirectoryFromCacheOnlyIfInCache(nodeModulesPath);
-      if (nodeModulesDir != null && nodeModulesDir._isInProject())
-        return true;
-
-      // see if there's a directory between this and the node_modules directory that's in the project
-      let directory: Directory | undefined = sourceFile.getDirectory();
-      while (directory != null && directory.getPath() !== nodeModulesPath) {
-        if (directory._isInProject())
-          return true;
-
-        directory = compilerFactory.getDirectoryFromCacheOnlyIfInCache(FileUtils.getDirPath(directory.getPath()));
-      }
-
-      // otherwise, don't mark it as in the project
-      return false;
-    }
   }
 
   /**
@@ -136,35 +112,33 @@ export class InProjectCoordinator {
     if (this.isDirectoryInProject(directory))
       return;
 
-    const inProjectCoordinator = this;
-    const compilerFactory = this.#compilerFactory;
     (directory as any)._inProject = true;
-    markAncestorDirs(directory);
+    let currentDirPath = directory.getPath();
+    if (FileUtils.isRootDirPath(currentDirPath))
+      return;
 
-    function markAncestorDirs(dir: Directory) {
-      const ancestorDirs = Array.from(getAncestorsUpToOneInProject(dir));
+    let parentDir = this.#compilerFactory.getDirectoryFromCacheOnlyIfInCache(FileUtils.getDirPath(currentDirPath));
+    if (parentDir == null || this.isDirectoryInProject(parentDir))
+      return;
 
-      // only mark the ancestor directories as being in the project if the top one is in the project
-      const topAncestor = ancestorDirs[ancestorDirs.length - 1];
-      if (topAncestor == null || !inProjectCoordinator.isDirectoryInProject(topAncestor))
+    const ancestorDirs: Directory[] = [parentDir];
+    while (true) {
+      currentDirPath = parentDir.getPath();
+      if (FileUtils.isRootDirPath(currentDirPath))
         return;
 
-      for (const ancestorDir of ancestorDirs)
-        (ancestorDir as any)._inProject = true;
-    }
-
-    function* getAncestorsUpToOneInProject(dir: Directory): IterableIterator<Directory> {
-      if (FileUtils.isRootDirPath(dir.getPath()))
-        return;
-      const parentDirPath = FileUtils.getDirPath(dir.getPath());
-      const parentDir = compilerFactory.getDirectoryFromCacheOnlyIfInCache(parentDirPath);
+      parentDir = this.#compilerFactory.getDirectoryFromCacheOnlyIfInCache(FileUtils.getDirPath(currentDirPath));
       if (parentDir == null)
         return;
 
-      yield parentDir;
+      // only mark the ancestor directories as being in the project if the top one is in the project
+      if (this.isDirectoryInProject(parentDir)) {
+        for (let i = 0; i < ancestorDirs.length; i++)
+          (ancestorDirs[i] as any)._inProject = true;
+        return;
+      }
 
-      if (!inProjectCoordinator.isDirectoryInProject(parentDir))
-        yield* getAncestorsUpToOneInProject(parentDir);
+      ancestorDirs.push(parentDir);
     }
   }
 
@@ -177,5 +151,32 @@ export class InProjectCoordinator {
   clear() {
     this.#notInProjectFiles.clear();
     this.#sourceFileMarkedInProjectEventContainer.clear();
+  }
+
+  #shouldMarkInProject(sourceFile: SourceFile) {
+    const nodeModulesSearchName = "/node_modules/";
+    // check if there's a node_modules directory (use the closest one)
+    const filePath = sourceFile.getFilePath();
+    const index = filePath.toLowerCase().lastIndexOf(nodeModulesSearchName);
+    if (index === -1)
+      return !sourceFile.isFromExternalLibrary();
+
+    // see if the node_modules directory is in the project
+    const nodeModulesPath = filePath.substring(0, index + nodeModulesSearchName.length - 1) as StandardizedFilePath; // remove last slash
+    const nodeModulesDir = this.#compilerFactory.getDirectoryFromCacheOnlyIfInCache(nodeModulesPath);
+    if (nodeModulesDir != null && nodeModulesDir._isInProject())
+      return true;
+
+    // see if there's a directory between this and the node_modules directory that's in the project
+    let directory: Directory | undefined = sourceFile.getDirectory();
+    while (directory != null && directory.getPath() !== nodeModulesPath) {
+      if (directory._isInProject())
+        return true;
+
+      directory = this.#compilerFactory.getDirectoryFromCacheOnlyIfInCache(FileUtils.getDirPath(directory.getPath()));
+    }
+
+    // otherwise, don't mark it as in the project
+    return false;
   }
 }

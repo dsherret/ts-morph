@@ -1,4 +1,4 @@
-import { Memoize, ts } from "@ts-morph/common";
+import { ts } from "@ts-morph/common";
 import { TextSpan } from "./TextSpan";
 
 /**
@@ -7,6 +7,8 @@ import { TextSpan } from "./TextSpan";
 export class TextChange {
   /** @internal */
   readonly #compilerObject: ts.TextChange;
+  /** @internal */
+  #span: TextSpan | undefined;
 
   /** @private */
   constructor(compilerObject: ts.TextChange) {
@@ -21,9 +23,8 @@ export class TextChange {
   /**
    * Gets the text span.
    */
-  @Memoize
   getSpan() {
-    return new TextSpan(this.compilerObject.span);
+    return this.#span ??= new TextSpan(this.compilerObject.span);
   }
 
   /**

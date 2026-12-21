@@ -12,13 +12,16 @@ export class PropertySignatureStructurePrinter extends NodePrinter<OptionalKind<
   }
 
   protected printTextInternal(writer: CodeBlockWriter, structure: OptionalKind<PropertySignatureStructure>) {
-    this.factory.forJSDoc().printDocs(writer, structure.docs);
+    if (structure.docs != null && structure.docs.length > 0)
+      this.factory.forJSDoc().printDocs(writer, structure.docs);
     this.factory.forModifierableNode().printText(writer, structure);
     WriterUtils.writePropertyName(writer, structure.name);
     writer.conditionalWrite(structure.hasQuestionToken, "?");
-    this.factory.forTypedNode(":").printText(writer, structure);
+    if (structure.type != null)
+      this.factory.forTypedNode(":").printText(writer, structure);
     // why would someone write an initializer? I guess let them do it...
-    this.factory.forInitializerExpressionableNode().printText(writer, structure);
+    if (structure.initializer != null)
+      this.factory.forInitializerExpressionableNode().printText(writer, structure);
     writer.write(";");
   }
 }

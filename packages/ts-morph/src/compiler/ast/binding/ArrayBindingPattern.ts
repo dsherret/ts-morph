@@ -132,15 +132,15 @@ export class ArrayBindingPattern extends Node<ts.ArrayBindingPattern> {
   /** @internal */
   removeElement(elementOrIndex: ArrayBindingElement | number): this;
   removeElement(elementOrIndex: ArrayBindingElement | number): this {
-    const elements = this.getElements();
-    if (elements.length === 0)
+    const compilerElements = this.compilerNode.elements;
+    if (compilerElements.length === 0)
       throw new errors.InvalidOperationError("Cannot remove an element when none exist.");
 
     let elementToRemove: ArrayBindingElement;
     if (typeof elementOrIndex === "number")
-      elementToRemove = elements[verifyAndGetRemovalIndex(elementOrIndex, elements.length)];
+      elementToRemove = this._getNodeFromCompilerNode(compilerElements[verifyAndGetRemovalIndex(elementOrIndex, compilerElements.length)]);
     else {
-      if (elementOrIndex.wasForgotten() || !elements.includes(elementOrIndex))
+      if (elementOrIndex.wasForgotten() || !compilerElements.includes(elementOrIndex.compilerNode))
         throw new errors.InvalidOperationError("The specified element is not part of this array binding pattern.");
       elementToRemove = elementOrIndex;
     }
@@ -181,21 +181,17 @@ function printElements(
     }
   }
 
-  const printedItems = structuresOrTexts.map(item => {
-    const writer = useNewLines ? node._getWriterWithChildIndentation() : node._getWriterWithQueuedChildIndentation();
-    structurePrinter.printText(writer, item);
-    return writer.toString();
-  });
-
   const newLine = node._context.manipulationSettings.getNewLineKindAsString();
   const childIndent = node.getChildIndentationText();
   const combinedParts: string[] = [];
   let prevEndedWithLineComment = false;
 
-  for (let i = 0; i < printedItems.length; i++) {
-    const raw = printedItems[i];
+  for (let i = 0; i < structuresOrTexts.length; i++) {
+    const writer = useNewLines ? node._getWriterWithChildIndentation() : node._getWriterWithQueuedChildIndentation();
+    structurePrinter.printText(writer, structuresOrTexts[i]);
+    const raw = writer.toString();
     const isOmitted = StringUtils.isNullOrWhitespace(raw);
-    const isLast = i === printedItems.length - 1;
+    const isLast = i === structuresOrTexts.length - 1;
 
     if (i > 0) {
       if (useNewLines)
@@ -258,8 +254,8 @@ function insertAroundOmittedElement(opts: {
     const nextAnchor = Node.isOmittedExpression(nextNode)
       ? nextNode.getNextSiblingIfKindOrThrow(SyntaxKind.CommaToken)
       : nextNode;
-    const nextLeadingComments = nextAnchor.getLeadingCommentRanges().filter(c => c.getPos() >= insertPos);
-    replaceEnd = nextLeadingComments[0]?.getPos() ?? nextAnchor.getStart(true);
+    const firstNextLeadingComment = findFirstCommentAtOrAfter(nextAnchor.getLeadingCommentRanges(), insertPos);
+    replaceEnd = firstNextLeadingComment?.getPos() ?? nextAnchor.getStart(true);
 
     newText = appendCommaToText(newText);
     const needsTrailingNewLine = !useNewLines && endsWithSingleLineComment(newText);
@@ -269,9 +265,9 @@ function insertAroundOmittedElement(opts: {
       newText += childIndent;
   } else {
     const closeBracket = syntaxList.getNextSiblingOrThrow();
-    const trailingComments = closeBracket.getLeadingCommentRanges().filter(c => c.getPos() >= insertPos);
-    const hasTrailingComment = trailingComments.length > 0;
-    replaceEnd = trailingComments[0]?.getPos() ?? closeBracket.getStart(true);
+    const firstTrailingComment = findFirstCommentAtOrAfter(closeBracket.getLeadingCommentRanges(), insertPos);
+    const hasTrailingComment = firstTrailingComment != null;
+    replaceEnd = firstTrailingComment?.getPos() ?? closeBracket.getStart(true);
 
     if (useTrailingCommas)
       newText = appendCommaToText(newText);
@@ -291,6 +287,14 @@ function insertAroundOmittedElement(opts: {
     newText,
     replacing: { textLength: Math.max(0, replaceEnd - insertPos) },
   });
+}
+
+function findFirstCommentAtOrAfter<T extends { getPos(): number }>(comments: ReadonlyArray<T>, minPos: number): T | undefined {
+  for (let i = 0; i < comments.length; i++) {
+    if (comments[i].getPos() >= minPos)
+      return comments[i];
+  }
+  return undefined;
 }
 
 function getUseNewLines(node: ArrayBindingPattern, elements: ArrayBindingElement[], options: { useNewLines?: boolean }) {

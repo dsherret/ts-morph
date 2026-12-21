@@ -88,16 +88,14 @@ export class ArrayLiteralExpression extends PrimaryExpression<ts.ArrayLiteralExp
    */
   removeElement(element: Expression): void;
   removeElement(elementOrIndex: Expression | number) {
-    const elements = this.getElements();
-    if (elements.length === 0)
+    const compilerElements = this.compilerNode.elements;
+    if (compilerElements.length === 0)
       throw new errors.InvalidOperationError("Cannot remove an element when none exist.");
 
-    const elementToRemove = typeof elementOrIndex === "number" ? getElementFromIndex(elementOrIndex) : elementOrIndex;
+    const elementToRemove = typeof elementOrIndex === "number"
+      ? this._getNodeFromCompilerNode(compilerElements[verifyAndGetIndex(elementOrIndex, compilerElements.length - 1)])
+      : elementOrIndex;
     removeCommaSeparatedChild(elementToRemove);
-
-    function getElementFromIndex(index: number) {
-      return elements[verifyAndGetIndex(index, elements.length - 1)];
-    }
   }
 }
 

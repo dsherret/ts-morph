@@ -4,6 +4,8 @@ import { ImportDeclarationStructure, OptionalKind } from "../../structures";
 import { NewLineFormattingStructuresPrinter } from "../formatting";
 import { NodePrinter } from "../NodePrinter";
 
+const NO_STRING_LITERAL_ALIAS_OPTIONS = { allowStringLiteralAlias: false } as const;
+
 export class ImportDeclarationStructurePrinter extends NodePrinter<OptionalKind<ImportDeclarationStructure>> {
   readonly #multipleWriter = new NewLineFormattingStructuresPrinter(this);
 
@@ -25,7 +27,8 @@ export class ImportDeclarationStructurePrinter extends NodePrinter<OptionalKind<
         throw new errors.InvalidOperationError("A deferred import declaration cannot have a default import.");
     }
 
-    this.factory.forJSDoc().printDocs(writer, structure.docs);
+    if (structure.docs != null && structure.docs.length > 0)
+      this.factory.forJSDoc().printDocs(writer, structure.docs);
     writer.write("import");
 
     // phase modifier
@@ -44,7 +47,7 @@ export class ImportDeclarationStructurePrinter extends NodePrinter<OptionalKind<
     // named imports
     if (hasNamedImport) {
       writer.space();
-      this.factory.forNamedImportExportSpecifier({ allowStringLiteralAlias: false }).printTextsWithBraces(writer, structure.namedImports!);
+      this.factory.forNamedImportExportSpecifier(NO_STRING_LITERAL_ALIAS_OPTIONS).printTextsWithBraces(writer, structure.namedImports!);
     }
     // from keyword
     writer.conditionalWrite(structure.defaultImport != null || hasNamedImport || structure.namespaceImport != null, " from");

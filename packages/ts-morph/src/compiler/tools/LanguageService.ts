@@ -29,6 +29,8 @@ import {
 } from "./results";
 import { findDocumentSpanNode } from "./results/PreModificationSpanCache";
 
+const NO_MARK_IN_PROJECT_OPTIONS = { markInProject: false, scriptKind: undefined } as const;
+
 /** @internal */
 export interface LanguageServiceCreationParams {
   context: ProjectContext;
@@ -166,8 +168,14 @@ export class LanguageService {
    * @param pos - Position.
    */
   getDefinitionsAtPosition(sourceFile: SourceFile, pos: number): DefinitionInfo[] {
-    const results = this.compilerObject.getDefinitionAtPosition(sourceFile.getFilePath(), pos) || [];
-    return results.map(info => this.#context.compilerFactory.getDefinitionInfo(info));
+    const results = this.compilerObject.getDefinitionAtPosition(sourceFile.getFilePath(), pos);
+    if (results == null || results.length === 0)
+      return [];
+    const { compilerFactory } = this.#context;
+    const mapped = new Array<DefinitionInfo>(results.length);
+    for (let i = 0; i < results.length; i++)
+      mapped[i] = compilerFactory.getDefinitionInfo(results[i]);
+    return mapped;
   }
 
   /**
@@ -187,7 +195,13 @@ export class LanguageService {
     const compilerObject = this.compilerObject;
     const filePath = this.#getFilePathFromFilePathOrSourceFile(filePathOrSourceFile);
     const results = compilerObject.getTypeDefinitionAtPosition(filePath, position);
-    return (results || []).map(info => this.#context.compilerFactory.getDefinitionInfo(info));
+    if (results == null || results.length === 0)
+      return [];
+    const { compilerFactory } = this.#context;
+    const mapped = new Array<DefinitionInfo>(results.length);
+    for (let i = 0; i < results.length; i++)
+      mapped[i] = compilerFactory.getDefinitionInfo(results[i]);
+    return mapped;
   }
 
   /**
@@ -204,8 +218,13 @@ export class LanguageService {
    * @param pos - Position.
    */
   getImplementationsAtPosition(sourceFile: SourceFile, pos: number): ImplementationLocation[] {
-    const results = this.compilerObject.getImplementationAtPosition(sourceFile.getFilePath(), pos) || [];
-    return results.map(location => new ImplementationLocation(this.#context, location));
+    const results = this.compilerObject.getImplementationAtPosition(sourceFile.getFilePath(), pos);
+    if (results == null || results.length === 0)
+      return [];
+    const mapped = new Array<ImplementationLocation>(results.length);
+    for (let i = 0; i < results.length; i++)
+      mapped[i] = new ImplementationLocation(this.#context, results[i]);
+    return mapped;
   }
 
   /**
@@ -221,7 +240,9 @@ export class LanguageService {
    * @param node - Node.
    */
   findReferencesAsNodes(node: Node) {
-    const referencedSymbols = this.compilerObject.findReferences(node._sourceFile.getFilePath(), node.getStart()) || [];
+    const referencedSymbols = this.compilerObject.findReferences(node._sourceFile.getFilePath(), node.getStart());
+    if (referencedSymbols == null || referencedSymbols.length === 0)
+      return [];
     const results: Node[] = [];
     let lastFileName: string | undefined;
     let lastSourceFile: SourceFile | undefined;
@@ -238,10 +259,7 @@ export class LanguageService {
             lastFileName = reference.fileName;
             lastSourceFile = this.#context.compilerFactory.addOrGetSourceFileFromFilePath(
               this.#context.fileSystemWrapper.getStandardizedAbsolutePath(reference.fileName),
-              {
-                markInProject: false,
-                scriptKind: undefined,
-              },
+              NO_MARK_IN_PROJECT_OPTIONS,
             )!;
           }
           results.push(findDocumentSpanNode(lastSourceFile!, reference.textSpan.start, reference.textSpan.length));
@@ -258,8 +276,14 @@ export class LanguageService {
    * @param pos - Position to find the reference at.
    */
   findReferencesAtPosition(sourceFile: SourceFile, pos: number) {
-    const results = this.compilerObject.findReferences(sourceFile.getFilePath(), pos) || [];
-    return results.map(s => this.#context.compilerFactory.getReferencedSymbol(s));
+    const results = this.compilerObject.findReferences(sourceFile.getFilePath(), pos);
+    if (results == null || results.length === 0)
+      return [];
+    const { compilerFactory } = this.#context;
+    const mapped = new Array<ReturnType<typeof compilerFactory.getReferencedSymbol>>(results.length);
+    for (let i = 0; i < results.length; i++)
+      mapped[i] = compilerFactory.getReferencedSymbol(results[i]);
+    return mapped;
   }
 
   /**
@@ -270,7 +294,12 @@ export class LanguageService {
     const compilerObject = this.compilerObject;
     const filePath = this.#getFilePathFromFilePathOrSourceFile(filePathOrSourceFile);
     const results = compilerObject.getFileReferences(filePath);
-    return results.map(entry => new ReferenceEntry(this.#context, entry));
+    if (results.length === 0)
+      return [];
+    const mapped = new Array<ReferenceEntry>(results.length);
+    for (let i = 0; i < results.length; i++)
+      mapped[i] = new ReferenceEntry(this.#context, results[i]);
+    return mapped;
   }
 
   /**
@@ -300,10 +329,17 @@ export class LanguageService {
     maximumLengthOrMessage?: number | string | (() => string),
     message?: string | (() => string),
   ): QuickInfo {
-    const parsed = parseQuickInfoOrThrowArgs(maximumLengthOrMessage, message);
+    let maximumLength: number | undefined;
+    let errorMessage: string | (() => string) | undefined;
+    if (isErrorMessage(maximumLengthOrMessage))
+      errorMessage = maximumLengthOrMessage;
+    else {
+      maximumLength = maximumLengthOrMessage;
+      errorMessage = message;
+    }
     return errors.throwIfNullOrUndefined(
-      this.getQuickInfo(node, parsed.maximumLength),
-      parsed.message ?? "Expected to find quick info for the specified node.",
+      this.getQuickInfo(node, maximumLength),
+      errorMessage ?? "Expected to find quick info for the specified node.",
       node,
     );
   }
@@ -347,10 +383,19 @@ export class LanguageService {
     maximumLengthOrMessage?: number | string | (() => string),
     message?: string | (() => string),
   ): QuickInfo {
-    const parsed = parseQuickInfoOrThrowArgs(maximumLengthOrMessage, message);
-    return errors.throwIfNullOrUndefined(
-      this.getQuickInfoAtPosition(filePathOrSourceFile, position, parsed.maximumLength),
-      parsed.message ?? (() => `Expected to find quick info at position ${position}.`),
+    let maximumLength: number | undefined;
+    let errorMessage: string | (() => string) | undefined;
+    if (isErrorMessage(maximumLengthOrMessage))
+      errorMessage = maximumLengthOrMessage;
+    else {
+      maximumLength = maximumLengthOrMessage;
+      errorMessage = message;
+    }
+    const result = this.getQuickInfoAtPosition(filePathOrSourceFile, position, maximumLength);
+    if (result != null)
+      return result;
+    throw new errors.InvalidOperationError(
+      typeof errorMessage === "function" ? errorMessage() : errorMessage ?? `Expected to find quick info at position ${position}.`,
     );
   }
 
@@ -369,8 +414,8 @@ export class LanguageService {
   ): CompletionInfo | undefined {
     const compilerObject = this.compilerObject;
     const filePath = this.#getFilePathFromFilePathOrSourceFile(filePathOrSourceFile);
-    const filledOptions: ts.GetCompletionsAtPositionOptions = Object.assign(this.#context.getUserPreferences(), options);
-    const filledSettings = this.#getFilledSettings(formattingSettings ?? {});
+    const filledOptions: ts.GetCompletionsAtPositionOptions = this.#getFilledUserPreferences(options);
+    const filledSettings = this.#getFilledSettings(formattingSettings);
     const result = compilerObject.getCompletionsAtPosition(filePath, position, filledOptions, filledSettings);
     return result != null ? new CompletionInfo(this.#context, result) : undefined;
   }
@@ -421,10 +466,25 @@ export class LanguageService {
     formattingSettingsOrMessage?: FormatCodeSettings | string | (() => string),
     message?: string | (() => string),
   ): CompletionInfo {
-    const parsed = parseCompletionsOrThrowArgs(optionsOrMessage, formattingSettingsOrMessage, message);
-    return errors.throwIfNullOrUndefined(
-      this.getCompletionsAtPosition(filePathOrSourceFile, position, parsed.options, parsed.formattingSettings),
-      parsed.message ?? (() => `Expected to find completions at position ${position}.`),
+    let options: GetCompletionsAtPositionOptions | undefined;
+    let formattingSettings: FormatCodeSettings | undefined;
+    let errorMessage: string | (() => string) | undefined;
+    if (isErrorMessage(optionsOrMessage))
+      errorMessage = optionsOrMessage;
+    else if (isErrorMessage(formattingSettingsOrMessage)) {
+      options = optionsOrMessage;
+      errorMessage = formattingSettingsOrMessage;
+    } else {
+      options = optionsOrMessage;
+      formattingSettings = formattingSettingsOrMessage;
+      errorMessage = message;
+    }
+
+    const result = this.getCompletionsAtPosition(filePathOrSourceFile, position, options, formattingSettings);
+    if (result != null)
+      return result;
+    throw new errors.InvalidOperationError(
+      typeof errorMessage === "function" ? errorMessage() : errorMessage ?? `Expected to find completions at position ${position}.`,
     );
   }
 
@@ -449,8 +509,8 @@ export class LanguageService {
   ): CompletionEntryDetails | undefined {
     const compilerObject = this.compilerObject;
     const filePath = this.#getFilePathFromFilePathOrSourceFile(filePathOrSourceFile);
-    const filledSettings = this.#getFilledSettings(formatOptions ?? {});
-    const filledPreferences = this.#getFilledUserPreferences(preferences ?? {});
+    const filledSettings = this.#getFilledSettings(formatOptions);
+    const filledPreferences = this.#getFilledUserPreferences(preferences);
     const result = compilerObject.getCompletionEntryDetails(
       filePath,
       position,
@@ -516,9 +576,11 @@ export class LanguageService {
       errorMessage = message;
     }
 
-    return errors.throwIfNullOrUndefined(
-      this.getCompletionEntryDetails(filePathOrSourceFile, position, entryName, formatOptions, source, preferences, data),
-      errorMessage ?? (() => `Expected to find completion entry details for '${entryName}'.`),
+    const result = this.getCompletionEntryDetails(filePathOrSourceFile, position, entryName, formatOptions, source, preferences, data);
+    if (result != null)
+      return result;
+    throw new errors.InvalidOperationError(
+      typeof errorMessage === "function" ? errorMessage() : errorMessage ?? `Expected to find completion entry details for '${entryName}'.`,
     );
   }
 
@@ -541,8 +603,14 @@ export class LanguageService {
     const result = compilerObject.prepareCallHierarchy(filePath, position);
     if (result == null)
       return [];
-    const items = Array.isArray(result) ? result : [result];
-    return items.map(item => new CallHierarchyItem(this.#context, item));
+    if (!Array.isArray(result))
+      return [new CallHierarchyItem(this.#context, result)];
+    if (result.length === 0)
+      return [];
+    const mapped = new Array<CallHierarchyItem>(result.length);
+    for (let i = 0; i < result.length; i++)
+      mapped[i] = new CallHierarchyItem(this.#context, result[i]);
+    return mapped;
   }
 
   /**
@@ -563,7 +631,12 @@ export class LanguageService {
     const compilerObject = this.compilerObject;
     const { filePath, pos } = this.#getCallHierarchyFilePathAndPosition(filePathOrSourceFileOrNode, position);
     const results = compilerObject.provideCallHierarchyIncomingCalls(filePath, pos);
-    return results.map(call => new CallHierarchyIncomingCall(this.#context, call));
+    if (results.length === 0)
+      return [];
+    const mapped = new Array<CallHierarchyIncomingCall>(results.length);
+    for (let i = 0; i < results.length; i++)
+      mapped[i] = new CallHierarchyIncomingCall(this.#context, results[i]);
+    return mapped;
   }
 
   /**
@@ -584,7 +657,12 @@ export class LanguageService {
     const compilerObject = this.compilerObject;
     const { filePath, pos } = this.#getCallHierarchyFilePathAndPosition(filePathOrSourceFileOrNode, position);
     const results = compilerObject.provideCallHierarchyOutgoingCalls(filePath, pos);
-    return results.map(call => new CallHierarchyOutgoingCall(this.#context, call));
+    if (results.length === 0)
+      return [];
+    const mapped = new Array<CallHierarchyOutgoingCall>(results.length);
+    for (let i = 0; i < results.length; i++)
+      mapped[i] = new CallHierarchyOutgoingCall(this.#context, results[i]);
+    return mapped;
   }
 
   /**
@@ -592,18 +670,23 @@ export class LanguageService {
    * @param node - Node to get the rename locations for.
    * @param options - Options for renaming.
    */
-  findRenameLocations(node: Node, options: RenameOptions = {}): RenameLocation[] {
-    const usePrefixAndSuffixText = options.usePrefixAndSuffixText == null
+  findRenameLocations(node: Node, options?: RenameOptions): RenameLocation[] {
+    const usePrefixAndSuffixText = options?.usePrefixAndSuffixText == null
       ? this.#context.manipulationSettings.getUsePrefixAndSuffixTextForRename()
       : options.usePrefixAndSuffixText;
     const renameLocations = this.compilerObject.findRenameLocations(
       node._sourceFile.getFilePath(),
       node.getStart(),
-      options.renameInStrings || false,
-      options.renameInComments || false,
+      options?.renameInStrings || false,
+      options?.renameInComments || false,
       usePrefixAndSuffixText,
-    ) || [];
-    return renameLocations.map(l => new RenameLocation(this.#context, l));
+    );
+    if (renameLocations == null || renameLocations.length === 0)
+      return [];
+    const mapped = new Array<RenameLocation>(renameLocations.length);
+    for (let i = 0; i < renameLocations.length; i++)
+      mapped[i] = new RenameLocation(this.#context, renameLocations[i]);
+    return mapped;
   }
 
   /**
@@ -613,7 +696,13 @@ export class LanguageService {
   getSuggestionDiagnostics(filePathOrSourceFile: SourceFile | string): DiagnosticWithLocation[] {
     const filePath = this.#getFilePathFromFilePathOrSourceFile(filePathOrSourceFile);
     const suggestionDiagnostics = this.compilerObject.getSuggestionDiagnostics(filePath);
-    return suggestionDiagnostics.map(d => this.#context.compilerFactory.getDiagnosticWithLocation(d));
+    if (suggestionDiagnostics.length === 0)
+      return [];
+    const { compilerFactory } = this.#context;
+    const mapped = new Array<DiagnosticWithLocation>(suggestionDiagnostics.length);
+    for (let i = 0; i < suggestionDiagnostics.length; i++)
+      mapped[i] = compilerFactory.getDiagnosticWithLocation(suggestionDiagnostics[i]);
+    return mapped;
   }
 
   /**
@@ -623,12 +712,18 @@ export class LanguageService {
    * @param formatSettings - Format code settings.
    */
   getFormattingEditsForRange(filePath: string, range: [number, number], formatSettings: FormatCodeSettings) {
-    return (this.compilerObject.getFormattingEditsForRange(
+    const edits = this.compilerObject.getFormattingEditsForRange(
       filePath,
       range[0],
       range[1],
       this.#getFilledSettings(formatSettings),
-    ) || []).map(e => new TextChange(e));
+    );
+    if (edits == null || edits.length === 0)
+      return [];
+    const mapped = new Array<TextChange>(edits.length);
+    for (let i = 0; i < edits.length; i++)
+      mapped[i] = new TextChange(edits[i]);
+    return mapped;
   }
 
   /**
@@ -638,8 +733,13 @@ export class LanguageService {
    */
   getFormattingEditsForDocument(filePath: string, formatSettings: FormatCodeSettings) {
     const standardizedFilePath = this.#context.fileSystemWrapper.getStandardizedAbsolutePath(filePath);
-    return (this.compilerObject.getFormattingEditsForDocument(standardizedFilePath, this.#getFilledSettings(formatSettings)) || [])
-      .map(e => new TextChange(e));
+    const edits = this.compilerObject.getFormattingEditsForDocument(standardizedFilePath, this.#getFilledSettings(formatSettings));
+    if (edits == null || edits.length === 0)
+      return [];
+    const mapped = new Array<TextChange>(edits.length);
+    for (let i = 0; i < edits.length; i++)
+      mapped[i] = new TextChange(edits[i]);
+    return mapped;
   }
 
   /**
@@ -683,14 +783,11 @@ export class LanguageService {
   getEmitOutput(filePathOrSourceFile: SourceFile | string, emitOnlyDtsFiles?: boolean, forceDtsEmit?: boolean): EmitOutput {
     const filePath = this.#getFilePathFromFilePathOrSourceFile(filePathOrSourceFile);
     const compilerObject = this.compilerObject;
-    return new EmitOutput(this.#context, getCompilerEmitOutput());
-
-    function getCompilerEmitOutput(): ts.EmitOutput {
-      const program = compilerObject.getProgram();
-      if (program == null || program.getSourceFile(filePath) == null)
-        return { emitSkipped: true, outputFiles: [], diagnostics: [] };
-      return compilerObject.getEmitOutput(filePath, emitOnlyDtsFiles, forceDtsEmit);
-    }
+    const program = compilerObject.getProgram();
+    const compilerEmitOutput: ts.EmitOutput = program == null || program.getSourceFile(filePath) == null
+      ? { emitSkipped: true, outputFiles: [], diagnostics: [] }
+      : compilerObject.getEmitOutput(filePath, emitOnlyDtsFiles, forceDtsEmit);
+    return new EmitOutput(this.#context, compilerEmitOutput);
   }
 
   /**
@@ -742,15 +839,20 @@ export class LanguageService {
   organizeImports(filePath: string, formatSettings?: FormatCodeSettings, userPreferences?: UserPreferences): FileTextChanges[];
   organizeImports(
     filePathOrSourceFile: string | SourceFile,
-    formatSettings: FormatCodeSettings = {},
-    userPreferences: UserPreferences = {},
+    formatSettings?: FormatCodeSettings,
+    userPreferences?: UserPreferences,
   ): FileTextChanges[] {
     const scope: ts.OrganizeImportsArgs = {
       type: "file",
       fileName: this.#getFilePathFromFilePathOrSourceFile(filePathOrSourceFile),
     };
-    return this.compilerObject.organizeImports(scope, this.#getFilledSettings(formatSettings), this.#getFilledUserPreferences(userPreferences))
-      .map(fileTextChanges => new FileTextChanges(this.#context, fileTextChanges));
+    const results = this.compilerObject.organizeImports(scope, this.#getFilledSettings(formatSettings), this.#getFilledUserPreferences(userPreferences));
+    if (results.length === 0)
+      return [];
+    const mapped = new Array<FileTextChanges>(results.length);
+    for (let i = 0; i < results.length; i++)
+      mapped[i] = new FileTextChanges(this.#context, results[i]);
+    return mapped;
   }
 
   /**
@@ -825,7 +927,7 @@ export class LanguageService {
       includeInteractive = kindOrIncludeInteractiveActions as boolean | undefined;
     }
 
-    const filledPreferences = this.#getFilledUserPreferences(preferences ?? {});
+    const filledPreferences = this.#getFilledUserPreferences(preferences);
     const results = compilerObject.getApplicableRefactors(
       filePath,
       position,
@@ -835,7 +937,12 @@ export class LanguageService {
       includeInteractive,
     );
 
-    return results.map(info => new ApplicableRefactorInfo(info));
+    if (results.length === 0)
+      return [];
+    const mapped = new Array<ApplicableRefactorInfo>(results.length);
+    for (let i = 0; i < results.length; i++)
+      mapped[i] = new ApplicableRefactorInfo(results[i]);
+    return mapped;
   }
 
   /**
@@ -853,7 +960,7 @@ export class LanguageService {
     positionOrRange: number | { getPos(): number; getEnd(): number },
     refactorName: string,
     actionName: string,
-    preferences: UserPreferences = {},
+    preferences?: UserPreferences,
   ): RefactorEditInfo | undefined {
     const filePath = this.#getFilePathFromFilePathOrSourceFile(filePathOrSourceFile);
     const position = typeof positionOrRange === "number" ? positionOrRange : { pos: positionOrRange.getPos(), end: positionOrRange.getEnd() };
@@ -876,7 +983,7 @@ export class LanguageService {
    * @param formatSettings - Format code settings.
    * @param preferences - User preferences for refactoring.
    */
-  getCombinedCodeFix(filePathOrSourceFile: string | SourceFile, fixId: {}, formatSettings: FormatCodeSettings = {}, preferences: UserPreferences = {}) {
+  getCombinedCodeFix(filePathOrSourceFile: string | SourceFile, fixId: {}, formatSettings?: FormatCodeSettings, preferences?: UserPreferences) {
     const compilerResult = this.compilerObject.getCombinedCodeFix(
       {
         type: "file",
@@ -884,7 +991,7 @@ export class LanguageService {
       },
       fixId,
       this.#getFilledSettings(formatSettings),
-      this.#getFilledUserPreferences(preferences || {}),
+      this.#getFilledUserPreferences(preferences),
     );
 
     return new CombinedCodeActions(this.#context, compilerResult);
@@ -904,8 +1011,8 @@ export class LanguageService {
     start: number,
     end: number,
     errorCodes: ReadonlyArray<number>,
-    formatOptions: FormatCodeSettings = {},
-    preferences: UserPreferences = {},
+    formatOptions?: FormatCodeSettings,
+    preferences?: UserPreferences,
   ): CodeFixAction[] {
     const filePath = this.#getFilePathFromFilePathOrSourceFile(filePathOrSourceFile);
     const compilerResult = this.compilerObject.getCodeFixesAtPosition(
@@ -914,10 +1021,15 @@ export class LanguageService {
       end,
       errorCodes,
       this.#getFilledSettings(formatOptions),
-      this.#getFilledUserPreferences(preferences || {}),
+      this.#getFilledUserPreferences(preferences),
     );
 
-    return compilerResult.map(compilerObject => new CodeFixAction(this.#context, compilerObject));
+    if (compilerResult.length === 0)
+      return [];
+    const mapped = new Array<CodeFixAction>(compilerResult.length);
+    for (let i = 0; i < compilerResult.length; i++)
+      mapped[i] = new CodeFixAction(this.#context, compilerResult[i]);
+    return mapped;
   }
 
   /**
@@ -987,45 +1099,23 @@ export class LanguageService {
   }
 
   /** @internal */
-  #getFilledSettings(settings: FormatCodeSettings) {
-    if ((settings as any)["_filled"]) // optimization
+  #getFilledSettings(settings?: FormatCodeSettings) {
+    if (settings != null && (settings as any)["_filled"]) // optimization
       return settings;
 
-    settings = Object.assign(this.#context.getFormatCodeSettings(), settings);
-    fillDefaultFormatCodeSettings(settings, this.#context.manipulationSettings);
-    (settings as any)["_filled"] = true;
-    return settings;
+    const filled: FormatCodeSettings = settings != null
+      ? Object.assign(this.#context.getFormatCodeSettings(), settings)
+      : this.#context.getFormatCodeSettings();
+    fillDefaultFormatCodeSettings(filled, this.#context.manipulationSettings);
+    (filled as any)["_filled"] = true;
+    return filled;
   }
 
   /** @internal */
-  #getFilledUserPreferences(userPreferences: UserPreferences) {
-    return Object.assign(this.#context.getUserPreferences(), userPreferences);
+  #getFilledUserPreferences(userPreferences?: UserPreferences) {
+    const base = this.#context.getUserPreferences();
+    return userPreferences != null ? Object.assign(base, userPreferences) : base;
   }
-}
-
-function parseQuickInfoOrThrowArgs(
-  maximumLengthOrMessage?: number | string | (() => string),
-  message?: string | (() => string),
-): { maximumLength: number | undefined; message: string | (() => string) | undefined } {
-  if (isErrorMessage(maximumLengthOrMessage))
-    return { maximumLength: undefined, message: maximumLengthOrMessage };
-  return { maximumLength: maximumLengthOrMessage, message };
-}
-
-function parseCompletionsOrThrowArgs(
-  optionsOrMessage?: GetCompletionsAtPositionOptions | string | (() => string),
-  formattingSettingsOrMessage?: FormatCodeSettings | string | (() => string),
-  message?: string | (() => string),
-): {
-  options: GetCompletionsAtPositionOptions | undefined;
-  formattingSettings: FormatCodeSettings | undefined;
-  message: string | (() => string) | undefined;
-} {
-  if (isErrorMessage(optionsOrMessage))
-    return { options: undefined, formattingSettings: undefined, message: optionsOrMessage };
-  if (isErrorMessage(formattingSettingsOrMessage))
-    return { options: optionsOrMessage, formattingSettings: undefined, message: formattingSettingsOrMessage };
-  return { options: optionsOrMessage, formattingSettings: formattingSettingsOrMessage, message };
 }
 
 function isErrorMessage(value: unknown): value is string | (() => string) {
@@ -1171,23 +1261,24 @@ function findPrecedingLocalExportDeclaration(
 }
 
 function isInsideMultiLineComment(text: string, searchPos: number, position: number) {
-  return hasContainingMultiLineComment(ts.getTrailingCommentRanges(text, searchPos))
-    || hasContainingMultiLineComment(ts.getLeadingCommentRanges(text, searchPos));
+  return hasContainingMultiLineComment(ts.getTrailingCommentRanges(text, searchPos), text.length, position)
+    || hasContainingMultiLineComment(ts.getLeadingCommentRanges(text, searchPos), text.length, position);
+}
 
-  function hasContainingMultiLineComment(ranges: ts.CommentRange[] | undefined) {
-    if (ranges == null)
-      return false;
-    for (const range of ranges) {
-      if (
-        range.kind === SyntaxKind.MultiLineCommentTrivia
-        && range.pos < position
-        && (position < range.end || (position === range.end && position === text.length))
-      ) {
-        return true;
-      }
-    }
+function hasContainingMultiLineComment(ranges: ts.CommentRange[] | undefined, textLength: number, position: number) {
+  if (ranges == null)
     return false;
+  for (let i = 0; i < ranges.length; i++) {
+    const range = ranges[i];
+    if (
+      range.kind === SyntaxKind.MultiLineCommentTrivia
+      && range.pos < position
+      && (position < range.end || (position === range.end && position === textLength))
+    ) {
+      return true;
+    }
   }
+  return false;
 }
 
 function getLineIndentationColumn(sourceFile: ts.SourceFile, pos: number, settings: EditorSettings) {

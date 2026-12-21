@@ -44,7 +44,11 @@ export class BindingElementStructurePrinter extends NodePrinter<BindingElementSt
       writer.write(": ");
     }
     writer.write(structure.name);
-    if (hasInitializer)
-      this.factory.forInitializerExpressionableNode().printText(writer, { initializer: initializerText });
+    if (hasInitializer) {
+      writer.hangingIndent(() => {
+        writer.spaceIfLastNot();
+        writer.write(`= ${initializerText}`);
+      });
+    }
   }
 }

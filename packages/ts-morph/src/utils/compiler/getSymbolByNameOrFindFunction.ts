@@ -2,12 +2,17 @@ import { Symbol } from "../../compiler/symbols/Symbol";
 
 // todo: merge with getNamedNodeByNameOrFindFunction
 export function getSymbolByNameOrFindFunction(items: Symbol[], nameOrFindFunc: ((declaration: Symbol) => boolean) | string) {
-  let findFunc: (declaration: Symbol) => boolean;
+  if (typeof nameOrFindFunc === "string") {
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].getName() === nameOrFindFunc)
+        return items[i];
+    }
+    return undefined;
+  }
 
-  if (typeof nameOrFindFunc === "string")
-    findFunc = dec => dec.getName() === nameOrFindFunc;
-  else
-    findFunc = nameOrFindFunc;
-
-  return items.find(findFunc);
+  for (let i = 0; i < items.length; i++) {
+    if (nameOrFindFunc(items[i]))
+      return items[i];
+  }
+  return undefined;
 }

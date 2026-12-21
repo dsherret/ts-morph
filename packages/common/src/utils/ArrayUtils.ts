@@ -13,7 +13,18 @@ export class ArrayUtils {
   }
 
   static getUniqueItems<T>(a: ReadonlyArray<T>) {
-    return a.filter((item, index) => a.indexOf(item) === index);
+    if (a.length <= 1)
+      return a.length === 0 ? [] : [a[0]];
+    if (a.length <= 16) {
+      const result: T[] = [];
+      for (let i = 0; i < a.length; i++) {
+        const item = a[i];
+        if (!result.includes(item))
+          result.push(item);
+      }
+      return result;
+    }
+    return Array.from(new Set(a));
   }
 
   static removeFirst<T>(a: T[], item: T) {
@@ -26,11 +37,17 @@ export class ArrayUtils {
 
   static removeAll<T>(a: T[], isMatch: (item: T) => boolean) {
     const removedItems: T[] = [];
-    for (let i = a.length - 1; i >= 0; i--) {
-      if (isMatch(a[i])) {
-        removedItems.push(a[i]);
-        a.splice(i, 1);
-      }
+    let writeIndex = 0;
+    for (let i = 0; i < a.length; i++) {
+      const item = a[i];
+      if (isMatch(item))
+        removedItems.push(item);
+      else
+        a[writeIndex++] = item;
+    }
+    if (writeIndex !== a.length) {
+      a.length = writeIndex;
+      removedItems.reverse();
     }
     return removedItems;
   }
@@ -47,15 +64,17 @@ export class ArrayUtils {
 
   static groupBy<T>(items: ReadonlyArray<T>, getGroup: (item: T) => string | number) {
     const result: T[][] = [];
-    const groups: { [key: string]: T[] } = {};
+    const groups: { [key: string]: T[] } = Object.create(null);
 
     for (const item of items) {
       const group = getGroup(item).toString();
-      if (groups[group] == null) {
-        groups[group] = [];
-        result.push(groups[group]);
+      let bucket = groups[group];
+      if (bucket == null) {
+        bucket = [];
+        groups[group] = bucket;
+        result.push(bucket);
       }
-      groups[group].push(item);
+      bucket.push(item);
     }
 
     return result;
@@ -66,7 +85,7 @@ export class ArrayUtils {
     let bottom = 0;
 
     while (bottom <= top) {
-      const mid = Math.floor((top + bottom) / 2);
+      const mid = (top + bottom) >>> 1;
       if (comparer.compareTo(newItem, items[mid]) < 0)
         top = mid - 1;
       else
@@ -74,7 +93,7 @@ export class ArrayUtils {
     }
 
     // overwrite an existing item
-    if (items[top] != null && comparer.compareTo(newItem, items[top]) === 0)
+    if (top >= 0 && comparer.compareTo(newItem, items[top]) === 0)
       items[top] = newItem;
     else
       items.splice(top + 1, 0, newItem);
@@ -85,7 +104,7 @@ export class ArrayUtils {
     let bottom = 0;
 
     while (bottom <= top) {
-      const mid = Math.floor((top + bottom) / 2);
+      const mid = (top + bottom) >>> 1;
       const comparisonResult = storedComparer.compareTo(items[mid]);
       if (comparisonResult === 0)
         return mid;

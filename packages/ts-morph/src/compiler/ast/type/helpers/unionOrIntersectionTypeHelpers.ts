@@ -75,25 +75,29 @@ export function removeFromUnionOrIntersectionType(
   separatorKind: SyntaxKind.BarToken | SyntaxKind.AmpersandToken,
   kindDescription: "a union" | "an intersection",
 ): TypeNode {
-  const typeNodes = node.getTypeNodes();
-  if (typeNodes.length <= 1)
+  const compilerTypes = node.compilerNode.types;
+  if (compilerTypes.length <= 1)
     throw new errors.InvalidOperationError(`Cannot remove the only type node in ${kindDescription} type.`);
 
+  let removeIndex: number;
   let typeNodeToRemove: TypeNode;
-  if (typeof typeNodeOrIndex === "number")
-    typeNodeToRemove = typeNodes[verifyAndGetRemovalIndex(typeNodeOrIndex, typeNodes.length)];
-  else {
-    if (typeNodeOrIndex.wasForgotten() || !typeNodes.includes(typeNodeOrIndex))
+  if (typeof typeNodeOrIndex === "number") {
+    removeIndex = verifyAndGetRemovalIndex(typeNodeOrIndex, compilerTypes.length);
+    typeNodeToRemove = node._getNodeFromCompilerNode(compilerTypes[removeIndex]);
+  } else {
+    removeIndex = typeNodeOrIndex.wasForgotten() ? -1 : compilerTypes.indexOf(typeNodeOrIndex.compilerNode);
+    if (removeIndex === -1)
       throw new errors.InvalidOperationError(`The specified type node is not part of this ${kindDescription === "a union" ? "union" : "intersection"} type.`);
     typeNodeToRemove = typeNodeOrIndex;
   }
 
-  if (typeNodes.length === 2)
-    return collapseToRemainingType(node, typeNodes, typeNodeToRemove, separatorKind);
+  if (compilerTypes.length === 2) {
+    const remaining = node._getNodeFromCompilerNode(compilerTypes[removeIndex === 0 ? 1 : 0]);
+    return collapseToRemainingType(node, remaining, separatorKind);
+  }
 
   const syntaxList = node.getFirstChildByKindOrThrow(SyntaxKind.SyntaxList);
   const hasLeadingSeparator = syntaxList.getFirstChild()?.getKind() === separatorKind;
-  const removeIndex = typeNodes.indexOf(typeNodeToRemove);
 
   if (removeIndex === 0) {
     const children = hasLeadingSeparator
@@ -137,11 +141,9 @@ export function removeFromUnionOrIntersectionType(
 
 function collapseToRemainingType(
   node: UnionTypeNode | IntersectionTypeNode,
-  typeNodes: TypeNode[],
-  typeNodeToRemove: TypeNode,
+  remaining: TypeNode,
   separatorKind: SyntaxKind.BarToken | SyntaxKind.AmpersandToken,
 ): TypeNode {
-  const remaining = typeNodes[0] === typeNodeToRemove ? typeNodes[1] : typeNodes[0];
   const fullText = node._sourceFile.getFullText();
   const start = node.getStart();
   const end = node.getEnd();
@@ -297,14 +299,19 @@ function getInsertionEdit(opts: {
     if (index === 0) {
       if (hasLeadingSeparator) {
         const leadingSep = syntaxList.getFirstChildOrThrow();
+        let newText = "";
+        for (let i = 0; i < printedItems.length; i++)
+          newText += `${separatorText} ${printedItems[i]}${newLine}${lineIndent}`;
         return {
           insertPos: leadingSep.getStart(),
-          newText: printedItems.map(item => `${separatorText} ${item}${newLine}${lineIndent}`).join(""),
+          newText,
         };
       }
 
       const nextNode = typeNodes[0];
-      const body = printedItems[0] + printedItems.slice(1).map(item => `${newLine}${lineIndent}${separatorText} ${item}`).join("");
+      let body = printedItems[0];
+      for (let i = 1; i < printedItems.length; i++)
+        body += `${newLine}${lineIndent}${separatorText} ${printedItems[i]}`;
       return {
         insertPos: nextNode.getStart(),
         newText: `${body}${newLine}${lineIndent}${separatorText} `,
@@ -313,7 +320,9 @@ function getInsertionEdit(opts: {
 
     const prevNode = typeNodes[index - 1];
     const insertPos = getEndAfterSameLineTrailingComments(prevNode);
-    let newText = printedItems.map(item => `${newLine}${lineIndent}${separatorText} ${item}`).join("");
+    let newText = "";
+    for (let i = 0; i < printedItems.length; i++)
+      newText += `${newLine}${lineIndent}${separatorText} ${printedItems[i]}`;
     if (endsWithSingleLineComment(newText) && hasNonWhitespaceOnSameLineAfter(fullText, insertPos))
       newText += newLine + getLineIndentation(node.getParentOrThrow());
     return { insertPos, newText };

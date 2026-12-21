@@ -40,9 +40,17 @@ export class InterfaceDeclaration extends InterfaceDeclarationBase<ts.InterfaceD
    * Gets the base declarations.
    */
   getBaseDeclarations(): (TypeAliasDeclaration | InterfaceDeclaration | ClassDeclaration)[] {
-    return this.getType().getBaseTypes().map(t => {
-      return (t.getSymbol()?.getDeclarations() as (TypeAliasDeclaration | InterfaceDeclaration | ClassDeclaration)[]) ?? [];
-    }).flat();
+    const result: (TypeAliasDeclaration | InterfaceDeclaration | ClassDeclaration)[] = [];
+    const baseTypes = this.getType().getBaseTypes();
+    for (let i = 0; i < baseTypes.length; i++) {
+      const symbol = baseTypes[i].getSymbol();
+      if (symbol == null)
+        continue;
+      const declarations = symbol.getDeclarations();
+      for (let j = 0; j < declarations.length; j++)
+        result.push(declarations[j] as TypeAliasDeclaration | InterfaceDeclaration | ClassDeclaration);
+    }
+    return result;
   }
 
   /**

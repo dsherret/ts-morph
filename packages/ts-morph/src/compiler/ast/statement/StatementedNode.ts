@@ -20,7 +20,7 @@ import {
   VariableStatementStructure,
 } from "../../../structures";
 import { Constructor, WriterFunction } from "../../../types";
-import { getNodeByNameOrFindFunction, getNotFoundErrorMessageForNameOrFindFunction, isNodeAmbientOrInAmbientContext, nodeHasName } from "../../../utils";
+import { getNotFoundErrorMessageForNameOrFindFunction, isNodeAmbientOrInAmbientContext } from "../../../utils";
 import { insertChildrenIntoConciseArrowFunction, insertStatementsIntoConciseArrowFunction, isConciseArrowFunction } from "../base/helpers";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
@@ -31,6 +31,7 @@ import { FunctionDeclaration } from "../function";
 import { InterfaceDeclaration } from "../interface";
 import { ImplementedKindToNodeMappings } from "../kindToNodeMappings.generated";
 import { ModuleDeclaration } from "../module";
+import { bindingNameMatches, compilerNodeTextEquals, getCompilerNodeText } from "../name/helpers/compilerNodeNameHelpers";
 import { CommentStatement, Statement, VariableStatement } from "../statement";
 import { TypeAliasDeclaration } from "../type";
 import { ExtendedParser, StatementContainerNodes } from "../utils";
@@ -488,8 +489,9 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
   return class extends Base implements StatementedNode {
     /* General */
     getStatements() {
-      const statementsContainer = this._getCompilerStatementsContainer();
-      const statements = (statementsContainer?.statements as any as ts.Statement[]) ?? [] as ts.Statement[];
+      const statements = getCompilerStatements(this);
+      if (statements == null || statements.length === 0)
+        return [];
       return statements.map(s => this._getNodeFromCompilerNode(s));
     }
 
@@ -498,7 +500,15 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
     }
 
     getStatement(findFunction: (statement: Statement) => boolean) {
-      return this.getStatements().find(findFunction);
+      const statements = getCompilerStatements(this);
+      if (statements == null)
+        return undefined;
+      for (let i = 0; i < statements.length; i++) {
+        const statement = this._getNodeFromCompilerNode(statements[i]);
+        if (findFunction(statement))
+          return statement;
+      }
+      return undefined;
     }
 
     getStatementOrThrow(findFunction: (statement: Statement) => boolean, message?: string | (() => string)) {
@@ -506,8 +516,16 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
     }
 
     getStatementByKind<TKind extends SyntaxKind>(kind: TKind): KindToNodeMappingsWithCommentStatements[TKind] | undefined {
-      const statement = this._getCompilerStatementsWithComments().find(s => s.kind === kind);
-      return this._getNodeFromCompilerNodeIfExists(statement) as KindToNodeMappingsWithCommentStatements[TKind] | undefined;
+      const statements = kind === SyntaxKind.SingleLineCommentTrivia || kind === SyntaxKind.MultiLineCommentTrivia
+        ? this._getCompilerStatementsWithComments()
+        : getCompilerStatements(this);
+      if (statements == null)
+        return undefined;
+      for (let i = 0; i < statements.length; i++) {
+        if (statements[i].kind === kind)
+          return this._getNodeFromCompilerNode(statements[i]) as KindToNodeMappingsWithCommentStatements[TKind];
+      }
+      return undefined;
     }
 
     getStatementByKindOrThrow<TKind extends SyntaxKind>(kind: TKind, message?: string | (() => string)) {
@@ -554,10 +572,15 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
     }
 
     removeStatements(indexRange: [number, number]) {
-      const statements = this.getStatementsWithComments();
-      errors.throwIfRangeOutOfRange(indexRange, [0, statements.length], "indexRange");
+      const compilerStatements = this._getCompilerStatementsWithComments();
+      errors.throwIfRangeOutOfRange(indexRange, [0, compilerStatements.length], "indexRange");
 
-      removeStatementedNodeChildren(statements.slice(indexRange[0], indexRange[1] + 1));
+      const endIndex = Math.min(indexRange[1], compilerStatements.length - 1);
+      const statementsToRemove: Statement[] = [];
+      for (let i = indexRange[0]; i <= endIndex; i++)
+        statementsToRemove.push(this._getNodeFromCompilerNode(compilerStatements[i]));
+
+      removeStatementedNodeChildren(statementsToRemove);
 
       return this;
     }
@@ -591,14 +614,14 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
     }
 
     getClasses(): ClassDeclaration[] {
-      return this.getStatements().filter(Node.isClassDeclaration);
+      return getStatementsByKind<ClassDeclaration>(this, SyntaxKind.ClassDeclaration);
     }
 
     getClass(name: string): ClassDeclaration | undefined;
     getClass(findFunction: (declaration: ClassDeclaration) => boolean): ClassDeclaration | undefined;
     getClass(nameOrFindFunction: string | ((declaration: ClassDeclaration) => boolean)): ClassDeclaration | undefined;
     getClass(nameOrFindFunction: string | ((declaration: ClassDeclaration) => boolean)): ClassDeclaration | undefined {
-      return getNodeByNameOrFindFunction(this.getClasses(), nameOrFindFunction);
+      return findNamedStatementByKind<ts.ClassDeclaration, ClassDeclaration>(this, SyntaxKind.ClassDeclaration, nameOrFindFunction);
     }
 
     getClassOrThrow(name: string): ClassDeclaration;
@@ -638,14 +661,14 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
     }
 
     getEnums(): EnumDeclaration[] {
-      return this.getStatements().filter(Node.isEnumDeclaration);
+      return getStatementsByKind<EnumDeclaration>(this, SyntaxKind.EnumDeclaration);
     }
 
     getEnum(name: string): EnumDeclaration | undefined;
     getEnum(findFunction: (declaration: EnumDeclaration) => boolean): EnumDeclaration | undefined;
     getEnum(nameOrFindFunction: string | ((declaration: EnumDeclaration) => boolean)): EnumDeclaration | undefined;
     getEnum(nameOrFindFunction: string | ((declaration: EnumDeclaration) => boolean)): EnumDeclaration | undefined {
-      return getNodeByNameOrFindFunction(this.getEnums(), nameOrFindFunction);
+      return findNamedStatementByKind<ts.EnumDeclaration, EnumDeclaration>(this, SyntaxKind.EnumDeclaration, nameOrFindFunction);
     }
 
     getEnumOrThrow(name: string): EnumDeclaration;
@@ -696,14 +719,60 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
     }
 
     getFunctions(): FunctionDeclaration[] {
-      return this.getStatements().filter(Node.isFunctionDeclaration).filter(f => f.isAmbient() || f.isImplementation());
+      const statements = getCompilerStatements(this);
+      if (statements == null || statements.length === 0)
+        return [];
+
+      const result: FunctionDeclaration[] = [];
+      let isContainerAmbient: boolean | undefined;
+      for (let i = 0; i < statements.length; i++) {
+        const statement = statements[i];
+        if (statement.kind !== SyntaxKind.FunctionDeclaration)
+          continue;
+        const fn = statement as ts.FunctionDeclaration;
+        if (
+          fn.body != null || (ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Ambient) !== 0
+          || (isContainerAmbient ??= isNodeAmbientOrInAmbientContext(this))
+        ) {
+          result.push(this._getNodeFromCompilerNode(fn));
+        }
+      }
+      return result;
     }
 
     getFunction(name: string): FunctionDeclaration | undefined;
     getFunction(findFunction: (declaration: FunctionDeclaration) => boolean): FunctionDeclaration | undefined;
     getFunction(nameOrFindFunction: string | ((declaration: FunctionDeclaration) => boolean)): FunctionDeclaration | undefined;
     getFunction(nameOrFindFunction: string | ((declaration: FunctionDeclaration) => boolean)): FunctionDeclaration | undefined {
-      return getNodeByNameOrFindFunction(this.getFunctions(), nameOrFindFunction);
+      const statements = getCompilerStatements(this);
+      if (statements == null || statements.length === 0)
+        return undefined;
+
+      const isString = typeof nameOrFindFunction === "string";
+      const sourceFile = this._sourceFile.compilerNode;
+      let isContainerAmbient: boolean | undefined;
+
+      for (let i = 0; i < statements.length; i++) {
+        const statement = statements[i];
+        if (statement.kind !== SyntaxKind.FunctionDeclaration)
+          continue;
+        const fn = statement as ts.FunctionDeclaration;
+        if (
+          fn.body == null && (ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Ambient) === 0
+          && !(isContainerAmbient ??= isNodeAmbientOrInAmbientContext(this))
+        ) {
+          continue;
+        }
+        if (isString) {
+          if (fn.name != null && compilerNodeTextEquals(fn.name, nameOrFindFunction, sourceFile))
+            return this._getNodeFromCompilerNode(fn);
+        } else {
+          const node = this._getNodeFromCompilerNode(fn);
+          if (nameOrFindFunction(node))
+            return node;
+        }
+      }
+      return undefined;
     }
 
     getFunctionOrThrow(name: string): FunctionDeclaration;
@@ -743,14 +812,14 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
     }
 
     getInterfaces(): InterfaceDeclaration[] {
-      return this.getStatements().filter(Node.isInterfaceDeclaration);
+      return getStatementsByKind<InterfaceDeclaration>(this, SyntaxKind.InterfaceDeclaration);
     }
 
     getInterface(name: string): InterfaceDeclaration | undefined;
     getInterface(findFunction: (declaration: InterfaceDeclaration) => boolean): InterfaceDeclaration | undefined;
     getInterface(nameOrFindFunction: string | ((declaration: InterfaceDeclaration) => boolean)): InterfaceDeclaration | undefined;
     getInterface(nameOrFindFunction: string | ((declaration: InterfaceDeclaration) => boolean)): InterfaceDeclaration | undefined {
-      return getNodeByNameOrFindFunction(this.getInterfaces(), nameOrFindFunction);
+      return findNamedStatementByKind<ts.InterfaceDeclaration, InterfaceDeclaration>(this, SyntaxKind.InterfaceDeclaration, nameOrFindFunction);
     }
 
     getInterfaceOrThrow(name: string): InterfaceDeclaration;
@@ -791,14 +860,33 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
     }
 
     getModules(): ModuleDeclaration[] {
-      return this.getStatements().filter(Node.isModuleDeclaration);
+      return getStatementsByKind<ModuleDeclaration>(this, SyntaxKind.ModuleDeclaration);
     }
 
     getModule(name: string): ModuleDeclaration | undefined;
     getModule(findFunction: (declaration: ModuleDeclaration) => boolean): ModuleDeclaration | undefined;
     getModule(nameOrFindFunction: string | ((declaration: ModuleDeclaration) => boolean)): ModuleDeclaration | undefined;
     getModule(nameOrFindFunction: string | ((declaration: ModuleDeclaration) => boolean)): ModuleDeclaration | undefined {
-      return getNodeByNameOrFindFunction(this.getModules(), nameOrFindFunction);
+      const statements = getCompilerStatements(this);
+      if (statements == null || statements.length === 0)
+        return undefined;
+
+      const isString = typeof nameOrFindFunction === "string";
+      const sourceFile = this._sourceFile.compilerNode;
+      for (let i = 0; i < statements.length; i++) {
+        const statement = statements[i];
+        if (statement.kind !== SyntaxKind.ModuleDeclaration)
+          continue;
+        if (isString) {
+          if (moduleDeclarationNameMatches(statement as ts.ModuleDeclaration, nameOrFindFunction, sourceFile))
+            return this._getNodeFromCompilerNode(statement as ts.ModuleDeclaration);
+        } else {
+          const node = this._getNodeFromCompilerNode(statement as ts.ModuleDeclaration);
+          if (nameOrFindFunction(node))
+            return node;
+        }
+      }
+      return undefined;
     }
 
     getModuleOrThrow(name: string): ModuleDeclaration;
@@ -841,14 +929,14 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
     }
 
     getTypeAliases(): TypeAliasDeclaration[] {
-      return this.getStatements().filter(Node.isTypeAliasDeclaration);
+      return getStatementsByKind<TypeAliasDeclaration>(this, SyntaxKind.TypeAliasDeclaration);
     }
 
     getTypeAlias(name: string): TypeAliasDeclaration | undefined;
     getTypeAlias(findFunction: (declaration: TypeAliasDeclaration) => boolean): TypeAliasDeclaration | undefined;
     getTypeAlias(nameOrFindFunction: string | ((declaration: TypeAliasDeclaration) => boolean)): TypeAliasDeclaration | undefined;
     getTypeAlias(nameOrFindFunction: string | ((declaration: TypeAliasDeclaration) => boolean)): TypeAliasDeclaration | undefined {
-      return getNodeByNameOrFindFunction(this.getTypeAliases(), nameOrFindFunction);
+      return findNamedStatementByKind<ts.TypeAliasDeclaration, TypeAliasDeclaration>(this, SyntaxKind.TypeAliasDeclaration, nameOrFindFunction);
     }
 
     getTypeAliasOrThrow(name: string): TypeAliasDeclaration;
@@ -863,17 +951,37 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
     /* Variable statements */
 
     getVariableStatements(): VariableStatement[] {
-      return this.getStatements().filter(Node.isVariableStatement);
+      return getStatementsByKind<VariableStatement>(this, SyntaxKind.VariableStatement);
     }
 
     getVariableStatement(nameOrFindFunction: string | ((statement: VariableStatement) => boolean)): VariableStatement | undefined {
-      return this.getVariableStatements().find(getFindFunction());
+      const statements = getCompilerStatements(this);
+      if (statements == null || statements.length === 0)
+        return undefined;
 
-      function getFindFunction() {
-        if (typeof nameOrFindFunction === "string")
-          return (statement: VariableStatement) => statement.getDeclarations().some(d => nodeHasName(d, nameOrFindFunction));
-        return nameOrFindFunction;
+      if (typeof nameOrFindFunction === "string") {
+        for (let i = 0; i < statements.length; i++) {
+          const statement = statements[i];
+          if (statement.kind !== SyntaxKind.VariableStatement)
+            continue;
+          const declarations = (statement as ts.VariableStatement).declarationList.declarations;
+          for (let j = 0; j < declarations.length; j++) {
+            if (bindingNameMatches(declarations[j].name, nameOrFindFunction))
+              return this._getNodeFromCompilerNode(statement as ts.VariableStatement);
+          }
+        }
+        return undefined;
       }
+
+      for (let i = 0; i < statements.length; i++) {
+        const statement = statements[i];
+        if (statement.kind !== SyntaxKind.VariableStatement)
+          continue;
+        const node = this._getNodeFromCompilerNode(statement as ts.VariableStatement);
+        if (nameOrFindFunction(node))
+          return node;
+      }
+      return undefined;
     }
 
     getVariableStatementOrThrow(
@@ -918,11 +1026,19 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
     /* Variable declarations */
 
     getVariableDeclarations(): VariableDeclaration[] {
+      const statements = getCompilerStatements(this);
+      if (statements == null || statements.length === 0)
+        return [];
+
       const variables: VariableDeclaration[] = [];
-
-      for (const list of this.getVariableStatements())
-        variables.push(...list.getDeclarations());
-
+      for (let i = 0; i < statements.length; i++) {
+        const statement = statements[i];
+        if (statement.kind !== SyntaxKind.VariableStatement)
+          continue;
+        const declarations = (statement as ts.VariableStatement).declarationList.declarations;
+        for (let j = 0; j < declarations.length; j++)
+          variables.push(this._getNodeFromCompilerNode(declarations[j]));
+      }
       return variables;
     }
 
@@ -930,7 +1046,29 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
     getVariableDeclaration(findFunction: (declaration: VariableDeclaration) => boolean): VariableDeclaration | undefined;
     getVariableDeclaration(nameOrFindFunction: string | ((declaration: VariableDeclaration) => boolean)): VariableDeclaration | undefined;
     getVariableDeclaration(nameOrFindFunction: string | ((declaration: VariableDeclaration) => boolean)): VariableDeclaration | undefined {
-      return getNodeByNameOrFindFunction(this.getVariableDeclarations(), nameOrFindFunction);
+      const statements = getCompilerStatements(this);
+      if (statements == null || statements.length === 0)
+        return undefined;
+
+      const isString = typeof nameOrFindFunction === "string";
+      for (let i = 0; i < statements.length; i++) {
+        const statement = statements[i];
+        if (statement.kind !== SyntaxKind.VariableStatement)
+          continue;
+        const declarations = (statement as ts.VariableStatement).declarationList.declarations;
+        for (let j = 0; j < declarations.length; j++) {
+          const decl = declarations[j];
+          if (isString) {
+            if (bindingNameMatches(decl.name, nameOrFindFunction))
+              return this._getNodeFromCompilerNode(decl);
+          } else {
+            const node = this._getNodeFromCompilerNode(decl);
+            if (nameOrFindFunction(node))
+              return node;
+          }
+        }
+      }
+      return undefined;
     }
 
     getVariableDeclarationOrThrow(name: string): VariableDeclaration;
@@ -947,13 +1085,25 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
       if (Node.isBodyable(this) && !this.hasBody())
         structure.statements = undefined;
       else {
-        structure.statements = this.getStatements()
-          .filter(s => !(Node.isFunctionDeclaration(s) && s.isOverload() && s.getImplementation() != null))
-          .map(s => {
+        const statements = getCompilerStatements(this);
+        const result: (string | StatementStructures)[] = [];
+        if (statements != null) {
+          for (let i = 0; i < statements.length; i++) {
+            const compilerStmt = statements[i];
+            const s = this._getNodeFromCompilerNode(compilerStmt);
+            if (
+              compilerStmt.kind === SyntaxKind.FunctionDeclaration && (compilerStmt as ts.FunctionDeclaration).body == null
+              && (s as FunctionDeclaration).getImplementation() != null
+            ) {
+              continue;
+            }
             if (Node.hasStructure(s))
-              return s.getStructure() as any; // todo: resolve this
-            return s.getText({ trimLeadingIndentation: true });
-          });
+              result.push(s.getStructure() as any); // todo: resolve this
+            else
+              result.push(s.getText({ trimLeadingIndentation: true }));
+          }
+        }
+        structure.statements = result;
       }
 
       return callBaseGetStructure<any>(Base.prototype, this, structure);
@@ -990,22 +1140,27 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
     }
 
     _getCompilerStatementsContainer(): StatementContainerNodes | undefined {
-      if (Node.isSourceFile(this) || Node.isCaseClause(this) || Node.isDefaultClause(this))
-        return this.compilerNode;
-      else if (Node.isModuleDeclaration(this)) {
+      const compilerNode = this.compilerNode;
+      if (
+        ts.isSourceFile(compilerNode)
+        || ts.isCaseClause(compilerNode)
+        || ts.isDefaultClause(compilerNode)
+        || ts.isBlock(compilerNode)
+        || ts.isModuleBlock(compilerNode)
+      ) {
+        return compilerNode;
+      } else if (ts.isModuleDeclaration(compilerNode)) {
         // need to get the inner-most body for namespaces
-        const body = this._getInnerBody();
-        if (body == null)
-          return undefined;
-        else
-          return body.compilerNode as ts.Block;
+        let body: ts.ModuleBody | ts.JSDocNamespaceDeclaration | undefined = compilerNode.body;
+        while (body != null && body.kind === SyntaxKind.ModuleDeclaration)
+          body = body.body;
+        return body != null && ts.isModuleBlock(body) ? body : undefined;
       } else if (Node.isBodyable(this) || Node.isBodied(this)) {
-        const body = this.getBody()?.compilerNode;
+        const body = (compilerNode as ts.FunctionLikeDeclaration | ts.ClassStaticBlockDeclaration).body;
         return body != null && ts.isBlock(body) ? body : undefined;
-      } else if (Node.isBlock(this) || Node.isModuleBlock(this))
-        return this.compilerNode;
-      else
+      } else {
         throw new errors.NotImplementedError(`Could not find the statements for node kind: ${this.getKindName()}, text: ${this.getText()}`);
+      }
     }
 
     _insertChildren<TNode extends Node>(opts: InsertChildrenOptions) {
@@ -1049,6 +1204,83 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
         writer.newLineIfLastNot();
     }
   };
+}
+
+function getCompilerStatements(node: Node & { _getCompilerStatementsContainer(): StatementContainerNodes | undefined }) {
+  return node._getCompilerStatementsContainer()?.statements as ts.NodeArray<ts.Statement> | undefined;
+}
+
+function getStatementsByKind<TNode extends Statement>(
+  node: Node & { _getCompilerStatementsContainer(): StatementContainerNodes | undefined },
+  kind: SyntaxKind,
+): TNode[] {
+  const statements = getCompilerStatements(node);
+  if (statements == null || statements.length === 0)
+    return [];
+  const result: TNode[] = [];
+  for (let i = 0; i < statements.length; i++) {
+    if (statements[i].kind === kind)
+      result.push(node._getNodeFromCompilerNode(statements[i]) as TNode);
+  }
+  return result;
+}
+
+function findNamedStatementByKind<TCompilerNode extends ts.Statement & { name?: ts.Identifier }, TNode extends Statement>(
+  node: Node & { _getCompilerStatementsContainer(): StatementContainerNodes | undefined },
+  kind: SyntaxKind,
+  nameOrFindFunction: string | ((declaration: TNode) => boolean),
+): TNode | undefined {
+  const statements = getCompilerStatements(node);
+  if (statements == null || statements.length === 0)
+    return undefined;
+
+  if (typeof nameOrFindFunction === "string") {
+    const sourceFile = node._sourceFile.compilerNode;
+    for (let i = 0; i < statements.length; i++) {
+      const statement = statements[i];
+      if (statement.kind !== kind)
+        continue;
+      const decl = statement as TCompilerNode;
+      if (decl.name != null && compilerNodeTextEquals(decl.name, nameOrFindFunction, sourceFile))
+        return node._getNodeFromCompilerNode(decl as ts.Statement) as TNode;
+    }
+    return undefined;
+  }
+
+  for (let i = 0; i < statements.length; i++) {
+    const statement = statements[i];
+    if (statement.kind !== kind)
+      continue;
+    const wrapped = node._getNodeFromCompilerNode(statement) as TNode;
+    if (nameOrFindFunction(wrapped))
+      return wrapped;
+  }
+  return undefined;
+}
+
+const DOT_CHAR_CODE = 46;
+
+function moduleDeclarationNameMatches(decl: ts.ModuleDeclaration, targetName: string, sourceFile: ts.SourceFile): boolean {
+  const firstName = decl.name;
+  if (firstName.kind === SyntaxKind.StringLiteral || decl.body?.kind !== SyntaxKind.ModuleDeclaration)
+    return compilerNodeTextEquals(firstName, targetName, sourceFile);
+
+  const firstText = getCompilerNodeText(firstName, sourceFile);
+  if (!targetName.startsWith(firstText))
+    return false;
+  let pos = firstText.length;
+  let current: ts.ModuleBody | ts.JSDocNamespaceDeclaration | undefined = decl.body;
+  while (current != null && current.kind === SyntaxKind.ModuleDeclaration) {
+    if (pos >= targetName.length || targetName.charCodeAt(pos) !== DOT_CHAR_CODE)
+      return false;
+    pos++;
+    const segText = getCompilerNodeText(current.name, sourceFile);
+    if (!targetName.startsWith(segText, pos))
+      return false;
+    pos += segText.length;
+    current = current.body;
+  }
+  return pos === targetName.length;
 }
 
 function addBodyIfNotExists(node: Node) {

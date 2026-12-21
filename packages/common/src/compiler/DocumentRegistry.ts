@@ -56,7 +56,8 @@ export class DocumentRegistry implements ts.DocumentRegistry {
     const version = sourceFile == null
       ? DocumentRegistry.#initialVersion
       : this.#getNextSourceFileVersion(sourceFile);
-    return this.#updateSourceFile(fileName, compilationSettings, scriptSnapshot, version, scriptKind, sourceFileOptions);
+    const impliedNodeFormat = this.#resolveImpliedNodeFormat(fileName, compilationSettings, compilationSettings, sourceFileOptions);
+    return this.#updateSourceFile(fileName, compilationSettings, scriptSnapshot, version, scriptKind, sourceFileOptions, impliedNodeFormat);
   }
 
   /**
@@ -99,12 +100,12 @@ export class DocumentRegistry implements ts.DocumentRegistry {
     if (sourceFile == null || this.getSourceFileVersion(sourceFile) !== version || sourceFile.impliedNodeFormat !== impliedNodeFormat) {
       sourceFile = this.#updateSourceFile(
         standardizedFilePath,
-        compilationSettingsOrHost,
+        compilationSettings,
         scriptSnapshot,
         version,
         scriptKind,
         sourceFileOptions,
-        { value: impliedNodeFormat },
+        impliedNodeFormat,
       );
     }
     return sourceFile;
@@ -183,17 +184,13 @@ export class DocumentRegistry implements ts.DocumentRegistry {
 
   #updateSourceFile(
     fileName: StandardizedFilePath,
-    compilationSettingsOrHost: ts.CompilerOptions | ts.MinimalResolutionCacheHost,
+    compilationSettings: ts.CompilerOptions,
     scriptSnapshot: ts.IScriptSnapshot,
     version: string,
     scriptKind: ts.ScriptKind | undefined,
-    sourceFileOptions?: ts.CreateSourceFileOptions | ts.ScriptTarget,
-    resolvedImpliedNodeFormat?: { value: ts.ResolutionMode },
+    sourceFileOptions: ts.CreateSourceFileOptions | ts.ScriptTarget | undefined,
+    impliedNodeFormat: ts.ResolutionMode,
   ): ts.SourceFile {
-    const compilationSettings = getCompilationSettings(compilationSettingsOrHost);
-    const impliedNodeFormat = resolvedImpliedNodeFormat != null
-      ? resolvedImpliedNodeFormat.value
-      : this.#resolveImpliedNodeFormat(fileName, compilationSettingsOrHost, compilationSettings, sourceFileOptions);
     const createSourceFileOptions: ts.CreateSourceFileOptions = isCreateSourceFileOptions(sourceFileOptions)
       ? {
         ...sourceFileOptions,

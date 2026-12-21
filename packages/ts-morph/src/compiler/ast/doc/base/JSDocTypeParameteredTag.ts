@@ -14,9 +14,16 @@ export interface JSDocTypeParameteredTag {
 export function JSDocTypeParameteredTag<T extends Constructor<JSDocTypeParameteredTagExtensionType>>(Base: T): Constructor<JSDocTypeParameteredTag> & T {
   return class extends Base implements JSDocTypeParameteredTag {
     getTypeParameters() {
-      return this.compilerNode.typeParameters
-        .map(p => this._getNodeFromCompilerNode(p))
-        .filter(p => p.getWidth() > 0); // temporary until https://github.com/microsoft/TypeScript/issues/36692 is fixed
+      const compilerTypeParameters = this.compilerNode.typeParameters;
+      const sourceFile = this._sourceFile.compilerNode;
+      const result: TypeParameterDeclaration[] = [];
+      for (let i = 0; i < compilerTypeParameters.length; i++) {
+        const p = compilerTypeParameters[i];
+        // temporary until https://github.com/microsoft/TypeScript/issues/36692 is fixed
+        if (p.end - p.getStart(sourceFile) > 0)
+          result.push(this._getNodeFromCompilerNode(p));
+      }
+      return result;
     }
   };
 }

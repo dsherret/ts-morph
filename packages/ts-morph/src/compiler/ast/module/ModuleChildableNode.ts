@@ -24,14 +24,19 @@ export function ModuleChildableNode<T extends Constructor<ModuleChildableNodeExt
     }
 
     getParentModule() {
-      let parent = this.getParentOrThrow();
-      if (!Node.isModuleBlock(parent))
+      let parent = this.compilerNode.parent;
+      if (parent == null)
+        this.getParentOrThrow();
+      if (parent!.kind !== SyntaxKind.ModuleBlock)
         return undefined;
 
-      while (parent.getParentOrThrow().getKind() === SyntaxKind.ModuleDeclaration)
-        parent = parent.getParentOrThrow();
+      while (parent!.parent != null && parent!.parent.kind === SyntaxKind.ModuleDeclaration)
+        parent = parent!.parent;
 
-      return parent as ModuleDeclaration;
+      if (parent!.parent == null)
+        this._getNodeFromCompilerNode(parent!).getParentOrThrow();
+
+      return this._getNodeFromCompilerNode(parent!) as ModuleDeclaration;
     }
   };
 }

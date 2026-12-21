@@ -1,5 +1,6 @@
-import { Memoize, ts } from "@ts-morph/common";
+import { ts } from "@ts-morph/common";
 import { ProjectContext } from "../../../ProjectContext";
+import { ReferencedSymbolDefinitionInfo } from "./ReferencedSymbolDefinitionInfo";
 import { ReferencedSymbolEntry } from "./ReferenceEntry";
 
 /**
@@ -12,6 +13,8 @@ export class ReferencedSymbol {
   readonly #compilerObject: ts.ReferencedSymbol;
   /** @internal */
   readonly #references: ReferencedSymbolEntry[];
+  /** @internal */
+  #definition: ReferencedSymbolDefinitionInfo | undefined;
 
   /**
    * @private
@@ -22,7 +25,12 @@ export class ReferencedSymbol {
 
     // it's important to store the references so that the nodes referenced inside will point
     // to the right node in case the user does manipulation between getting this object and getting the references
-    this.#references = this.compilerObject.references.map(r => context.compilerFactory.getReferencedSymbolEntry(r));
+    const refs = compilerObject.references;
+    const references = new Array<ReferencedSymbolEntry>(refs.length);
+    const { compilerFactory } = context;
+    for (let i = 0; i < refs.length; i++)
+      references[i] = compilerFactory.getReferencedSymbolEntry(refs[i]);
+    this.#references = references;
   }
 
   /**
@@ -35,9 +43,8 @@ export class ReferencedSymbol {
   /**
    * Gets the definition.
    */
-  @Memoize
   getDefinition() {
-    return this._context.compilerFactory.getReferencedSymbolDefinitionInfo(this.compilerObject.definition);
+    return this.#definition ??= this._context.compilerFactory.getReferencedSymbolDefinitionInfo(this.compilerObject.definition);
   }
 
   /**
