@@ -61,7 +61,7 @@ describe("ExportDeclarationStructurePrinter", () => {
   describe("asserts clause", () => {
     it("should write", () => {
       doTest(
-        { namedExports: ["test"], attributes: [{ name: "type", value: "test" }] },
+        { namedExports: ["test"], attributes: [{ name: "type", value: `"test"` }] },
         "export { test } with {\n    type: \"test\"\n};",
       );
     });
