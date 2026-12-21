@@ -1,7 +1,6 @@
-import { errors, SyntaxKind } from "@ts-morph/common";
+import { errors, SyntaxKind, ts } from "@ts-morph/common";
 import { AmbientableNodeStructure } from "../../../structures";
 import { Constructor } from "../../../types";
-import { isNodeAmbientOrInAmbientContext } from "../../../utils";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
@@ -48,7 +47,22 @@ export function AmbientableNode<T extends Constructor<AmbientableNodeExtensionTy
     }
 
     isAmbient() {
-      return isNodeAmbientOrInAmbientContext(this);
+      let current: ts.Node | undefined = this.compilerNode;
+      if (this._sourceFile.compilerNode.isDeclarationFile)
+        return true;
+
+      while (current != null && current.kind !== SyntaxKind.SourceFile) {
+        if (
+          current.kind === SyntaxKind.InterfaceDeclaration
+          || current.kind === SyntaxKind.TypeAliasDeclaration
+          || (ts.getCombinedModifierFlags(current as ts.Declaration) & ts.ModifierFlags.Ambient) === ts.ModifierFlags.Ambient
+        ) {
+          return true;
+        }
+        current = current.parent;
+      }
+
+      return false;
     }
 
     setHasDeclareKeyword(value: boolean) {

@@ -28,9 +28,11 @@ export function HeritageClauseableNode<T extends Constructor<HeritageClauseableN
       const heritageClauses = this.compilerNode.heritageClauses;
       if (heritageClauses == null || heritageClauses.length === 0)
         return [];
+      const compilerFactory = this._context.compilerFactory;
+      const sourceFile = this._sourceFile;
       const result = new Array<HeritageClause>(heritageClauses.length);
       for (let i = 0; i < heritageClauses.length; i++)
-        result[i] = this._getNodeFromCompilerNode(heritageClauses[i]);
+        result[i] = compilerFactory.getNodeFromCompilerNode(heritageClauses[i], sourceFile);
       return result;
     }
 

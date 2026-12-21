@@ -95,6 +95,20 @@ describe("PropertyNamedNode", () => {
     it("should throw when getting the name of a computed property", () => {
       doTest("interface identifier { [5]: string; }", "[5]");
     });
+
+    it("should match getNameNode().getText() for non-identifier property names inside multi-line JSDoc type literals", () => {
+      const { sourceFile } = getInfoFromText(
+        "/**\n * @typedef {{\n *   \"my-prop\": string,\n *   [a +\n *   b]: number,\n * }} MyType\n */\nexport const x = 1;",
+        { filePath: "test.js" },
+      );
+      const jsDoc = sourceFile.getVariableStatements()[0].getJsDocs()[0];
+      const typeLiteral = jsDoc.getFirstDescendantByKindOrThrow(SyntaxKind.TypeLiteral);
+      const stringProp = typeLiteral.getPropertyOrThrow("\"my-prop\"");
+      expect(stringProp.getName()).to.equal(stringProp.getNameNode().getText());
+      const computedProp = typeLiteral.getProperties()[1];
+      expect(computedProp.getName()).to.equal(computedProp.getNameNode().getText());
+      expect(typeLiteral.getProperty(computedProp.getName())).to.equal(computedProp);
+    });
   });
 
   describe(nameof<PropertyNamedNode>("getNameNode"), () => {

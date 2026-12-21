@@ -51,9 +51,11 @@ export function JSDocableNode<T extends Constructor<JSDocableNodeExtensionType>>
       const nodes = this.compilerNode.jsDoc;
       if (nodes == null || nodes.length === 0)
         return [];
+      const compilerFactory = this._context.compilerFactory;
+      const sourceFile = this._sourceFile;
       const result = new Array<JSDoc>(nodes.length);
       for (let i = 0; i < nodes.length; i++)
-        result[i] = this._getNodeFromCompilerNode(nodes[i]);
+        result[i] = compilerFactory.getNodeFromCompilerNode(nodes[i], sourceFile);
       return result;
     }
 
