@@ -8,6 +8,7 @@ import { ExportableNode, JSDocableNode, ModifierableNode, NamedNode } from "../b
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
+import { getWriterWithQueuedChildIndentationIfNeeded } from "../general/helpers/writerHelpers";
 import { Statement } from "../statement";
 import { SourceFile } from "./SourceFile";
 
@@ -53,7 +54,7 @@ export class ImportEqualsDeclaration extends ImportEqualsDeclarationBase<ts.Impo
    * @param textOrWriterFunction - Text or writer function to set the module reference with.
    */
   setModuleReference(textOrWriterFunction: string | WriterFunction) {
-    this.getModuleReference().replaceWithText(textOrWriterFunction, this._getWriterWithQueuedChildIndentation());
+    this.getModuleReference().replaceWithText(textOrWriterFunction, getWriterWithQueuedChildIndentationIfNeeded(this, textOrWriterFunction));
     return this;
   }
 

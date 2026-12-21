@@ -2,10 +2,10 @@ import { nameof, SyntaxKind, ts } from "@ts-morph/common";
 import { insertIntoParentTextRange } from "../../../../manipulation";
 import { PropertyAssignmentSpecificStructure, PropertyAssignmentStructure, StructureKind } from "../../../../structures";
 import { WriterFunction } from "../../../../types";
-import { getTextFromStringOrWriter } from "../../../../utils";
 import { ChildOrderableNode, InitializerExpressionGetableNode, JSDocableNode, PropertyNamedNode, QuestionTokenableNode } from "../../base";
 import { callBaseGetStructure } from "../../callBaseGetStructure";
 import { callBaseSet } from "../../callBaseSet";
+import { getTextWithQueuedChildIndentation } from "../../general/helpers/writerHelpers";
 import { ObjectLiteralElement } from "./ObjectLiteralElement";
 import { ShorthandPropertyAssignment } from "./ShorthandPropertyAssignment";
 
@@ -53,7 +53,7 @@ export class PropertyAssignment extends PropertyAssignmentBase<ts.PropertyAssign
 
     insertIntoParentTextRange({
       insertPos: initializer.getStart(),
-      newText: getTextFromStringOrWriter(this._getWriterWithQueuedChildIndentation(), textOrWriterFunction),
+      newText: getTextWithQueuedChildIndentation(this, textOrWriterFunction),
       parent: this,
       replacing: {
         textLength: initializer.getWidth(),

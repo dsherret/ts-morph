@@ -3,6 +3,7 @@ import { getNodesToReturn, insertIntoCommaSeparatedNodes, removeCommaSeparatedCh
 import { CommaNewLineSeparatedStructuresPrinter, CommaSeparatedStructuresPrinter, StringStructurePrinter } from "../../../structurePrinters";
 import { WriterFunction } from "../../../types";
 import { printTextFromStringOrWriter } from "../../../utils";
+import { hasNewLineInRange } from "../general/helpers/whitespaceHelpers";
 import { TypeNode } from "./TypeNode";
 
 export class TupleTypeNode extends TypeNode<ts.TupleTypeNode> {
@@ -111,17 +112,18 @@ function printTupleElements(
   textsOrWriterFunction: ReadonlyArray<string | WriterFunction> | WriterFunction,
   useNewLines: boolean,
 ) {
-  const writer = useNewLines ? node._getWriterWithChildIndentation() : node._getWriterWithQueuedChildIndentation();
   const stringStructurePrinter = new StringStructurePrinter();
   const structurePrinter = useNewLines
     ? new CommaNewLineSeparatedStructuresPrinter(stringStructurePrinter)
     : new CommaSeparatedStructuresPrinter(stringStructurePrinter);
 
   if (textsOrWriterFunction instanceof Function) {
+    const writer = useNewLines ? node._getWriterWithChildIndentation() : node._getWriterWithQueuedChildIndentation();
     structurePrinter.printText(writer, textsOrWriterFunction);
     return writer.toString();
   }
 
+  let needsQueuedIndent = false;
   const printedItems: string[] = new Array(textsOrWriterFunction.length);
   for (let i = 0; i < textsOrWriterFunction.length; i++) {
     const item = textsOrWriterFunction[i];
@@ -135,9 +137,16 @@ function printTupleElements(
     }
     if (StringUtils.isNullOrWhitespace(text))
       throw new errors.InvalidOperationError("Cannot insert an empty or whitespace tuple element.");
+    if (!useNewLines && !needsQueuedIndent && (text.includes("\n") || text.includes("//")))
+      needsQueuedIndent = true;
     printedItems[i] = text;
   }
 
+  const writer = useNewLines
+    ? node._getWriterWithChildIndentation()
+    : needsQueuedIndent
+    ? node._getWriterWithQueuedChildIndentation()
+    : node._getWriter();
   structurePrinter.printText(writer, printedItems);
   return writer.toString();
 }
@@ -145,17 +154,18 @@ function printTupleElements(
 function getUseNewLines(node: TupleTypeNode, elements: TypeNode[], options: { useNewLines?: boolean }) {
   if (options.useNewLines != null)
     return options.useNewLines;
+  const fullText = node._sourceFile.getFullText();
   if (elements.length === 0)
-    return node.getStartLineNumber() !== node.getEndLineNumber();
+    return hasNewLineInRange(fullText, node.getStart(), node.getEnd());
   if (elements.length === 1)
-    return elements[0].getStartLineNumber() !== node.getStartLineNumber();
+    return hasNewLineInRange(fullText, node.getStart(), elements[0].getStart());
 
-  let previousEndLine = elements[0].getEndLineNumber();
+  let previousEnd = elements[0].getEnd();
   for (let i = 1; i < elements.length; i++) {
-    const currentStartLine = elements[i].getStartLineNumber();
-    if (previousEndLine === currentStartLine)
+    const currentStart = elements[i].getStart();
+    if (!hasNewLineInRange(fullText, previousEnd, currentStart))
       return false;
-    previousEndLine = elements[i].getEndLineNumber();
+    previousEnd = elements[i].getEnd();
   }
   return true;
 }

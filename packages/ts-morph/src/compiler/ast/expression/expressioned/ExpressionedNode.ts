@@ -4,6 +4,7 @@ import { Constructor, InstanceOf, WriterFunction } from "../../../../types";
 import { callBaseSet } from "../../callBaseSet";
 import { Node } from "../../common";
 import { CompilerNodeToWrappedType } from "../../CompilerNodeToWrappedType";
+import { getWriterWithQueuedChildIndentationIfNeeded } from "../../general/helpers/writerHelpers";
 import { KindToExpressionMappings } from "../../kindToNodeMappings.generated";
 import { Expression } from "../Expression";
 
@@ -54,7 +55,7 @@ export function BaseExpressionedNode<
     }
 
     setExpression(textOrWriterFunction: string | WriterFunction) {
-      this.getExpression().replaceWithText(textOrWriterFunction, this._getWriterWithQueuedChildIndentation());
+      this.getExpression().replaceWithText(textOrWriterFunction, getWriterWithQueuedChildIndentationIfNeeded(this, textOrWriterFunction));
       return this;
     }
 

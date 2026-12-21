@@ -1,7 +1,8 @@
 import { errors, SyntaxKind, ts } from "@ts-morph/common";
 import { endsWithSingleLineComment, getNextMatchingPos, getPreviousMatchingPos, insertIntoParentTextRange, removeChildren } from "../../../manipulation";
 import { WriterFunction } from "../../../types";
-import { CharCodes, getTextFromStringOrWriter } from "../../../utils";
+import { CharCodes } from "../../../utils";
+import { getTextWithQueuedIndentation } from "../general/helpers/writerHelpers";
 import { getLineIndentation, hasLineBreak, hasNonWhitespaceOnSameLineAfter, replaceTypeNodeChild } from "./helpers/typeNodeHelpers";
 import { TypeNode } from "./TypeNode";
 
@@ -159,7 +160,7 @@ export class TypePredicateNode extends TypeNode<ts.TypePredicateNode> {
       return this;
     }
 
-    let text = getTextFromStringOrWriter(this._getWriterWithQueuedIndentation(), textOrWriterFunction);
+    let text = getTextWithQueuedIndentation(this, textOrWriterFunction);
     errors.throwIfWhitespaceOrNotString(text, "textOrWriterFunction");
 
     const paramName = this.getParameterNameNode();

@@ -1,5 +1,5 @@
 import { nameof, SyntaxKind, ts } from "@ts-morph/common";
-import { insertIntoParentTextRange, removeJsxElement } from "../../../manipulation";
+import { insertIntoParentTextRange, removeChildren, removeJsxElement } from "../../../manipulation";
 import { JsxSelfClosingElementSpecificStructure, JsxSelfClosingElementStructure, StructureKind } from "../../../structures";
 import { CharCodes } from "../../../utils";
 import { TypeArgumentedNode } from "../base";
@@ -57,10 +57,10 @@ export class JsxSelfClosingElement extends JsxSelfClosingElementBase<ts.JsxSelfC
     callBaseSet(JsxSelfClosingElementBase.prototype, this, structure);
 
     if (structure.typeArguments != null) {
-      this.getTypeArguments().forEach(a => this.removeTypeArgument(a));
+      removeAllTypeArguments(this);
       this.addTypeArguments(structure.typeArguments);
     } else if (Object.prototype.hasOwnProperty.call(structure, nameof(structure, "typeArguments"))) {
-      this.getTypeArguments().forEach(a => this.removeTypeArgument(a));
+      removeAllTypeArguments(this);
     }
 
     return this;
@@ -79,6 +79,20 @@ export class JsxSelfClosingElement extends JsxSelfClosingElementBase<ts.JsxSelfC
         : undefined,
     });
   }
+}
+
+function removeAllTypeArguments(node: JsxSelfClosingElement) {
+  const typeArgs = node.compilerNode.typeArguments;
+  if (typeArgs == null || typeArgs.length === 0)
+    return;
+  const childSyntaxList = node._getNodeFromCompilerNode(typeArgs[0]).getParentSyntaxListOrThrow();
+  removeChildren({
+    children: [
+      childSyntaxList.getPreviousSiblingIfKindOrThrow(SyntaxKind.LessThanToken),
+      childSyntaxList,
+      childSyntaxList.getNextSiblingIfKindOrThrow(SyntaxKind.GreaterThanToken),
+    ],
+  });
 }
 
 function trimTrailingInlineSpaces(text: string): string {

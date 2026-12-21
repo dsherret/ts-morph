@@ -52,7 +52,7 @@ export class Decorator extends DecoratorBase<ts.Decorator> {
     if (ts.isCallExpression(innerExpr))
       return getCompilerNodeText(innerExpr.expression, sourceFile);
 
-    return this.compilerNode.expression.getText(sourceFile);
+    return getCompilerNodeText(this.compilerNode.expression, sourceFile);
   }
 
   /**
@@ -280,14 +280,34 @@ export class Decorator extends DecoratorBase<ts.Decorator> {
       this.getNameNode().replaceWithText(structure.name);
     if (structure.arguments != null) {
       this.setIsDecoratorFactory(true);
-      for (const a of this.getArguments())
-        this.removeArgument(a);
+      const args = this.getArguments();
+      if (args.length === 1)
+        this.removeArgument(args[0]);
+      else if (args.length > 1) {
+        const syntaxList = args[0].getParentSyntaxListOrThrow();
+        const children = syntaxList.getChildren();
+        removeChildren({
+          children,
+          removePrecedingSpaces: children[0].isFirstNodeOnLine(),
+          removeFollowingSpaces: true,
+          removeFollowingNewLines: true,
+        });
+      }
       this.addArguments(structure.arguments);
     }
     if (structure.typeArguments != null && structure.typeArguments.length > 0) {
       this.setIsDecoratorFactory(true);
-      for (const a of this.getTypeArguments())
-        this.removeTypeArgument(a);
+      const typeArgs = this.getTypeArguments();
+      if (typeArgs.length > 0) {
+        const childSyntaxList = typeArgs[0].getParentSyntaxListOrThrow();
+        removeChildren({
+          children: [
+            childSyntaxList.getPreviousSiblingIfKindOrThrow(SyntaxKind.LessThanToken),
+            childSyntaxList,
+            childSyntaxList.getNextSiblingIfKindOrThrow(SyntaxKind.GreaterThanToken),
+          ],
+        });
+      }
       this.addTypeArguments(structure.typeArguments);
     }
 

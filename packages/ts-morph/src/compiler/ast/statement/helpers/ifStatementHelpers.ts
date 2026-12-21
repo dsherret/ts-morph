@@ -10,6 +10,7 @@ import {
 import { WriterFunction } from "../../../../types";
 import { CharCodes, getTextFromStringOrWriter } from "../../../../utils";
 import { Node } from "../../common";
+import { hasLineBreakInRange, hasNewLineInRange } from "../../general/helpers/whitespaceHelpers";
 import type { IfStatement } from "../IfStatement";
 import type { Statement } from "../Statement";
 
@@ -77,7 +78,6 @@ export function setIfThenStatement(ifStatement: IfStatement, textOrWriterFunctio
       parsed.termination,
       fullText,
       thenEnd,
-      thenStatement.getEndLineNumber(),
       elseKeyword,
       ifIndent,
       newLine,
@@ -135,7 +135,7 @@ export function setIfElseStatement(ifStatement: IfStatement, textOrWriterFunctio
   const thenStatement = ifStatement.getThenStatement();
   const closeParen = ifStatement.getFirstChildByKindOrThrow(SyntaxKind.CloseParenToken);
   const indentUnit = ifStatement._context.manipulationSettings.getIndentationText();
-  const isThenOnNextLine = thenStatement.getStartLineNumber() > closeParen.getEndLineNumber();
+  const isThenOnNextLine = hasNewLineInRange(fullText, closeParen.getEnd(), thenStatement.getStart());
   const isNextLineUnbraced = isThenOnNextLine && !Node.isBlock(thenStatement);
 
   const { text, bodyPrefix, termination } = parseAndFormatBranchStatement({
@@ -182,7 +182,7 @@ export function addElseIfStatement(
   const baseIndent = getLineIndentation(lastIf);
   const lastThen = lastIf.getThenStatement();
   const lastCloseParen = lastIf.getFirstChildByKindOrThrow(SyntaxKind.CloseParenToken);
-  const isThenOnNextLine = lastThen.getStartLineNumber() > lastCloseParen.getEndLineNumber();
+  const isThenOnNextLine = hasNewLineInRange(fullText, lastCloseParen.getEnd(), lastThen.getStart());
   const isNextLineUnbraced = isThenOnNextLine && !Node.isBlock(lastThen);
 
   const rawExpr = printWithQueuedIndent(ifStatement, expression, baseIndent);
@@ -236,8 +236,7 @@ export function addElseIfStatement(
   }
 
   const elseKeyword = trailingElse.getPreviousSiblingIfKindOrThrow(SyntaxKind.ElseKeyword);
-  const insertPosLine = lastIf._sourceFile.getLineAndColumnAtPos(insertPos).line;
-  const elseOnSameLine = elseKeyword.getStartLineNumber() === insertPosLine;
+  const elseOnSameLine = !hasNewLineInRange(fullText, insertPos, elseKeyword.getStart());
   const hasLeadingElseComments = elseKeyword.getLeadingCommentRanges().length > 0;
   const putElseIfOnNewLine = isThenOnNextLine
     || endsWithLineComment
@@ -250,7 +249,6 @@ export function addElseIfStatement(
     thenTermination,
     fullText,
     insertPos,
-    insertPosLine,
     elseKeyword,
     baseIndent,
     newLine,
@@ -312,9 +310,9 @@ export function removeIfStatementBlock(ifStatement: IfStatement): Statement | un
       const parentCloseParen = parentIf.getFirstChildByKindOrThrow(SyntaxKind.CloseParenToken);
       const parentThenNeedsNewLine = getStatementTerminationInfo(parentThen.compilerNode, fullText, 0).needsSeparatorBeforeSameLineCode;
       const putElseOnNewLine = endsWithLineComment
-        || parentThen.getStartLineNumber() > parentCloseParen.getEndLineNumber()
+        || hasNewLineInRange(fullText, parentCloseParen.getEnd(), parentThen.getStart())
         || parentThenNeedsNewLine
-        || thisElseKeyword.getStartLineNumber() > thisThen.getEndLineNumber();
+        || hasNewLineInRange(fullText, thisThen.getEnd(), thisElseKeyword.getStart());
       const separator = putElseOnNewLine ? newLine + parentIndent : " ";
 
       if (needsDedent) {
@@ -360,7 +358,7 @@ export function removeIfStatementBlock(ifStatement: IfStatement): Statement | un
   let promotedText = fullText.substring(elseStart, elseStatement.getEnd());
 
   if (
-    elseStatement.getStartLineNumber() > ifStatement.getStartLineNumber()
+    hasNewLineInRange(fullText, ifStatement.getStart(), elseStart)
     && elseIndent.length > thisIndent.length
     && elseIndent.startsWith(thisIndent)
   ) {
@@ -579,21 +577,21 @@ function getBeforeElseSuffix(
   termination: StatementTerminationInfo,
   fullText: string,
   insertPos: number,
-  insertPosLine: number,
   elseKeyword: Node,
   indent: string,
   newLine: string,
   addSpaceWhenTightToElse: boolean,
 ): { suffix: string; replaceEnd: number } {
-  const elseOnSameLine = elseKeyword.getStartLineNumber() === insertPosLine;
+  const elseStart = elseKeyword.getStart();
+  const elseOnSameLine = !hasNewLineInRange(fullText, insertPos, elseStart);
   if (elseOnSameLine) {
     if (endsWithSingleLineComment(text) || termination.needsSeparatorBeforeSameLineCode) {
       return {
         suffix: newLine + indent,
-        replaceEnd: skipHorizontalSpacesForward(fullText, insertPos, elseKeyword.getStart()),
+        replaceEnd: skipHorizontalSpacesForward(fullText, insertPos, elseStart),
       };
     }
-    if (addSpaceWhenTightToElse && insertPos === elseKeyword.getStart())
+    if (addSpaceWhenTightToElse && insertPos === elseStart)
       return { suffix: " ", replaceEnd: insertPos };
     return { suffix: "", replaceEnd: insertPos };
   }
@@ -706,13 +704,15 @@ function getParseDiagnosticCount(sourceFile: ts.SourceFile): number {
 }
 
 function printWithQueuedIndent(node: Node, textOrWriterFunction: string | WriterFunction, indent: string): string {
+  if (typeof textOrWriterFunction === "string" && !textOrWriterFunction.includes("\n"))
+    return textOrWriterFunction;
   const writer = node._getWriter();
   writer.queueIndentationLevel(indent);
   return getTextFromStringOrWriter(writer, textOrWriterFunction);
 }
 
 function reindentText(node: Node, text: string, indent: string): string {
-  if (indent.length === 0)
+  if (indent.length === 0 || !text.includes("\n"))
     return text;
   const writer = node._getWriter();
   writer.queueIndentationLevel(indent);
@@ -727,16 +727,21 @@ function getLineIndentation(node: Node): string {
 }
 
 function getSameLineTrailingCommentInfo(node: Node): { endPos: number; endsWithLineComment: boolean } {
-  const endLine = node.getEndLineNumber();
-  const trailingComments = node.getTrailingCommentRanges();
-  let lastComment: typeof trailingComments[number] | undefined;
-  for (const comment of trailingComments) {
-    if (node._sourceFile.getLineAndColumnAtPos(comment.getPos()).line === endLine)
+  const fullText = node._sourceFile.getFullText();
+  const nodeEnd = node.getEnd();
+  const trailingComments = ts.getTrailingCommentRanges(fullText, nodeEnd);
+  let lastComment: ts.CommentRange | undefined;
+  if (trailingComments != null) {
+    for (let i = 0; i < trailingComments.length; i++) {
+      const comment = trailingComments[i];
+      if (hasLineBreakInRange(fullText, nodeEnd, comment.pos))
+        break;
       lastComment = comment;
+    }
   }
   return {
-    endPos: lastComment?.getEnd() ?? node.getEnd(),
-    endsWithLineComment: lastComment?.getKind() === SyntaxKind.SingleLineCommentTrivia,
+    endPos: lastComment?.end ?? nodeEnd,
+    endsWithLineComment: lastComment?.kind === SyntaxKind.SingleLineCommentTrivia,
   };
 }
 

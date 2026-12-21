@@ -1,5 +1,5 @@
 import { ArrayUtils, errors, nameof, StringUtils, SyntaxKind, ts } from "@ts-morph/common";
-import { getNodesToReturn, insertIntoCommaSeparatedNodes, insertIntoParentTextRange, removeChildren, verifyAndGetIndex } from "../../../manipulation";
+import { insertIntoCommaSeparatedNodes, insertIntoParentTextRange, removeChildren, verifyAndGetIndex } from "../../../manipulation";
 import {
   ExportDeclarationSpecificStructure,
   ExportDeclarationStructure,
@@ -284,7 +284,10 @@ export class ExportDeclaration extends ExportDeclarationBase<ts.ExportDeclaratio
       return [];
 
     const originalNamedExports = this.getNamedExports();
-    const writer = this._getWriterWithIndentation();
+    const isTopLevelUnindented = this.compilerNode.parent?.kind === SyntaxKind.SourceFile && this.getStart() === this.getStartLinePos();
+    const writer = isTopLevelUnindented && !needsIndentationForNamedExports(namedExports)
+      ? this._getWriter()
+      : this._getWriterWithIndentation();
     const namedExportStructurePrinter = this._context.structurePrinterFactory.forNamedImportExportSpecifier();
 
     index = verifyAndGetIndex(index, originalNamedExports.length);
@@ -323,8 +326,14 @@ export class ExportDeclaration extends ExportDeclarationBase<ts.ExportDeclaratio
       });
     }
 
-    const newNamedExports = this.getNamedExports();
-    return getNodesToReturn(originalNamedExports, newNamedExports, index, false);
+    const newExportClause = this.compilerNode.exportClause;
+    if (newExportClause == null || !ts.isNamedExports(newExportClause))
+      return [];
+    const newLength = newExportClause.elements.length - originalNamedExports.length;
+    const result: ExportSpecifier[] = [];
+    for (let i = 0; i < newLength; i++)
+      result.push(this._getNodeFromCompilerNode(newExportClause.elements[index + i]));
+    return result;
   }
 
   /**
@@ -502,6 +511,32 @@ export class ExportDeclaration extends ExportDeclarationBase<ts.ExportDeclaratio
       attributes: attributes ? attributes.elements.map(e => this._getNodeFromCompilerNode(e).getStructure()) : undefined,
     });
   }
+}
+
+function needsIndentationForNamedExports(
+  namedExports: ReadonlyArray<OptionalKind<ExportSpecifierStructure> | string | WriterFunction> | WriterFunction,
+): boolean {
+  if (namedExports instanceof Function)
+    return true;
+  for (let i = 0; i < namedExports.length; i++) {
+    const item = namedExports[i];
+    if (typeof item === "string") {
+      if (item.includes("\n") || item.includes("//"))
+        return true;
+      continue;
+    }
+    if (item instanceof Function || item == null)
+      return true;
+    if (item.leadingTrivia != null || item.trailingTrivia != null)
+      return true;
+    if ("docs" in item && (item as { docs?: unknown[] }).docs != null && (item as { docs?: unknown[] }).docs!.length > 0)
+      return true;
+    if (item.name.includes("\n") || item.name.includes("//"))
+      return true;
+    if (item.alias != null && (item.alias.includes("\n") || item.alias.includes("//")))
+      return true;
+  }
+  return false;
 }
 
 function setEmptyNamedExport(node: ExportDeclaration) {

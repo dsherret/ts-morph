@@ -8,6 +8,7 @@ import { BindingNamedNode, ChildOrderableNode, DotDotDotTokenableNode, Initializ
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
+import { isWhitespaceCharCode } from "../general/helpers/whitespaceHelpers";
 
 const createBase = <T extends typeof Node>(ctor: T) => ChildOrderableNode(DotDotDotTokenableNode(InitializerExpressionableNode(BindingNamedNode(ctor))));
 export const BindingElementBase = createBase(Node);
@@ -222,7 +223,22 @@ export class BindingElement extends BindingElementBase<ts.BindingElement> {
   }
 }
 
+const OPEN_BRACE_CHAR_CODE = 123;
+const OPEN_BRACKET_CHAR_CODE = 91;
+const SLASH_CHAR_CODE = 47;
+
 function isBindingPatternText(text: string) {
+  let pos = 0;
+  while (pos < text.length && isWhitespaceCharCode(text.charCodeAt(pos)))
+    pos++;
+  if (pos >= text.length)
+    return false;
+  const code = text.charCodeAt(pos);
+  if (code === OPEN_BRACE_CHAR_CODE || code === OPEN_BRACKET_CHAR_CODE)
+    return true;
+  if (code !== SLASH_CHAR_CODE)
+    return false;
+
   const scanner = ts.createScanner(ts.ScriptTarget.Latest, true, undefined, text);
   const token = scanner.scan();
   return token === SyntaxKind.OpenBraceToken || token === SyntaxKind.OpenBracketToken;

@@ -1,5 +1,5 @@
 import { errors, SyntaxKind, ts } from "@ts-morph/common";
-import { getNodesToReturn, insertIntoParentTextRange, verifyAndGetIndex } from "../../../../manipulation";
+import { getNodesToReturn, insertIntoParentTextRange, removeChildren, verifyAndGetIndex } from "../../../../manipulation";
 import { SpaceFormattingStructuresPrinter } from "../../../../structurePrinters";
 import { JsxAttributeStructure, JsxSpreadAttributeStructure, OptionalKind } from "../../../../structures";
 import { JsxAttributedNodeStructure } from "../../../../structures";
@@ -114,7 +114,9 @@ export function JsxAttributedNode<T extends Constructor<JsxAttributedNodeExtensi
 
       const attributesSyntaxList = this.getNodeProperty("attributes").getFirstChildByKindOrThrow(SyntaxKind.SyntaxList);
       const insertPos = index === 0 ? attributesSyntaxList.getPos() : this.compilerNode.attributes.properties[index - 1].end;
-      const writer = this._getWriterWithQueuedChildIndentation();
+      const writer = needsQueuedIndentationForJsxAttributes(structures)
+        ? this._getWriterWithQueuedChildIndentation()
+        : this._getWriter();
       const structuresPrinter = new SpaceFormattingStructuresPrinter(this._context.structurePrinterFactory.forJsxAttributeDecider());
       structuresPrinter.printText(writer, structures);
 
@@ -131,7 +133,14 @@ export function JsxAttributedNode<T extends Constructor<JsxAttributedNodeExtensi
       callBaseSet(Base.prototype, this, structure);
 
       if (structure.attributes != null) {
-        this.getAttributes().forEach(a => a.remove());
+        const existingAttributes = this.getAttributes();
+        if (existingAttributes.length > 0) {
+          removeChildren({
+            children: existingAttributes,
+            removePrecedingNewLines: true,
+            removePrecedingSpaces: true,
+          });
+        }
         this.addAttributes(structure.attributes);
       }
 
@@ -144,4 +153,28 @@ export function JsxAttributedNode<T extends Constructor<JsxAttributedNodeExtensi
       });
     }
   };
+}
+
+function needsQueuedIndentationForJsxAttributes(
+  structures: ReadonlyArray<OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure>,
+): boolean {
+  for (let i = 0; i < structures.length; i++) {
+    const s = structures[i];
+    if (s.leadingTrivia != null || s.trailingTrivia != null)
+      return true;
+    if ("expression" in s) {
+      if (typeof s.expression !== "string" || s.expression.includes("\n") || s.expression.includes("//"))
+        return true;
+    } else {
+      if (typeof s.name === "string") {
+        if (s.name.includes("\n") || s.name.includes("//"))
+          return true;
+      } else if (s.name.namespace.includes("\n") || s.name.name.includes("\n")) {
+        return true;
+      }
+      if (s.initializer != null && (typeof s.initializer !== "string" || s.initializer.includes("\n") || s.initializer.includes("//")))
+        return true;
+    }
+  }
+  return false;
 }

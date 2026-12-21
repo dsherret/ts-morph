@@ -103,9 +103,15 @@ export class VariableStatement extends VariableStatementBase<ts.VariableStatemen
     if (structure.declarationKind != null)
       this.setDeclarationKind(structure.declarationKind);
     if (structure.declarations != null) {
-      const existingDeclarations = this.getDeclarations();
-      this.addDeclarations(structure.declarations);
-      existingDeclarations.forEach(d => d.remove());
+      const declarationList = this.getDeclarationList();
+      const existingCount = declarationList.compilerNode.declarations.length;
+      if (structure.declarations.length === 0) {
+        if (existingCount > 0)
+          this.remove();
+      } else if (existingCount === 0)
+        declarationList.addDeclarations(structure.declarations);
+      else
+        declarationList._replaceDeclarations(structure.declarations);
     }
 
     return this;

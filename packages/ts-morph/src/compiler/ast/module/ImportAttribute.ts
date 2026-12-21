@@ -2,12 +2,12 @@ import { errors, ts } from "@ts-morph/common";
 import { insertIntoParentTextRange, removeCommaSeparatedChild } from "../../../manipulation";
 import { ImportAttributeStructure, ImportAttributeStructureSpecificStructure, StructureKind } from "../../../structures";
 import { WriterFunction } from "../../../types";
-import { getTextFromStringOrWriter } from "../../../utils";
 import { ChildOrderableNode, ImportAttributeNamedNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
 import { Expression } from "../expression";
+import { getTextWithQueuedChildIndentation } from "../general/helpers/writerHelpers";
 
 const createBase = <T extends typeof Node>(ctor: T) => ChildOrderableNode(ImportAttributeNamedNode(ctor));
 export const ImportAttributeBase = createBase(Node);
@@ -22,7 +22,7 @@ export class ImportAttribute extends ImportAttributeBase<ts.ImportAttribute> {
    * @param value - Value text or writer function. Quote this when providing a string literal.
    */
   setValue(value: string | WriterFunction): this {
-    const text = getTextFromStringOrWriter(this._getWriterWithQueuedChildIndentation(), value);
+    const text = getTextWithQueuedChildIndentation(this, value);
     errors.throwIfWhitespaceOrNotString(text, "value");
 
     const valueNode = this.getValue();

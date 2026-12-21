@@ -111,7 +111,9 @@ export class VariableDeclarationList extends VariableDeclarationListBase<ts.Vari
    * @param structures - Structures representing the variable declarations to insert.
    */
   insertDeclarations(index: number, structures: ReadonlyArray<OptionalKind<VariableDeclarationStructure>>) {
-    const writer = this._getWriterWithQueuedChildIndentation();
+    const writer = needsQueuedIndentationForVariableDeclarations(structures)
+      ? this._getWriterWithQueuedChildIndentation()
+      : this._getWriter();
     const structurePrinter = new CommaSeparatedStructuresPrinter(this._context.structurePrinterFactory.forVariableDeclaration());
     const originalChildrenCount = this.compilerNode.declarations.length;
 
@@ -129,4 +131,40 @@ export class VariableDeclarationList extends VariableDeclarationListBase<ts.Vari
 
     return getNodesToReturn(originalChildrenCount, this.getDeclarations(), index, false);
   }
+
+  /** @internal */
+  _replaceDeclarations(structures: ReadonlyArray<OptionalKind<VariableDeclarationStructure>>) {
+    const writer = needsQueuedIndentationForVariableDeclarations(structures)
+      ? this._getWriterWithQueuedChildIndentation()
+      : this._getWriter();
+    const structurePrinter = new CommaSeparatedStructuresPrinter(this._context.structurePrinterFactory.forVariableDeclaration());
+    structurePrinter.printText(writer, structures);
+    const syntaxList = this.getFirstChildByKindOrThrow(SyntaxKind.SyntaxList);
+    const start = syntaxList.getStart();
+    insertIntoParentTextRange({
+      parent: syntaxList,
+      insertPos: start,
+      newText: writer.toString(),
+      replacing: {
+        textLength: syntaxList.getEnd() - start,
+      },
+    });
+  }
+}
+
+function needsQueuedIndentationForVariableDeclarations(structures: ReadonlyArray<OptionalKind<VariableDeclarationStructure>>): boolean {
+  for (let i = 0; i < structures.length; i++) {
+    const s = structures[i];
+    if (
+      s.leadingTrivia != null
+      || s.trailingTrivia != null
+      || s.name.includes("\n")
+      || s.name.includes("//")
+      || (s.type != null && (typeof s.type !== "string" || s.type.includes("\n") || s.type.includes("//")))
+      || (s.initializer != null && (typeof s.initializer !== "string" || s.initializer.includes("\n") || s.initializer.includes("//")))
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
