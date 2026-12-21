@@ -4218,7 +4218,7 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
    * sourceFile.transform(traversal => {
    *   const node = traversal.visitChildren(); // recommend always visiting the children first (post order)
    *   if (ts.isNumericLiteral(node))
-   *     return ts.createNumericLiteral((parseInt(node.text, 10) + 1).toString());
+   *     return traversal.factory.createNumericLiteral((parseInt(node.text, 10) + 1).toString());
    *   return node;
    * });
    * ```
@@ -4227,7 +4227,9 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
    * const classDec = sourceFile.getClassOrThrow("MyClass");
    * classDec.transform(traversal => {
    *   const node = traversal.currentNode;
-   *   return ts.updateClassDeclaration(node, undefined, undefined, ts.createIdentifier("MyUpdatedClass"), undefined, undefined, []);
+   *   if (ts.isClassDeclaration(node))
+   *     return traversal.factory.updateClassDeclaration(node, undefined, traversal.factory.createIdentifier("MyUpdatedClass"), undefined, undefined, []);
+   *   return node;
    * });
    * ```
    * @example Removes all debugger statements from a source file.
@@ -8556,6 +8558,25 @@ export declare class SourceFile extends SourceFileBase<ts.SourceFile> {
    * @param settings - Format code settings.
    */
   formatText(settings?: FormatCodeSettings): void;
+  /**
+   * Transforms the source file using TypeScript compiler transformer factories and returns
+   * this source file (experimental).
+   *
+   * WARNING: This will forget descendants of transformed nodes.
+   * @param transformers - Compiler transformer factories to apply in order.
+   */
+  transform(transformers: ReadonlyArray<NodeTransformerFactory<ts.SourceFile>>): this;
+  /**
+   * Transforms the source file using the compiler api nodes and functions and returns
+   * this source file (experimental).
+   *
+   * Return a `ts.Node` to replace the node, an array of `ts.Node` to splice multiple nodes,
+   * or `traversal.remove()` to remove the node.
+   *
+   * WARNING: This will forget descendants of transformed nodes.
+   * @param visitNode - Callback invoked for each visited node.
+   */
+  transform(visitNode: (traversal: TransformTraversalControl) => ts.Node | readonly ts.Node[] | TransformRemoveResult): this;
   /**
    * Refresh the source file from the file system.
    *
