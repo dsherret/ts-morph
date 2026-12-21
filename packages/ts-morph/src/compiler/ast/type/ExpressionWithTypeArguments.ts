@@ -1,9 +1,8 @@
 import { ts } from "@ts-morph/common";
-import { ChildOrderableNode } from "../base";
-import { LeftHandSideExpressionedNode } from "../expression";
-import { NodeWithTypeArguments } from "./TypeNode";
+import { ChildOrderableNode, TypeArgumentedNode } from "../base";
+import { LeftHandSideExpressionedNode, MemberExpression } from "../expression";
 
-const createBase = <T extends typeof NodeWithTypeArguments>(ctor: T) => ChildOrderableNode(LeftHandSideExpressionedNode(ctor));
-export const ExpressionWithTypeArgumentsBase = createBase(NodeWithTypeArguments);
+const createBase = <T extends typeof MemberExpression>(ctor: T) => ChildOrderableNode(TypeArgumentedNode(LeftHandSideExpressionedNode(ctor)));
+export const ExpressionWithTypeArgumentsBase = createBase(MemberExpression);
 export class ExpressionWithTypeArguments extends ExpressionWithTypeArgumentsBase<ts.ExpressionWithTypeArguments> {
 }

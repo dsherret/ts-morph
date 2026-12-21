@@ -13,6 +13,7 @@ import {
   ExportedDeclarations,
   Expression,
   ExpressionStatement,
+  ExpressionWithTypeArguments,
   FunctionDeclaration,
   FunctionExpression,
   JsxNamespacedName,
@@ -20,6 +21,7 @@ import {
   LocalTargetDeclarations,
   NamespaceExportDeclaration,
   Node,
+  NodeWithTypeArguments,
   ReturnStatement,
   Statement,
   TemplateLiteralTypeSpan,
@@ -454,6 +456,45 @@ describe("Node", () => {
       const literalType = nullTypeAlias.getTypeNodeOrThrow().asKindOrThrow(SyntaxKind.LiteralType);
       expect(Node.isTypeNode(literalType)).to.be.true;
       expect(Node.isTypeNode(literalType.getLiteral())).to.be.false;
+    });
+
+    it("should recognize ExpressionWithTypeArguments as both an Expression and a TypeNode", () => {
+      const { firstChild: varStmt } = getInfoFromText<VariableStatement>("const fn = foo<string>;");
+      const instantiationExpr = varStmt.getDeclarations()[0].getInitializerOrThrow();
+      expect(Node.isExpression(instantiationExpr)).to.be.true;
+      expect(Node.isMemberExpression(instantiationExpr)).to.be.true;
+      expect(Node.isLeftHandSideExpression(instantiationExpr)).to.be.true;
+      expect(Node.isTypeArgumented(instantiationExpr)).to.be.true;
+      expect(Node.isTypeNode(instantiationExpr)).to.be.true;
+      expect(Node.isNodeWithTypeArguments(instantiationExpr)).to.be.true;
+
+      if (Node.isTypeNode(instantiationExpr))
+        assert<IsExact<typeof instantiationExpr, Expression & TypeNode>>(true);
+      if (Node.isNodeWithTypeArguments(instantiationExpr))
+        assert<IsExact<typeof instantiationExpr, Expression & NodeWithTypeArguments>>(true);
+
+      const { firstChild: classDecl } = getInfoFromText<ClassDeclaration>("class A extends B<string> {}");
+      const extendsExpr = classDecl.getExtendsOrThrow();
+      expect(Node.isExpression(extendsExpr)).to.be.true;
+      expect(Node.isMemberExpression(extendsExpr)).to.be.true;
+      expect(Node.isLeftHandSideExpression(extendsExpr)).to.be.true;
+      expect(Node.isTypeArgumented(extendsExpr)).to.be.true;
+      expect(Node.isTypeNode(extendsExpr)).to.be.true;
+      expect(Node.isNodeWithTypeArguments(extendsExpr)).to.be.true;
+
+      if (Node.isTypeNode(extendsExpr))
+        assert<IsExact<typeof extendsExpr, ExpressionWithTypeArguments>>(true);
+      else {
+        assert<IsExact<typeof extendsExpr, never>>(true);
+        expect.fail("Expected ExpressionWithTypeArguments to satisfy Node.isTypeNode.");
+      }
+
+      if (Node.isNodeWithTypeArguments(extendsExpr))
+        assert<IsExact<typeof extendsExpr, ExpressionWithTypeArguments>>(true);
+      else {
+        assert<IsExact<typeof extendsExpr, never>>(true);
+        expect.fail("Expected ExpressionWithTypeArguments to satisfy Node.isNodeWithTypeArguments.");
+      }
     });
   });
 

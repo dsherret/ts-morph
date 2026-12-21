@@ -7523,6 +7523,7 @@ export interface KindToExpressionMappings {
   [SyntaxKind.ConditionalExpression]: ConditionalExpression;
   [SyntaxKind.DeleteExpression]: DeleteExpression;
   [SyntaxKind.ElementAccessExpression]: ElementAccessExpression;
+  [SyntaxKind.ExpressionWithTypeArguments]: ExpressionWithTypeArguments;
   [SyntaxKind.FunctionExpression]: FunctionExpression;
   [SyntaxKind.Identifier]: Identifier;
   [SyntaxKind.JsxClosingFragment]: JsxClosingFragment;
@@ -9912,7 +9913,7 @@ export declare class ConstructorTypeNode extends ConstructorTypeNodeBase<ts.Cons
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ConstructorTypeNode>>;
 }
 
-declare const ExpressionWithTypeArgumentsBase: Constructor<ChildOrderableNode> & Constructor<LeftHandSideExpressionedNode> & typeof NodeWithTypeArguments;
+declare const ExpressionWithTypeArgumentsBase: Constructor<ChildOrderableNode> & Constructor<TypeArgumentedNode> & Constructor<LeftHandSideExpressionedNode> & typeof MemberExpression;
 
 export declare class ExpressionWithTypeArguments extends ExpressionWithTypeArgumentsBase<ts.ExpressionWithTypeArguments> {
   /** @inheritdoc **/
