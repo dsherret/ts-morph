@@ -1310,7 +1310,6 @@ export class TestClass {
     });
   });
 
-<<<<<<< HEAD
   describe("using a type after a manipulation", () => {
     // a type is a handle into the program it was taken from and a manipulation
     // replaces that program, so the failure must say that rather than report the

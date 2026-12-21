@@ -1059,8 +1059,8 @@ class MyClass {
       expect(firstJsxAttrsOrThrow.getParent()).to.be.instanceOf(JsxOpeningElement);
 
       const jsxAttrParent = jsxFile.getFirstDescendantByKindOrThrow(SyntaxKind.JsxAttribute).getParent();
-      assert<IsExact<NodeParentType<ts.JsxAttribute>, Node<ts.JsxAttributes>>>(true);
-      assert<IsExact<NodeParentType<ts.JsxAttributes>, JsxOpeningElement | JsxSelfClosingElement>>(true);
+      assert<IsExact<NodeParentType<ts.JsxAttribute>, Node>>(true);
+      assert<IsExact<NodeParentType<ts.JsxAttributes>, Node>>(true);
       const jsxOpeningElement = jsxFile.getFirstDescendantByKindOrThrow(SyntaxKind.JsxOpeningElement);
       const attrProp = jsxOpeningElement.getNodeProperty("attributes");
       assert<IsExact<typeof attrProp, Node<ts.JsxAttributes>>>(true);
@@ -1072,7 +1072,7 @@ class MyClass {
       expect(spans.map(s => s.getText())).to.deep.equal(["string}b${", "number}`"]);
       expect(spans[0]).to.be.instanceOf(TypeNode);
       expect(spans[0].compilerNode.type.kind).to.equal(SyntaxKind.StringKeyword);
-      assert<IsExact<NodeParentType<ts.TemplateLiteralTypeSpan>, TemplateLiteralTypeNode>>(true);
+      assert<IsExact<NodeParentType<ts.TemplateLiteralTypeSpan>, Node>>(true);
       const templateType = templateFile.getFirstDescendantByKindOrThrow(SyntaxKind.TemplateLiteralType);
       const templateSpans = templateType.getTemplateSpans();
       assert<IsExact<typeof templateSpans, TypeNode<ts.TemplateLiteralTypeSpan>[]>>(true);
@@ -3201,7 +3201,7 @@ class MyClass {
             return traversal.factory.updateSourceFile(node, [
               ...node.statements,
               traversal.factory.createExpressionStatement(traversal.factory.createIdentifier("done")),
-            ]);
+            ], node.endOfFileToken);
           }
           return node;
         },

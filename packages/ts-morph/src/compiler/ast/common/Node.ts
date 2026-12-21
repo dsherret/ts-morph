@@ -4895,7 +4895,7 @@ function flattenVisitedNodeArrays(node: ts.Node) {
       const flat: ts.Node[] = [];
       for (let i = 0; i < nodes.length; i++) {
         const item = nodes[i] as ts.Node | readonly ts.Node[];
-        if (Array.isArray(item))
+        if (ArrayUtils.isReadonlyArray(item))
           flat.push(...item);
         else
           flat.push(item);
