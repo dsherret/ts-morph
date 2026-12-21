@@ -2,6 +2,7 @@ import { errors, SyntaxKind, ts } from "@ts-morph/common";
 import { removeStatementedNodeChildren } from "../../../manipulation";
 import { ChildOrderableNode } from "../base";
 import { Node } from "../common";
+import { isFollowedByOuterElse } from "./helpers/ifStatementHelpers";
 
 export const StatementBase = ChildOrderableNode(Node);
 export class Statement<T extends ts.Statement = ts.Statement> extends StatementBase<T> {
@@ -25,18 +26,4 @@ export class Statement<T extends ts.Statement = ts.Statement> extends StatementB
 
     removeStatementedNodeChildren(nodes);
   }
-}
-
-/** Gets if the node ends where the then statement of an outer if statement with an else ends (ex. `if (a) if (b) x; else y; else z;`). */
-function isFollowedByOuterElse(node: ts.Node) {
-  let parent = node.parent;
-  while (parent != null) {
-    if (ts.isIfStatement(parent) && parent.thenStatement === node && parent.elseStatement != null)
-      return true;
-    if (parent.end !== node.end)
-      return false;
-    node = parent;
-    parent = node.parent;
-  }
-  return false;
 }
