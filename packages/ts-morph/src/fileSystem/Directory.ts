@@ -38,7 +38,8 @@ export interface DirectoryCopyOptions extends SourceFileCopyOptions {
 export class Directory {
   #context: ProjectContext | undefined;
   #path!: StandardizedFilePath;
-  #pathParts!: string[];
+  #depth = 0;
+  #baseName!: string;
 
   /** @private */
   constructor(context: ProjectContext, path: StandardizedFilePath) {
@@ -49,19 +50,27 @@ export class Directory {
   /** @internal */
   _setPathInternal(path: StandardizedFilePath) {
     this.#path = path;
-    const pathParts: string[] = [];
+    let depth = 0;
+    let lastSegStart = -1;
+    let lastSegEnd = -1;
     let start = 0;
     while (start < path.length) {
       const slashIndex = path.indexOf("/", start);
       if (slashIndex === -1) {
-        pathParts.push(path.substring(start));
+        depth++;
+        lastSegStart = start;
+        lastSegEnd = path.length;
         break;
       }
-      if (slashIndex > start)
-        pathParts.push(path.substring(start, slashIndex));
+      if (slashIndex > start) {
+        depth++;
+        lastSegStart = start;
+        lastSegEnd = slashIndex;
+      }
       start = slashIndex + 1;
     }
-    this.#pathParts = pathParts;
+    this.#depth = depth;
+    this.#baseName = lastSegStart === -1 ? undefined! : path.substring(lastSegStart, lastSegEnd);
   }
 
   /** @internal */
@@ -91,7 +100,7 @@ export class Directory {
    * @internal
    */
   _getDepth() {
-    return this.#pathParts.length;
+    return this.#depth;
   }
 
   /**
@@ -106,7 +115,7 @@ export class Directory {
    * Gets the directory path's base name.
    */
   getBaseName() {
-    return this.#pathParts[this.#pathParts.length - 1];
+    return this.#baseName;
   }
 
   /**
@@ -1121,18 +1130,30 @@ export class Directory {
         return true;
     }
 
-    if (ancestor.#pathParts.length >= descendant.#pathParts.length)
+    if (ancestor.#depth >= descendant.#depth)
+      return false;
+    if (ancestor.#depth === 0)
+      return true;
+
+    const ancestorPath = ancestor.#path;
+    const descendantPath = descendant.#path;
+    const ancestorLen = ancestorPath.length;
+    if (descendantPath.length <= ancestorLen)
+      return false;
+    if (ancestorPath.charCodeAt(ancestorLen - 1) !== SLASH_CHAR_CODE && descendantPath.charCodeAt(ancestorLen) !== SLASH_CHAR_CODE)
       return false;
 
     // more likely to be a mistake at the end, so search backwards
-    for (let i = ancestor.#pathParts.length - 1; i >= 0; i--) {
-      if (ancestor.#pathParts[i] !== descendant.#pathParts[i])
+    for (let i = ancestorLen - 1; i >= 0; i--) {
+      if (ancestorPath.charCodeAt(i) !== descendantPath.charCodeAt(i))
         return false;
     }
 
     return true;
   }
 }
+
+const SLASH_CHAR_CODE = "/".charCodeAt(0);
 
 function resolveDirectoryGlob(dirPath: StandardizedFilePath, glob: string) {
   const isNegated = FileUtils.isNegatedGlob(glob);

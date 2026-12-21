@@ -9,6 +9,7 @@ import * as stdPath from "@std/path";
 const Deno = (globalThis as any).Deno;
 
 export class DenoRuntime {
+  readonly #patternMatcherCache = new Map<string, (path: string) => boolean>();
   fs = new DenoRuntimeFileSystem();
   path = new DenoRuntimePath();
 
@@ -21,10 +22,26 @@ export class DenoRuntime {
   }
 
   getPathMatchesPattern(path: string, pattern: string) {
-    return stdPath.globToRegExp(pattern, {
+    return this.createPathPatternMatcher(pattern)(path);
+  }
+
+  createPathPatternMatcher(pattern: string): (path: string) => boolean {
+    let matcher = this.#patternMatcherCache.get(pattern);
+    if (matcher != null)
+      return matcher;
+
+    const regex = stdPath.globToRegExp(pattern, {
       extended: true,
       globstar: true,
-    }).test(path);
+    });
+    matcher = path => regex.test(path);
+    if (this.#patternMatcherCache.size >= 256) {
+      const oldestKey = this.#patternMatcherCache.keys().next().value;
+      if (oldestKey !== undefined)
+        this.#patternMatcherCache.delete(oldestKey);
+    }
+    this.#patternMatcherCache.set(pattern, matcher);
+    return matcher;
   }
 }
 

@@ -1,8 +1,10 @@
 import * as minimatch from "minimatch";
 import path from "path-browserify";
-import { Runtime, RuntimeDirEntry, RuntimeFileInfo, RuntimeFileSystem, RuntimePath } from "./Runtime";
+import { compileSimpleGlobPattern, getOrCreateCachedMatcher, PathPatternMatcher, RuntimeWithCompiledPatternMatcher } from "./compileGlobPattern";
+import { RuntimeDirEntry, RuntimeFileInfo, RuntimeFileSystem, RuntimePath } from "./Runtime";
 
-export class BrowserRuntime implements Runtime {
+export class BrowserRuntime implements RuntimeWithCompiledPatternMatcher {
+  readonly #patternMatcherCache = new Map<string, PathPatternMatcher>();
   fs = new BrowserRuntimeFileSystem();
   path = new BrowserRuntimePath();
 
@@ -15,7 +17,20 @@ export class BrowserRuntime implements Runtime {
   }
 
   getPathMatchesPattern(path: string, pattern: string) {
-    return minimatch.minimatch(path, pattern);
+    return this.createPathPatternMatcher(pattern)(path);
+  }
+
+  createPathPatternMatcher(pattern: string): PathPatternMatcher {
+    return getOrCreateCachedMatcher(this.#patternMatcherCache, pattern, p => {
+      const fastMatcher = compileSimpleGlobPattern(p, () => {
+        const mm = new minimatch.Minimatch(p);
+        return path => mm.match(path);
+      });
+      if (fastMatcher != null)
+        return fastMatcher;
+      const mm = new minimatch.Minimatch(p);
+      return path => mm.match(path);
+    });
   }
 }
 

@@ -1,32 +1,52 @@
 import { runtime } from "../runtimes";
+import { PathPatternMatcher, RuntimeWithCompiledPatternMatcher } from "../runtimes/compileGlobPattern";
 import { FileUtils } from "./FileUtils";
+
+interface CompiledPattern {
+  match: PathPatternMatcher;
+  isNegated: boolean;
+}
 
 /** Checks the specified file paths to see if the match any of the specified patterns. */
 export function matchGlobs(paths: ReadonlyArray<string>, patterns: string | ReadonlyArray<string>, cwd: string) {
   if (paths.length === 0)
     return [];
 
-  let parsedPatterns: { pattern: string; isNegated: boolean }[];
-  if (typeof patterns === "string")
-    parsedPatterns = [parsePattern(patterns, cwd)];
-  else {
-    parsedPatterns = new Array(patterns.length);
-    for (let i = 0; i < patterns.length; i++)
-      parsedPatterns[i] = parsePattern(patterns[i], cwd);
+  let compiledPatterns: CompiledPattern[];
+  let hasPositivePattern = false;
+  if (typeof patterns === "string") {
+    const parsed = parsePattern(patterns, cwd);
+    hasPositivePattern = !parsed.isNegated;
+    compiledPatterns = [parsed];
+  } else {
+    if (patterns.length === 0)
+      return [];
+    compiledPatterns = new Array(patterns.length);
+    for (let i = 0; i < patterns.length; i++) {
+      const parsed = parsePattern(patterns[i], cwd);
+      if (!parsed.isNegated)
+        hasPositivePattern = true;
+      compiledPatterns[i] = parsed;
+    }
   }
+
+  if (!hasPositivePattern)
+    return [];
 
   const result: string[] = [];
   let seen: Set<string> | undefined;
+  const patternCount = compiledPatterns.length;
+
   for (let i = 0; i < paths.length; i++) {
     const path = paths[i];
     let isMatched = false;
 
-    for (let j = 0; j < parsedPatterns.length; j++) {
-      const parsed = parsedPatterns[j];
+    for (let j = 0; j < patternCount; j++) {
+      const parsed = compiledPatterns[j];
       if (parsed.isNegated) {
-        if (isMatched && runtime.getPathMatchesPattern(path, parsed.pattern))
+        if (isMatched && parsed.match(path))
           isMatched = false;
-      } else if (!isMatched && runtime.getPathMatchesPattern(path, parsed.pattern)) {
+      } else if (!isMatched && parsed.match(path)) {
         isMatched = true;
       }
     }
@@ -53,9 +73,19 @@ export function matchGlobs(paths: ReadonlyArray<string>, patterns: string | Read
   return result;
 }
 
-function parsePattern(rawPattern: string, cwd: string) {
+function parsePattern(rawPattern: string, cwd: string): CompiledPattern {
   const absolute = FileUtils.toAbsoluteGlob(rawPattern, cwd);
-  if (FileUtils.isNegatedGlob(absolute))
-    return { pattern: absolute.slice(1), isNegated: true };
-  return { pattern: absolute, isNegated: false };
+  const isNegated = FileUtils.isNegatedGlob(absolute);
+  const pattern = isNegated ? absolute.slice(1) : absolute;
+  return {
+    match: createMatcher(pattern),
+    isNegated,
+  };
+}
+
+function createMatcher(pattern: string): PathPatternMatcher {
+  const compiledRuntime = runtime as Partial<RuntimeWithCompiledPatternMatcher>;
+  if (compiledRuntime.createPathPatternMatcher != null)
+    return compiledRuntime.createPathPatternMatcher(pattern);
+  return path => runtime.getPathMatchesPattern(path, pattern);
 }

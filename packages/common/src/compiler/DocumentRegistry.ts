@@ -10,6 +10,8 @@ export class DocumentRegistry implements ts.DocumentRegistry {
   readonly #sourceFileCacheByFilePath = new Map<StandardizedFilePath, ts.SourceFile>();
   readonly #transactionalFileSystem: TransactionalFileSystem;
   readonly #moduleResolutionHost: ts.ModuleResolutionHost;
+  #lastExternalModuleIndicatorOptions: ts.CompilerOptions | undefined;
+  #lastExternalModuleIndicator: ((file: ts.SourceFile) => void) | undefined;
   static readonly #initialVersion = "0";
 
   /**
@@ -66,6 +68,11 @@ export class DocumentRegistry implements ts.DocumentRegistry {
    * @param compilationSettings - Compiler options to use.
    */
   getImpliedNodeFormat(fileName: StandardizedFilePath, compilationSettings: ts.CompilerOptions): ts.ResolutionMode {
+    const fixedFormat = getFixedImpliedNodeFormatFromExtension(fileName);
+    if (fixedFormat !== undefined)
+      return fixedFormat;
+    if (!usesNodeModuleResolution(compilationSettings) && !fileName.includes("/node_modules/"))
+      return undefined;
     return ts.getImpliedNodeFormatForFile(fileName, undefined, this.#moduleResolutionHost, compilationSettings);
   }
 
@@ -196,16 +203,24 @@ export class DocumentRegistry implements ts.DocumentRegistry {
         ...sourceFileOptions,
         languageVersion: sourceFileOptions.languageVersion ?? compilationSettings.target ?? ts.ScriptTarget.Latest,
         impliedNodeFormat,
-        setExternalModuleIndicator: sourceFileOptions.setExternalModuleIndicator ?? getSetExternalModuleIndicator(compilationSettings),
+        setExternalModuleIndicator: sourceFileOptions.setExternalModuleIndicator ?? this.#getExternalModuleIndicator(compilationSettings),
       }
       : {
         languageVersion: sourceFileOptions ?? compilationSettings.target ?? ts.ScriptTarget.Latest,
         impliedNodeFormat,
-        setExternalModuleIndicator: getSetExternalModuleIndicator(compilationSettings),
+        setExternalModuleIndicator: this.#getExternalModuleIndicator(compilationSettings),
       };
     const newSourceFile = createCompilerSourceFile(fileName, scriptSnapshot, createSourceFileOptions, version, true, scriptKind);
     this.#sourceFileCacheByFilePath.set(fileName, newSourceFile);
     return newSourceFile;
+  }
+
+  #getExternalModuleIndicator(compilationSettings: ts.CompilerOptions) {
+    if (this.#lastExternalModuleIndicatorOptions !== compilationSettings) {
+      this.#lastExternalModuleIndicatorOptions = compilationSettings;
+      this.#lastExternalModuleIndicator = getSetExternalModuleIndicator(compilationSettings);
+    }
+    return this.#lastExternalModuleIndicator!;
   }
 
   #resolveImpliedNodeFormat(
@@ -216,12 +231,39 @@ export class DocumentRegistry implements ts.DocumentRegistry {
   ): ts.ResolutionMode {
     if (isCreateSourceFileOptions(sourceFileOptions) && "impliedNodeFormat" in sourceFileOptions)
       return sourceFileOptions.impliedNodeFormat;
+
+    const fixedFormat = getFixedImpliedNodeFormatFromExtension(fileName);
+    if (fixedFormat !== undefined)
+      return fixedFormat;
+
+    // only Node16..NodeNext module resolution or files inside node_modules consult package.json
+    if (!usesNodeModuleResolution(compilationSettings) && !fileName.includes("/node_modules/"))
+      return undefined;
+
     if (isMinimalResolutionCacheHost(compilationSettingsOrHost)) {
       const packageJsonInfoCache = compilationSettingsOrHost.getCompilerHost?.()?.getModuleResolutionCache?.()?.getPackageJsonInfoCache();
       return ts.getImpliedNodeFormatForFile(fileName, packageJsonInfoCache, compilationSettingsOrHost, compilationSettings);
     }
-    return this.getImpliedNodeFormat(fileName, compilationSettings);
+    return ts.getImpliedNodeFormatForFile(fileName, undefined, this.#moduleResolutionHost, compilationSettings);
   }
+}
+
+function getFixedImpliedNodeFormatFromExtension(fileName: string): ts.ResolutionMode {
+  if (fileName.length <= 4)
+    return undefined;
+  if (fileName.endsWith(".mts") || fileName.endsWith(".mjs"))
+    return ts.ModuleKind.ESNext;
+  if (fileName.endsWith(".cts") || fileName.endsWith(".cjs"))
+    return ts.ModuleKind.CommonJS;
+  return undefined;
+}
+
+function usesNodeModuleResolution(options: ts.CompilerOptions) {
+  const moduleResolution = options.moduleResolution;
+  if (moduleResolution !== undefined)
+    return moduleResolution >= ts.ModuleResolutionKind.Node16 && moduleResolution <= ts.ModuleResolutionKind.NodeNext;
+  const moduleKind = options.module;
+  return moduleKind !== undefined && moduleKind >= ts.ModuleKind.Node16 && moduleKind <= ts.ModuleKind.NodeNext;
 }
 
 function getCompilationSettings(compilationSettingsOrHost: ts.CompilerOptions | ts.MinimalResolutionCacheHost): ts.CompilerOptions {

@@ -1,7 +1,7 @@
-import { KeyValueCache, SortedKeyValueArray } from "../collections";
+import { SortedKeyValueArray } from "../collections";
 import { LocaleStringComparer } from "../comparers";
 import { errors } from "../errors";
-import { getLibFiles, getLibFolderPath } from "../getLibFiles";
+import { getLibFiles, getLibFolderPath, libFolderInMemoryPath } from "../getLibFiles";
 import { ArrayUtils } from "../utils";
 import { FileSystemHost } from "./FileSystemHost";
 import { FileUtils } from "./FileUtils";
@@ -249,10 +249,11 @@ export interface TransactionalFileSystemOptions {
  * FileSystemHost wrapper that allows transactionally queuing operations to the file system.
  */
 export class TransactionalFileSystem {
-  readonly #directories = new KeyValueCache<StandardizedFilePath, Directory>();
+  readonly #directories = new Map<StandardizedFilePath, Directory>();
   readonly #pathCasingMaintainer: PathCasingMaintainer;
   readonly #fileSystem: FileSystemHost;
-  readonly #libFileMap: Map<StandardizedFilePath, string> | undefined;
+  readonly #libFileMap: ReadonlyMap<StandardizedFilePath, string> | undefined;
+  #hasQueuedDeletions = false;
 
   /**
    * Constructor.
@@ -265,15 +266,20 @@ export class TransactionalFileSystem {
     if (!options.skipLoadingLibFiles && options.libFolderPath == null) {
       // add the lib files into the map for use later
       const standardizedLibFolderPath = this.getStandardizedAbsolutePath(getLibFolderPath(options));
-      const libFolderPrefix = standardizedLibFolderPath.endsWith("/") ? standardizedLibFolderPath : standardizedLibFolderPath + "/";
-      this.#libFileMap = new Map<StandardizedFilePath, string>();
-      const libFiles = getLibFiles();
-      for (let i = 0; i < libFiles.length; i++) {
-        const libFile = libFiles[i];
-        this.#libFileMap.set(
-          this.#pathCasingMaintainer.getPath((libFolderPrefix + libFile.fileName) as StandardizedFilePath),
-          libFile.text,
-        );
+      if (this.#pathCasingMaintainer.isCaseSensitive() && standardizedLibFolderPath === libFolderInMemoryPath)
+        this.#libFileMap = getDefaultLibFileMap();
+      else {
+        const libFolderPrefix = standardizedLibFolderPath.endsWith("/") ? standardizedLibFolderPath : standardizedLibFolderPath + "/";
+        const libFileMap = new Map<StandardizedFilePath, string>();
+        const libFiles = getLibFiles();
+        for (let i = 0; i < libFiles.length; i++) {
+          const libFile = libFiles[i];
+          libFileMap.set(
+            this.#pathCasingMaintainer.getPath((libFolderPrefix + libFile.fileName) as StandardizedFilePath),
+            libFile.text,
+          );
+        }
+        this.#libFileMap = libFileMap;
       }
     }
   }
@@ -286,10 +292,13 @@ export class TransactionalFileSystem {
       index: this.#getNextOperationIndex(),
       filePath,
     });
+    this.#hasQueuedDeletions = true;
     this.#pathCasingMaintainer.removePath(filePath);
   }
 
   removeFileDelete(filePath: StandardizedFilePath) {
+    if (!this.#hasQueuedDeletions)
+      return;
     this.#getDirectoryIfExists(FileUtils.getDirPath(filePath))?.dequeueFileDelete(filePath);
   }
 
@@ -307,6 +316,7 @@ export class TransactionalFileSystem {
   queueDirectoryDelete(dirPath: StandardizedFilePath) {
     const dir = this.#getOrCreateDirectory(dirPath);
     dir.setIsDeleted(true);
+    this.#hasQueuedDeletions = true;
     const parentDir = this.#getOrCreateParentDirectory(dirPath);
     parentDir.operations.push({
       kind: "deleteDir",
@@ -331,6 +341,7 @@ export class TransactionalFileSystem {
     parentDir.operations.push(moveOperation);
     (destinationDir.getParent() || destinationDir).inboundOperations.push(moveOperation);
     moveDir.setIsDeleted(true);
+    this.#hasQueuedDeletions = true;
     this.#pathCasingMaintainer.removePath(srcPath);
   }
 
@@ -455,12 +466,13 @@ export class TransactionalFileSystem {
 
   #getAndClearOperations() {
     const operations: Operation[] = [];
-    for (const dir of this.#directories.getValues()) {
+    for (const dir of this.#directories.values()) {
       if (dir.operations.length > 0)
         operations.push(...dir.operations);
     }
     ArrayUtils.sortByProperty(operations, getOperationIndex);
     this.#directories.clear();
+    this.#hasQueuedDeletions = false;
     return operations;
   }
 
@@ -655,6 +667,8 @@ export class TransactionalFileSystem {
   }
 
   #fileDeletedInMemory(filePath: StandardizedFilePath) {
+    if (!this.#hasQueuedDeletions)
+      return false;
     if (this.#isPathQueuedForDeletion(filePath))
       return true;
     const nearestDir = this.#getNearestTrackedDirectory(FileUtils.getDirPath(filePath));
@@ -662,13 +676,17 @@ export class TransactionalFileSystem {
   }
 
   directoryExistsSync(dirPath: StandardizedFilePath) {
-    if (this.#isPathQueuedForDeletion(dirPath))
-      return false;
-    if (this.#isPathDirectoryInQueueThatExists(dirPath))
+    if (this.#hasQueuedDeletions) {
+      if (this.#isPathQueuedForDeletion(dirPath))
+        return false;
+      if (this.#isPathDirectoryInQueueThatExists(dirPath))
+        return true;
+      const nearestDir = this.#getNearestTrackedDirectory(dirPath);
+      if (nearestDir != null && nearestDir.getWasEverDeleted())
+        return false;
+    } else if (this.#directories.has(dirPath)) {
       return true;
-    const nearestDir = this.#getNearestTrackedDirectory(dirPath);
-    if (nearestDir != null && nearestDir.getWasEverDeleted())
-      return false;
+    }
     return this.#fileSystem.directoryExistsSync(dirPath);
   }
 
@@ -716,6 +734,8 @@ export class TransactionalFileSystem {
   }
 
   #verifyCanReadFile(filePath: StandardizedFilePath) {
+    if (!this.#hasQueuedDeletions)
+      return;
     if (this.#isPathQueuedForDeletion(filePath))
       throw new errors.InvalidOperationError(`Cannot read file at ${filePath} when it is queued for deletion.`);
     if (this.#getNearestTrackedDirectory(FileUtils.getDirPath(filePath))?.getWasEverDeleted())
@@ -853,6 +873,8 @@ export class TransactionalFileSystem {
   }
 
   #isPathQueuedForDeletion(path: StandardizedFilePath) {
+    if (!this.#hasQueuedDeletions)
+      return false;
     // check if the provided path is a dir and if it's deleted
     const pathDir = this.#getDirectoryIfExists(path);
     if (pathDir != null)
@@ -870,7 +892,7 @@ export class TransactionalFileSystem {
     const originalParent = dir.getParent();
     dir.removeParent();
     dir.forEachSelfAndDescendant(dirToRemove => {
-      this.#directories.removeByKey(dirToRemove.path);
+      this.#directories.delete(dirToRemove.path);
     });
     if (originalParent != null) {
       originalParent.dequeueDirDelete(dir.path);
@@ -1034,6 +1056,22 @@ function getDirEntryPath(entry: DirEntry) {
   return entry.path;
 }
 
+let defaultLibFileMap: ReadonlyMap<StandardizedFilePath, string> | undefined;
+
+function getDefaultLibFileMap() {
+  if (defaultLibFileMap == null) {
+    const map = new Map<StandardizedFilePath, string>();
+    const prefix = libFolderInMemoryPath + "/";
+    const libFiles = getLibFiles();
+    for (let i = 0; i < libFiles.length; i++) {
+      const libFile = libFiles[i];
+      map.set((prefix + libFile.fileName) as StandardizedFilePath, libFile.text);
+    }
+    defaultLibFileMap = map;
+  }
+  return defaultLibFileMap;
+}
+
 /** Maintains the file or dir path casing by using the first file path found for case insensistive file systems. */
 class PathCasingMaintainer {
   readonly #caseInsensitiveMappings: Map<StandardizedFilePath, StandardizedFilePath> | undefined;
@@ -1041,6 +1079,10 @@ class PathCasingMaintainer {
   constructor(fileSystem: FileSystemHost) {
     if (fileSystem.isCaseSensitive != null && !fileSystem.isCaseSensitive())
       this.#caseInsensitiveMappings = new Map();
+  }
+
+  isCaseSensitive() {
+    return this.#caseInsensitiveMappings == null;
   }
 
   getPath(fileOrDirPath: StandardizedFilePath) {

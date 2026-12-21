@@ -1,49 +1,24 @@
 import * as ts from "typescript";
-// flattened typescript exports
-import {
-  type CompilerOptions,
-  DiagnosticCategory,
-  type EditorSettings,
-  ElementFlags,
-  EmitHint,
-  type ImportPhaseModifierSyntaxKind,
-  IndexKind,
-  LanguageVariant,
-  ModuleKind,
-  ModuleResolutionKind,
-  NewLineKind,
-  NodeFlags,
-  ObjectFlags,
-  type ResolutionMode,
-  ScriptKind,
-  ScriptTarget,
-  SymbolFlags,
-  SyntaxKind,
-  TypeFlags,
-  TypeFormatFlags,
-  TypePredicateKind,
-} from "typescript";
-export {
-  type CompilerOptions,
-  DiagnosticCategory,
-  type EditorSettings,
-  ElementFlags,
-  EmitHint,
-  type ImportPhaseModifierSyntaxKind,
-  IndexKind,
-  LanguageVariant,
-  ModuleKind,
-  ModuleResolutionKind,
-  NewLineKind,
-  NodeFlags,
-  ObjectFlags,
-  type ResolutionMode,
-  ScriptKind,
-  ScriptTarget,
-  SymbolFlags,
-  SyntaxKind,
-  ts,
-  TypeFlags,
-  TypeFormatFlags,
-  TypePredicateKind,
-};
+
+export import CompilerOptions = ts.CompilerOptions;
+export import DiagnosticCategory = ts.DiagnosticCategory;
+export import EditorSettings = ts.EditorSettings;
+export import ElementFlags = ts.ElementFlags;
+export import EmitHint = ts.EmitHint;
+export import ImportPhaseModifierSyntaxKind = ts.ImportPhaseModifierSyntaxKind;
+export import IndexKind = ts.IndexKind;
+export import LanguageVariant = ts.LanguageVariant;
+export import ModuleKind = ts.ModuleKind;
+export import ModuleResolutionKind = ts.ModuleResolutionKind;
+export import NewLineKind = ts.NewLineKind;
+export import NodeFlags = ts.NodeFlags;
+export import ObjectFlags = ts.ObjectFlags;
+export import ResolutionMode = ts.ResolutionMode;
+export import ScriptKind = ts.ScriptKind;
+export import ScriptTarget = ts.ScriptTarget;
+export import SymbolFlags = ts.SymbolFlags;
+export import SyntaxKind = ts.SyntaxKind;
+export import TypeFlags = ts.TypeFlags;
+export import TypeFormatFlags = ts.TypeFormatFlags;
+export import TypePredicateKind = ts.TypePredicateKind;
+export { ts };

@@ -20,22 +20,28 @@ export class SortedKeyValueArray<TKey, TValue> {
       return;
     }
 
-    const newKey = this.#getKey(value);
+    const getKey = this.#getKey;
+    const comparer = this.#comparer;
+    const newKey = getKey(value);
     let top = array.length - 1;
     let bottom = 0;
 
     while (bottom <= top) {
       const mid = (top + bottom) >>> 1;
-      if (this.#comparer.compareTo(newKey, this.#getKey(array[mid])) < 0)
+      const comparisonResult = comparer.compareTo(newKey, getKey(array[mid]));
+      if (comparisonResult === 0) {
+        array[mid] = value;
+        return;
+      } else if (comparisonResult < 0)
         top = mid - 1;
       else
         bottom = mid + 1;
     }
 
-    if (top >= 0 && this.#comparer.compareTo(newKey, this.#getKey(array[top])) === 0)
-      array[top] = value;
+    if (bottom === array.length)
+      array.push(value);
     else
-      array.splice(top + 1, 0, value);
+      array.splice(bottom, 0, value);
   }
 
   removeByValue(value: TValue) {
