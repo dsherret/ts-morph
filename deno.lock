@@ -11,7 +11,7 @@
     "jsr:@std/path@^1.0.8": "1.0.8",
     "jsr:@ts-morph/common@~0.26.1": "0.26.1",
     "jsr:@ts-morph/ts-morph@*": "25.0.1",
-    "npm:@rollup/plugin-typescript@^12.1.2": "12.1.4_rollup@4.40.0_tslib@2.8.1_typescript@6.0.2",
+    "npm:@rollup/plugin-typescript@^12.1.2": "12.1.4_rollup@4.40.0_tslib@2.8.1_typescript@6.0.3",
     "npm:@types/chai@^5.2.1": "5.2.2",
     "npm:@types/diff@^7.0.2": "7.0.2",
     "npm:@types/mocha@^10.0.10": "10.0.10",
@@ -29,11 +29,11 @@
     "npm:rimraf@^6.0.1": "6.0.1",
     "npm:rollup@4.40.0": "4.40.0",
     "npm:tinyglobby@~0.2.14": "0.2.14_picomatch@4.0.3",
-    "npm:ts-node@10.9.2": "10.9.2_@types+node@22.18.0_typescript@6.0.2",
-    "npm:ts-node@^10.9.2": "10.9.2_@types+node@22.18.0_typescript@6.0.2",
+    "npm:ts-node@10.9.2": "10.9.2_@types+node@22.18.0_typescript@6.0.3",
+    "npm:ts-node@^10.9.2": "10.9.2_@types+node@22.18.0_typescript@6.0.3",
     "npm:tslib@^2.8.1": "2.8.1",
-    "npm:typescript@6.0.2": "6.0.2",
-    "npm:typescript@~6.0.2": "6.0.2"
+    "npm:typescript@6.0.3": "6.0.3",
+    "npm:typescript@~6.0.3": "6.0.3"
   },
   "jsr": {
     "@david/code-block-writer@13.0.3": {
@@ -169,7 +169,7 @@
     "@pkgjs/parseargs@0.11.0": {
       "integrity": "sha512-+1VkjdD0QBLPodGrJUeqarH8VAIvQODIbwh9XpP5Syisf7YoQgsJKPNFoqqLQlu+VQ/tVSshMR6loPMn8U+dPg=="
     },
-    "@rollup/plugin-typescript@12.1.4_rollup@4.40.0_tslib@2.8.1_typescript@6.0.2": {
+    "@rollup/plugin-typescript@12.1.4_rollup@4.40.0_tslib@2.8.1_typescript@6.0.3": {
       "integrity": "sha512-s5Hx+EtN60LMlDBvl5f04bEiFZmAepk27Q+mr85L/00zPDn1jtzlTV6FWn81MaIwqfWzKxmOJrBWHU6vtQyedQ==",
       "dependencies": [
         "@rollup/pluginutils",
@@ -963,7 +963,7 @@
         "is-number"
       ]
     },
-    "ts-node@10.9.2_@types+node@22.18.0_typescript@6.0.2": {
+    "ts-node@10.9.2_@types+node@22.18.0_typescript@6.0.3": {
       "integrity": "sha512-f0FFpIdcHgn8zcPSbf1dRevwt047YMnaiJM3u2w2RewrB+fob/zePZcrOyQoLMMO7aBIddLcQIEK5dYjkLnGrQ==",
       "dependencies": [
         "@cspotcode/source-map-support",
@@ -987,8 +987,8 @@
     "tslib@2.8.1": {
       "integrity": "sha512-oJFu94HQb+KVduSUQL7wnpmqnfmLsOA/nAh6b6EH0wCEoK0/mPeXU6c3wKDV83MkOuHPRHtSXKKU99IBazS/2w=="
     },
-    "typescript@6.0.2": {
-      "integrity": "sha512-bGdAIrZ0wiGDo5l8c++HWtbaNCWTS4UTv7RaTH/ThVIgjkveJt83m74bBHMJkuCbslY8ixgLBVZJIOiQlQTjfQ==",
+    "typescript@6.0.3": {
+      "integrity": "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw==",
       "bin": true
     },
     "undici-types@6.21.0": {
@@ -1161,7 +1161,7 @@
             "npm:rollup@4.40.0",
             "npm:ts-node@^10.9.2",
             "npm:tslib@^2.8.1",
-            "npm:typescript@~6.0.2"
+            "npm:typescript@~6.0.3"
           ]
         }
       },
@@ -1182,7 +1182,7 @@
             "npm:tinyglobby@~0.2.14",
             "npm:ts-node@^10.9.2",
             "npm:tslib@^2.8.1",
-            "npm:typescript@6.0.2"
+            "npm:typescript@6.0.3"
           ]
         }
       },
@@ -1204,7 +1204,7 @@
             "npm:rimraf@^6.0.1",
             "npm:rollup@4.40.0",
             "npm:ts-node@10.9.2",
-            "npm:typescript@~6.0.2"
+            "npm:typescript@~6.0.3"
           ]
         }
       }
