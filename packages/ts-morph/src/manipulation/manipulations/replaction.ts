@@ -296,6 +296,77 @@ export function replaceJsxElementTagName(jsxElement: JsxElement, newName: string
   }
 }
 
+export interface ReplaceNodePreservingChildOptions {
+  node: Node;
+  childToPreserve: Node;
+  start: number;
+  end: number;
+  newText: string;
+}
+
+/**
+ * Replaces a node's text range with one of its descendants while preserving that descendant's wrapper identity and subtree.
+ */
+export function replaceNodePreservingChild(opts: ReplaceNodePreservingChildOptions): Node {
+  const { node, childToPreserve, start, end, newText } = opts;
+  const parent = node.getParentSyntaxList() || node.getParentOrThrow();
+  const childIndex = node.getChildIndex();
+  const compilerFactory = node._context.compilerFactory;
+  const straightHandler = new StraightReplacementNodeHandler(compilerFactory);
+  const helper = new NodeHandlerHelper(compilerFactory);
+  const preservedCompilerNode = childToPreserve.compilerNode;
+
+  const handler: NodeHandler = {
+    handleNode(currentParent: Node, newParent: ts.Node, newSourceFile: ts.SourceFile) {
+      const [currentChildren, newChildren] = helper.getCompilerChildrenAsIterators(currentParent, newParent, newSourceFile);
+
+      let i = 0;
+      while (!currentChildren.done && !newChildren.done && i++ < childIndex)
+        helper.handleForValues(straightHandler, currentChildren.next(), newChildren.next(), newSourceFile);
+
+      const oldReplacedCompilerNode = currentChildren.next();
+      const newReplacementCompilerNode = newChildren.next();
+      const logicalParent = oldReplacedCompilerNode.parent == null
+        ? undefined
+        : compilerFactory.getExistingNodeFromCompilerNode(oldReplacedCompilerNode.parent);
+
+      const existingPreserved = compilerFactory.getExistingNodeFromCompilerNode(preservedCompilerNode);
+      const canPreserve = existingPreserved != null && existingPreserved.getKind() === newReplacementCompilerNode.kind;
+
+      if (canPreserve)
+        straightHandler.handleNode(existingPreserved, newReplacementCompilerNode, newSourceFile);
+
+      // forget the collapsed node and its remaining descendants; the preserved subtree already points at the new compiler nodes
+      helper.forgetNodeIfNecessary(oldReplacedCompilerNode);
+
+      while (!currentChildren.done)
+        helper.handleForValues(straightHandler, currentChildren.next(), newChildren.next(), newSourceFile);
+
+      if (!newChildren.done)
+        throw new Error("Error replacing tree: Should not have children left over.");
+
+      compilerFactory.replaceCompilerNode(currentParent, newParent);
+
+      if (canPreserve && logicalParent != null) {
+        logicalParent._wrappedChildCount++;
+        compilerFactory.syncParentForgetPoint(logicalParent, existingPreserved);
+      }
+    },
+  };
+
+  doManipulation(
+    node._sourceFile,
+    new InsertionTextManipulator({
+      insertPos: start,
+      replacingLength: end - start,
+      newText,
+    }),
+    new ParentFinderReplacementNodeHandler(compilerFactory, handler, parent),
+  );
+
+  return parent.getChildAtIndex(childIndex);
+}
+
 function getCompilerInnerBody(moduleDec: ts.ModuleDeclaration) {
   let body: ts.ModuleBody | ts.JSDocNamespaceDeclaration | undefined = moduleDec.body;
   while (body != null && ts.isModuleDeclaration(body))

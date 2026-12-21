@@ -2503,7 +2503,57 @@ type UnwrappableNodeExtensionType = Node;
 
 export declare class ArrayBindingPattern extends Node<ts.ArrayBindingPattern> {
   /** Gets the array binding pattern's elements. */
-  getElements(): (BindingElement | OmittedExpression)[];
+  getElements(): ArrayBindingElement[];
+  /**
+   * Adds an element to the array binding pattern.
+   *
+   * Pass an empty string (`""`) to add an omitted element (hole).
+   * @param structureOrText - Structure, text, or writer function to add as an element.
+   * @param options - Options.
+   */
+  addElement(structureOrText: OptionalKind<BindingElementStructure> | string | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): ArrayBindingElement;
+  /**
+   * Adds elements to the array binding pattern.
+   * @param structuresOrTexts - Structures, texts, or writer function to add as elements.
+   * @param options - Options.
+   */
+  addElements(structuresOrTexts: ReadonlyArray<OptionalKind<BindingElementStructure> | string | WriterFunction> | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): ArrayBindingElement[];
+  /**
+   * Inserts an element into the array binding pattern.
+   *
+   * Pass an empty string (`""`) to insert an omitted element (hole).
+   * @param index - Child index to insert at.
+   * @param structureOrText - Structure, text, or writer function to insert as an element.
+   * @param options - Options.
+   */
+  insertElement(index: number, structureOrText: OptionalKind<BindingElementStructure> | string | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): ArrayBindingElement;
+  /**
+   * Inserts elements into the array binding pattern.
+   * @param index - Child index to insert at.
+   * @param structuresOrTexts - Structures, texts, or writer function to insert as elements.
+   * @param options - Options.
+   */
+  insertElements(index: number, structuresOrTexts: ReadonlyArray<OptionalKind<BindingElementStructure> | string | WriterFunction> | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): ArrayBindingElement[];
+  /**
+   * Removes an element from the array binding pattern.
+   * @param index - Index to remove from.
+   */
+  removeElement(index: number): this;
+  /**
+   * Removes an element from the array binding pattern.
+   * @param element - Element to remove.
+   */
+  removeElement(element: ArrayBindingElement): this;
+  /** Gets the indentation level of the current node. */
+  getIndentationLevel(): number;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.ArrayBindingPattern>;
   /** @inheritdoc **/
@@ -6436,6 +6486,8 @@ export declare class SpreadAssignment extends SpreadAssignmentBase<ts.SpreadAssi
 declare const OmittedExpressionBase: typeof Expression;
 
 export declare class OmittedExpression extends OmittedExpressionBase<ts.OmittedExpression> {
+  /** Removes this omitted expression. */
+  remove(): void;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.OmittedExpression>;
   /** @inheritdoc **/
@@ -10080,6 +10132,52 @@ export declare class InferTypeNode extends TypeNode<ts.InferTypeNode> {
 export declare class IntersectionTypeNode extends TypeNode<ts.IntersectionTypeNode> {
   /** Gets the intersection type nodes. */
   getTypeNodes(): TypeNode[];
+  /**
+   * Adds a type node to the intersection type.
+   * @param textOrWriterFunction - Text or writer function to add as a type node.
+   * @param options - Options.
+   */
+  addTypeNode(textOrWriterFunction: string | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): TypeNode;
+  /**
+   * Adds type nodes to the intersection type.
+   * @param textsOrWriterFunction - Texts or writer function to add as type nodes.
+   * @param options - Options.
+   */
+  addTypeNodes(textsOrWriterFunction: ReadonlyArray<string | WriterFunction> | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): TypeNode[];
+  /**
+   * Inserts a type node into the intersection type.
+   * @param index - Child index to insert at.
+   * @param textOrWriterFunction - Text or writer function to insert as a type node.
+   * @param options - Options.
+   */
+  insertTypeNode(index: number, textOrWriterFunction: string | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): TypeNode;
+  /**
+   * Inserts type nodes into the intersection type.
+   * @param index - Child index to insert at.
+   * @param textsOrWriterFunction - Texts or writer function to insert as type nodes.
+   * @param options - Options.
+   */
+  insertTypeNodes(index: number, textsOrWriterFunction: ReadonlyArray<string | WriterFunction> | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): TypeNode[];
+  /**
+   * Removes a type node from the intersection type.
+   * @param index - Index of the type node to remove.
+   * @returns This intersection type node, or the remaining type node if the intersection is reduced to a single type.
+   */
+  removeTypeNode(index: number): TypeNode;
+  /**
+   * Removes a type node from the intersection type.
+   * @param typeNode - Type node to remove.
+   * @returns This intersection type node, or the remaining type node if the intersection is reduced to a single type.
+   */
+  removeTypeNode(typeNode: TypeNode): TypeNode;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.IntersectionTypeNode>;
   /** @inheritdoc **/
@@ -10100,20 +10198,48 @@ export declare class MappedTypeNode extends TypeNode<ts.MappedTypeNode> {
   getNameTypeNode(): TypeNode | undefined;
   /** Gets the mapped type node's name type node or throws if it doesn't exist. */
   getNameTypeNodeOrThrow(message?: string | (() => string)): TypeNode;
+  /**
+   * Sets the mapped type node's `as` name type clause.
+   * @param textOrWriterFunction - Text or writer function to set as the name type. Removes the name type if empty or whitespace.
+   */
+  setNameTypeNode(textOrWriterFunction: string | WriterFunction): this;
+  /** Removes the mapped type node's `as` name type clause. */
+  removeNameTypeNode(): this;
   /** Gets the mapped type's readonly token. */
   getReadonlyToken(): Node<ts.ReadonlyKeyword> | Node<ts.PlusToken> | Node<ts.MinusToken> | undefined;
   /** Gets the mapped type's readonly token or throws if not exist. */
   getReadonlyTokenOrThrow(message?: string | (() => string)): Node<ts.ReadonlyKeyword> | Node<ts.PlusToken> | Node<ts.MinusToken>;
+  /**
+   * Sets the mapped type's readonly modifier (`readonly`, `+readonly`, `-readonly`, or removes it when `false`).
+   * @param value - `true` for `readonly`, `"+"` for `+readonly`, `"-"` for `-readonly`, or `false` to remove.
+   */
+  setReadonlyToken(value: boolean | "+" | "-"): this;
+  /** Removes the mapped type's readonly modifier (`readonly`, `+readonly`, or `-readonly`). */
+  removeReadonlyToken(): this;
   /** Gets the mapped type's question token. */
   getQuestionToken(): Node<ts.QuestionToken> | Node<ts.PlusToken> | Node<ts.MinusToken> | undefined;
   /** Gets the mapped type's question token or throws if not exist. */
   getQuestionTokenOrThrow(message?: string | (() => string)): Node<ts.QuestionToken> | Node<ts.PlusToken> | Node<ts.MinusToken>;
+  /**
+   * Sets the mapped type's question modifier (`?`, `+?`, `-?`, or removes it when `false`).
+   * @param value - `true` for `?`, `"+"` for `+?`, `"-"` for `-?`, or `false` to remove.
+   */
+  setQuestionToken(value: boolean | "+" | "-"): this;
+  /** Removes the mapped type's question modifier (`?`, `+?`, or `-?`). */
+  removeQuestionToken(): this;
   /** Gets the mapped type node's type parameter. */
   getTypeParameter(): TypeParameterDeclaration;
   /** Gets the mapped type node's type node if it exists or returns undefined when not. */
   getTypeNode(): TypeNode | undefined;
   /** Gets the mapped type node's type node if it exists or throws when undefined. */
   getTypeNodeOrThrow(message?: string | (() => string)): TypeNode;
+  /**
+   * Sets the mapped type node's value type.
+   * @param textOrWriterFunction - Text or writer function to set the type with. Removes the type if empty or whitespace.
+   */
+  setType(textOrWriterFunction: string | WriterFunction): this;
+  /** Removes the mapped type node's value type. */
+  removeType(): this;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.MappedTypeNode>;
   /** @inheritdoc **/
@@ -10215,6 +10341,50 @@ export declare class ThisTypeNode extends TypeNode<ts.ThisTypeNode> {
 export declare class TupleTypeNode extends TypeNode<ts.TupleTypeNode> {
   /** Gets the tuple element type nodes. */
   getElements(): (TypeNode<ts.TypeNode> | NamedTupleMember)[];
+  /**
+   * Adds an element to the tuple type.
+   * @param textOrWriterFunction - Text or writer function to add as an element.
+   * @param options - Options.
+   */
+  addElement(textOrWriterFunction: string | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): TypeNode<ts.TypeNode> | NamedTupleMember;
+  /**
+   * Adds elements to the tuple type.
+   * @param textsOrWriterFunction - Texts or writer function to add as elements.
+   * @param options - Options.
+   */
+  addElements(textsOrWriterFunction: ReadonlyArray<string | WriterFunction> | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): (TypeNode<ts.TypeNode> | NamedTupleMember)[];
+  /**
+   * Inserts an element into the tuple type.
+   * @param index - Child index to insert at.
+   * @param textOrWriterFunction - Text or writer function to insert as an element.
+   * @param options - Options.
+   */
+  insertElement(index: number, textOrWriterFunction: string | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): TypeNode<ts.TypeNode> | NamedTupleMember;
+  /**
+   * Inserts elements into the tuple type.
+   * @param index - Child index to insert at.
+   * @param textsOrWriterFunction - Texts or writer function to insert as elements.
+   * @param options - Options.
+   */
+  insertElements(index: number, textsOrWriterFunction: ReadonlyArray<string | WriterFunction> | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): (TypeNode<ts.TypeNode> | NamedTupleMember)[];
+  /**
+   * Removes an element from the tuple type.
+   * @param index - Index of the element to remove.
+   */
+  removeElement(index: number): this;
+  /**
+   * Removes an element from the tuple type.
+   * @param element - Element to remove.
+   */
+  removeElement(element: TypeNode): this;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.TupleTypeNode>;
   /** @inheritdoc **/
@@ -10372,6 +10542,52 @@ export declare class TypeReferenceNode extends NodeWithTypeArguments<ts.TypeRefe
 export declare class UnionTypeNode extends TypeNode<ts.UnionTypeNode> {
   /** Gets the union type nodes. */
   getTypeNodes(): TypeNode[];
+  /**
+   * Adds a type node to the union type.
+   * @param textOrWriterFunction - Text or writer function to add as a type node.
+   * @param options - Options.
+   */
+  addTypeNode(textOrWriterFunction: string | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): TypeNode;
+  /**
+   * Adds type nodes to the union type.
+   * @param textsOrWriterFunction - Texts or writer function to add as type nodes.
+   * @param options - Options.
+   */
+  addTypeNodes(textsOrWriterFunction: ReadonlyArray<string | WriterFunction> | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): TypeNode[];
+  /**
+   * Inserts a type node into the union type.
+   * @param index - Child index to insert at.
+   * @param textOrWriterFunction - Text or writer function to insert as a type node.
+   * @param options - Options.
+   */
+  insertTypeNode(index: number, textOrWriterFunction: string | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): TypeNode;
+  /**
+   * Inserts type nodes into the union type.
+   * @param index - Child index to insert at.
+   * @param textsOrWriterFunction - Texts or writer function to insert as type nodes.
+   * @param options - Options.
+   */
+  insertTypeNodes(index: number, textsOrWriterFunction: ReadonlyArray<string | WriterFunction> | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): TypeNode[];
+  /**
+   * Removes a type node from the union type.
+   * @param index - Index of the type node to remove.
+   * @returns This union type node, or the remaining type node if the union is reduced to a single type.
+   */
+  removeTypeNode(index: number): TypeNode;
+  /**
+   * Removes a type node from the union type.
+   * @param typeNode - Type node to remove.
+   * @returns This union type node, or the remaining type node if the union is reduced to a single type.
+   */
+  removeTypeNode(typeNode: TypeNode): TypeNode;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.UnionTypeNode>;
   /** @inheritdoc **/
