@@ -14,19 +14,38 @@ export class ImportClause extends ImportClauseBase<ts.ImportClause> {
     return this.compilerNode.phaseModifier === SyntaxKind.TypeKeyword;
   }
 
-  /** Sets if this import declaration is type only. */
+  /**
+   * Sets if this import declaration is type only.
+   * @throws InvalidOperationError when removing the type-only modifier from a JSDoc import tag.
+   */
   setIsTypeOnly(value: boolean) {
     if (this.isTypeOnly() === value)
       return this;
 
     if (value) {
-      insertIntoParentTextRange({
-        parent: this,
-        insertPos: this.getStart(),
-        newText: "type ",
-      });
+      if (this.isDeferred()) {
+        const deferKeyword = this.getFirstChildByKindOrThrow(SyntaxKind.DeferKeyword);
+        insertIntoParentTextRange({
+          parent: this,
+          insertPos: deferKeyword.getStart(),
+          newText: "type",
+          replacing: {
+            textLength: deferKeyword.getWidth(),
+          },
+        });
+      } else {
+        const prefix = this.getStart() === this.getPos() ? " " : "";
+        insertIntoParentTextRange({
+          parent: this,
+          insertPos: this.getStart(),
+          newText: `${prefix}type `,
+        });
+      }
     } else {
-      const typeKeyword = this.getFirstChildByKindOrThrow(ts.SyntaxKind.TypeKeyword);
+      if (this.compilerNode.parent != null && ts.isJSDocImportTag(this.compilerNode.parent))
+        throw new errors.InvalidOperationError("Cannot remove the type-only modifier from a JSDoc import tag.");
+
+      const typeKeyword = this.getFirstChildByKindOrThrow(SyntaxKind.TypeKeyword);
       removeChildren({
         children: [typeKeyword],
         removeFollowingSpaces: true,
@@ -43,23 +62,40 @@ export class ImportClause extends ImportClauseBase<ts.ImportClause> {
 
   /**
    * Sets if this import declaration should have a defer keyword.
-   * @throws When not a namespace import.
+   * @throws InvalidOperationError when on a JSDoc import tag, not a namespace import, or a default import exists.
    */
   setIsDeferred(value: boolean) {
     if (this.isDeferred() === value)
       return this;
 
     if (value) {
+      if (this.compilerNode.parent != null && ts.isJSDocImportTag(this.compilerNode.parent))
+        throw new errors.InvalidOperationError("Cannot set a JSDoc import tag as deferred.");
       if (this.getNamespaceImport() == null)
-        throw new Error("Cannot set an import as deferred when not a namespace import.");
+        throw new errors.InvalidOperationError("Cannot set an import as deferred when not a namespace import.");
+      if (this.getDefaultImport() != null)
+        throw new errors.InvalidOperationError("Cannot set an import as deferred when a default import exists.");
 
-      insertIntoParentTextRange({
-        parent: this,
-        insertPos: this.getStart(),
-        newText: "defer ",
-      });
+      if (this.isTypeOnly()) {
+        const typeKeyword = this.getFirstChildByKindOrThrow(SyntaxKind.TypeKeyword);
+        insertIntoParentTextRange({
+          parent: this,
+          insertPos: typeKeyword.getStart(),
+          newText: "defer",
+          replacing: {
+            textLength: typeKeyword.getWidth(),
+          },
+        });
+      } else {
+        const prefix = this.getStart() === this.getPos() ? " " : "";
+        insertIntoParentTextRange({
+          parent: this,
+          insertPos: this.getStart(),
+          newText: `${prefix}defer `,
+        });
+      }
     } else {
-      const deferKeyword = this.getFirstChildByKindOrThrow(ts.SyntaxKind.DeferKeyword);
+      const deferKeyword = this.getFirstChildByKindOrThrow(SyntaxKind.DeferKeyword);
       removeChildren({
         children: [deferKeyword],
         removeFollowingSpaces: true,

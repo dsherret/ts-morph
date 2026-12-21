@@ -79,6 +79,7 @@ export namespace fillStructures {
   export function importDeclaration(structure: OptionalKind<ImportDeclarationStructure>): ImportDeclarationStructure {
     setIfNull(structure, "docs", []);
     setIfNull(structure, "isTypeOnly", false);
+    setIfNull(structure, "isDeferred", false);
     setIfNull(structure, "defaultImport", undefined);
     setIfNull(structure, "namespaceImport", undefined);
     setIfNull(structure, "attributes", undefined);
