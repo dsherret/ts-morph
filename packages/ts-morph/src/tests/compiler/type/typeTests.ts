@@ -1,4 +1,4 @@
-import { ElementFlags, IndexKind, InMemoryFileSystemHost, nameof, ObjectFlags, SymbolFlags, ts, TypeFlags, TypeFormatFlags } from "@ts-morph/common";
+import { ElementFlags, errors, IndexKind, InMemoryFileSystemHost, nameof, ObjectFlags, SymbolFlags, ts, TypeFlags, TypeFormatFlags } from "@ts-morph/common";
 import { expect } from "chai";
 import { FunctionDeclaration, Node, Symbol, Type, TypeAliasDeclaration, VariableStatement } from "../../../compiler";
 import { ElementFlags as MainElementFlags } from "../../../main";
@@ -732,6 +732,22 @@ export class TestClass {
       });
     });
 
+    describe(nameof<Type>("getAwaitedTypeOrThrow"), () => {
+      it("should get the awaited type when it exists", () => {
+        expect(typesByName["stringWithPromiseType"].getAwaitedTypeOrThrow().getText()).to.equal("string");
+        expect(typesByName["stringType"].getAwaitedTypeOrThrow().getText()).to.equal("string");
+      });
+
+      it("should throw when the awaited type does not exist", () => {
+        const { firstType } = getTypeFromText(
+          "let myType: CircularThenable; interface CircularThenable { then(onfulfilled: (value: CircularThenable) => void): void; }",
+        );
+        expect(() => firstType.getAwaitedTypeOrThrow()).to.throw(errors.InvalidOperationError, "Expected to find an awaited type.");
+        expect(() => firstType.getAwaitedTypeOrThrow("Custom message.")).to.throw(errors.InvalidOperationError, "Custom message.");
+        expect(() => firstType.getAwaitedTypeOrThrow(() => "Custom lazy message.")).to.throw(errors.InvalidOperationError, "Custom lazy message.");
+      });
+    });
+
     describe(nameof<Type>("getCallSignatures"), () => {
       it("should return no call signatures when none exist", () => {
         expect(typesByName["stringType"].getCallSignatures().length).to.equal(0);
@@ -1111,6 +1127,37 @@ export class TestClass {
     });
   });
 
+  describe(nameof<Type>("getApparentPropertyOrThrow"), () => {
+    it("should get the apparent property by name", () => {
+      const { firstType } = getTypeFromText("let myType: { str: string; other: number; };");
+      expect(firstType.getApparentPropertyOrThrow("other").getName()).to.equal("other");
+
+      const { firstType: literalType } = getTypeFromText("let myType: 1;");
+      expect(literalType.getApparentPropertyOrThrow("toFixed").getName()).to.equal("toFixed");
+    });
+
+    it("should get the apparent property by function", () => {
+      const { firstType } = getTypeFromText("let myType: { str: string; other: number; };");
+      expect(firstType.getApparentPropertyOrThrow(p => p.getName() === "other").getName()).to.equal("other");
+    });
+
+    it("should throw when the apparent property does not exist", () => {
+      const { firstType } = getTypeFromText("let myType: { str: string; other: number; };");
+      expect(() => firstType.getApparentPropertyOrThrow("missing"))
+        .to.throw(errors.InvalidOperationError, "Expected to find apparent symbol property named 'missing'.");
+      expect(() => firstType.getApparentPropertyOrThrow("missing", "Custom message."))
+        .to.throw(errors.InvalidOperationError, "Custom message.");
+      expect(() => firstType.getApparentPropertyOrThrow("missing", () => "Custom lazy message."))
+        .to.throw(errors.InvalidOperationError, "Custom lazy message.");
+      expect(() => firstType.getApparentPropertyOrThrow(p => p.getName() === "missing"))
+        .to.throw(errors.InvalidOperationError, "Expected to find apparent symbol property that matched the provided condition.");
+      expect(() => firstType.getApparentPropertyOrThrow(p => p.getName() === "missing", "Custom predicate message."))
+        .to.throw(errors.InvalidOperationError, "Custom predicate message.");
+      expect(() => firstType.getApparentPropertyOrThrow(p => p.getName() === "missing", () => "Custom lazy predicate message."))
+        .to.throw(errors.InvalidOperationError, "Custom lazy predicate message.");
+    });
+  });
+
   describe(nameof<Type>("getApparentProperty"), () => {
     it("should get the property by name", () => {
       const { firstType } = getTypeFromText("let myType: { str: string; other: number; };");
@@ -1220,7 +1267,9 @@ export class TestClass {
 
     it("should throw when not exists", () => {
       const { firstType } = getTypeFromText("let myType: string;");
-      expect(() => firstType.getAliasSymbolOrThrow()).to.throw();
+      expect(() => firstType.getAliasSymbolOrThrow()).to.throw(errors.InvalidOperationError, "Expected to find an alias symbol.");
+      expect(() => firstType.getAliasSymbolOrThrow("Custom message.")).to.throw(errors.InvalidOperationError, "Custom message.");
+      expect(() => firstType.getAliasSymbolOrThrow(() => "Custom lazy message.")).to.throw(errors.InvalidOperationError, "Custom lazy message.");
     });
   });
 
@@ -2848,6 +2897,26 @@ let anyType: any;
       expect(numberType).to.equal(both.getIndexInfo(IndexKind.Number)!.getType());
       expect(both.getIndexTypeOfType(ts.IndexKind.String)).to.equal(stringType);
       expect(both.getIndexTypeOfType(ts.IndexKind.Number)).to.equal(numberType);
+    });
+  });
+
+  describe(nameof<Type>("getIndexTypeOfTypeOrThrow"), () => {
+    it("should return the index type when it exists", () => {
+      const { firstType } = getTypeFromText("let t: { readonly [k: string]: object; [k: number]: Date; };");
+      expect(firstType.getIndexTypeOfTypeOrThrow(IndexKind.String).getText()).to.equal("object");
+      expect(firstType.getIndexTypeOfTypeOrThrow(IndexKind.Number).getText()).to.equal("Date");
+    });
+
+    it("should throw when no matching index type exists", () => {
+      const { firstType } = getTypeFromText("let t: {};");
+      expect(() => firstType.getIndexTypeOfTypeOrThrow(IndexKind.String))
+        .to.throw(errors.InvalidOperationError, "Expected to find a string index type.");
+      expect(() => firstType.getIndexTypeOfTypeOrThrow(IndexKind.Number))
+        .to.throw(errors.InvalidOperationError, "Expected to find a number index type.");
+      expect(() => firstType.getIndexTypeOfTypeOrThrow(IndexKind.String, "Custom message."))
+        .to.throw(errors.InvalidOperationError, "Custom message.");
+      expect(() => firstType.getIndexTypeOfTypeOrThrow(IndexKind.Number, () => "Custom lazy message."))
+        .to.throw(errors.InvalidOperationError, "Custom lazy message.");
     });
   });
 });

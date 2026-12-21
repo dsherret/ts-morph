@@ -17,6 +17,7 @@ import { Node } from "../common";
 import { StringLiteral } from "../literal";
 import { Statement } from "../statement";
 import { ExportSpecifier } from "./ExportSpecifier";
+import { ImportAttributes } from "./ImportAttributes";
 import { SourceFile } from "./SourceFile";
 
 export const ExportDeclarationBase = JSDocableNode(Statement);
@@ -140,11 +141,25 @@ export class ExportDeclaration extends ExportDeclarationBase<ts.ExportDeclaratio
   }
 
   /**
+   * Gets the module specifier or throws if it doesn't exist.
+   */
+  getModuleSpecifierOrThrow(message?: string | (() => string)): StringLiteral {
+    return errors.throwIfNullOrUndefined(this.getModuleSpecifier(), message ?? "Expected to find a module specifier.", this);
+  }
+
+  /**
    * Gets the module specifier value or undefined if it doesn't exist.
    */
   getModuleSpecifierValue() {
     const moduleSpecifier = this.getModuleSpecifier();
     return moduleSpecifier?.getLiteralValue();
+  }
+
+  /**
+   * Gets the module specifier value or throws if it doesn't exist.
+   */
+  getModuleSpecifierValueOrThrow(message?: string | (() => string)): string {
+    return this.getModuleSpecifierOrThrow(message).getLiteralValue();
   }
 
   /**
@@ -390,6 +405,11 @@ export class ExportDeclaration extends ExportDeclarationBase<ts.ExportDeclaratio
   /** Gets the import attributes or returns undefined if it doesn't exist. */
   getAttributes() {
     return this._getNodeFromCompilerNodeIfExists(this.compilerNode.attributes);
+  }
+
+  /** Gets the import attributes or throws if it doesn't exist. */
+  getAttributesOrThrow(message?: string | (() => string)): ImportAttributes {
+    return errors.throwIfNullOrUndefined(this.getAttributes(), message ?? "Expected to find import attributes.", this);
   }
 
   /**
