@@ -626,7 +626,13 @@ export type {
 
 export type QuotePreference = "auto" | "double" | "single";
 
+export interface PseudoBigInt {
+  negative: boolean;
+  base10Value: string;
+}
+
 export type {
+  BigIntLiteralType,
   EmitResult,
   InterfaceType,
   // tsgo folds the `GenericType` shape into `InterfaceType`, which already extends `TypeReference`.

@@ -388,6 +388,144 @@ export class TypeChecker {
     return cb(this);
   }
 
+  /**
+   * Gets the intrinsic `any` type.
+   *
+   * There are multiple types that act as `any` used internally in the compiler,
+   * so the type returned by this function should not be used in equality checks to determine if another type
+   * is `any`. Instead, use `type.isAny()`.
+   */
+  getAnyType(): Type {
+    return this.#context.compilerFactory.getType(this.compilerObject.getAnyType());
+  }
+
+  /**
+   * Gets the intrinsic `string` type.
+   */
+  getStringType(): Type {
+    return this.#context.compilerFactory.getType(this.compilerObject.getStringType());
+  }
+
+  /**
+   * Gets the string literal type for the specified value.
+   * @param value - String literal value.
+   */
+  getStringLiteralType(value: string): Type<ts.StringLiteralType> {
+    return this.#context.compilerFactory.getType(this.compilerObject.getStringLiteralType(value) as ts.StringLiteralType);
+  }
+
+  /**
+   * Gets the intrinsic `number` type.
+   */
+  getNumberType(): Type {
+    return this.#context.compilerFactory.getType(this.compilerObject.getNumberType());
+  }
+
+  /**
+   * Gets the number literal type for the specified value.
+   * @param value - Number literal value.
+   */
+  getNumberLiteralType(value: number): Type<ts.NumberLiteralType> {
+    return this.#context.compilerFactory.getType(this.compilerObject.getNumberLiteralType(value) as ts.NumberLiteralType);
+  }
+
+  /**
+   * Gets the intrinsic `bigint` type.
+   */
+  getBigIntType(): Type {
+    return this.#context.compilerFactory.getType(this.compilerObject.getBigIntType());
+  }
+
+  /**
+   * Gets the bigint literal type for the specified value.
+   * @param value - BigInt literal value.
+   */
+  getBigIntLiteralType(value: bigint | ts.PseudoBigInt): Type<ts.BigIntLiteralType> {
+    return this.#context.compilerFactory.getType(this.compilerObject.getBigIntLiteralType(toBigInt(value)) as ts.BigIntLiteralType);
+  }
+
+  /**
+   * Gets the intrinsic `boolean` type.
+   */
+  getBooleanType(): Type {
+    return this.#context.compilerFactory.getType(this.compilerObject.getBooleanType());
+  }
+
+  /**
+   * Gets the intrinsic `unknown` type.
+   */
+  getUnknownType(): Type {
+    return this.#context.compilerFactory.getType(this.compilerObject.getUnknownType());
+  }
+
+  /**
+   * Gets the intrinsic `false` type.
+   */
+  getFalseType(): Type {
+    return this.#context.compilerFactory.getType(this.compilerObject.getFalseType());
+  }
+
+  /**
+   * Gets the intrinsic `true` type.
+   */
+  getTrueType(): Type {
+    return this.#context.compilerFactory.getType(this.compilerObject.getTrueType());
+  }
+
+  /**
+   * Gets the intrinsic `void` type.
+   */
+  getVoidType(): Type {
+    return this.#context.compilerFactory.getType(this.compilerObject.getVoidType());
+  }
+
+  /**
+   * Gets the intrinsic `undefined` type.
+   *
+   * There are multiple types that act as `undefined` used internally in the compiler
+   * depending on compiler options, so the type returned by this function should not be used in equality checks to determine
+   * if another type is `undefined`. Instead, use `type.isUndefined()`.
+   */
+  getUndefinedType(): Type {
+    return this.#context.compilerFactory.getType(this.compilerObject.getUndefinedType());
+  }
+
+  /**
+   * Gets the intrinsic `null` type.
+   *
+   * There are multiple types that act as `null` used internally in the compiler,
+   * so the type returned by this function should not be used in equality checks to determine if another type
+   * is `null`. Instead, use `type.isNull()`.
+   */
+  getNullType(): Type {
+    return this.#context.compilerFactory.getType(this.compilerObject.getNullType());
+  }
+
+  /**
+   * Gets the intrinsic `symbol` type.
+   */
+  getESSymbolType(): Type {
+    return this.#context.compilerFactory.getType(this.compilerObject.getESSymbolType());
+  }
+
+  /**
+   * Gets the intrinsic `never` type.
+   *
+   * There are multiple types that act as `never` used internally in the compiler,
+   * so the type returned by this function should not be used in equality checks to determine if another type
+   * is `never`. Instead, use `type.isNever()`.
+   */
+  getNeverType(): Type {
+    return this.#context.compilerFactory.getType(this.compilerObject.getNeverType());
+  }
+
+  /**
+   * Gets the intrinsic `object` type.
+   */
+  getNonPrimitiveType(): Type {
+    return this.#context.compilerFactory.getType(this.compilerObject.getNonPrimitiveType());
+  }
+
   /** @internal */
   #getDefaultTypeFormatFlags(type: Type, enclosingNode?: Node) {
     let formatFlags = (TypeFormatFlags.UseTypeOfFunction | TypeFormatFlags.NoTruncation | TypeFormatFlags.UseFullyQualifiedType
@@ -442,6 +580,14 @@ function isTypeOfModuleLevelFunctionExpression(type: Type) {
     return statement != null && ts.isVariableDeclaration(declaration!.parent) && ts.isVariableDeclarationList(declaration!.parent.parent)
       && ts.isVariableStatement(statement) && (ts.isSourceFile(statement.parent) || ts.isModuleBlock(statement.parent));
   });
+}
+
+function toBigInt(value: bigint | ts.PseudoBigInt): bigint {
+  if (typeof value === "bigint")
+    return value;
+
+  const parsed = BigInt(value.base10Value);
+  return value.negative ? -parsed : parsed;
 }
 
 // the checker is handed the same handles, so one that has gone stale must read
