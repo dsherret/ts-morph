@@ -1,4 +1,4 @@
-import { DiagnosticCategory, nameof } from "@ts-morph/common";
+import { DiagnosticCategory, nameof, ts } from "@ts-morph/common";
 import { expect } from "chai";
 import { Diagnostic } from "../../../compiler";
 import { getInfoFromText } from "../testHelpers";
@@ -17,6 +17,31 @@ describe("Diagnostic", () => {
     const sourceFileDiagnostics = sourceFile.getPreEmitDiagnostics();
     it("should have the correct error in the original source file", () => {
       expect(sourceFileDiagnostics.length).to.equal(1);
+    });
+  });
+
+  describe("cancellation token", () => {
+    const cancelledToken: ts.CancellationToken = {
+      isCancellationRequested: () => true,
+      throwIfCancellationRequested() {
+        throw new ts.OperationCanceledException();
+      },
+    };
+    const activeToken: ts.CancellationToken = {
+      isCancellationRequested: () => false,
+      throwIfCancellationRequested() {},
+    };
+
+    it("should support cancellation token on project.getPreEmitDiagnostics", () => {
+      const { project: testProject } = getInfoFromText("const a: string = 1;", { includeLibDts: true });
+      expect(() => testProject.getPreEmitDiagnostics(cancelledToken)).to.throw(ts.OperationCanceledException);
+      expect(testProject.getPreEmitDiagnostics(activeToken).map(d => d.getCode())).to.deep.equal([2322]);
+    });
+
+    it("should support cancellation token on sourceFile.getPreEmitDiagnostics", () => {
+      const { sourceFile: testSourceFile } = getInfoFromText("const a: string = 1;", { includeLibDts: true });
+      expect(() => testSourceFile.getPreEmitDiagnostics(cancelledToken)).to.throw(ts.OperationCanceledException);
+      expect(testSourceFile.getPreEmitDiagnostics(activeToken).map(d => d.getCode())).to.deep.equal([2322]);
     });
   });
 

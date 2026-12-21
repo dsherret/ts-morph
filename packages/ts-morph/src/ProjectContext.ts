@@ -205,14 +205,15 @@ export class ProjectContext {
   /**
    * Gets the pre-emit diagnostics.
    * @param sourceFile - Optional source file to filter the results by.
+   * @param cancellationToken - Optional cancellation token.
    */
-  getPreEmitDiagnostics(sourceFile?: SourceFile): Diagnostic[] {
+  getPreEmitDiagnostics(sourceFile?: SourceFile, cancellationToken?: ts.CancellationToken): Diagnostic[] {
     // tsgo has no `getPreEmitDiagnostics`; the adapter assembles it out of every
     // category the compiler reports before an emit. The compiler is only ever
     // opened on the document registry's own config, so a complaint about the one
     // the caller wrote is not among those categories and has to be added back —
     // it is what the `typescript` package reported first.
-    const compilerDiagnostics = ts.getPreEmitDiagnostics(this.program.compilerObject, sourceFile?.compilerNode);
+    const compilerDiagnostics = ts.getPreEmitDiagnostics(this.program.compilerObject, sourceFile?.compilerNode, cancellationToken);
     return [
       ...this.program.getConfigFileParsingDiagnostics(),
       ...compilerDiagnostics.map(d => this.compilerFactory.getDiagnostic(d)),

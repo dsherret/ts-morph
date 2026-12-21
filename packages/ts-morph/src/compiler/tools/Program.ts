@@ -39,6 +39,10 @@ export interface EmitOptionsBase {
    * Whether only .d.ts files should be emitted.
    */
   emitOnlyDtsFiles?: boolean;
+  /**
+   * Optional cancellation token.
+   */
+  cancellationToken?: ts.CancellationToken;
 }
 
 /** @internal */
@@ -129,9 +133,17 @@ export class Program {
 
     const { fileSystemWrapper } = this.#context;
     const output = this.#getEmitOutput(options);
-    await Promise.all(
-      [...output.outputFiles].map(([filePath, file]) => fileSystemWrapper.writeFile(fileSystemWrapper.getStandardizedAbsolutePath(filePath), file.text)),
-    );
+    const promises: Promise<void>[] = [];
+    try {
+      for (const [filePath, file] of output.outputFiles) {
+        options.cancellationToken?.throwIfCancellationRequested();
+        promises.push(fileSystemWrapper.writeFile(fileSystemWrapper.getStandardizedAbsolutePath(filePath), file.text));
+      }
+    } catch (err) {
+      await Promise.allSettled(promises);
+      throw err;
+    }
+    await Promise.all(promises);
     return new EmitResult(this.#context, toEmitResult(output));
   }
 
@@ -257,6 +269,7 @@ export class Program {
    * write log or `isSaved` bookkeeping.
    */
   #getEmitOutput(options: EmitOptions): ts.EmitOutput {
+    options.cancellationToken?.throwIfCancellationRequested();
     if (options.targetSourceFile != null)
       return this._getEmitOutputForFilePath(options.targetSourceFile.getFilePath(), options.emitOnlyDtsFiles);
     return withOrderedOutputFiles(this.compilerObject.emitToString(getEmitOnly(options)));
@@ -268,8 +281,10 @@ export class Program {
    * These are `Diagnostic`s — there is no separate `DiagnosticWithLocation`
    * type; see {@link Diagnostic#getSourceFile}.
    * @param sourceFile - Optional source file to filter by.
+   * @param cancellationToken - Optional cancellation token.
    */
-  getSyntacticDiagnostics(sourceFile?: SourceFile): Diagnostic[] {
+  getSyntacticDiagnostics(sourceFile?: SourceFile, cancellationToken?: ts.CancellationToken): Diagnostic[] {
+    cancellationToken?.throwIfCancellationRequested();
     const compilerDiagnostics = this.compilerObject.getSyntacticDiagnostics(sourceFile?.getFilePath());
     return compilerDiagnostics.map(d => this.#context.compilerFactory.getDiagnostic(d));
   }
@@ -277,8 +292,10 @@ export class Program {
   /**
    * Gets the semantic diagnostics.
    * @param sourceFile - Optional source file to filter by.
+   * @param cancellationToken - Optional cancellation token.
    */
-  getSemanticDiagnostics(sourceFile?: SourceFile): Diagnostic[] {
+  getSemanticDiagnostics(sourceFile?: SourceFile, cancellationToken?: ts.CancellationToken): Diagnostic[] {
+    cancellationToken?.throwIfCancellationRequested();
     const compilerDiagnostics = this.compilerObject.getSemanticDiagnostics(sourceFile?.getFilePath());
     return compilerDiagnostics.map(d => this.#context.compilerFactory.getDiagnostic(d));
   }
@@ -286,8 +303,10 @@ export class Program {
   /**
    * Gets the declaration diagnostics.
    * @param sourceFile - Optional source file to filter by.
+   * @param cancellationToken - Optional cancellation token.
    */
-  getDeclarationDiagnostics(sourceFile?: SourceFile): Diagnostic[] {
+  getDeclarationDiagnostics(sourceFile?: SourceFile, cancellationToken?: ts.CancellationToken): Diagnostic[] {
+    cancellationToken?.throwIfCancellationRequested();
     const compilerDiagnostics = this.compilerObject.getDeclarationDiagnostics(sourceFile?.getFilePath());
     return compilerDiagnostics.map(d => this.#context.compilerFactory.getDiagnostic(d));
   }
@@ -299,9 +318,21 @@ export class Program {
    * global category also carries the options diagnostics that
    * `Program#getProgramDiagnostics` reports, which the `typescript` package kept
    * out of this one.
+   * @param cancellationToken - Optional cancellation token.
    */
-  getGlobalDiagnostics(): Diagnostic[] {
+  getGlobalDiagnostics(cancellationToken?: ts.CancellationToken): Diagnostic[] {
+    cancellationToken?.throwIfCancellationRequested();
     const compilerDiagnostics = ts.getCheckerGlobalDiagnostics(this.compilerObject);
+    return compilerDiagnostics.map(d => this.#context.compilerFactory.getDiagnostic(d));
+  }
+
+  /**
+   * Gets the options diagnostics.
+   * @param cancellationToken - Optional cancellation token.
+   */
+  getOptionsDiagnostics(cancellationToken?: ts.CancellationToken): Diagnostic[] {
+    cancellationToken?.throwIfCancellationRequested();
+    const compilerDiagnostics = this.compilerObject.getProgramDiagnostics();
     return compilerDiagnostics.map(d => this.#context.compilerFactory.getDiagnostic(d));
   }
 

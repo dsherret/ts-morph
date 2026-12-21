@@ -208,12 +208,21 @@ export interface ModuleResolutionHost {
     getDirectories?(path: string): string[];
 }
 import type { Program as TsgoProgram } from "./tsgo/dist/api/sync/api";
+/** Cooperative cancellation token checked before compiler operations. */
+export interface CancellationToken {
+    isCancellationRequested(): boolean;
+    throwIfCancellationRequested(): void;
+}
+/** Error thrown when a compiler operation is cancelled via a {@link CancellationToken}. */
+export declare class OperationCanceledException extends Error {
+    constructor();
+}
 /**
  * Every diagnostic the compiler reports before an emit, optionally for one file.
  */
 export declare function getPreEmitDiagnostics(program: TsgoProgram, sourceFile?: {
     readonly fileName: string;
-}): TsgoDiagnostic[];
+}, cancellationToken?: CancellationToken): TsgoDiagnostic[];
 /**
  * The diagnostics that belong to the program rather than to any of its files,
  * excluding options diagnostics already returned by `getProgramDiagnostics`.

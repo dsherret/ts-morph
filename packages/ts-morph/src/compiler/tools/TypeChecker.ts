@@ -378,6 +378,16 @@ export class TypeChecker {
     return this.compilerObject.isTypeAssignableTo(sourceType.compilerType, targetType.compilerType);
   }
 
+  /**
+   * Runs the provided callback with the specified cancellation token.
+   * @param token - Cancellation token.
+   * @param cb - Callback to execute with this type checker.
+   */
+  runWithCancellationToken<T>(token: ts.CancellationToken, cb: (checker: TypeChecker) => T): T {
+    token.throwIfCancellationRequested();
+    return cb(this);
+  }
+
   /** @internal */
   #getDefaultTypeFormatFlags(type: Type, enclosingNode?: Node) {
     let formatFlags = (TypeFormatFlags.UseTypeOfFunction | TypeFormatFlags.NoTruncation | TypeFormatFlags.UseFullyQualifiedType

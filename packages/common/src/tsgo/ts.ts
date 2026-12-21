@@ -528,17 +528,44 @@ export interface ModuleResolutionHost {
 
 import type { Program as TsgoProgram } from "../../../../submodules/typescript-go/packages/typescript/dist/api/sync/api.js";
 
+/** Cooperative cancellation token checked before compiler operations. */
+export interface CancellationToken {
+  isCancellationRequested(): boolean;
+  throwIfCancellationRequested(): void;
+}
+
+/** Error thrown when a compiler operation is cancelled via a {@link CancellationToken}. */
+export class OperationCanceledException extends Error {
+  constructor() {
+    super("Operation canceled.");
+  }
+}
+
 /**
  * Every diagnostic the compiler reports before an emit, optionally for one file.
  */
-export function getPreEmitDiagnostics(program: TsgoProgram, sourceFile?: { readonly fileName: string }): TsgoDiagnostic[] {
+export function getPreEmitDiagnostics(
+  program: TsgoProgram,
+  sourceFile?: { readonly fileName: string },
+  cancellationToken?: CancellationToken,
+): TsgoDiagnostic[] {
+  cancellationToken?.throwIfCancellationRequested();
   const fileName = sourceFile?.fileName;
+  const configDiagnostics = program.getConfigFileParsingDiagnostics().filter(d => d.code !== emptyFilesListDiagnosticCode);
+  cancellationToken?.throwIfCancellationRequested();
+  const programDiagnostics = program.getProgramDiagnostics();
+  cancellationToken?.throwIfCancellationRequested();
+  const syntacticDiagnostics = program.getSyntacticDiagnostics(fileName);
+  cancellationToken?.throwIfCancellationRequested();
+  const globalDiagnostics = program.getGlobalDiagnostics();
+  cancellationToken?.throwIfCancellationRequested();
+  const semanticDiagnostics = program.getSemanticDiagnostics(fileName);
   return dedupeDiagnostics([
-    ...program.getConfigFileParsingDiagnostics().filter(d => d.code !== emptyFilesListDiagnosticCode),
-    ...program.getProgramDiagnostics(),
-    ...program.getSyntacticDiagnostics(fileName),
-    ...program.getGlobalDiagnostics(),
-    ...program.getSemanticDiagnostics(fileName),
+    ...configDiagnostics,
+    ...programDiagnostics,
+    ...syntacticDiagnostics,
+    ...globalDiagnostics,
+    ...semanticDiagnostics,
   ]);
 }
 
