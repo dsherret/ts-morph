@@ -1,4 +1,4 @@
-import { Memoize, ts } from "@ts-morph/common";
+import { ts } from "@ts-morph/common";
 import { RefactorActionInfo } from "./RefactorActionInfo";
 
 /**
@@ -7,6 +7,8 @@ import { RefactorActionInfo } from "./RefactorActionInfo";
 export class ApplicableRefactorInfo {
   /** @internal */
   readonly #compilerObject: ts.ApplicableRefactorInfo;
+  /** @internal */
+  #actions: RefactorActionInfo[] | undefined;
 
   /** @private */
   constructor(compilerObject: ts.ApplicableRefactorInfo) {
@@ -42,8 +44,14 @@ export class ApplicableRefactorInfo {
   /**
    * Gets the refactoring actions.
    */
-  @Memoize
   getActions(): RefactorActionInfo[] {
-    return this.compilerObject.actions.map(action => new RefactorActionInfo(action));
+    if (this.#actions == null) {
+      const actions = this.compilerObject.actions;
+      const result = new Array<RefactorActionInfo>(actions.length);
+      for (let i = 0; i < actions.length; i++)
+        result[i] = new RefactorActionInfo(actions[i]);
+      this.#actions = result;
+    }
+    return this.#actions;
   }
 }

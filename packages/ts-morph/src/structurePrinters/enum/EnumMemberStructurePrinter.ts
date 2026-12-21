@@ -24,15 +24,16 @@ export class EnumMemberStructurePrinter extends NodePrinter<OptionalKind<EnumMem
       return;
     }
 
-    this.factory.forJSDoc().printDocs(writer, structure.docs);
+    if (structure.docs != null && structure.docs.length > 0)
+      this.factory.forJSDoc().printDocs(writer, structure.docs);
     WriterUtils.writeEnumMemberName(writer, structure.name);
 
     if (typeof structure.value === "string") {
       const { value } = structure;
-      writer.hangingIndent(() => writer.write(` = `).quote(value));
+      writer.hangingIndent(() => writer.write(" = ").quote(value));
     } else if (typeof structure.value === "number")
       writer.write(` = ${structure.value}`);
-    else
+    else if (structure.initializer != null)
       this.factory.forInitializerExpressionableNode().printText(writer, structure);
   }
 }

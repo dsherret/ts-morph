@@ -12,7 +12,8 @@ export class VariableStatementStructurePrinter extends NodePrinter<OptionalKind<
   }
 
   protected printTextInternal(writer: CodeBlockWriter, structure: OptionalKind<VariableStatementStructure>) {
-    this.factory.forJSDoc().printDocs(writer, structure.docs);
+    if (structure.docs != null && structure.docs.length > 0)
+      this.factory.forJSDoc().printDocs(writer, structure.docs);
 
     writer.hangingIndent(() => {
       this.factory.forModifierableNode().printText(writer, structure);

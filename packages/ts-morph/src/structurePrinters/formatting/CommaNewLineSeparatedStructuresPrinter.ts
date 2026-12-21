@@ -12,6 +12,10 @@ export class CommaNewLineSeparatedStructuresPrinter<T> extends Printer<ReadonlyA
   }
 
   printText(writer: CodeBlockWriter, structures: ReadonlyArray<T | WriterFunction | string> | WriterFunction | string | undefined) {
-    printTextWithSeparator(this.#printer, writer, structures, () => writer.newLineIfLastNot());
+    printTextWithSeparator(this.#printer, writer, structures, writeNewLineSeparator);
   }
+}
+
+function writeNewLineSeparator(writer: CodeBlockWriter) {
+  writer.newLineIfLastNot();
 }

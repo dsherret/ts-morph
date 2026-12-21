@@ -29,7 +29,13 @@ export class CodeAction<TCompilerObject extends ts.CodeAction = ts.CodeAction> {
 
   /** Text changes to apply to each file as part of the code action. */
   getChanges() {
-    return this.compilerObject.changes.map(change => new FileTextChanges(this.#context, change));
+    const changes = this.compilerObject.changes;
+    if (changes.length === 0)
+      return [];
+    const result = new Array<FileTextChanges>(changes.length);
+    for (let i = 0; i < changes.length; i++)
+      result[i] = new FileTextChanges(this.#context, changes[i]);
+    return result;
   }
 
   // TODO: commands property

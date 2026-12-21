@@ -2,7 +2,7 @@ import { errors, ts, TypeFormatFlags } from "@ts-morph/common";
 import { ProjectContext } from "../../ProjectContext";
 import { JSDocTagInfo, Node } from "../ast";
 import { SymbolDisplayPart } from "../tools";
-import { Type, TypePredicate } from "../types";
+import { Type, TypeParameter, TypePredicate } from "../types";
 import { Symbol } from "./Symbol";
 
 export class Signature {
@@ -33,8 +33,14 @@ export class Signature {
    * Gets the type parameters.
    */
   getTypeParameters() {
-    const typeParameters = this.compilerSignature.typeParameters || [];
-    return typeParameters.map(t => this.#context.compilerFactory.getTypeParameter(t));
+    const typeParameters = this.compilerSignature.typeParameters;
+    if (typeParameters == null || typeParameters.length === 0)
+      return [];
+    const { compilerFactory } = this.#context;
+    const result = new Array<TypeParameter>(typeParameters.length);
+    for (let i = 0; i < typeParameters.length; i++)
+      result[i] = compilerFactory.getTypeParameter(typeParameters[i]);
+    return result;
   }
 
   /**
@@ -48,7 +54,14 @@ export class Signature {
    * Gets the parameters.
    */
   getParameters(): Symbol[] {
-    return this.compilerSignature.parameters.map(p => this.#context.compilerFactory.getSymbol(p));
+    const parameters = this.compilerSignature.parameters;
+    if (parameters.length === 0)
+      return [];
+    const { compilerFactory } = this.#context;
+    const result = new Array<Symbol>(parameters.length);
+    for (let i = 0; i < parameters.length; i++)
+      result[i] = compilerFactory.getSymbol(parameters[i]);
+    return result;
   }
 
   /**
@@ -103,7 +116,13 @@ export class Signature {
    */
   getDocumentationComments(): SymbolDisplayPart[] {
     const docs = this.compilerSignature.getDocumentationComment(this.#context.typeChecker.compilerObject);
-    return docs.map(d => this.#context.compilerFactory.getSymbolDisplayPart(d));
+    if (docs.length === 0)
+      return [];
+    const { compilerFactory } = this.#context;
+    const result = new Array<SymbolDisplayPart>(docs.length);
+    for (let i = 0; i < docs.length; i++)
+      result[i] = compilerFactory.getSymbolDisplayPart(docs[i]);
+    return result;
   }
 
   /**
@@ -111,7 +130,13 @@ export class Signature {
    */
   getJsDocTags(): JSDocTagInfo[] {
     const tags = this.compilerSignature.getJsDocTags();
-    return tags.map(t => this.#context.compilerFactory.getJSDocTagInfo(t));
+    if (tags.length === 0)
+      return [];
+    const { compilerFactory } = this.#context;
+    const result = new Array<JSDocTagInfo>(tags.length);
+    for (let i = 0; i < tags.length; i++)
+      result[i] = compilerFactory.getJSDocTagInfo(tags[i]);
+    return result;
   }
 
   /**

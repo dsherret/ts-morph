@@ -12,13 +12,15 @@ export class IndexSignatureDeclarationStructurePrinter extends NodePrinter<Optio
   }
 
   protected printTextInternal(writer: CodeBlockWriter, structure: OptionalKind<IndexSignatureDeclarationStructure>) {
-    this.factory.forJSDoc().printDocs(writer, structure.docs);
+    if (structure.docs != null && structure.docs.length > 0)
+      this.factory.forJSDoc().printDocs(writer, structure.docs);
     this.factory.forModifierableNode().printText(writer, structure);
     const keyTypeText = structure.keyType != null ? this.getText(writer, structure.keyType) : undefined;
     writer.hangingIndent(() => {
       writer.write(`[${structure.keyName || "key"}: ${StringUtils.isNullOrWhitespace(keyTypeText) ? "string" : keyTypeText}]`);
     });
-    this.factory.forReturnTypedNode().printText(writer, structure);
+    if (structure.returnType != null)
+      this.factory.forReturnTypedNode().printText(writer, structure);
     writer.write(";");
   }
 }

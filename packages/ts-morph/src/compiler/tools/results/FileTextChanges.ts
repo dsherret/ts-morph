@@ -1,7 +1,9 @@
-import { errors, Memoize, ts } from "@ts-morph/common";
+import { errors, ts } from "@ts-morph/common";
 import { SourceFile } from "../../../compiler";
 import { ProjectContext } from "../../../ProjectContext";
 import { TextChange } from "./TextChange";
+
+const NO_MARK_IN_PROJECT_OPTIONS = { markInProject: false, scriptKind: undefined } as const;
 
 export interface ApplyFileTextChangesOptions {
   /**
@@ -21,6 +23,8 @@ export class FileTextChanges {
   readonly #existingFileExists: boolean;
   /** @internal */
   #isApplied: true | undefined;
+  /** @internal */
+  #textChanges: TextChange[] | undefined;
 
   /** @private */
   constructor(context: ProjectContext, compilerObject: ts.FileTextChanges) {
@@ -28,10 +32,7 @@ export class FileTextChanges {
     this.#compilerObject = compilerObject;
 
     const file = context.compilerFactory
-      .addOrGetSourceFileFromFilePath(context.fileSystemWrapper.getStandardizedAbsolutePath(compilerObject.fileName), {
-        markInProject: false,
-        scriptKind: undefined,
-      });
+      .addOrGetSourceFileFromFilePath(context.fileSystemWrapper.getStandardizedAbsolutePath(compilerObject.fileName), NO_MARK_IN_PROJECT_OPTIONS);
     this.#existingFileExists = file != null;
     if (!compilerObject.isNewFile)
       this.#sourceFile = file;
@@ -54,9 +55,15 @@ export class FileTextChanges {
   /**
    * Gets the text changes
    */
-  @Memoize
   getTextChanges() {
-    return this.#compilerObject.textChanges.map(c => new TextChange(c));
+    if (this.#textChanges == null) {
+      const changes = this.#compilerObject.textChanges;
+      const result = new Array<TextChange>(changes.length);
+      for (let i = 0; i < changes.length; i++)
+        result[i] = new TextChange(changes[i]);
+      this.#textChanges = result;
+    }
+    return this.#textChanges;
   }
 
   /**
@@ -65,11 +72,12 @@ export class FileTextChanges {
    * WARNING: This will forget any previously navigated descendant nodes in the source file.
    * @param options - Options for applying the text changes to the file.
    */
-  applyChanges(options: ApplyFileTextChangesOptions = {}) {
+  applyChanges(options?: ApplyFileTextChangesOptions) {
     if (this.#isApplied)
       return;
 
-    if (this.isNewFile() && this.#existingFileExists && !options.overwrite) {
+    const overwrite = options?.overwrite;
+    if (this.isNewFile() && this.#existingFileExists && !overwrite) {
       throw new errors.InvalidOperationError(
         `Cannot apply file text change for creating a new file when the `
           + `file exists at path ${this.getFilePath()}. Did you mean to provide the overwrite option?`,
@@ -78,7 +86,7 @@ export class FileTextChanges {
 
     let file: SourceFile | undefined;
     if (this.isNewFile())
-      file = this.#context.project.createSourceFile(this.getFilePath(), "", { overwrite: options.overwrite });
+      file = this.#context.project.createSourceFile(this.getFilePath(), "", { overwrite });
     else
       file = this.getSourceFile();
 

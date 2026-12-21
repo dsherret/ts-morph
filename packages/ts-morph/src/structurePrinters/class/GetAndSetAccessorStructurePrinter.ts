@@ -19,26 +19,66 @@ export class GetAndSetAccessorStructurePrinter {
     isAmbient: boolean,
     separator?: () => void,
   ) {
-    getAccessors = [...getAccessors ?? []];
-    setAccessors = [...setAccessors ?? []];
-    const writeSeparator = separator ?? (() => this.#conditionalSeparator(writer, isAmbient));
+    const hasGetters = getAccessors != null && getAccessors.length > 0;
+    const hasSetters = setAccessors != null && setAccessors.length > 0;
+    if (!hasGetters && !hasSetters)
+      return;
 
-    for (const getAccessor of getAccessors) {
-      writeSeparator();
+    if (!hasGetters) {
+      for (let i = 0; i < setAccessors!.length; i++) {
+        if (separator != null)
+          separator();
+        else
+          this.#conditionalSeparator(writer, isAmbient);
+        this.#setAccessorPrinter.printText(writer, setAccessors![i]);
+      }
+      return;
+    }
+
+    if (!hasSetters) {
+      for (let i = 0; i < getAccessors!.length; i++) {
+        if (separator != null)
+          separator();
+        else
+          this.#conditionalSeparator(writer, isAmbient);
+        this.#getAccessorPrinter.printText(writer, getAccessors![i]);
+      }
+      return;
+    }
+
+    const remainingSetAccessors = setAccessors!.slice();
+    for (let i = 0; i < getAccessors!.length; i++) {
+      const getAccessor = getAccessors![i];
+      if (separator != null)
+        separator();
+      else
+        this.#conditionalSeparator(writer, isAmbient);
       this.#getAccessorPrinter.printText(writer, getAccessor);
 
       // write the corresponding set accessor beside the get accessor
-      const setAccessorIndex = setAccessors.findIndex(item => item.name === getAccessor.name);
+      let setAccessorIndex = -1;
+      for (let j = 0; j < remainingSetAccessors.length; j++) {
+        if (remainingSetAccessors[j].name === getAccessor.name) {
+          setAccessorIndex = j;
+          break;
+        }
+      }
       if (setAccessorIndex >= 0) {
-        writeSeparator();
-        this.#setAccessorPrinter.printText(writer, setAccessors[setAccessorIndex]);
-        setAccessors.splice(setAccessorIndex, 1);
+        if (separator != null)
+          separator();
+        else
+          this.#conditionalSeparator(writer, isAmbient);
+        this.#setAccessorPrinter.printText(writer, remainingSetAccessors[setAccessorIndex]);
+        remainingSetAccessors.splice(setAccessorIndex, 1);
       }
     }
 
-    for (const setAccessor of setAccessors) {
-      writeSeparator();
-      this.#setAccessorPrinter.printText(writer, setAccessor);
+    for (let i = 0; i < remainingSetAccessors.length; i++) {
+      if (separator != null)
+        separator();
+      else
+        this.#conditionalSeparator(writer, isAmbient);
+      this.#setAccessorPrinter.printText(writer, remainingSetAccessors[i]);
     }
   }
 

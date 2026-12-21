@@ -15,7 +15,8 @@ export class ImportEqualsDeclarationStructurePrinter extends NodePrinter<Optiona
     if (structure.isDefaultExport)
       throw new errors.InvalidOperationError("An import equals declaration cannot have a default export modifier.");
 
-    this.factory.forJSDoc().printDocs(writer, structure.docs);
+    if (structure.docs != null && structure.docs.length > 0)
+      this.factory.forJSDoc().printDocs(writer, structure.docs);
     writer.conditionalWrite(structure.isExported, "export ");
     writer.write("import ");
     writer.conditionalWrite(structure.isTypeOnly, "type ");

@@ -1,4 +1,4 @@
-import { Memoize, ts } from "@ts-morph/common";
+import { ts } from "@ts-morph/common";
 import { ProjectContext } from "../../../ProjectContext";
 import { ApplyFileTextChangesOptions, FileTextChanges } from "./FileTextChanges";
 
@@ -10,6 +10,8 @@ export class RefactorEditInfo {
   readonly #context: ProjectContext;
   /** @internal */
   readonly #compilerObject: ts.RefactorEditInfo;
+  /** @internal */
+  #edits: FileTextChanges[] | undefined;
 
   /** @private */
   constructor(context: ProjectContext, compilerObject: ts.RefactorEditInfo) {
@@ -25,9 +27,15 @@ export class RefactorEditInfo {
   /**
    * Gets refactor file text changes
    */
-  @Memoize
   getEdits() {
-    return this.compilerObject.edits.map(edit => new FileTextChanges(this.#context, edit));
+    if (this.#edits == null) {
+      const edits = this.compilerObject.edits;
+      const result = new Array<FileTextChanges>(edits.length);
+      for (let i = 0; i < edits.length; i++)
+        result[i] = new FileTextChanges(this.#context, edits[i]);
+      this.#edits = result;
+    }
+    return this.#edits;
   }
 
   /**

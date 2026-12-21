@@ -5,7 +5,8 @@ import { NodePrinter } from "../../NodePrinter";
 
 export class PropertyAssignmentStructurePrinter extends NodePrinter<OptionalKind<PropertyAssignmentStructure>> {
   protected printTextInternal(writer: CodeBlockWriter, structure: OptionalKind<PropertyAssignmentStructure>) {
-    this.factory.forJSDoc().printDocs(writer, structure.docs);
+    if (structure.docs != null && structure.docs.length > 0)
+      this.factory.forJSDoc().printDocs(writer, structure.docs);
     writer.hangingIndent(() => {
       WriterUtils.writePropertyName(writer, structure.name);
       writer.write(": ");

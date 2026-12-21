@@ -14,6 +14,8 @@ import { SourceFile } from "../ast/module";
 import { Diagnostic, DiagnosticWithLocation, EmitResult, MemoryEmitResult, MemoryEmitResultFile } from "./results";
 import { TypeChecker } from "./TypeChecker";
 
+const MARK_NOT_IN_PROJECT_OPTIONS = { markInProject: false } as const;
+
 /**
  * Options for emitting from a Program.
  */
@@ -173,11 +175,17 @@ export class Program {
    * Gets all the source files in the program (including external and default library files).
    */
   getSourceFiles(): SourceFile[] {
-    return this.compilerObject.getSourceFiles().map(
-      sf =>
-        this.#context.compilerFactory.getSourceFileFromCacheFromFilePath(sf.fileName as StandardizedFilePath)
-          ?? this.#context.compilerFactory.getSourceFile(sf, { markInProject: false }),
-    );
+    const compilerSourceFiles = this.compilerObject.getSourceFiles();
+    if (compilerSourceFiles.length === 0)
+      return [];
+    const { compilerFactory } = this.#context;
+    const result = new Array<SourceFile>(compilerSourceFiles.length);
+    for (let i = 0; i < compilerSourceFiles.length; i++) {
+      const sf = compilerSourceFiles[i];
+      result[i] = compilerFactory.getSourceFileFromCacheFromFilePath(sf.fileName as StandardizedFilePath)
+        ?? compilerFactory.getSourceFile(sf, MARK_NOT_IN_PROJECT_OPTIONS);
+    }
+    return result;
   }
 
   /**
@@ -198,8 +206,8 @@ export class Program {
    * Asynchronously emits the TypeScript files as JavaScript files.
    * @param options - Options for emitting.
    */
-  async emit(options: ProgramEmitOptions = {}) {
-    if (options.writeFile) {
+  async emit(options?: ProgramEmitOptions) {
+    if (options?.writeFile) {
       const message = `Cannot specify a ${nameof(options, "writeFile")} option when emitting asynchrously. `
         + `Use ${nameof(this, "emitSync")}() instead.`;
       throw new errors.InvalidOperationError(message);
@@ -209,12 +217,9 @@ export class Program {
     const promises: Promise<void>[] = [];
     let emitResult: ts.EmitResult;
     try {
-      emitResult = this.#emit({
-        writeFile: (filePath, text, writeByteOrderMark) => {
-          promises
-            .push(fileSystemWrapper.writeFile(fileSystemWrapper.getStandardizedAbsolutePath(filePath), writeByteOrderMark ? "\uFEFF" + text : text));
-        },
-        ...options,
+      emitResult = this.#emit(options, (filePath, text, writeByteOrderMark) => {
+        promises
+          .push(fileSystemWrapper.writeFile(fileSystemWrapper.getStandardizedAbsolutePath(filePath), writeByteOrderMark ? "\uFEFF" + text : text));
       });
     } catch (err) {
       await Promise.allSettled(promises);
@@ -229,7 +234,7 @@ export class Program {
    * @param options - Options for emitting.
    * @remarks Use `emit()` as the asynchronous version will be much faster.
    */
-  emitSync(options: ProgramEmitOptions = {}) {
+  emitSync(options?: ProgramEmitOptions) {
     return new EmitResult(this.#context, this.#emit(options));
   }
 
@@ -237,27 +242,29 @@ export class Program {
    * Emits the TypeScript files to JavaScript files to memory.
    * @param options - Options for emitting.
    */
-  emitToMemory(options: EmitOptions = {}) {
+  emitToMemory(options?: EmitOptions) {
     const sourceFiles: MemoryEmitResultFile[] = [];
     const { fileSystemWrapper } = this.#context;
-    const emitResult = this.#emit({
-      writeFile: (filePath, text, writeByteOrderMark) => {
-        sourceFiles.push({
-          filePath: fileSystemWrapper.getStandardizedAbsolutePath(filePath),
-          text,
-          writeByteOrderMark: writeByteOrderMark || false,
-        });
-      },
-      ...options,
+    const emitResult = this.#emit(options, (filePath, text, writeByteOrderMark) => {
+      sourceFiles.push({
+        filePath: fileSystemWrapper.getStandardizedAbsolutePath(filePath),
+        text,
+        writeByteOrderMark: writeByteOrderMark || false,
+      });
     });
     return new MemoryEmitResult(this.#context, emitResult, sourceFiles);
   }
 
   /** @internal */
-  #emit(options: ProgramEmitOptions = {}) {
-    const targetSourceFile = options.targetSourceFile != null ? options.targetSourceFile.compilerNode : undefined;
-    const { emitOnlyDtsFiles, customTransformers, writeFile, cancellationToken } = options;
-    return this.compilerObject.emit(targetSourceFile, writeFile, cancellationToken, emitOnlyDtsFiles, customTransformers);
+  #emit(options?: ProgramEmitOptions, defaultWriteFile?: ts.WriteFileCallback) {
+    const targetSourceFile = options?.targetSourceFile != null ? options.targetSourceFile.compilerNode : undefined;
+    return this.compilerObject.emit(
+      targetSourceFile,
+      options?.writeFile ?? defaultWriteFile,
+      options?.cancellationToken,
+      options?.emitOnlyDtsFiles,
+      options?.customTransformers,
+    );
   }
 
   /**
@@ -266,8 +273,7 @@ export class Program {
    * @param cancellationToken - Optional cancellation token.
    */
   getSyntacticDiagnostics(sourceFile?: SourceFile, cancellationToken?: ts.CancellationToken): DiagnosticWithLocation[] {
-    const compilerDiagnostics = this.compilerObject.getSyntacticDiagnostics(sourceFile?.compilerNode, cancellationToken);
-    return compilerDiagnostics.map(d => this.#context.compilerFactory.getDiagnosticWithLocation(d));
+    return this.#mapDiagnosticsWithLocation(this.compilerObject.getSyntacticDiagnostics(sourceFile?.compilerNode, cancellationToken));
   }
 
   /**
@@ -276,8 +282,7 @@ export class Program {
    * @param cancellationToken - Optional cancellation token.
    */
   getSemanticDiagnostics(sourceFile?: SourceFile, cancellationToken?: ts.CancellationToken): Diagnostic[] {
-    const compilerDiagnostics = this.compilerObject.getSemanticDiagnostics(sourceFile?.compilerNode, cancellationToken);
-    return compilerDiagnostics.map(d => this.#context.compilerFactory.getDiagnostic(d));
+    return this.#mapDiagnostics(this.compilerObject.getSemanticDiagnostics(sourceFile?.compilerNode, cancellationToken));
   }
 
   /**
@@ -286,8 +291,7 @@ export class Program {
    * @param cancellationToken - Optional cancellation token.
    */
   getDeclarationDiagnostics(sourceFile?: SourceFile, cancellationToken?: ts.CancellationToken): DiagnosticWithLocation[] {
-    const compilerDiagnostics = this.compilerObject.getDeclarationDiagnostics(sourceFile?.compilerNode, cancellationToken);
-    return compilerDiagnostics.map(d => this.#context.compilerFactory.getDiagnosticWithLocation(d));
+    return this.#mapDiagnosticsWithLocation(this.compilerObject.getDeclarationDiagnostics(sourceFile?.compilerNode, cancellationToken));
   }
 
   /**
@@ -295,8 +299,7 @@ export class Program {
    * @param cancellationToken - Optional cancellation token.
    */
   getGlobalDiagnostics(cancellationToken?: ts.CancellationToken): Diagnostic[] {
-    const compilerDiagnostics = this.compilerObject.getGlobalDiagnostics(cancellationToken);
-    return compilerDiagnostics.map(d => this.#context.compilerFactory.getDiagnostic(d));
+    return this.#mapDiagnostics(this.compilerObject.getGlobalDiagnostics(cancellationToken));
   }
 
   /**
@@ -304,16 +307,14 @@ export class Program {
    * @param cancellationToken - Optional cancellation token.
    */
   getOptionsDiagnostics(cancellationToken?: ts.CancellationToken): Diagnostic[] {
-    const compilerDiagnostics = this.compilerObject.getOptionsDiagnostics(cancellationToken);
-    return compilerDiagnostics.map(d => this.#context.compilerFactory.getDiagnostic(d));
+    return this.#mapDiagnostics(this.compilerObject.getOptionsDiagnostics(cancellationToken));
   }
 
   /**
    * Gets the diagnostics found when parsing the tsconfig.json file.
    */
   getConfigFileParsingDiagnostics(): Diagnostic[] {
-    const compilerDiagnostics = this.compilerObject.getConfigFileParsingDiagnostics();
-    return compilerDiagnostics.map(d => this.#context.compilerFactory.getDiagnostic(d));
+    return this.#mapDiagnostics(this.compilerObject.getConfigFileParsingDiagnostics());
   }
 
   /**
@@ -351,6 +352,28 @@ export class Program {
    */
   isSourceFileDefaultLibrary(sourceFile: SourceFile): boolean {
     return this.compilerObject.isSourceFileDefaultLibrary(sourceFile.compilerNode);
+  }
+
+  /** @internal */
+  #mapDiagnostics(compilerDiagnostics: readonly ts.Diagnostic[]): Diagnostic[] {
+    if (compilerDiagnostics.length === 0)
+      return [];
+    const { compilerFactory } = this.#context;
+    const result = new Array<Diagnostic>(compilerDiagnostics.length);
+    for (let i = 0; i < compilerDiagnostics.length; i++)
+      result[i] = compilerFactory.getDiagnostic(compilerDiagnostics[i]);
+    return result;
+  }
+
+  /** @internal */
+  #mapDiagnosticsWithLocation(compilerDiagnostics: readonly ts.DiagnosticWithLocation[]): DiagnosticWithLocation[] {
+    if (compilerDiagnostics.length === 0)
+      return [];
+    const { compilerFactory } = this.#context;
+    const result = new Array<DiagnosticWithLocation>(compilerDiagnostics.length);
+    for (let i = 0; i < compilerDiagnostics.length; i++)
+      result[i] = compilerFactory.getDiagnosticWithLocation(compilerDiagnostics[i]);
+    return result;
   }
 }
 

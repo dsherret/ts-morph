@@ -6,6 +6,10 @@ import { BlankLineFormattingStructuresPrinter, NewLineFormattingStructuresPrinte
 import { NodePrinter } from "../NodePrinter";
 import { Printer } from "../Printer";
 
+const NON_AMBIENT_OPTIONS = { isAmbient: false } as const;
+const ALLOW_PRIVATE_IDENTIFIER_OPTIONS = { allowPrivateIdentifier: true } as const;
+const DISALLOW_PRIVATE_IDENTIFIER_OPTIONS = { allowPrivateIdentifier: false } as const;
+
 export class GetAccessorDeclarationStructurePrinter extends NodePrinter<OptionalKind<GetAccessorDeclarationStructure>> {
   readonly #options: { isAmbient: boolean; allowPrivateIdentifier?: boolean };
   readonly #multipleWriter: Printer<ReadonlyArray<OptionalKind<GetAccessorDeclarationStructure>>>;
@@ -22,23 +26,34 @@ export class GetAccessorDeclarationStructurePrinter extends NodePrinter<Optional
   }
 
   protected printTextInternal(writer: CodeBlockWriter, structure: OptionalKind<GetAccessorDeclarationStructure>) {
-    this.factory.forJSDoc().printDocs(writer, structure.docs);
-    this.factory.forDecorator().printTexts(writer, structure.decorators);
+    if (structure.docs != null && structure.docs.length > 0)
+      this.factory.forJSDoc().printDocs(writer, structure.docs);
+    if (structure.decorators != null && structure.decorators.length > 0)
+      this.factory.forDecorator().printTexts(writer, structure.decorators);
     this.factory.forModifierableNode().printText(writer, structure);
     writer.write("get ");
-    WriterUtils.writePropertyName(writer, structure.name, {
-      allowPrivateIdentifier: this.#options.allowPrivateIdentifier ?? true,
-    });
-    this.factory.forTypeParameterDeclaration().printTextsWithBrackets(writer, structure.typeParameters);
+    WriterUtils.writePropertyName(
+      writer,
+      structure.name,
+      (this.#options.allowPrivateIdentifier ?? true) ? ALLOW_PRIVATE_IDENTIFIER_OPTIONS : DISALLOW_PRIVATE_IDENTIFIER_OPTIONS,
+    );
+    if (structure.typeParameters != null && structure.typeParameters.length > 0)
+      this.factory.forTypeParameterDeclaration().printTextsWithBrackets(writer, structure.typeParameters);
     this.factory.forParameterDeclaration().printTextsWithParenthesis(writer, structure.parameters);
-    this.factory.forReturnTypedNode().printText(writer, structure);
+    if (structure.returnType != null)
+      this.factory.forReturnTypedNode().printText(writer, structure);
 
     if (this.#options.isAmbient || structure.isAbstract)
       writer.write(";");
     else {
-      writer.spaceIfLastNot().inlineBlock(() => {
-        this.factory.forStatementedNode({ isAmbient: this.#options.isAmbient }).printText(writer, structure);
-      });
+      const statements = structure.statements;
+      if (statements == null || (Array.isArray(statements) && statements.length === 0))
+        writer.spaceIfLastNot().inlineBlock();
+      else {
+        writer.spaceIfLastNot().inlineBlock(() => {
+          this.factory.forStatementedNode(NON_AMBIENT_OPTIONS).printText(writer, structure);
+        });
+      }
     }
   }
 }

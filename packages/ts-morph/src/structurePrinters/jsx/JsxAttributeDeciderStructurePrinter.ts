@@ -12,10 +12,9 @@ export class JsxAttributeDeciderStructurePrinter extends NodePrinter<InferArrayE
       this.factory.forJsxSpreadAttribute().printTextWithoutTrivia(writer, structure);
     else
       throw errors.throwNotImplementedForNeverValueError(structure);
-
-    // need to help out the typescript compiler with this function for some reason
-    function isJsxAttribute(struct: InferArrayElementType<JsxElementStructure["attributes"]>): struct is OptionalKind<JsxAttributeStructure> {
-      return structure.kind == null || structure.kind === StructureKind.JsxAttribute;
-    }
   }
+}
+
+function isJsxAttribute(struct: InferArrayElementType<JsxElementStructure["attributes"]>): struct is OptionalKind<JsxAttributeStructure> {
+  return struct.kind == null || struct.kind === StructureKind.JsxAttribute;
 }

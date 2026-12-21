@@ -5,6 +5,8 @@ import { FunctionDeclarationOverloadStructure, FunctionDeclarationStructure, Opt
 import { withStructureDefaults } from "../../utils";
 import { NodePrinter } from "../NodePrinter";
 
+const NON_AMBIENT_OPTIONS = { isAmbient: false } as const;
+
 export class FunctionDeclarationStructurePrinter extends NodePrinter<OptionalKind<FunctionDeclarationStructure>> {
   readonly #options: { isAmbient: boolean };
 
@@ -34,42 +36,31 @@ export class FunctionDeclarationStructurePrinter extends NodePrinter<OptionalKin
   protected printTextInternal(writer: CodeBlockWriter, structure: OptionalKind<FunctionDeclarationStructure>) {
     // read once because the name may be a getter that returns different values
     const name = structure.name;
-    this.#printOverloads(writer, name, getOverloadStructures());
-    this.#printHeader(writer, name, structure);
-    if (this.#options.isAmbient || structure.hasDeclareKeyword)
-      writer.write(";");
-    else {
-      writer.space().inlineBlock(() => {
-        this.factory.forStatementedNode({ isAmbient: false }).printText(writer, structure);
-      });
-    }
-
-    function getOverloadStructures() {
+    const overloads = structure.overloads;
+    if (overloads != null && overloads.length > 0) {
       // all the overloads need to have similar properties as the implementation
-      const overloads = structure.overloads;
-      if (overloads == null || overloads.length === 0)
-        return;
-
       const defaults = {
         hasDeclareKeyword: structure.hasDeclareKeyword,
         isExported: structure.isExported,
         isDefaultExport: structure.isDefaultExport,
       };
-      return overloads.map(overload => withStructureDefaults(overload, defaults));
+      for (let i = 0; i < overloads.length; i++) {
+        this.printOverload(writer, name, withStructureDefaults(overloads[i], defaults));
+        writer.newLine();
+      }
     }
-  }
-
-  #printOverloads(
-    writer: CodeBlockWriter,
-    name: string | undefined,
-    structures: ReadonlyArray<OptionalKind<FunctionDeclarationOverloadStructure>> | undefined,
-  ) {
-    if (structures == null || structures.length === 0)
-      return;
-
-    for (const structure of structures) {
-      this.printOverload(writer, name, structure);
-      writer.newLine();
+    this.#printHeader(writer, name, structure);
+    if (this.#options.isAmbient || structure.hasDeclareKeyword)
+      writer.write(";");
+    else {
+      const statements = structure.statements;
+      if (statements == null || (Array.isArray(statements) && statements.length === 0))
+        writer.space().inlineBlock();
+      else {
+        writer.space().inlineBlock(() => {
+          this.factory.forStatementedNode(NON_AMBIENT_OPTIONS).printText(writer, structure);
+        });
+      }
     }
   }
 
@@ -85,15 +76,18 @@ export class FunctionDeclarationStructurePrinter extends NodePrinter<OptionalKin
     name: string | undefined,
     structure: OptionalKind<FunctionDeclarationOverloadStructure> | OptionalKind<FunctionDeclarationStructure>,
   ) {
-    this.factory.forJSDoc().printDocs(writer, structure.docs);
+    if (structure.docs != null && structure.docs.length > 0)
+      this.factory.forJSDoc().printDocs(writer, structure.docs);
 
     this.factory.forModifierableNode().printText(writer, structure);
-    writer.write(`function`);
+    writer.write("function");
     writer.conditionalWrite(structure.isGenerator, "*");
     if (!StringUtils.isNullOrWhitespace(name))
       writer.write(` ${name}`);
-    this.factory.forTypeParameterDeclaration().printTextsWithBrackets(writer, structure.typeParameters);
+    if (structure.typeParameters != null && structure.typeParameters.length > 0)
+      this.factory.forTypeParameterDeclaration().printTextsWithBrackets(writer, structure.typeParameters);
     this.factory.forParameterDeclaration().printTextsWithParenthesis(writer, structure.parameters);
-    this.factory.forReturnTypedNode().printText(writer, structure);
+    if (structure.returnType != null)
+      this.factory.forReturnTypedNode().printText(writer, structure);
   }
 }

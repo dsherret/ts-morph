@@ -1,4 +1,4 @@
-import { Memoize, ts } from "@ts-morph/common";
+import { ts } from "@ts-morph/common";
 import { ProjectContext } from "../../../ProjectContext";
 import { Node } from "../../ast";
 import { DocumentSpan } from "./DocumentSpan";
@@ -9,6 +9,7 @@ import { findDefinitionDeclarationNode, PreModificationSpanCache } from "./PreMo
  */
 export class DefinitionInfo<TCompilerObject extends ts.DefinitionInfo = ts.DefinitionInfo> extends DocumentSpan<TCompilerObject> {
   #preModificationDeclarationCache: PreModificationSpanCache | undefined;
+  #declarationNode: Node | null | undefined;
 
   /**
    * @private
@@ -57,15 +58,17 @@ export class DefinitionInfo<TCompilerObject extends ts.DefinitionInfo = ts.Defin
   /**
    * Gets the declaration node.
    */
-  @Memoize
   getDeclarationNode(): Node | undefined {
-    const cache = this.#preModificationDeclarationCache;
-    this.#preModificationDeclarationCache = undefined;
-    const { start, length } = this.compilerObject.textSpan;
-    const isModule = this.getKind() === "module";
-    if (cache != null && cache.isResolved())
-      return cache.getResolvedDeclarationNode(start, length, isModule);
-
-    return findDefinitionDeclarationNode(this.getSourceFile(), start, length, isModule);
+    if (this.#declarationNode === undefined) {
+      const cache = this.#preModificationDeclarationCache;
+      this.#preModificationDeclarationCache = undefined;
+      const { start, length } = this.compilerObject.textSpan;
+      const isModule = this.getKind() === "module";
+      const node = cache != null && cache.isResolved()
+        ? cache.getResolvedDeclarationNode(start, length, isModule)
+        : findDefinitionDeclarationNode(this.getSourceFile(), start, length, isModule);
+      this.#declarationNode = node ?? null;
+    }
+    return this.#declarationNode ?? undefined;
   }
 }

@@ -1,8 +1,11 @@
-import { Memoize, ts } from "@ts-morph/common";
+import { ts } from "@ts-morph/common";
 import { ProjectContext } from "../../../ProjectContext";
 import { DefinitionInfo } from "./DefinitionInfo";
+import { SymbolDisplayPart } from "./SymbolDisplayPart";
 
 export class ReferencedSymbolDefinitionInfo extends DefinitionInfo<ts.ReferencedSymbolDefinitionInfo> {
+  #displayParts: SymbolDisplayPart[] | undefined;
+
   /**
    * @private
    */
@@ -13,8 +16,15 @@ export class ReferencedSymbolDefinitionInfo extends DefinitionInfo<ts.Referenced
   /**
    * Gets the display parts.
    */
-  @Memoize
   getDisplayParts() {
-    return this.compilerObject.displayParts.map(p => this._context.compilerFactory.getSymbolDisplayPart(p));
+    if (this.#displayParts == null) {
+      const parts = this.compilerObject.displayParts;
+      const result = new Array<SymbolDisplayPart>(parts.length);
+      const { compilerFactory } = this._context;
+      for (let i = 0; i < parts.length; i++)
+        result[i] = compilerFactory.getSymbolDisplayPart(parts[i]);
+      this.#displayParts = result;
+    }
+    return this.#displayParts;
   }
 }

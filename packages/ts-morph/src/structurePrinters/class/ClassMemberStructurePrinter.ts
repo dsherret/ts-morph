@@ -45,7 +45,7 @@ export class ClassMemberStructurePrinter extends Printer<ClassMemberStructuresAr
     switch (member.kind) {
       case StructureKind.Method:
         if (!this.#options.isAmbient)
-          ensureBlankLine();
+          ensureBlankLine(writer);
         this.#factory.forMethodDeclaration(this.#options).printText(writer, member);
         break;
       case StructureKind.Property:
@@ -53,22 +53,22 @@ export class ClassMemberStructurePrinter extends Printer<ClassMemberStructuresAr
         break;
       case StructureKind.GetAccessor:
         if (!this.#options.isAmbient)
-          ensureBlankLine();
+          ensureBlankLine(writer);
         this.#factory.forGetAccessorDeclaration(this.#options).printText(writer, member);
         break;
       case StructureKind.SetAccessor:
         if (!this.#options.isAmbient)
-          ensureBlankLine();
+          ensureBlankLine(writer);
         this.#factory.forSetAccessorDeclaration(this.#options).printText(writer, member);
         break;
       case StructureKind.Constructor:
         if (!this.#options.isAmbient)
-          ensureBlankLine();
+          ensureBlankLine(writer);
         this.#factory.forConstructorDeclaration(this.#options).printText(writer, member);
         break;
       case StructureKind.ClassStaticBlock:
         // always does this even in ambient contexts
-        ensureBlankLine();
+        ensureBlankLine(writer);
         this.#factory.forClassStaticBlockDeclaration().printText(writer, member);
         break;
       case StructureKind.IndexSignature:
@@ -77,10 +77,10 @@ export class ClassMemberStructurePrinter extends Printer<ClassMemberStructuresAr
       default:
         errors.throwNotImplementedForNeverValueError(member);
     }
-
-    function ensureBlankLine() {
-      if (!writer.isAtStartOfFirstLineOfBlock())
-        writer.blankLineIfLastNot();
-    }
   }
+}
+
+function ensureBlankLine(writer: CodeBlockWriter) {
+  if (!writer.isAtStartOfFirstLineOfBlock())
+    writer.blankLineIfLastNot();
 }

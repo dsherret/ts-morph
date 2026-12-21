@@ -1,7 +1,9 @@
-import { errors, Memoize, StandardizedFilePath, ts } from "@ts-morph/common";
+import { errors, StandardizedFilePath, ts } from "@ts-morph/common";
 import { ProjectContext } from "../../../ProjectContext";
 import { SourceFile } from "../../ast";
 import { TextSpan } from "./TextSpan";
+
+const NO_MARK_IN_PROJECT_OPTIONS = { markInProject: false, scriptKind: undefined } as const;
 
 /**
  * Represents an item in a call hierarchy.
@@ -13,16 +15,17 @@ export class CallHierarchyItem {
   readonly #compilerObject: ts.CallHierarchyItem;
   /** @internal */
   readonly #sourceFile: SourceFile;
+  /** @internal */
+  #span: TextSpan | undefined;
+  /** @internal */
+  #selectionSpan: TextSpan | undefined;
 
   /** @private */
   constructor(context: ProjectContext, compilerObject: ts.CallHierarchyItem) {
     this.#context = context;
     this.#compilerObject = compilerObject;
     this.#sourceFile = context.compilerFactory
-      .addOrGetSourceFileFromFilePath(context.fileSystemWrapper.getStandardizedAbsolutePath(compilerObject.file), {
-        markInProject: false,
-        scriptKind: undefined,
-      })!;
+      .addOrGetSourceFileFromFilePath(context.fileSystemWrapper.getStandardizedAbsolutePath(compilerObject.file), NO_MARK_IN_PROJECT_OPTIONS)!;
   }
 
   /** Gets the compiler call hierarchy item. */
@@ -83,16 +86,14 @@ export class CallHierarchyItem {
   /**
    * Gets the span enclosing this call hierarchy item.
    */
-  @Memoize
   getSpan(): TextSpan {
-    return new TextSpan(this.compilerObject.span);
+    return this.#span ??= new TextSpan(this.compilerObject.span);
   }
 
   /**
    * Gets the selection span of this call hierarchy item (ex. the declaration name).
    */
-  @Memoize
   getSelectionSpan(): TextSpan {
-    return new TextSpan(this.compilerObject.selectionSpan);
+    return this.#selectionSpan ??= new TextSpan(this.compilerObject.selectionSpan);
   }
 }
