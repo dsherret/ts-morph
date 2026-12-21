@@ -728,6 +728,7 @@ describe("ClassLikeDeclarationBase", () => {
     it("should insert all the properties of the structure", () => {
       const structure: OptionalKindAndTrivia<MakeRequired<GetAccessorDeclarationStructure>> = {
         decorators: [{ name: "dec" }],
+        hasOverrideKeyword: true,
         isAbstract: false,
         isStatic: true,
         name: "prop",
@@ -742,7 +743,7 @@ describe("ClassLikeDeclarationBase", () => {
         "class c {\n}",
         0,
         [structure],
-        "class c {\n    /** Test */\n    @dec\n    public static get prop<T>(param): number {\n"
+        "class c {\n    /** Test */\n    @dec\n    public static override get prop<T>(param): number {\n"
           + "        class C {\n        }\n\n        console.log('here');\n"
           + "    }\n}",
       );
@@ -794,6 +795,14 @@ describe("ClassLikeDeclarationBase", () => {
 
     it("should insert", () => {
       doTest("class c {\n    m1() {\n    }\n}", { name: "m2" }, "class c {\n    m1() {\n    }\n\n    get m2() {\n    }\n}");
+    });
+
+    it("should add with override modifier", () => {
+      doTest(
+        "abstract class c {\n}",
+        { scope: Scope.Protected, isAbstract: true, hasOverrideKeyword: true, name: "m2", returnType: "string" },
+        "abstract class c {\n    protected abstract override get m2(): string;\n}",
+      );
     });
   });
 
@@ -1005,6 +1014,7 @@ describe("ClassLikeDeclarationBase", () => {
     it("should insert all the properties of the structure", () => {
       const structure: OptionalKindAndTrivia<MakeRequired<SetAccessorDeclarationStructure>> = {
         decorators: [{ name: "dec" }],
+        hasOverrideKeyword: true,
         isAbstract: false,
         isStatic: true,
         name: "prop",
@@ -1019,7 +1029,7 @@ describe("ClassLikeDeclarationBase", () => {
         "class c {\n}",
         0,
         [structure],
-        "class c {\n    /** Test */\n    @dec\n    public static set prop<T>(param): number {\n"
+        "class c {\n    /** Test */\n    @dec\n    public static override set prop<T>(param): number {\n"
           + "        class C {\n        }\n\n        console.log('here');\n"
           + "    }\n}",
       );
@@ -1071,6 +1081,14 @@ describe("ClassLikeDeclarationBase", () => {
 
     it("should insert", () => {
       doTest("class c {\n    m1() {\n    }\n}", { name: "m2" }, "class c {\n    m1() {\n    }\n\n    set m2() {\n    }\n}");
+    });
+
+    it("should add with override modifier", () => {
+      doTest(
+        "abstract class c {\n}",
+        { scope: Scope.Protected, isAbstract: true, hasOverrideKeyword: true, name: "m2", parameters: [{ name: "value", type: "string" }] },
+        "abstract class c {\n    protected abstract override set m2(value: string);\n}",
+      );
     });
   });
 

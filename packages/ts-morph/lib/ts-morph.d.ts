@@ -3170,7 +3170,7 @@ export declare class ConstructorDeclaration extends ConstructorDeclarationBase<t
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ConstructorDeclaration>>;
 }
 
-declare const GetAccessorDeclarationBase: Constructor<ChildOrderableNode> & Constructor<TextInsertableNode> & Constructor<DecoratableNode> & Constructor<AbstractableNode> & Constructor<ScopedNode> & Constructor<StaticableNode> & Constructor<FunctionLikeDeclaration> & Constructor<BodyableNode> & Constructor<PropertyNamedNode> & typeof ClassElement;
+declare const GetAccessorDeclarationBase: Constructor<ChildOrderableNode> & Constructor<TextInsertableNode> & Constructor<OverrideableNode> & Constructor<DecoratableNode> & Constructor<AbstractableNode> & Constructor<ScopedNode> & Constructor<StaticableNode> & Constructor<FunctionLikeDeclaration> & Constructor<BodyableNode> & Constructor<PropertyNamedNode> & typeof ClassElement;
 
 export declare class GetAccessorDeclaration extends GetAccessorDeclarationBase<ts.GetAccessorDeclaration> {
   /**
@@ -3249,7 +3249,7 @@ export declare class PropertyDeclaration extends PropertyDeclarationBase<ts.Prop
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.PropertyDeclaration>>;
 }
 
-declare const SetAccessorDeclarationBase: Constructor<ChildOrderableNode> & Constructor<TextInsertableNode> & Constructor<DecoratableNode> & Constructor<AbstractableNode> & Constructor<ScopedNode> & Constructor<StaticableNode> & Constructor<FunctionLikeDeclaration> & Constructor<BodyableNode> & Constructor<PropertyNamedNode> & typeof ClassElement;
+declare const SetAccessorDeclarationBase: Constructor<ChildOrderableNode> & Constructor<TextInsertableNode> & Constructor<OverrideableNode> & Constructor<DecoratableNode> & Constructor<AbstractableNode> & Constructor<ScopedNode> & Constructor<StaticableNode> & Constructor<FunctionLikeDeclaration> & Constructor<BodyableNode> & Constructor<PropertyNamedNode> & typeof ClassElement;
 
 export declare class SetAccessorDeclaration extends SetAccessorDeclarationBase<ts.SetAccessorDeclaration> {
   /**
@@ -11561,7 +11561,7 @@ export interface ConstructorDeclarationOverloadStructure extends Structure, Cons
 interface ConstructorDeclarationOverloadSpecificStructure extends KindedStructure<StructureKind.ConstructorOverload> {
 }
 
-export interface GetAccessorDeclarationStructure extends Structure, GetAccessorDeclarationSpecificStructure, PropertyNamedNodeStructure, StaticableNodeStructure, DecoratableNodeStructure, AbstractableNodeStructure, ScopedNodeStructure, FunctionLikeDeclarationStructure {
+export interface GetAccessorDeclarationStructure extends Structure, GetAccessorDeclarationSpecificStructure, PropertyNamedNodeStructure, StaticableNodeStructure, DecoratableNodeStructure, AbstractableNodeStructure, ScopedNodeStructure, FunctionLikeDeclarationStructure, OverrideableNodeStructure {
 }
 
 interface GetAccessorDeclarationSpecificStructure extends KindedStructure<StructureKind.GetAccessor> {
@@ -11587,7 +11587,7 @@ interface PropertyDeclarationSpecificStructure extends KindedStructure<Structure
   hasAccessorKeyword?: boolean;
 }
 
-export interface SetAccessorDeclarationStructure extends Structure, SetAccessorDeclarationSpecificStructure, PropertyNamedNodeStructure, StaticableNodeStructure, DecoratableNodeStructure, AbstractableNodeStructure, ScopedNodeStructure, FunctionLikeDeclarationStructure {
+export interface SetAccessorDeclarationStructure extends Structure, SetAccessorDeclarationSpecificStructure, PropertyNamedNodeStructure, StaticableNodeStructure, DecoratableNodeStructure, AbstractableNodeStructure, ScopedNodeStructure, FunctionLikeDeclarationStructure, OverrideableNodeStructure {
 }
 
 interface SetAccessorDeclarationSpecificStructure extends KindedStructure<StructureKind.SetAccessor> {
@@ -11984,6 +11984,8 @@ export declare const Structure: {
       readonly isGetAccessor: (structure: unknown) => structure is GetAccessorDeclarationStructure;
       /** Gets if the provided structure is a StaticableNodeStructure. */
       readonly isStaticable: <T>(structure: T) => structure is T & StaticableNodeStructure;
+      /** Gets if the provided structure is a OverrideableNodeStructure. */
+      readonly isOverrideable: <T>(structure: T) => structure is T & OverrideableNodeStructure;
       /** Gets if the provided structure is a ImportAttributeStructure. */
       readonly isImportAttribute: (structure: unknown) => structure is ImportAttributeStructure;
       /** Gets if the provided structure is a ImportAttributeNamedNodeStructure. */
@@ -12024,8 +12026,6 @@ export declare const Structure: {
       readonly isMethodDeclarationOverload: (structure: unknown) => structure is MethodDeclarationOverloadStructure;
       /** Gets if the provided structure is a QuestionTokenableNodeStructure. */
       readonly isQuestionTokenable: <T>(structure: T) => structure is T & QuestionTokenableNodeStructure;
-      /** Gets if the provided structure is a OverrideableNodeStructure. */
-      readonly isOverrideable: <T>(structure: T) => structure is T & OverrideableNodeStructure;
       /** Gets if the provided structure is a MethodDeclarationStructure. */
       readonly isMethod: (structure: unknown) => structure is MethodDeclarationStructure;
       /** Gets if the provided structure is a MethodSignatureStructure. */
