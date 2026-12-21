@@ -211,4 +211,12 @@ export const kindToWrapperMappings: { [key: number]: unknown } = {
   [SyntaxKind.UnknownKeyword]: compiler.Node,
   [SyntaxKind.VoidExpression]: compiler.VoidExpression,
   [SyntaxKind.VoidKeyword]: compiler.Node,
+  // unwrapped nodes
+  [SyntaxKind.JsxAttributes]: compiler.Node,
+  [SyntaxKind.MissingDeclaration]: compiler.Node,
+  [SyntaxKind.NamespaceExportDeclaration]: compiler.Statement,
+  [SyntaxKind.NotEmittedTypeElement]: compiler.TypeElement,
+  [SyntaxKind.SemicolonClassElement]: compiler.ClassElement,
+  [SyntaxKind.SyntheticExpression]: compiler.Expression,
+  [SyntaxKind.TemplateLiteralTypeSpan]: compiler.TypeNode,
 };

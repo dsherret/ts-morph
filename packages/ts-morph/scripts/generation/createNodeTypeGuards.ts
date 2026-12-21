@@ -13,6 +13,7 @@
  */
 import { tsMorph } from "../deps.ts";
 import { Mixin, TsInspector, TsMorphInspector, WrappedNode } from "../inspectors/mod.ts";
+import { baseWrapperNames, getWrappedNodeType } from "./createKindToNodeMappings.ts";
 
 // todo: this should be cleaned up as it's a mess
 
@@ -73,7 +74,7 @@ export function createNodeTypeGuards(inspector: TsMorphInspector, tsInspector: T
           if (method.syntaxKinds.length === 0)
             throw new Error(`For some reason ${method.name} had no syntax kinds.`);
 
-          // keyword types and TemplateLiteralTypeSpan do not have TypeNode wrapper subclasses,
+          // keyword types do not have TypeNode wrapper subclasses,
           // and VoidKeyword also appears as the operator token of a VoidExpression
           const fallback = method.name === "TypeNode"
             ? "node != null && ts.isTypeNode(node.compilerNode) && node.compilerNode.parent?.kind !== SyntaxKind.VoidExpression"
@@ -97,15 +98,9 @@ export function createNodeTypeGuards(inspector: TsMorphInspector, tsInspector: T
   updateHasStructure();
 
   function getNodeType(method: MethodInfo) {
-    if (isToken())
-      return `compiler.Node<ts.Token<SyntaxKind.${method.syntaxKinds[0]}>>`;
+    if (!method.isMixin && method.syntaxKinds.length === 1 && method.name !== method.wrapperName)
+      return getWrappedNodeType(tsInspector, method.wrapperName, method.syntaxKinds[0]);
     return `compiler.${method.wrapperName}` + (method.isMixin ? ` & compiler.${method.name}ExtensionType & T` : "");
-
-    function isToken() {
-      if (method.wrapperName !== "Node" || method.syntaxKinds.length !== 1)
-        return false;
-      return tsInspector.isTokenKind(tsInspector.getSyntaxKindForName(method.syntaxKinds[0]));
-    }
   }
 
   function getMethodInfos() {
@@ -120,8 +115,7 @@ export function createNodeTypeGuards(inspector: TsMorphInspector, tsInspector: T
       fillMixinable(node, node);
     }
 
-    const allowedBaseNames = ["Node", "Expression"];
-    for (const kindToWrapperMapping of kindToWrapperMappings.filter(v => allowedBaseNames.indexOf(v.wrapperName) >= 0)) {
+    for (const kindToWrapperMapping of kindToWrapperMappings.filter(v => baseWrapperNames.has(v.wrapperName))) {
       for (const syntaxKindName of kindToWrapperMapping.syntaxKindNames) {
         methodInfos.set(syntaxKindName, {
           name: syntaxKindName,

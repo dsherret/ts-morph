@@ -9,6 +9,15 @@ import { hasDescendantBaseType } from "../common/mod.ts";
 import { tsMorph } from "../deps.ts";
 import { TsInspector, TsMorphInspector } from "../inspectors/mod.ts";
 
+export const baseWrapperNames = new Set([
+  "Node",
+  "Expression",
+  "TypeNode",
+  "Statement",
+  "ClassElement",
+  "TypeElement",
+]);
+
 export function createKindToNodeMappings(inspector: TsMorphInspector, tsInspector: TsInspector) {
   const project = inspector.getProject();
   const kindToNodeMappingsFile = project.getSourceFileOrThrow("kindToNodeMappings.generated.ts");
@@ -63,7 +72,7 @@ export function createKindToNodeMappings(inspector: TsMorphInspector, tsInspecto
           addingProperties.push({
             kind: tsMorph.StructureKind.PropertySignature,
             name: `[SyntaxKind.${possibleKindName}]`,
-            type: getNodeType(mapping.wrapperName, kindName),
+            type: getWrappedNodeType(tsInspector, mapping.wrapperName, kindName),
           });
         }
       }
@@ -72,18 +81,6 @@ export function createKindToNodeMappings(inspector: TsMorphInspector, tsInspecto
     newInterface.properties = addingProperties;
 
     return newInterface;
-
-    function getNodeType(wrapperName: string, syntaxKindName: string) {
-      if (isToken())
-        return `compiler.Node<ts.Token<SyntaxKind.${syntaxKindName}>>`;
-      return `compiler.${wrapperName}`;
-
-      function isToken() {
-        if (wrapperName !== "Node")
-          return false;
-        return tsInspector.isTokenKind(tsInspector.getSyntaxKindForName(syntaxKindName));
-      }
-    }
   }
 
   function withDefaultIndexSignature(interfaceStructure: tsMorph.InterfaceDeclarationStructure) {
@@ -94,4 +91,16 @@ export function createKindToNodeMappings(inspector: TsMorphInspector, tsInspecto
     }, ...interfaceStructure.indexSignatures ?? []];
     return interfaceStructure;
   }
+}
+
+export function getWrappedNodeType(tsInspector: TsInspector, wrapperName: string, syntaxKindName: string) {
+  const kind = tsInspector.getSyntaxKindForName(syntaxKindName);
+  if (tsInspector.isTokenKind(kind)) {
+    if (wrapperName === "Node")
+      return `compiler.Node<ts.Token<SyntaxKind.${syntaxKindName}>>`;
+    return `compiler.${wrapperName}`;
+  }
+  if (baseWrapperNames.has(wrapperName))
+    return `compiler.${wrapperName}<ts.${syntaxKindName}>`;
+  return `compiler.${wrapperName}`;
 }

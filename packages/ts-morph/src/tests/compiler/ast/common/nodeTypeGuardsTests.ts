@@ -8,6 +8,7 @@ import {
   BodyableNode,
   CallExpression,
   ClassDeclaration,
+  ClassElement,
   ClassStaticBlockDeclaration,
   EnumDeclaration,
   ExportedDeclarations,
@@ -22,9 +23,12 @@ import {
   ReturnStatement,
   Statement,
   TypeAliasDeclaration,
+  TypeElement,
+  TypeNode,
   VariableStatement,
 } from "../../../../compiler";
 import { ClassDeclarationStructure, StructureKind, Structures } from "../../../../structures";
+import { createWrappedNode } from "../../../../utils/compiler/createWrappedNode";
 import { getInfoFromText } from "../../testHelpers";
 
 describe("Node", () => {
@@ -491,6 +495,73 @@ describe("Node", () => {
       expect(Node.isTypeNode(voidToken)).to.be.false;
       if (Node.isVoidKeyword(voidToken))
         assert<IsExact<typeof voidToken, Node<ts.Token<SyntaxKind.VoidKeyword>>>>(true);
+    });
+  });
+
+  describe("unwrapped AST node guards", () => {
+    it("should narrow JsxAttributes, TemplateLiteralTypeSpan, SemicolonClassElement, NamespaceExportDeclaration, MissingDeclaration, NotEmittedTypeElement, and SyntheticExpression", () => {
+      const { sourceFile: jsxFile } = getInfoFromText(`<div a="1" />`, { isJsx: true });
+      const jsxAttrs: Node | undefined = jsxFile.getFirstDescendantByKind(SyntaxKind.JsxAttributes);
+      expect(Node.isJsxAttributes(jsxAttrs)).to.be.true;
+      expect(Node.isJsxAttributes(undefined)).to.be.false;
+      expect(Node.isJsxAttributes(jsxFile)).to.be.false;
+      expect(Node.isExpression(jsxAttrs)).to.be.false;
+      if (Node.isJsxAttributes(jsxAttrs))
+        assert<IsExact<typeof jsxAttrs, Node<ts.JsxAttributes>>>(true);
+
+      const { sourceFile: templateFile } = getInfoFromText("type T = `a${string}`;");
+      const span: Node | undefined = templateFile.getFirstDescendantByKind(SyntaxKind.TemplateLiteralTypeSpan);
+      expect(Node.isTemplateLiteralTypeSpan(span)).to.be.true;
+      expect(Node.isTemplateLiteralTypeSpan(undefined)).to.be.false;
+      expect(Node.isTemplateLiteralTypeSpan(templateFile)).to.be.false;
+      expect(Node.isTypeNode(span)).to.be.true;
+      if (Node.isTemplateLiteralTypeSpan(span))
+        assert<IsExact<typeof span, TypeNode<ts.TemplateLiteralTypeSpan>>>(true);
+
+      const { sourceFile: classFile } = getInfoFromText("class C { ; }");
+      const semi: Node | undefined = classFile.getFirstDescendantByKind(SyntaxKind.SemicolonClassElement);
+      expect(Node.isSemicolonClassElement(semi)).to.be.true;
+      expect(Node.isSemicolonClassElement(undefined)).to.be.false;
+      expect(Node.isSemicolonClassElement(classFile)).to.be.false;
+      if (Node.isSemicolonClassElement(semi))
+        assert<IsExact<typeof semi, ClassElement<ts.SemicolonClassElement>>>(true);
+
+      const { sourceFile: nsExportFile } = getInfoFromText("export as namespace Foo;");
+      const nsExport: Node | undefined = nsExportFile.getFirstDescendantByKind(SyntaxKind.NamespaceExportDeclaration);
+      expect(Node.isNamespaceExportDeclaration(nsExport)).to.be.true;
+      expect(Node.isNamespaceExportDeclaration(undefined)).to.be.false;
+      expect(Node.isNamespaceExportDeclaration(nsExportFile)).to.be.false;
+      expect(Node.isStatement(nsExport)).to.be.true;
+      expect(Node.isChildOrderable(nsExport)).to.be.true;
+      if (Node.isNamespaceExportDeclaration(nsExport))
+        assert<IsExact<typeof nsExport, Statement<ts.NamespaceExportDeclaration>>>(true);
+
+      const { sourceFile: missingFile } = getInfoFromText("@dec\n");
+      const missingDecl: Node | undefined = missingFile.getFirstDescendantByKind(SyntaxKind.MissingDeclaration);
+      expect(Node.isMissingDeclaration(missingDecl)).to.be.true;
+      expect(Node.isMissingDeclaration(undefined)).to.be.false;
+      expect(Node.isMissingDeclaration(missingFile)).to.be.false;
+      if (Node.isMissingDeclaration(missingDecl))
+        assert<IsExact<typeof missingDecl, Node<ts.MissingDeclaration>>>(true);
+
+      const notEmitted: Node | undefined = createWrappedNode(ts.factory.createNotEmittedTypeElement(), { sourceFile: templateFile.compilerNode });
+      expect(Node.isNotEmittedTypeElement(notEmitted)).to.be.true;
+      expect(Node.isNotEmittedTypeElement(undefined)).to.be.false;
+      expect(Node.isNotEmittedTypeElement(templateFile)).to.be.false;
+      expect(Node.isTypeElement(notEmitted)).to.be.true;
+      if (Node.isNotEmittedTypeElement(notEmitted))
+        assert<IsExact<typeof notEmitted, TypeElement<ts.NotEmittedTypeElement>>>(true);
+
+      const syntheticExpr: Node | undefined = createWrappedNode(
+        { kind: SyntaxKind.SyntheticExpression } as ts.SyntheticExpression,
+        { sourceFile: templateFile.compilerNode },
+      );
+      expect(Node.isSyntheticExpression(syntheticExpr)).to.be.true;
+      expect(Node.isSyntheticExpression(undefined)).to.be.false;
+      expect(Node.isSyntheticExpression(templateFile)).to.be.false;
+      expect(Node.isExpression(syntheticExpr)).to.be.true;
+      if (Node.isSyntheticExpression(syntheticExpr))
+        assert<IsExact<typeof syntheticExpr, Expression<ts.SyntheticExpression>>>(true);
     });
   });
 });

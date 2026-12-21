@@ -2629,6 +2629,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       case SyntaxKind.PropertySignature:
       case SyntaxKind.ReturnStatement:
       case SyntaxKind.SetAccessor:
+      case SyntaxKind.NamespaceExportDeclaration:
       case SyntaxKind.SwitchStatement:
       case SyntaxKind.ThrowStatement:
       case SyntaxKind.TryStatement:
@@ -2801,6 +2802,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       case SyntaxKind.StringKeyword:
       case SyntaxKind.SymbolKeyword:
       case SyntaxKind.UndefinedKeyword:
+      case SyntaxKind.SyntheticExpression:
       case SyntaxKind.ArrayLiteralExpression:
       case SyntaxKind.ArrowFunction:
       case SyntaxKind.AsExpression:
@@ -3339,6 +3341,8 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     }
   }
 
+  /** Gets if the node is a JsxAttributes. */
+  static readonly isJsxAttributes: (node: compiler.Node | undefined) => node is compiler.Node<ts.JsxAttributes> = createKindGuard(SyntaxKind.JsxAttributes);
   /** Gets if the node is a JsxClosingElement. */
   static readonly isJsxClosingElement: (node: compiler.Node | undefined) => node is compiler.JsxClosingElement = createKindGuard(SyntaxKind.JsxClosingElement);
   /** Gets if the node is a JsxClosingFragment. */
@@ -3510,6 +3514,8 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isMethodDeclaration: (node: compiler.Node | undefined) => node is compiler.MethodDeclaration = createKindGuard(SyntaxKind.MethodDeclaration);
   /** Gets if the node is a MethodSignature. */
   static readonly isMethodSignature: (node: compiler.Node | undefined) => node is compiler.MethodSignature = createKindGuard(SyntaxKind.MethodSignature);
+  /** Gets if the node is a MissingDeclaration. */
+  static readonly isMissingDeclaration: (node: compiler.Node | undefined) => node is compiler.Node<ts.MissingDeclaration> = createKindGuard(SyntaxKind.MissingDeclaration);
 
   /** Gets if the node is a ModifierableNode. */
   static isModifierable<T extends compiler.Node>(node: T | undefined): node is compiler.ModifierableNode & compiler.ModifierableNodeExtensionType & T {
@@ -3619,6 +3625,8 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isNamedTupleMember: (node: compiler.Node | undefined) => node is compiler.NamedTupleMember = createKindGuard(SyntaxKind.NamedTupleMember);
   /** Gets if the node is a NamespaceExport. */
   static readonly isNamespaceExport: (node: compiler.Node | undefined) => node is compiler.NamespaceExport = createKindGuard(SyntaxKind.NamespaceExport);
+  /** Gets if the node is a NamespaceExportDeclaration. */
+  static readonly isNamespaceExportDeclaration: (node: compiler.Node | undefined) => node is compiler.Statement<ts.NamespaceExportDeclaration> = createKindGuard(SyntaxKind.NamespaceExportDeclaration);
   /** Gets if the node is a NamespaceImport. */
   static readonly isNamespaceImport: (node: compiler.Node | undefined) => node is compiler.NamespaceImport = createKindGuard(SyntaxKind.NamespaceImport);
   /** Gets if the node is a NeverKeyword. */
@@ -3645,6 +3653,8 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isNoSubstitutionTemplateLiteral: (node: compiler.Node | undefined) => node is compiler.NoSubstitutionTemplateLiteral = createKindGuard(SyntaxKind.NoSubstitutionTemplateLiteral);
   /** Gets if the node is a NotEmittedStatement. */
   static readonly isNotEmittedStatement: (node: compiler.Node | undefined) => node is compiler.NotEmittedStatement = createKindGuard(SyntaxKind.NotEmittedStatement);
+  /** Gets if the node is a NotEmittedTypeElement. */
+  static readonly isNotEmittedTypeElement: (node: compiler.Node | undefined) => node is compiler.TypeElement<ts.NotEmittedTypeElement> = createKindGuard(SyntaxKind.NotEmittedTypeElement);
 
   /** Gets if the node is a NullLiteral. */
   static isNullLiteral(node: compiler.Node | undefined): node is compiler.NullLiteral {
@@ -3970,6 +3980,8 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     }
   }
 
+  /** Gets if the node is a SemicolonClassElement. */
+  static readonly isSemicolonClassElement: (node: compiler.Node | undefined) => node is compiler.ClassElement<ts.SemicolonClassElement> = createKindGuard(SyntaxKind.SemicolonClassElement);
   /** Gets if the node is a SemicolonToken. */
   static readonly isSemicolonToken: (node: compiler.Node | undefined) => node is compiler.Node<ts.Token<SyntaxKind.SemicolonToken>> = createKindGuard(SyntaxKind.SemicolonToken);
 
@@ -4012,6 +4024,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   /** Gets if the node is a Statement. */
   static isStatement(node: compiler.Node | undefined): node is compiler.Statement {
     switch (node?.getKind()) {
+      case SyntaxKind.NamespaceExportDeclaration:
       case SyntaxKind.Block:
       case SyntaxKind.BreakStatement:
       case SyntaxKind.ClassDeclaration:
@@ -4102,6 +4115,8 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isSymbolKeyword: (node: compiler.Node | undefined) => node is compiler.Expression = createKindGuard(SyntaxKind.SymbolKeyword);
   /** Gets if the node is a SyntaxList. */
   static readonly isSyntaxList: (node: compiler.Node | undefined) => node is compiler.SyntaxList = createKindGuard(SyntaxKind.SyntaxList);
+  /** Gets if the node is a SyntheticExpression. */
+  static readonly isSyntheticExpression: (node: compiler.Node | undefined) => node is compiler.Expression<ts.SyntheticExpression> = createKindGuard(SyntaxKind.SyntheticExpression);
   /** Gets if the node is a TaggedTemplateExpression. */
   static readonly isTaggedTemplateExpression: (node: compiler.Node | undefined) => node is compiler.TaggedTemplateExpression = createKindGuard(SyntaxKind.TaggedTemplateExpression);
   /** Gets if the node is a TemplateExpression. */
@@ -4114,6 +4129,8 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     return node?.getKind() === SyntaxKind.TemplateLiteralType;
   }
 
+  /** Gets if the node is a TemplateLiteralTypeSpan. */
+  static readonly isTemplateLiteralTypeSpan: (node: compiler.Node | undefined) => node is compiler.TypeNode<ts.TemplateLiteralTypeSpan> = createKindGuard(SyntaxKind.TemplateLiteralTypeSpan);
   /** Gets if the node is a TemplateMiddle. */
   static readonly isTemplateMiddle: (node: compiler.Node | undefined) => node is compiler.TemplateMiddle = createKindGuard(SyntaxKind.TemplateMiddle);
   /** Gets if the node is a TemplateSpan. */
@@ -4220,6 +4237,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   /** Gets if the node is a TypeElement. */
   static isTypeElement(node: compiler.Node | undefined): node is compiler.TypeElement {
     switch (node?.getKind()) {
+      case SyntaxKind.NotEmittedTypeElement:
       case SyntaxKind.CallSignature:
       case SyntaxKind.ConstructSignature:
       case SyntaxKind.IndexSignature:
@@ -4250,6 +4268,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   /** Gets if the node is a TypeNode. */
   static isTypeNode(node: compiler.Node | undefined): node is compiler.TypeNode {
     switch (node?.getKind()) {
+      case SyntaxKind.TemplateLiteralTypeSpan:
       case SyntaxKind.ArrayType:
       case SyntaxKind.ConditionalType:
       case SyntaxKind.ConstructorType:
