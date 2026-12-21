@@ -9987,6 +9987,11 @@ export declare class WithStatement extends WithStatementBase<ts.WithStatement> {
 export declare class ArrayTypeNode extends TypeNode<ts.ArrayTypeNode> {
   /** Gets the array type node's element type node. */
   getElementTypeNode(): TypeNode;
+  /**
+   * Sets the array type node's element type.
+   * @param textOrWriterFunction - Text or writer function to set the element type with.
+   */
+  setElementType(textOrWriterFunction: string | WriterFunction): this;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.ArrayTypeNode>;
   /** @inheritdoc **/
@@ -10001,11 +10006,21 @@ export declare class ConditionalTypeNode extends TypeNode<ts.ConditionalTypeNode
    */
   getCheckType(): TypeNode<ts.TypeNode>;
   /**
+   * Sets the conditional type node's check type.
+   * @param textOrWriterFunction - Text or writer function to set the check type with.
+   */
+  setCheckType(textOrWriterFunction: string | WriterFunction): this;
+  /**
    * Gets the conditional type node's extends type.
    *
    * Ex. In `CheckType extends ExtendsType ? TrueType : FalseType` returns `ExtendsType`.
    */
   getExtendsType(): TypeNode<ts.TypeNode>;
+  /**
+   * Sets the conditional type node's extends type.
+   * @param textOrWriterFunction - Text or writer function to set the extends type with.
+   */
+  setExtendsType(textOrWriterFunction: string | WriterFunction): this;
   /**
    * Gets the conditional type node's true type.
    *
@@ -10013,11 +10028,21 @@ export declare class ConditionalTypeNode extends TypeNode<ts.ConditionalTypeNode
    */
   getTrueType(): TypeNode<ts.TypeNode>;
   /**
+   * Sets the conditional type node's true type.
+   * @param textOrWriterFunction - Text or writer function to set the true type with.
+   */
+  setTrueType(textOrWriterFunction: string | WriterFunction): this;
+  /**
    * Gets the conditional type node's false type.
    *
    * Ex. In `CheckType extends ExtendsType ? TrueType : FalseType` returns `FalseType`.
    */
   getFalseType(): TypeNode<ts.TypeNode>;
+  /**
+   * Sets the conditional type node's false type.
+   * @param textOrWriterFunction - Text or writer function to set the false type with.
+   */
+  setFalseType(textOrWriterFunction: string | WriterFunction): this;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.ConditionalTypeNode>;
   /** @inheritdoc **/
@@ -10105,11 +10130,21 @@ export declare class IndexedAccessTypeNode extends TypeNode<ts.IndexedAccessType
    */
   getObjectTypeNode(): TypeNode;
   /**
+   * Sets the indexed access type node's object type.
+   * @param textOrWriterFunction - Text or writer function to set the object type with.
+   */
+  setObjectType(textOrWriterFunction: string | WriterFunction): this;
+  /**
    * Gets the indexed access type node's index type node.
    *
    * This is `"myIndex"` in `MyObjectType["myIndex"]`.
    */
   getIndexTypeNode(): TypeNode;
+  /**
+   * Sets the indexed access type node's index type.
+   * @param textOrWriterFunction - Text or writer function to set the index type with.
+   */
+  setIndexType(textOrWriterFunction: string | WriterFunction): this;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.IndexedAccessTypeNode>;
   /** @inheritdoc **/
@@ -10267,6 +10302,11 @@ export declare class NamedTupleMember extends NamedTupleMemberBase<ts.NamedTuple
 export declare class OptionalTypeNode extends TypeNode<ts.OptionalTypeNode> {
   /** Gets the optional type node's inner type. */
   getTypeNode(): TypeNode<ts.TypeNode>;
+  /**
+   * Sets the optional type node's inner type.
+   * @param textOrWriterFunction - Text or writer function to set the type with.
+   */
+  setType(textOrWriterFunction: string | WriterFunction): this;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.OptionalTypeNode>;
   /** @inheritdoc **/
@@ -10290,6 +10330,11 @@ export declare class ParenthesizedTypeNode extends TypeNode<ts.ParenthesizedType
 export declare class RestTypeNode extends TypeNode<ts.RestTypeNode> {
   /** Gets the rest type node's inner type. */
   getTypeNode(): TypeNode<ts.TypeNode>;
+  /**
+   * Sets the rest type node's inner type.
+   * @param textOrWriterFunction - Text or writer function to set the type with.
+   */
+  setType(textOrWriterFunction: string | WriterFunction): this;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.RestTypeNode>;
   /** @inheritdoc **/
@@ -10427,8 +10472,18 @@ export declare class NodeWithTypeArguments<T extends ts.NodeWithTypeArguments = 
 export declare class TypeOperatorTypeNode extends TypeNode<ts.TypeOperatorNode> {
   /** Gets the operator of the type node. */
   getOperator(): SyntaxKind.KeyOfKeyword | SyntaxKind.ReadonlyKeyword | SyntaxKind.UniqueKeyword;
+  /**
+   * Sets the operator of the type node.
+   * @param operator - Type operator syntax kind (`SyntaxKind.KeyOfKeyword`, `SyntaxKind.UniqueKeyword`, or `SyntaxKind.ReadonlyKeyword`).
+   */
+  setOperator(operator: SyntaxKind.KeyOfKeyword | SyntaxKind.UniqueKeyword | SyntaxKind.ReadonlyKeyword): this;
   /** Gets the node within the type operator. */
   getTypeNode(): TypeNode;
+  /**
+   * Sets the type within the type operator.
+   * @param textOrWriterFunction - Text or writer function to set the type with.
+   */
+  setType(textOrWriterFunction: string | WriterFunction): this;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.TypeOperatorNode>;
   /** @inheritdoc **/
@@ -10505,16 +10560,33 @@ export declare class TypeParameterDeclaration extends TypeParameterDeclarationBa
 export declare class TypePredicateNode extends TypeNode<ts.TypePredicateNode> {
   /** Gets the parameter name node */
   getParameterNameNode(): Identifier | ThisTypeNode;
+  /**
+   * Sets the parameter name (an identifier or `"this"`).
+   * @param name - Parameter name to set.
+   */
+  setParameterName(name: string): this;
   /** Gets if the type predicate has an `asserts` modifier (ex. `asserts condition`). */
   hasAssertsModifier(): boolean;
   /** Gets the asserts modifier if it exists. */
   getAssertsModifier(): Node<ts.AssertsKeyword> | undefined;
   /** Gets the asserts modifier if it exists or throws otherwise. */
   getAssertsModifierOrThrow(message?: string | (() => string)): Node<ts.AssertsKeyword>;
+  /**
+   * Sets whether the type predicate has an `asserts` modifier.
+   * @param value - True to add `asserts`, false to remove it.
+   */
+  setHasAssertsModifier(value: boolean): this;
   /** Gets the type name if it exists or returns undefined when it asserts a condition. */
   getTypeNode(): TypeNode | undefined;
   /** Gets the type name if it exists or throws when it asserts a condition. */
   getTypeNodeOrThrow(message?: string | (() => string)): TypeNode;
+  /**
+   * Sets the type of the type predicate, adding `is <type>` if the predicate currently only asserts a condition.
+   * @param textOrWriterFunction - Text or writer function to set the type with.
+   */
+  setType(textOrWriterFunction: string | WriterFunction): this;
+  /** Removes the `is <type>` clause from an `asserts` type predicate. */
+  removeType(): this;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.TypePredicateNode>;
   /** @inheritdoc **/
@@ -10524,6 +10596,11 @@ export declare class TypePredicateNode extends TypeNode<ts.TypePredicateNode> {
 export declare class TypeQueryNode extends NodeWithTypeArguments<ts.TypeQueryNode> {
   /** Gets the expression name. */
   getExprName(): EntityName;
+  /**
+   * Sets the expression name.
+   * @param textOrWriterFunction - Text or writer function to set the expression name with.
+   */
+  setExprName(textOrWriterFunction: string | WriterFunction): this;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.TypeQueryNode>;
   /** @inheritdoc **/
@@ -10533,6 +10610,11 @@ export declare class TypeQueryNode extends NodeWithTypeArguments<ts.TypeQueryNod
 export declare class TypeReferenceNode extends NodeWithTypeArguments<ts.TypeReferenceNode> {
   /** Gets the type name. */
   getTypeName(): EntityName;
+  /**
+   * Sets the type name.
+   * @param textOrWriterFunction - Text or writer function to set the type name with.
+   */
+  setTypeName(textOrWriterFunction: string | WriterFunction): this;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.TypeReferenceNode>;
   /** @inheritdoc **/
