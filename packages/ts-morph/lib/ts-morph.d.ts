@@ -12481,6 +12481,14 @@ export declare class Type<TType extends ts.Type = ts.Type> {
    */
   getApparentProperty(name: string): Symbol | undefined;
   getApparentProperty(findFunction: (declaration: Symbol) => boolean): Symbol | undefined;
+  /**
+   * Gets the discriminant properties of a union type.
+   *
+   * Returns an empty array if this is not a union type or has no discriminant properties.
+   * For nullable unions (ex. `Shape | undefined`), call `getNonNullableType().getDiscriminantProperties()`
+   * to inspect the non-nullable constituents.
+   */
+  getDiscriminantProperties(): Symbol[];
   /** Gets if the type is possibly null or undefined. */
   isNullable(): boolean;
   /** Gets the non-nullable type. */

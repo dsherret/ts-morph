@@ -109,6 +109,7 @@ const intersectionTypes = type.getIntersectionTypes();
 
 ```ts
 const unionTypes = type.getUnionTypes();
+const discriminantProperties = type.getDiscriminantProperties();
 ```
 
 ### Properties
