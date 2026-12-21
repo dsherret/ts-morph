@@ -1,4 +1,4 @@
-import { errors, FileUtils, matchGlobs, ModuleResolutionKind, ObjectUtils, StandardizedFilePath } from "@ts-morph/common";
+import { errors, FileUtils, matchGlobs, ModuleResolutionKind, StandardizedFilePath } from "@ts-morph/common";
 import { ResolveModuleSpecifierOptions, SourceFile, SourceFileCopyOptions, SourceFileMoveOptions } from "../compiler";
 import { Project, SourceFileCreateOptions } from "../Project";
 import { ProjectContext } from "../ProjectContext";
@@ -11,7 +11,6 @@ import {
   isJsonOutputFile,
   isJsOutputFile,
   ModuleUtils,
-  setValueIfUndefined,
   updateInlineSourceMapSources,
   updateSourceMapSources,
 } from "../utils";
@@ -50,7 +49,19 @@ export class Directory {
   /** @internal */
   _setPathInternal(path: StandardizedFilePath) {
     this.#path = path;
-    this.#pathParts = path.split("/").filter(p => p.length > 0);
+    const pathParts: string[] = [];
+    let start = 0;
+    while (start < path.length) {
+      const slashIndex = path.indexOf("/", start);
+      if (slashIndex === -1) {
+        pathParts.push(path.substring(start));
+        break;
+      }
+      if (slashIndex > start)
+        pathParts.push(path.substring(start, slashIndex));
+      start = slashIndex + 1;
+    }
+    this.#pathParts = pathParts;
   }
 
   /** @internal */
@@ -102,7 +113,16 @@ export class Directory {
    * Gets the parent directory or throws if it doesn't exist or was never added to the project.
    */
   getParentOrThrow(message?: string | (() => string)) {
-    return errors.throwIfNullOrUndefined(this.getParent(), message ?? (() => `Parent directory of ${this.getPath()} does not exist or was never added.`));
+    const parent = this.getParent();
+    if (parent != null)
+      return parent;
+    throw new errors.InvalidOperationError(
+      message == null
+        ? `Parent directory of ${this.getPath()} does not exist or was never added.`
+        : typeof message === "string"
+        ? message
+        : message(),
+    );
   }
 
   /**
@@ -125,11 +145,15 @@ export class Directory {
    */
   getDirectoryOrThrow(condition: (directory: Directory) => boolean): Directory;
   getDirectoryOrThrow(pathOrCondition: string | ((directory: Directory) => boolean)) {
-    return errors.throwIfNullOrUndefined(this.getDirectory(pathOrCondition), () => {
-      if (typeof pathOrCondition === "string")
-        return `Could not find a directory at path '${this._context.fileSystemWrapper.getStandardizedAbsolutePath(pathOrCondition, this.getPath())}'.`;
-      return "Could not find child directory that matched condition.";
-    });
+    const directory = this.getDirectory(pathOrCondition);
+    if (directory != null)
+      return directory;
+    if (typeof pathOrCondition === "string") {
+      throw new errors.InvalidOperationError(
+        `Could not find a directory at path '${this._context.fileSystemWrapper.getStandardizedAbsolutePath(pathOrCondition, this.getPath())}'.`,
+      );
+    }
+    throw new errors.InvalidOperationError("Could not find child directory that matched condition.");
   }
 
   /**
@@ -150,7 +174,12 @@ export class Directory {
       return this._context.compilerFactory.getDirectoryFromCache(path);
     }
 
-    return this.getDirectories().find(pathOrCondition);
+    for (const dir of this._getDirectoriesIterator()) {
+      if (pathOrCondition(dir))
+        return dir;
+    }
+
+    return undefined;
   }
 
   /**
@@ -166,13 +195,14 @@ export class Directory {
   /** @internal */
   getSourceFileOrThrow(pathOrCondition: string | ((sourceFile: SourceFile) => boolean)): SourceFile;
   getSourceFileOrThrow(pathOrCondition: string | ((sourceFile: SourceFile) => boolean)) {
-    return errors.throwIfNullOrUndefined(this.getSourceFile(pathOrCondition), () => {
-      if (typeof pathOrCondition === "string") {
-        const absolutePath = this._context.fileSystemWrapper.getStandardizedAbsolutePath(pathOrCondition, this.getPath());
-        return `Could not find child source file at path '${absolutePath}'.`;
-      }
-      return "Could not find child source file that matched condition.";
-    });
+    const sourceFile = this.getSourceFile(pathOrCondition);
+    if (sourceFile != null)
+      return sourceFile;
+    if (typeof pathOrCondition === "string") {
+      const absolutePath = this._context.fileSystemWrapper.getStandardizedAbsolutePath(pathOrCondition, this.getPath());
+      throw new errors.InvalidOperationError(`Could not find child source file at path '${absolutePath}'.`);
+    }
+    throw new errors.InvalidOperationError("Could not find child source file that matched condition.");
   }
 
   /**
@@ -229,27 +259,20 @@ export class Directory {
   getSourceFiles(globPatterns: ReadonlyArray<string>): SourceFile[];
   getSourceFiles(globPatterns?: string | ReadonlyArray<string>): SourceFile[] {
     const { compilerFactory, fileSystemWrapper } = this._context;
-    const dir = this;
 
     if (typeof globPatterns === "string" || globPatterns instanceof Array) {
-      const finalGlobPatterns = typeof globPatterns === "string" ? [globPatterns] : globPatterns;
-      return Array.from(getFilteredSourceFiles(finalGlobPatterns));
-    } else {
-      return Array.from(this._getSourceFilesIterator());
+      const sourceFilePaths: StandardizedFilePath[] = [];
+      for (const sourceFile of this._getDescendantSourceFilesIterator())
+        sourceFilePaths.push(sourceFile.getFilePath());
+
+      const matchedPaths = matchGlobs(sourceFilePaths, globPatterns, this.getPath());
+      const result = new Array<SourceFile>(matchedPaths.length);
+      for (let i = 0; i < matchedPaths.length; i++)
+        result[i] = compilerFactory.getSourceFileFromCacheFromFilePath(fileSystemWrapper.getStandardizedAbsolutePath(matchedPaths[i]))!;
+      return result;
     }
 
-    function* getFilteredSourceFiles(globPatterns: ReadonlyArray<string>) {
-      const sourceFilePaths = Array.from(getSourceFilePaths());
-      const matchedPaths = matchGlobs(sourceFilePaths, globPatterns!, dir.getPath());
-
-      for (const matchedPath of matchedPaths)
-        yield compilerFactory.getSourceFileFromCacheFromFilePath(fileSystemWrapper.getStandardizedAbsolutePath(matchedPath))!;
-
-      function* getSourceFilePaths() {
-        for (const sourceFile of dir._getDescendantSourceFilesIterator())
-          yield sourceFile.getFilePath();
-      }
-    }
+    return Array.from(this._getSourceFilesIterator());
   }
 
   /** @internal */
@@ -287,7 +310,7 @@ export class Directory {
    * @internal
    */
   *_getDescendantDirectoriesIterator(): IterableIterator<Directory> {
-    for (const directory of this.getDirectories()) {
+    for (const directory of this._getDirectoriesIterator()) {
       yield directory;
       yield* directory._getDescendantDirectoriesIterator();
     }
@@ -299,17 +322,17 @@ export class Directory {
    * @returns The matched source files.
    */
   addSourceFilesAtPaths(fileGlobs: string | ReadonlyArray<string>): SourceFile[] {
-    fileGlobs = typeof fileGlobs === "string" ? [fileGlobs] : fileGlobs;
-    fileGlobs = fileGlobs.map(g => {
-      const isNegated = FileUtils.isNegatedGlob(g);
-      const pattern = isNegated ? g.slice(1) : g;
-      const resolved = FileUtils.pathIsAbsolute(pattern)
-        ? pattern
-        : FileUtils.pathJoin(this.getPath(), pattern);
-      return isNegated ? `!${resolved}` : resolved;
-    });
+    const dirPath = this.getPath();
+    let resolvedGlobs: string[];
+    if (typeof fileGlobs === "string")
+      resolvedGlobs = [resolveDirectoryGlob(dirPath, fileGlobs)];
+    else {
+      resolvedGlobs = new Array<string>(fileGlobs.length);
+      for (let i = 0; i < fileGlobs.length; i++)
+        resolvedGlobs[i] = resolveDirectoryGlob(dirPath, fileGlobs[i]);
+    }
 
-    return this._context.directoryCoordinator.addSourceFilesAtPaths(fileGlobs, { markInProject: this._isInProject() });
+    return this._context.directoryCoordinator.addSourceFilesAtPaths(resolvedGlobs, { markInProject: this._isInProject() });
   }
 
   /**
@@ -320,11 +343,11 @@ export class Directory {
    * @param options - Options.
    * @skipOrThrowCheck
    */
-  addDirectoryAtPathIfExists(relativeOrAbsoluteDirPath: string, options: DirectoryAddOptions = {}) {
+  addDirectoryAtPathIfExists(relativeOrAbsoluteDirPath: string, options?: DirectoryAddOptions) {
     const dirPath = this._context.fileSystemWrapper.getStandardizedAbsolutePath(relativeOrAbsoluteDirPath, this.getPath());
     return this._context.directoryCoordinator.addDirectoryAtPathIfExists(
       dirPath,
-      { ...options, markInProject: this._isInProject() },
+      options != null ? { ...options, markInProject: this._isInProject() } : { markInProject: this._isInProject() },
     );
   }
 
@@ -335,11 +358,11 @@ export class Directory {
    * @param relativeOrAbsoluteDirPath - Directory name or path to the directory that should be added.
    * @throws DirectoryNotFoundError if the directory does not exist.
    */
-  addDirectoryAtPath(relativeOrAbsoluteDirPath: string, options: DirectoryAddOptions = {}) {
+  addDirectoryAtPath(relativeOrAbsoluteDirPath: string, options?: DirectoryAddOptions) {
     const dirPath = this._context.fileSystemWrapper.getStandardizedAbsolutePath(relativeOrAbsoluteDirPath, this.getPath());
     return this._context.directoryCoordinator.addDirectoryAtPath(
       dirPath,
-      { ...options, markInProject: this._isInProject() },
+      options != null ? { ...options, markInProject: this._isInProject() } : { markInProject: this._isInProject() },
     );
   }
 
@@ -367,7 +390,11 @@ export class Directory {
     options?: SourceFileCreateOptions,
   ) {
     const filePath = this._context.fileSystemWrapper.getStandardizedAbsolutePath(relativeFilePath, this.getPath());
-    return this._context.compilerFactory.createSourceFile(filePath, sourceFileText || "", { ...(options || {}), markInProject: this._isInProject() });
+    return this._context.compilerFactory.createSourceFile(
+      filePath,
+      sourceFileText || "",
+      options != null ? { ...options, markInProject: this._isInProject() } : { markInProject: this._isInProject() },
+    );
   }
 
   /**
@@ -907,8 +934,13 @@ export class Directory {
    */
   async save() {
     await this._context.fileSystemWrapper.saveForDirectory(this.getPath());
-    const unsavedSourceFiles = this.getDescendantSourceFiles().filter(s => !s.isSaved());
-    await Promise.all(unsavedSourceFiles.map(s => s.save()));
+    const saveTasks: Promise<void>[] = [];
+    for (const sourceFile of this._getDescendantSourceFilesIterator()) {
+      if (!sourceFile.isSaved())
+        saveTasks.push(sourceFile.save());
+    }
+    if (saveTasks.length > 0)
+      await Promise.all(saveTasks);
   }
 
   /**
@@ -916,8 +948,10 @@ export class Directory {
    */
   saveSync() {
     this._context.fileSystemWrapper.saveForDirectorySync(this.getPath());
-    const unsavedSourceFiles = this.getDescendantSourceFiles().filter(s => !s.isSaved());
-    unsavedSourceFiles.forEach(s => s.saveSync());
+    for (const sourceFile of this._getDescendantSourceFilesIterator()) {
+      if (!sourceFile.isSaved())
+        sourceFile.saveSync();
+    }
   }
 
   /**
@@ -938,16 +972,13 @@ export class Directory {
   /** @internal */
   getRelativePathTo(sourceFileOrDir: SourceFile | Directory | string): string;
   getRelativePathTo(sourceFileDirOrPath: SourceFile | Directory | string) {
-    const thisDirectory = this;
-    return FileUtils.getRelativePathTo(this.getPath(), getPath());
-
-    function getPath() {
-      return sourceFileDirOrPath instanceof SourceFile
-        ? sourceFileDirOrPath.getFilePath()
-        : sourceFileDirOrPath instanceof Directory
-        ? sourceFileDirOrPath.getPath()
-        : thisDirectory._context.fileSystemWrapper.getStandardizedAbsolutePath(sourceFileDirOrPath, thisDirectory.getPath());
-    }
+    const thisDirPath = this.getPath();
+    const targetPath = sourceFileDirOrPath instanceof SourceFile
+      ? sourceFileDirOrPath.getFilePath()
+      : sourceFileDirOrPath instanceof Directory
+      ? sourceFileDirOrPath.getPath()
+      : this._context.fileSystemWrapper.getStandardizedAbsolutePath(sourceFileDirOrPath, thisDirPath);
+    return FileUtils.getRelativePathTo(thisDirPath, targetPath);
   }
 
   /**
@@ -970,54 +1001,18 @@ export class Directory {
   getRelativePathAsModuleSpecifierTo(sourceFileOrDir: SourceFile | Directory | string): string;
   getRelativePathAsModuleSpecifierTo(sourceFileDirOrFilePath: SourceFile | Directory | string) {
     const moduleResolution = this._context.program.getEmitModuleResolutionKind();
-    const thisDirectory = this;
-    const moduleSpecifier = ModuleUtils.removeFileExtension(FileUtils.getRelativePathTo(this.getPath(), getPath()));
+    const thisDirPath = this.getPath();
+    const targetPath = sourceFileDirOrFilePath instanceof SourceFile
+      ? getModuleSpecifierFilePath(thisDirPath, sourceFileDirOrFilePath.getFilePath(), moduleResolution)
+      : sourceFileDirOrFilePath instanceof Directory
+      ? getModuleSpecifierDirectoryPath(this, sourceFileDirOrFilePath, moduleResolution)
+      : getModuleSpecifierFilePath(
+        thisDirPath,
+        this._context.fileSystemWrapper.getStandardizedAbsolutePath(sourceFileDirOrFilePath, thisDirPath),
+        moduleResolution,
+      );
+    const moduleSpecifier = ModuleUtils.removeFileExtension(FileUtils.getRelativePathTo(thisDirPath, targetPath));
     return moduleSpecifier.startsWith("../") ? moduleSpecifier : "./" + moduleSpecifier;
-
-    function getPath() {
-      return sourceFileDirOrFilePath instanceof SourceFile
-        ? getPathForSourceFile(sourceFileDirOrFilePath)
-        : sourceFileDirOrFilePath instanceof Directory
-        ? getPathForDirectory(sourceFileDirOrFilePath)
-        : getPathForFilePath(thisDirectory._context.fileSystemWrapper.getStandardizedAbsolutePath(sourceFileDirOrFilePath, thisDirectory.getPath()));
-
-      function getPathForSourceFile(sourceFile: SourceFile) {
-        return getPathForFilePath(sourceFile.getFilePath());
-      }
-
-      function getPathForDirectory(dir: Directory) {
-        switch (moduleResolution) {
-          case ModuleResolutionKind.Node10:
-            if (dir === thisDirectory)
-              return FileUtils.pathJoin(dir.getPath(), "index.ts");
-            return dir.getPath();
-          case ModuleResolutionKind.Classic:
-          case ModuleResolutionKind.Node16:
-          case ModuleResolutionKind.NodeNext:
-          case ModuleResolutionKind.Bundler:
-            return FileUtils.pathJoin(dir.getPath(), "index.ts");
-          default:
-            return errors.throwNotImplementedForNeverValueError(moduleResolution);
-        }
-      }
-
-      function getPathForFilePath(filePath: StandardizedFilePath) {
-        const dirPath = FileUtils.getDirPath(filePath);
-        switch (moduleResolution) {
-          case ModuleResolutionKind.Node10:
-            if (dirPath === thisDirectory.getPath())
-              return filePath;
-            return filePath.replace(/\/index?(\.d\.ts|\.ts|\.js)$/i, "") as StandardizedFilePath;
-          case ModuleResolutionKind.Classic:
-          case ModuleResolutionKind.Node16:
-          case ModuleResolutionKind.NodeNext:
-          case ModuleResolutionKind.Bundler:
-            return filePath;
-          default:
-            return errors.throwNotImplementedForNeverValueError(moduleResolution);
-        }
-      }
-    }
   }
 
   /**
@@ -1054,9 +1049,15 @@ export class Directory {
     message?: string | (() => string),
   ): SourceFile {
     const parsed = ModuleUtils.parseResolveModuleSpecifierOrThrowArgs(optionsOrMessage, message);
-    return errors.throwIfNullOrUndefined(
-      this.resolveModuleSpecifier(moduleSpecifier, parsed.options),
-      parsed.message ?? (() => `Could not resolve module specifier '${moduleSpecifier}' from '${this.getPath()}'.`),
+    const sourceFile = this.resolveModuleSpecifier(moduleSpecifier, parsed.options);
+    if (sourceFile != null)
+      return sourceFile;
+    throw new errors.InvalidOperationError(
+      parsed.message == null
+        ? `Could not resolve module specifier '${moduleSpecifier}' from '${this.getPath()}'.`
+        : typeof parsed.message === "string"
+        ? parsed.message
+        : parsed.message(),
     );
   }
 
@@ -1133,10 +1134,55 @@ export class Directory {
   }
 }
 
-function getDirectoryCopyOptions(options: DirectoryCopyOptions | undefined) {
-  options = ObjectUtils.clone(options || {});
-  setValueIfUndefined(options, "includeUntrackedFiles", true);
-  return options;
+function resolveDirectoryGlob(dirPath: StandardizedFilePath, glob: string) {
+  const isNegated = FileUtils.isNegatedGlob(glob);
+  const pattern = isNegated ? glob.slice(1) : glob;
+  const resolved = FileUtils.pathIsAbsolute(pattern)
+    ? pattern
+    : FileUtils.pathJoin(dirPath, pattern);
+  return isNegated ? `!${resolved}` : resolved;
+}
+
+const node10IndexSuffixRegex = /\/index?(\.d\.ts|\.ts|\.js)$/i;
+
+function getModuleSpecifierDirectoryPath(thisDirectory: Directory, dir: Directory, moduleResolution: ModuleResolutionKind) {
+  switch (moduleResolution) {
+    case ModuleResolutionKind.Node10:
+      if (dir === thisDirectory)
+        return FileUtils.pathJoin(dir.getPath(), "index.ts");
+      return dir.getPath();
+    case ModuleResolutionKind.Classic:
+    case ModuleResolutionKind.Node16:
+    case ModuleResolutionKind.NodeNext:
+    case ModuleResolutionKind.Bundler:
+      return FileUtils.pathJoin(dir.getPath(), "index.ts");
+    default:
+      return errors.throwNotImplementedForNeverValueError(moduleResolution);
+  }
+}
+
+function getModuleSpecifierFilePath(thisDirPath: StandardizedFilePath, filePath: StandardizedFilePath, moduleResolution: ModuleResolutionKind) {
+  switch (moduleResolution) {
+    case ModuleResolutionKind.Node10:
+      if (FileUtils.getDirPath(filePath) === thisDirPath)
+        return filePath;
+      return filePath.replace(node10IndexSuffixRegex, "") as StandardizedFilePath;
+    case ModuleResolutionKind.Classic:
+    case ModuleResolutionKind.Node16:
+    case ModuleResolutionKind.NodeNext:
+    case ModuleResolutionKind.Bundler:
+      return filePath;
+    default:
+      return errors.throwNotImplementedForNeverValueError(moduleResolution);
+  }
+}
+
+function getDirectoryCopyOptions(options: DirectoryCopyOptions | undefined): DirectoryCopyOptions {
+  if (options == null)
+    return { includeUntrackedFiles: true };
+  return options.includeUntrackedFiles === undefined
+    ? { ...options, includeUntrackedFiles: true }
+    : { ...options };
 }
 
 // workaround for type checker not being able to inline this

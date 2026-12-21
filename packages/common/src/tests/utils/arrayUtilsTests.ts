@@ -33,7 +33,12 @@ describe("ArrayUtils", () => {
 
   describe(`#${nameof(ArrayUtils, "getUniqueItems")}()`, () => {
     it("should return all the unique items in the array", () => {
+      expect(ArrayUtils.getUniqueItems([])).to.eql([]);
+      expect(ArrayUtils.getUniqueItems([1])).to.eql([1]);
       expect(ArrayUtils.getUniqueItems([1, 2, 3, 3, 2, 1])).to.eql([1, 2, 3]);
+      expect(ArrayUtils.getUniqueItems([Number.NaN, 1, Number.NaN])).to.eql([Number.NaN, 1]);
+      const many = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 1, 17, 5, Number.NaN, Number.NaN];
+      expect(ArrayUtils.getUniqueItems(many)).to.eql([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, Number.NaN]);
     });
   });
 

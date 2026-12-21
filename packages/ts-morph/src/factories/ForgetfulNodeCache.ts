@@ -5,25 +5,38 @@ import { Node } from "../compiler";
  * Extension of KeyValueCache that allows for "forget points."
  */
 export class ForgetfulNodeCache extends KeyValueCache<ts.Node, Node> {
-  readonly #forgetStack: Set<Node>[] = [];
+  readonly #forgetStack: (Set<Node> | undefined)[] = [];
 
   getOrCreate<TCreate extends Node>(key: ts.Node, createFunc: () => TCreate) {
-    return super.getOrCreate(key, () => {
-      const node = createFunc();
-      if (this.#forgetStack.length > 0)
-        this.#forgetStack[this.#forgetStack.length - 1].add(node);
-      return node;
-    });
+    let node = this.get(key) as TCreate | undefined;
+    if (node == null) {
+      node = createFunc();
+      this.set(key, node);
+      this.trackNode(node);
+    }
+    return node;
+  }
+
+  trackNode(node: Node) {
+    const stackLen = this.#forgetStack.length;
+    if (stackLen > 0) {
+      let top = this.#forgetStack[stackLen - 1];
+      if (top == null) {
+        top = new Set();
+        this.#forgetStack[stackLen - 1] = top;
+      }
+      top.add(node);
+    }
   }
 
   setForgetPoint() {
-    this.#forgetStack.push(new Set());
+    this.#forgetStack.push(undefined);
   }
 
   forgetLastPoint() {
     const nodes = this.#forgetStack.pop();
     if (nodes != null)
-      this.#forgetNodes(nodes.values());
+      this.#forgetNodes(nodes);
   }
 
   rememberNode(node: Node) {
@@ -31,8 +44,9 @@ export class ForgetfulNodeCache extends KeyValueCache<ts.Node, Node> {
       throw new errors.InvalidOperationError("Cannot remember a node that was removed or forgotten.");
 
     let wasInForgetStack = false;
-    for (const stackItem of this.#forgetStack) {
-      if (stackItem.delete(node)) {
+    for (let i = 0; i < this.#forgetStack.length; i++) {
+      const stackItem = this.#forgetStack[i];
+      if (stackItem != null && stackItem.delete(node)) {
         wasInForgetStack = true;
         break;
       }
@@ -58,9 +72,9 @@ export class ForgetfulNodeCache extends KeyValueCache<ts.Node, Node> {
       if (currentFrameIndex <= childFrameIndex)
         break;
 
-      this.#forgetStack[currentFrameIndex].delete(current);
+      this.#forgetStack[currentFrameIndex]!.delete(current);
       if (childFrameIndex >= 0)
-        this.#forgetStack[childFrameIndex].add(current);
+        this.#forgetStack[childFrameIndex]!.add(current);
 
       current = current._getParentSyntaxListIfWrapped() || current.getParent();
     }
@@ -73,7 +87,8 @@ export class ForgetfulNodeCache extends KeyValueCache<ts.Node, Node> {
 
   #getForgetFrameIndex(node: Node) {
     for (let i = 0; i < this.#forgetStack.length; i++) {
-      if (this.#forgetStack[i].has(node))
+      const frame = this.#forgetStack[i];
+      if (frame != null && frame.has(node))
         return i;
     }
     return -1;
@@ -85,7 +100,7 @@ export class ForgetfulNodeCache extends KeyValueCache<ts.Node, Node> {
       this.rememberNode(parent);
   }
 
-  #forgetNodes(nodes: IterableIterator<Node>) {
+  #forgetNodes(nodes: Set<Node>) {
     for (const node of nodes) {
       if (node.wasForgotten() || node.getKind() === SyntaxKind.SourceFile)
         continue;

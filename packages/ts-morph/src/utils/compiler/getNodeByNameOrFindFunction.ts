@@ -1,14 +1,19 @@
 import { Node } from "../../compiler";
 
 export function getNodeByNameOrFindFunction<T extends Node>(items: T[], nameOrFindFunc: ((declaration: T) => boolean) | string) {
-  let findFunc: (declaration: T) => boolean;
+  if (typeof nameOrFindFunc === "string") {
+    for (let i = 0; i < items.length; i++) {
+      if (nodeHasName(items[i], nameOrFindFunc))
+        return items[i];
+    }
+    return undefined;
+  }
 
-  if (typeof nameOrFindFunc === "string")
-    findFunc = dec => nodeHasName(dec, nameOrFindFunc);
-  else
-    findFunc = nameOrFindFunc;
-
-  return items.find(findFunc);
+  for (let i = 0; i < items.length; i++) {
+    if (nameOrFindFunc(items[i]))
+      return items[i];
+  }
+  return undefined;
 }
 
 export function nodeHasName(node: Node, name: string): boolean {
@@ -17,8 +22,14 @@ export function nodeHasName(node: Node, name: string): boolean {
   const nameNode = (node as any).getNameNode() as Node;
   if (nameNode == null)
     return false;
-  if (Node.isArrayBindingPattern(nameNode) || Node.isObjectBindingPattern(nameNode))
-    return nameNode.getElements().some(element => nodeHasName(element, name));
+  if (Node.isArrayBindingPattern(nameNode) || Node.isObjectBindingPattern(nameNode)) {
+    const elements = nameNode.getElements();
+    for (let i = 0; i < elements.length; i++) {
+      if (nodeHasName(elements[i], name))
+        return true;
+    }
+    return false;
+  }
   const nodeName = (node as any).getName != null ? (node as any).getName() : nameNode.getText();
   return nodeName === name;
 }

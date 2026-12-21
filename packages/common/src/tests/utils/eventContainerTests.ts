@@ -147,4 +147,24 @@ describe("EventContainer", () => {
     container.fire("outer");
     expect(called).to.deep.equal(["first:outer", "first:inner", "third:inner", "third:outer"]);
   });
+
+  it("should handle clear and re-subscribe during fire", () => {
+    const called: string[] = [];
+    const container = new EventContainer();
+    const second = () => {
+      called.push("second");
+    };
+    const first = () => {
+      called.push("first");
+      container.clear();
+      container.subscribe(second);
+    };
+    container.subscribe(first);
+    container.subscribe(second);
+    container.fire(undefined);
+    expect(called).to.deep.equal(["first", "second"]);
+
+    container.fire(undefined);
+    expect(called).to.deep.equal(["first", "second", "second"]);
+  });
 });

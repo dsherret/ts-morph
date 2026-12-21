@@ -73,6 +73,9 @@ export class DirectoryCoordinator {
       globbedDirectories.add(FileUtils.getDirPath(filePath));
     }
 
+    if (globbedDirectories.size === 0)
+      return sourceFiles;
+
     // A glob should only add dependency directories when it matches files inside them.
     const traversedDirectories = new Set<StandardizedFilePath>();
     const includeDescendant = (dirPath: StandardizedFilePath) => {
@@ -81,7 +84,11 @@ export class DirectoryCoordinator {
       traversedDirectories.add(dirPath);
       return true;
     };
-    for (const dirPath of Array.from(globbedDirectories).sort((a, b) => a.length - b.length)) {
+    const sortedDirs = Array.from(globbedDirectories);
+    if (sortedDirs.length > 1)
+      sortedDirs.sort((a, b) => a.length - b.length);
+    for (let i = 0; i < sortedDirs.length; i++) {
+      const dirPath = sortedDirs[i];
       if (!traversedDirectories.has(dirPath))
         this.addDirectoryAtPathIfExists(dirPath, { recursive: true, markInProject: options.markInProject }, includeDescendant);
     }

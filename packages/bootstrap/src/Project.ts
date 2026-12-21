@@ -507,47 +507,41 @@ export class Project {
   }
 
   #getSourceFileInternal(fileNameOrSearchFunction: string | ((file: ts.SourceFile) => boolean)): ts.SourceFile | undefined {
-    const filePathOrSearchFunction = getFilePathOrSearchFunction(this.#fileSystemWrapper);
+    let searchFunction: ((file: ts.SourceFile) => boolean) | undefined;
+    let searchFileName: string | undefined;
 
-    if (isStandardizedFilePath(filePathOrSearchFunction)) {
-      // when a file path is specified, return even source files not in the project
-      return this.#sourceFileCache.getSourceFileFromCacheFromFilePath(filePathOrSearchFunction);
-    }
-
-    const allSourceFilesIterable = this.getSourceFiles();
-    return selectSmallestDirPathResult(function*() {
-      for (const sourceFile of allSourceFilesIterable) {
-        if (filePathOrSearchFunction(sourceFile))
-          yield sourceFile;
-      }
-    }());
-
-    function getFilePathOrSearchFunction(fileSystemWrapper: TransactionalFileSystem): StandardizedFilePath | ((file: ts.SourceFile) => boolean) {
-      if (fileNameOrSearchFunction instanceof Function)
-        return fileNameOrSearchFunction;
-
+    if (fileNameOrSearchFunction instanceof Function)
+      searchFunction = fileNameOrSearchFunction;
+    else {
       const fileNameOrPath = FileUtils.standardizeSlashes(fileNameOrSearchFunction);
-      if (FileUtils.pathIsAbsolute(fileNameOrPath) || fileNameOrPath.indexOf("/") >= 0)
-        return fileSystemWrapper.getStandardizedAbsolutePath(fileNameOrPath);
-      else
-        return def => FileUtils.pathEndsWith(def.fileName, fileNameOrPath);
-    }
-
-    function selectSmallestDirPathResult(results: Iterable<ts.SourceFile>) {
-      let result: ts.SourceFile | undefined;
-      // Select the result with the shortest directory path... this could be more efficient
-      // and better, but it will do for now...
-      for (const sourceFile of results) {
-        if (result == null || FileUtils.getDirPath(sourceFile.fileName).length < FileUtils.getDirPath(result.fileName).length)
-          result = sourceFile;
+      if (FileUtils.pathIsAbsolute(fileNameOrPath) || fileNameOrPath.indexOf("/") >= 0) {
+        // when a file path is specified, return even source files not in the project
+        return this.#sourceFileCache.getSourceFileFromCacheFromFilePath(this.#fileSystemWrapper.getStandardizedAbsolutePath(fileNameOrPath));
       }
-      return result;
+      searchFileName = fileNameOrPath;
     }
 
-    // workaround to help the type checker figure this out
-    function isStandardizedFilePath(obj: any): obj is StandardizedFilePath {
-      return typeof obj === "string";
+    let result: ts.SourceFile | undefined;
+    let resultDirPathLength: number | undefined;
+    for (const sourceFile of this.#sourceFileCache.getSourceFiles()) {
+      const matches = searchFileName != null
+        ? FileUtils.pathEndsWith(sourceFile.fileName, searchFileName)
+        : searchFunction!(sourceFile);
+      if (!matches)
+        continue;
+
+      if (result == null)
+        result = sourceFile;
+      else {
+        resultDirPathLength ??= FileUtils.getDirPath(result.fileName).length;
+        const dirPathLength = FileUtils.getDirPath(sourceFile.fileName).length;
+        if (dirPathLength < resultDirPathLength) {
+          result = sourceFile;
+          resultDirPathLength = dirPathLength;
+        }
+      }
     }
+    return result;
   }
 
   /** Gets the source files in the project. */

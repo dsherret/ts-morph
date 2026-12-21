@@ -1,14 +1,20 @@
 import { errors } from "../errors";
 import { CharCodes } from "./CharCodes";
 
-const regExWhitespaceSet = new Set([" ", "\f", "\n", "\r", "\t", "\v", "\u00A0", "\u2028", "\u2029"].map(c => c.charCodeAt(0)));
-
 export class StringUtils {
   private constructor() {
   }
 
   static isWhitespaceCharCode(charCode: number | undefined) {
-    return regExWhitespaceSet.has(charCode!);
+    return charCode === CharCodes.SPACE
+      || charCode === CharCodes.TAB
+      || charCode === CharCodes.NEWLINE
+      || charCode === CharCodes.CARRIAGE_RETURN
+      || charCode === CharCodes.FORM_FEED
+      || charCode === CharCodes.VERTICAL_TAB
+      || charCode === 0x00A0
+      || charCode === 0x2028
+      || charCode === 0x2029;
   }
 
   static isSpaces(text: string) {
@@ -40,7 +46,11 @@ export class StringUtils {
   }
 
   static isQuoted(text: string) {
-    return text.startsWith("'") && text.endsWith("'") || text.startsWith("\"") && text.endsWith("\"");
+    if (text.length === 0)
+      return false;
+    const first = text.charCodeAt(0);
+    return (first === CharCodes.SINGLE_QUOTE || first === CharCodes.DOUBLE_QUOTE)
+      && first === text.charCodeAt(text.length - 1);
   }
 
   static isNullOrWhitespace(str: string | undefined): str is undefined {
@@ -84,7 +94,8 @@ export class StringUtils {
 
   static getLineNumberAtPos(str: string, pos: number) {
     // do not allocate a string in this method
-    errors.throwIfOutOfRange(pos, [0, str.length], "pos");
+    if (pos < 0 || pos > str.length)
+      throw new errors.ArgumentOutOfRangeError("pos", pos, [0, str.length]);
     let count = 0;
 
     for (let i = 0; i < pos; i++) {
@@ -96,12 +107,14 @@ export class StringUtils {
   }
 
   static getLengthFromLineStartAtPos(str: string, pos: number) {
-    errors.throwIfOutOfRange(pos, [0, str.length], "pos");
+    if (pos < 0 || pos > str.length)
+      throw new errors.ArgumentOutOfRangeError("pos", pos, [0, str.length]);
     return pos - StringUtils.getLineStartFromPos(str, pos);
   }
 
   static getLineStartFromPos(str: string, pos: number) {
-    errors.throwIfOutOfRange(pos, [0, str.length], "pos");
+    if (pos < 0 || pos > str.length)
+      throw new errors.ArgumentOutOfRangeError("pos", pos, [0, str.length]);
 
     while (pos > 0) {
       const previousCharCode = str.charCodeAt(pos - 1);
@@ -114,7 +127,8 @@ export class StringUtils {
   }
 
   static getLineEndFromPos(str: string, pos: number) {
-    errors.throwIfOutOfRange(pos, [0, str.length], "pos");
+    if (pos < 0 || pos > str.length)
+      throw new errors.ArgumentOutOfRangeError("pos", pos, [0, str.length]);
 
     while (pos < str.length) {
       const currentChar = str.charCodeAt(pos);
@@ -127,7 +141,27 @@ export class StringUtils {
   }
 
   static escapeForWithinString(str: string, quoteKind: "\"" | "'") {
-    return StringUtils.escapeChar(str, quoteKind).replace(/(\r?\n)/g, "\\$1");
+    const quoteCode = quoteKind.charCodeAt(0);
+    let result: string | undefined;
+    let lastIndex = 0;
+
+    for (let i = 0; i < str.length; i++) {
+      const charCode = str.charCodeAt(i);
+      if (charCode === quoteCode) {
+        result = (result ?? "") + str.substring(lastIndex, i) + "\\" + quoteKind;
+        lastIndex = i + 1;
+      } else if (charCode === CharCodes.NEWLINE) {
+        if (i > lastIndex && str.charCodeAt(i - 1) === CharCodes.CARRIAGE_RETURN)
+          result = (result ?? "") + str.substring(lastIndex, i - 1) + "\\\r\n";
+        else
+          result = (result ?? "") + str.substring(lastIndex, i) + "\\\n";
+        lastIndex = i + 1;
+      }
+    }
+
+    if (result == null)
+      return str;
+    return lastIndex < str.length ? result + str.substring(lastIndex) : result;
   }
 
   /**
@@ -137,100 +171,106 @@ export class StringUtils {
     if (char.length !== 1)
       throw new errors.InvalidOperationError(`Specified char must be one character long.`);
 
-    let result = "";
-    for (const currentChar of str) {
-      if (currentChar === char)
-        result += "\\";
-      result += currentChar;
+    const charCode = char.charCodeAt(0);
+    // lone surrogates need code-point iteration so surrogate pairs are not split
+    if (charCode >= 0xD800 && charCode <= 0xDFFF) {
+      let result = "";
+      for (const currentChar of str) {
+        if (currentChar === char)
+          result += "\\";
+        result += currentChar;
+      }
+      return result;
     }
-    return result;
+
+    let index = str.indexOf(char);
+    if (index === -1)
+      return str;
+
+    let result = "";
+    let lastIndex = 0;
+    while (index !== -1) {
+      result += str.substring(lastIndex, index) + "\\" + char;
+      lastIndex = index + 1;
+      index = str.indexOf(char, lastIndex);
+    }
+    return lastIndex < str.length ? result + str.substring(lastIndex) : result;
   }
 
   static removeIndentation(str: string, opts: { isInStringAtPos: (pos: number) => boolean; indentSizeInSpaces: number }) {
     const { isInStringAtPos, indentSizeInSpaces } = opts;
-    const positions: [number, number][] = [];
+    // flat pairs of [startPosition, endPosition] to avoid per-line tuple allocations
+    const positions: number[] = [];
     let minIndentWidth: number | undefined;
+    let isAtStartOfLine = str.charCodeAt(0) === CharCodes.SPACE || str.charCodeAt(0) === CharCodes.TAB;
 
-    analyze();
-    return buildString();
+    for (let i = 0; i < str.length; i++) {
+      if (!isAtStartOfLine) {
+        if (str.charCodeAt(i) === CharCodes.NEWLINE && !isInStringAtPos(i + 1))
+          isAtStartOfLine = true;
+        continue;
+      }
 
-    function analyze() {
-      let isAtStartOfLine = str.charCodeAt(0) === CharCodes.SPACE || str.charCodeAt(0) === CharCodes.TAB;
+      let startPosition = i;
+      let spacesCount = 0;
+      let tabsCount = 0;
 
-      for (let i = 0; i < str.length; i++) {
-        if (!isAtStartOfLine) {
-          if (str.charCodeAt(i) === CharCodes.NEWLINE && !isInStringAtPos(i + 1))
-            isAtStartOfLine = true;
-          continue;
-        }
-
-        let startPosition = i;
-
-        let spacesCount = 0;
-        let tabsCount = 0;
-
-        while (true) {
-          let charCode = str.charCodeAt(i);
-          if (charCode === CharCodes.SPACE)
-            spacesCount++;
-          else if (charCode === CharCodes.TAB)
-            tabsCount++;
-          else if (charCode === CharCodes.NEWLINE || charCode === CharCodes.CARRIAGE_RETURN && str.charCodeAt(i + 1) === CharCodes.NEWLINE) {
-            spacesCount = 0;
-            tabsCount = 0;
-            positions.push([startPosition, i]);
-            if (charCode === CharCodes.CARRIAGE_RETURN) {
-              startPosition = i + 2;
-              i++;
-            } else {
-              startPosition = i + 1;
-            }
-          } else if (charCode == null)
-            break;
-          else {
-            // indentation for spaces rounds up to the nearest tab size multiple
-            const indentWidth = Math.ceil(spacesCount / indentSizeInSpaces) * indentSizeInSpaces + tabsCount * indentSizeInSpaces;
-            if (minIndentWidth == null || indentWidth < minIndentWidth)
-              minIndentWidth = indentWidth;
-
-            positions.push([startPosition, i]);
-            isAtStartOfLine = false;
-            break;
+      while (true) {
+        const charCode = str.charCodeAt(i);
+        if (charCode === CharCodes.SPACE)
+          spacesCount++;
+        else if (charCode === CharCodes.TAB)
+          tabsCount++;
+        else if (charCode === CharCodes.NEWLINE || charCode === CharCodes.CARRIAGE_RETURN && str.charCodeAt(i + 1) === CharCodes.NEWLINE) {
+          spacesCount = 0;
+          tabsCount = 0;
+          positions.push(startPosition, i);
+          if (charCode === CharCodes.CARRIAGE_RETURN) {
+            startPosition = i + 2;
+            i++;
+          } else {
+            startPosition = i + 1;
           }
+        } else {
+          // indentation for spaces rounds up to the nearest tab size multiple
+          const indentWidth = Math.ceil(spacesCount / indentSizeInSpaces) * indentSizeInSpaces + tabsCount * indentSizeInSpaces;
+          if (minIndentWidth == null || indentWidth < minIndentWidth)
+            minIndentWidth = indentWidth;
 
-          i++;
+          positions.push(startPosition, i);
+          isAtStartOfLine = false;
+          break;
         }
+
+        i++;
       }
     }
 
-    function buildString() {
-      if (positions.length === 0)
-        return str;
-      if (minIndentWidth == null || minIndentWidth === 0)
-        return str;
+    if (positions.length === 0 || minIndentWidth == null || minIndentWidth === 0)
+      return str;
 
-      const deindentWidth = minIndentWidth;
-      let result = "";
-      result += str.substring(0, positions[0][0]);
+    const deindentWidth = minIndentWidth;
+    let result = str.substring(0, positions[0]);
 
-      for (let i = 0; i < positions.length; i++) {
-        const [startPosition, endPosition] = positions[i];
-        let indentCount = 0;
-        let pos: number;
-        for (pos = startPosition; pos < endPosition; pos++) {
-          if (indentCount >= deindentWidth)
-            break;
-          if (str.charCodeAt(pos) === CharCodes.SPACE)
-            indentCount++;
-          else if (str.charCodeAt(pos) === CharCodes.TAB)
-            indentCount += indentSizeInSpaces;
-        }
-
-        result += str.substring(pos, positions[i + 1]?.[0] ?? str.length);
+    for (let i = 0; i < positions.length; i += 2) {
+      const startPosition = positions[i];
+      const endPosition = positions[i + 1];
+      let indentCount = 0;
+      let pos: number;
+      for (pos = startPosition; pos < endPosition; pos++) {
+        if (indentCount >= deindentWidth)
+          break;
+        const charCode = str.charCodeAt(pos);
+        if (charCode === CharCodes.SPACE)
+          indentCount++;
+        else if (charCode === CharCodes.TAB)
+          indentCount += indentSizeInSpaces;
       }
 
-      return result;
+      result += str.substring(pos, i + 2 < positions.length ? positions[i + 2] : str.length);
     }
+
+    return result;
   }
 
   static indent(str: string, times: number, options: { indentText: string; indentSizeInSpaces: number; isInStringAtPos: (pos: number) => boolean }) {
@@ -242,20 +282,13 @@ export class StringUtils {
     const fullIndentationText = times > 0 ? indentText.repeat(times) : undefined;
     const totalIndentSpaces = Math.abs(times * indentSizeInSpaces);
     let result = "";
-    let lineStart = 0;
-    let lineEnd = 0;
 
     for (let i = 0; i < str.length; i++) {
-      lineStart = i;
+      const lineStart = i;
       while (i < str.length && str.charCodeAt(i) !== CharCodes.NEWLINE)
         i++;
-      lineEnd = i === str.length ? i : i + 1;
-      appendLine();
-    }
+      const lineEnd = i === str.length ? i : i + 1;
 
-    return result;
-
-    function appendLine() {
       if (isInStringAtPos(lineStart))
         result += str.substring(lineStart, lineEnd);
       else if (times > 0)
@@ -267,9 +300,10 @@ export class StringUtils {
           if (indentSpaces >= totalIndentSpaces)
             break;
 
-          if (str.charCodeAt(start) === CharCodes.SPACE)
+          const charCode = str.charCodeAt(start);
+          if (charCode === CharCodes.SPACE)
             indentSpaces++;
-          else if (str.charCodeAt(start) === CharCodes.TAB)
+          else if (charCode === CharCodes.TAB)
             indentSpaces += indentSizeInSpaces;
           else
             break;
@@ -277,5 +311,7 @@ export class StringUtils {
         result += str.substring(start, lineEnd);
       }
     }
+
+    return result;
   }
 }

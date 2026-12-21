@@ -55,53 +55,38 @@ export function printNode(node: ts.Node, options?: PrintNodeOptions): string;
 export function printNode(node: ts.Node, sourceFile: ts.SourceFile, options?: PrintNodeOptions): string;
 export function printNode(node: ts.Node, sourceFileOrOptions?: PrintNodeOptions | ts.SourceFile, secondOverloadOptions?: PrintNodeOptions) {
   const isFirstOverload = sourceFileOrOptions == null || (sourceFileOrOptions as ts.SourceFile).kind !== SyntaxKind.SourceFile;
-  const options = getOptions();
-  const sourceFile = getSourceFile();
+  const options = isFirstOverload ? sourceFileOrOptions as PrintNodeOptions | undefined : secondOverloadOptions;
+  let sourceFile: ts.SourceFile | undefined;
+  if (isFirstOverload) {
+    if (node.kind !== SyntaxKind.SourceFile) {
+      const topParent = getNodeSourceFile(node);
+      if (topParent == null) {
+        // create a result file (see https://github.com/Microsoft/TypeScript/wiki/Using-the-Compiler-API)
+        const scriptKind = options?.scriptKind ?? ScriptKind.TSX;
+        const ext = scriptKind === ScriptKind.JSX || scriptKind === ScriptKind.TSX ? "tsx" : "ts";
+        sourceFile = ts.createSourceFile(`print.${ext}`, "", ScriptTarget.Latest, false, scriptKind);
+      } else {
+        sourceFile = topParent;
+      }
+    }
+  } else {
+    sourceFile = sourceFileOrOptions as ts.SourceFile;
+  }
 
   const printer = ts.createPrinter({
-    newLine: options.newLineKind ?? NewLineKind.LineFeed,
-    removeComments: options.removeComments || false,
-  }, options.handlers);
+    newLine: options?.newLineKind ?? NewLineKind.LineFeed,
+    removeComments: options?.removeComments || false,
+  }, options?.handlers);
 
   if (sourceFile == null)
     return printer.printFile(node as ts.SourceFile);
   else
-    return printer.printNode(options.emitHint ?? EmitHint.Unspecified, node, sourceFile);
+    return printer.printNode(options?.emitHint ?? EmitHint.Unspecified, node, sourceFile);
+}
 
-  function getSourceFile() {
-    if (isFirstOverload) {
-      if (node.kind === SyntaxKind.SourceFile)
-        return undefined;
-      const topParent = getNodeSourceFile();
-      if (topParent == null) {
-        // create a result file (see https://github.com/Microsoft/TypeScript/wiki/Using-the-Compiler-API)
-        const scriptKind = getScriptKind();
-        return ts.createSourceFile(`print.${getFileExt(scriptKind)}`, "", ScriptTarget.Latest, false, scriptKind);
-      }
-      return topParent;
-    }
-
-    return sourceFileOrOptions as ts.SourceFile;
-
-    function getScriptKind() {
-      return options.scriptKind ?? ScriptKind.TSX;
-    }
-
-    function getFileExt(scriptKind: ScriptKind) {
-      if (scriptKind === ScriptKind.JSX || scriptKind === ScriptKind.TSX)
-        return "tsx";
-      return "ts";
-    }
-  }
-
-  function getNodeSourceFile() {
-    let topNode: ts.Node | undefined = node.parent;
-    while (topNode != null && topNode.parent != null)
-      topNode = topNode.parent;
-    return topNode as ts.SourceFile;
-  }
-
-  function getOptions() {
-    return (isFirstOverload ? sourceFileOrOptions as PrintNodeOptions : secondOverloadOptions) || {};
-  }
+function getNodeSourceFile(node: ts.Node) {
+  let topNode: ts.Node | undefined = node.parent;
+  while (topNode != null && topNode.parent != null)
+    topNode = topNode.parent;
+  return topNode as ts.SourceFile | undefined;
 }

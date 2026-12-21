@@ -7,9 +7,15 @@ export function getHostDirectories(
   dirName: string,
 ): StandardizedFilePath[] {
   const dirPath = transactionalFileSystem.getStandardizedAbsolutePath(dirName);
-  const dirs = new Set<StandardizedFilePath>(getDirectoriesFromFileSystem(transactionalFileSystem, dirPath));
-  for (const childDirPath of sourceFileContainer.getChildDirectoriesOfDirectory(dirPath))
-    dirs.add(childDirPath);
+  const fsDirs = getDirectoriesFromFileSystem(transactionalFileSystem, dirPath);
+  const containerDirs = sourceFileContainer.getChildDirectoriesOfDirectory(dirPath);
+  if (containerDirs.length === 0)
+    return fsDirs;
+  if (fsDirs.length === 0)
+    return Array.from(new Set(containerDirs));
+  const dirs = new Set<StandardizedFilePath>(fsDirs);
+  for (let i = 0; i < containerDirs.length; i++)
+    dirs.add(containerDirs[i]);
   return Array.from(dirs);
 }
 

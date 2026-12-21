@@ -4,5 +4,13 @@ export const CharCodes = {
   CARRIAGE_RETURN: "\r".charCodeAt(0),
   SPACE: " ".charCodeAt(0),
   TAB: "\t".charCodeAt(0),
+  FORM_FEED: "\f".charCodeAt(0),
+  VERTICAL_TAB: "\v".charCodeAt(0),
   CLOSE_BRACE: "}".charCodeAt(0),
+  SLASH: "/".charCodeAt(0),
+  BACKSLASH: "\\".charCodeAt(0),
+  COLON: ":".charCodeAt(0),
+  DOT: ".".charCodeAt(0),
+  SINGLE_QUOTE: "'".charCodeAt(0),
+  DOUBLE_QUOTE: "\"".charCodeAt(0),
 };
