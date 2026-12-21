@@ -929,7 +929,7 @@ export interface PrintNodeOptions {
   handlers?: ts.PrintHandlers;
 }
 
-export type SourceFileReferencingNodes = ImportDeclaration | ExportDeclaration | ImportEqualsDeclaration | CallExpression;
+export type SourceFileReferencingNodes = ImportDeclaration | ExportDeclaration | ImportEqualsDeclaration | CallExpression | JSDocImportTag;
 
 export interface CompilerOptionsFromTsConfigOptions {
   encoding?: string;
@@ -5063,10 +5063,41 @@ export declare class JSDocImportTag extends JSDocTag<ts.JSDocImportTag> {
   getImportClause(): ImportClause | undefined;
   /** Gets the import clause or throws if it doesn't exist. */
   getImportClauseOrThrow(message?: string | (() => string)): ImportClause;
+  /** Gets the default import or returns undefined if it doesn't exist. */
+  getDefaultImport(): Identifier | undefined;
+  /** Gets the default import or throws if it doesn't exist. */
+  getDefaultImportOrThrow(message?: string | (() => string)): Identifier;
+  /** Gets the namespace import identifier, if it exists. */
+  getNamespaceImport(): Identifier | undefined;
+  /** Gets the namespace import identifier or throws if it doesn't exist. */
+  getNamespaceImportOrThrow(message?: string | (() => string)): Identifier;
+  /** Gets the named imports. */
+  getNamedImports(): ImportSpecifier[];
+  /**
+   * Sets the module specifier.
+   * @param text - Text to set as the module specifier.
+   */
+  setModuleSpecifier(text: string): this;
+  /**
+   * Sets the module specifier.
+   * @param sourceFile - Source file to set the module specifier from.
+   */
+  setModuleSpecifier(sourceFile: SourceFile): this;
+  /**
+   * Sets the module specifier.
+   * @param textOrSourceFile - Text or source file to set the module specifier from.
+   */
+  setModuleSpecifier(textOrSourceFile: string | SourceFile): this;
   /** Gets the module specifier. */
   getModuleSpecifier(): StringLiteral;
   /** Gets the module specifier string literal value. */
   getModuleSpecifierValue(): string;
+  /** Gets the source file referenced in the module specifier or returns undefined if it can't find it. */
+  getModuleSpecifierSourceFile(): SourceFile | undefined;
+  /** Gets the source file referenced in the module specifier or throws if it can't find it. */
+  getModuleSpecifierSourceFileOrThrow(message?: string | (() => string)): SourceFile;
+  /** Gets if the module specifier starts with `./` or `../`. */
+  isModuleSpecifierRelative(): boolean;
   /** Gets the import attributes or returns undefined if they don't exist. */
   getAttributes(): ImportAttributes | undefined;
   /** Gets the import attributes or throws if they don't exist. */

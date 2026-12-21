@@ -1,7 +1,8 @@
-import { nameof } from "@ts-morph/common";
+import { nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
 import { assert, IsExact } from "conditional-type-checks";
-import { Identifier, ImportDeclaration, ImportSpecifier, StringLiteral } from "../../../../compiler";
+import { Identifier, ImportDeclaration, ImportSpecifier, JSDocImportTag, StringLiteral } from "../../../../compiler";
+import { ExtendedParser } from "../../../../compiler/ast/utils";
 import { ImportSpecifierStructure, StructureKind } from "../../../../structures";
 import { MakeRequired } from "../../../../typings";
 import { getInfoFromText, OptionalTrivia } from "../../testHelpers";
@@ -247,6 +248,117 @@ describe("ImportSpecifier", () => {
 
     it("should remove the named imports when only one exists and a default import exist", () => {
       doTest(`import defaultExport, {Name1} from "module-name";`, "Name1", `import defaultExport from "module-name";`);
+    });
+
+    describe("in JSDocImportTag", () => {
+      function doJsDocTest(text: string, nameToRemove: string, expectedText: string, filePath = "test.js") {
+        const { sourceFile } = getInfoFromText(text, { filePath });
+        const tag = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JSDocImportTag);
+        const importSpecifier = tag.getNamedImports().find(i => i.getNameNode().getText() === nameToRemove)!;
+        importSpecifier.remove();
+        expect(importSpecifier.wasForgotten()).to.be.true;
+        expect(tag.wasForgotten()).to.be.false;
+        expect(sourceFile.getFullText()).to.equal(expectedText);
+      }
+
+      it("should remove the first named import", () => {
+        doJsDocTest(`/** @import { Name1, Name2 } from "./mod" */\nlet x;`, "Name1", `/** @import { Name2 } from "./mod" */\nlet x;`);
+      });
+
+      it("should remove a middle named import", () => {
+        doJsDocTest(`/** @import { Name1, Name2, Name3 } from "./mod" */\nlet x;`, "Name2", `/** @import { Name1, Name3 } from "./mod" */\nlet x;`);
+      });
+
+      it("should remove the last named import", () => {
+        doJsDocTest(`/** @import { Name1, Name2 } from "./mod" */\nlet x;`, "Name2", `/** @import { Name1 } from "./mod" */\nlet x;`);
+      });
+
+      it("should leave empty braces when removing the only named import", () => {
+        doJsDocTest(`/** @import {Name1} from "./mod" */\nlet x;`, "Name1", `/** @import {} from "./mod" */\nlet x;`);
+        doJsDocTest(`/** @import { Name1 } from "./mod" */\nlet x;`, "Name1", `/** @import { } from "./mod" */\nlet x;`);
+      });
+
+      it("should remove the named imports block when only one exists and a default import exists", () => {
+        doJsDocTest(`/** @import defaultExport, { Name1 } from "./mod" */\nlet x;`, "Name1", `/** @import defaultExport from "./mod" */\nlet x;`);
+      });
+
+      it("should remove multiple named imports down to the default import", () => {
+        const { sourceFile } = getInfoFromText(`/** @import defaultExport, { Name1, Name2 } from "./mod" */\nlet x;`, { filePath: "test.js" });
+        const tag = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JSDocImportTag);
+        tag.getNamedImports()[0].remove();
+        expect(sourceFile.getFullText()).to.equal(`/** @import defaultExport, { Name2 } from "./mod" */\nlet x;`);
+        tag.getNamedImports()[0].remove();
+        expect(sourceFile.getFullText()).to.equal(`/** @import defaultExport from "./mod" */\nlet x;`);
+      });
+
+      it("should remove a named import inside a multiline JSDoc import tag", () => {
+        doJsDocTest(
+          `/**\n * @import {\n *   Name1,\n *   Name2\n * } from "./mod"\n */\nlet x;`,
+          "Name1",
+          `/**\n * @import {\n *   Name2\n * } from "./mod"\n */\nlet x;`,
+        );
+      });
+
+      it("should work inside a TypeScript file", () => {
+        doJsDocTest(`/** @import { Name1, Name2 } from "./mod" */\nlet x;`, "Name1", `/** @import { Name2 } from "./mod" */\nlet x;`, "test.ts");
+      });
+
+      it("should remove the named imports block when a default import exists with a trailing comma", () => {
+        doJsDocTest(`/** @import defaultExport, { Name1, } from "./mod" */\nlet x;`, "Name1", `/** @import defaultExport from "./mod" */\nlet x;`);
+      });
+
+      it("should remove the named imports block when a default import exists in a multiline JSDoc import tag", () => {
+        doJsDocTest(
+          `/**\n * @import defaultExport, {\n *   Name1\n * } from "./mod"\n */\nlet x;`,
+          "Name1",
+          `/**\n * @import defaultExport from "./mod"\n */\nlet x;`,
+        );
+      });
+
+      it("should remove a specifier from a multi-specifier tag obtained via getJsDocs when host tokens are not parsed", () => {
+        const { sourceFile } = getInfoFromText(`/** @import { Name1, Name2 } from "./mod" */\nlet x;`, { filePath: "test.js" });
+        const stmt = sourceFile.getVariableStatements()[0];
+        const tag = stmt.getJsDocs()[0].getTags()[0] as JSDocImportTag;
+        expect(ExtendedParser.hasParsedTokens(stmt.compilerNode)).to.be.false;
+
+        const spec = tag.getNamedImports()[0];
+        spec.remove();
+
+        expect(spec.wasForgotten()).to.be.true;
+        expect(tag.wasForgotten()).to.be.false;
+        expect(tag.getNamedImports().map(i => i.getName())).to.deep.equal(["Name2"]);
+        expect(sourceFile.getFullText()).to.equal(`/** @import { Name2 } from "./mod" */\nlet x;`);
+      });
+
+      it("should remove a single named specifier alongside a default import obtained via getJsDocs when host tokens are not parsed", () => {
+        const { sourceFile } = getInfoFromText(`/** @import defaultExport, { Name1 } from "./mod" */\nlet x;`, { filePath: "test.js" });
+        const stmt = sourceFile.getVariableStatements()[0];
+        const tag = stmt.getJsDocs()[0].getTags()[0] as JSDocImportTag;
+        expect(ExtendedParser.hasParsedTokens(stmt.compilerNode)).to.be.false;
+
+        const spec = tag.getNamedImports()[0];
+        spec.remove();
+
+        expect(spec.wasForgotten()).to.be.true;
+        expect(tag.wasForgotten()).to.be.false;
+        expect(tag.getNamedImports()).to.deep.equal([]);
+        expect(sourceFile.getFullText()).to.equal(`/** @import defaultExport from "./mod" */\nlet x;`);
+      });
+
+      it("should remove a specifier from an EOF-only JSDoc import tag obtained via getImportStringLiterals", () => {
+        const { sourceFile } = getInfoFromText(`/** @import { Name1, Name2 } from "./mod" */`, {
+          filePath: "test.js",
+          compilerOptions: { allowJs: true },
+        });
+        const tag = sourceFile.getImportStringLiterals()[0].getParentOrThrow() as JSDocImportTag;
+        const spec = tag.getNamedImports()[0];
+        spec.remove();
+
+        expect(spec.wasForgotten()).to.be.true;
+        expect(tag.wasForgotten()).to.be.false;
+        expect(tag.getNamedImports().map(i => i.getName())).to.deep.equal(["Name2"]);
+        expect(sourceFile.getFullText()).to.equal(`/** @import { Name2 } from "./mod" */`);
+      });
     });
   });
 

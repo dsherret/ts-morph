@@ -1,7 +1,7 @@
 import { KeyValueCache } from "@ts-morph/common";
-import { CallExpression, ExportDeclaration, ImportDeclaration, ImportEqualsDeclaration, Node, SourceFile, StringLiteral } from "../../compiler";
+import { CallExpression, ExportDeclaration, ImportDeclaration, ImportEqualsDeclaration, JSDocImportTag, Node, SourceFile, StringLiteral } from "../../compiler";
 import { ModuleUtils } from "../compiler";
-export type SourceFileReferencingNodes = ImportDeclaration | ExportDeclaration | ImportEqualsDeclaration | CallExpression;
+export type SourceFileReferencingNodes = ImportDeclaration | ExportDeclaration | ImportEqualsDeclaration | CallExpression | JSDocImportTag;
 
 export class SourceFileReferenceContainer {
   readonly #sourceFile: SourceFile;
@@ -166,7 +166,7 @@ export class SourceFileReferenceContainer {
     const parent = literal.getParentOrThrow();
     const grandParent = parent.getParent();
 
-    if (Node.isImportDeclaration(parent) || Node.isExportDeclaration(parent))
+    if (Node.isImportDeclaration(parent) || Node.isExportDeclaration(parent) || Node.isJSDocImportTag(parent))
       return parent.getModuleSpecifierSourceFile();
     else if (grandParent != null && Node.isImportEqualsDeclaration(grandParent))
       return grandParent.getExternalModuleReferenceSourceFile();

@@ -19,4 +19,34 @@ describe("ExtendedParser", () => {
       ]);
     });
   });
+
+  describe(nameof(ExtendedParser, "getCompilerForEachChildrenWithJsDoc"), () => {
+    it("should prepend JSDoc nodes without mutating getCompilerForEachChildren", () => {
+      const { sourceFile } = getInfoFromText(`/** doc */\nconst x = 1;`);
+      const stmt = sourceFile.getVariableStatements()[0].compilerNode;
+
+      const withoutJsDoc = ExtendedParser.getCompilerForEachChildren(stmt, sourceFile.compilerNode);
+      const withJsDoc = ExtendedParser.getCompilerForEachChildrenWithJsDoc(stmt, sourceFile.compilerNode);
+
+      expect(withoutJsDoc.map(n => n.kind)).to.deep.equal([SyntaxKind.VariableDeclarationList]);
+      expect(withJsDoc.map(n => n.kind)).to.deep.equal([SyntaxKind.JSDoc, SyntaxKind.VariableDeclarationList]);
+    });
+
+    it("should return JSDoc nodes attached to EndOfFileToken", () => {
+      const { sourceFile } = getInfoFromText(`/** @import { Foo } from "./bar" */`, { filePath: "test.js" });
+      const eof = sourceFile.compilerNode.endOfFileToken;
+
+      const withJsDoc = ExtendedParser.getCompilerForEachChildrenWithJsDoc(eof, sourceFile.compilerNode);
+      expect(withJsDoc.map(n => n.kind)).to.deep.equal([SyntaxKind.JSDoc]);
+    });
+
+    it("should return the same array when no JSDoc nodes exist", () => {
+      const { sourceFile } = getInfoFromText(`class Test {}`);
+      const classDecl = sourceFile.getClasses()[0].compilerNode;
+
+      const withoutJsDoc = ExtendedParser.getCompilerForEachChildren(classDecl, sourceFile.compilerNode);
+      const withJsDoc = ExtendedParser.getCompilerForEachChildrenWithJsDoc(classDecl, sourceFile.compilerNode);
+      expect(withJsDoc).to.equal(withoutJsDoc);
+    });
+  });
 });
