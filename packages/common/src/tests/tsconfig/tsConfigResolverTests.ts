@@ -2,6 +2,7 @@ import { expect } from "chai";
 import { errors } from "../../errors";
 import { FileSystemHost, InMemoryFileSystemHost, TransactionalFileSystem } from "../../fileSystem";
 import { TsConfigResolver } from "../../tsconfig";
+import { ts } from "../../typescript";
 import { nameof } from "../../utils";
 
 describe("TsConfigResolver", () => {
@@ -159,6 +160,85 @@ describe("TsConfigResolver", () => {
         filePaths: ["/src/index.ts"],
         directoryPaths: ["/src"],
       });
+    });
+
+    it("should parse with existingOptions without clobbering the cached default result", () => {
+      const fs = new InMemoryFileSystemHost();
+      fs.writeFileSync(
+        "/tsconfig.json",
+        JSON.stringify({
+          compilerOptions: {
+            target: "ES5",
+            strict: false,
+          },
+        }),
+      );
+      fs.writeFileSync("/index.ts", "");
+      fs.writeFileSync("/helper.js", "");
+      fs.writeFileSync("/component.jsx", "");
+
+      const resolver = getResolver(fs);
+      const defaultParsed = resolver.getParsedCommandLine();
+      expect(defaultParsed.options).to.deep.equal({
+        target: ts.ScriptTarget.ES5,
+        strict: false,
+        configFilePath: "/tsconfig.json",
+      });
+      expect(defaultParsed.fileNames).to.deep.equal(["/index.ts"]);
+
+      const customParsed = resolver.getParsedCommandLine({ allowJs: true, strict: true });
+      expect(customParsed.options).to.deep.equal({
+        target: ts.ScriptTarget.ES5,
+        strict: true,
+        allowJs: true,
+        configFilePath: "/tsconfig.json",
+      });
+      expect(customParsed.fileNames.sort()).to.deep.equal(["/component.jsx", "/helper.js", "/index.ts"]);
+
+      expect(resolver.getParsedCommandLine()).to.equal(defaultParsed);
+      expect(resolver.getCompilerOptions()).to.equal(defaultParsed.options);
+      expect(resolver.getParsedCommandLine().fileNames).to.deep.equal(["/index.ts"]);
+    });
+
+    it("should not pollute the cached default result when called with existingOptions first", () => {
+      const fs = new InMemoryFileSystemHost();
+      fs.writeFileSync("/tsconfig.json", JSON.stringify({ compilerOptions: { target: "ES5" } }));
+      fs.writeFileSync("/index.ts", "");
+      fs.writeFileSync("/helper.js", "");
+
+      const resolver = getResolver(fs);
+      const customParsed = resolver.getParsedCommandLine({ allowJs: true });
+      expect(customParsed.options.allowJs).to.equal(true);
+      expect(customParsed.fileNames.sort()).to.deep.equal(["/helper.js", "/index.ts"]);
+
+      const defaultParsed = resolver.getParsedCommandLine();
+      expect(defaultParsed.options.allowJs).to.be.undefined;
+      expect(defaultParsed.fileNames).to.deep.equal(["/index.ts"]);
+      expect(resolver.getParsedCommandLine()).to.equal(defaultParsed);
+    });
+
+    it("should allow existingOptions to override tsconfig options like allowJs and outDir", () => {
+      const fs = new InMemoryFileSystemHost();
+      fs.writeFileSync(
+        "/tsconfig.json",
+        JSON.stringify({
+          compilerOptions: {
+            allowJs: true,
+            outDir: "dist",
+          },
+        }),
+      );
+      fs.writeFileSync("/index.ts", "");
+      fs.writeFileSync("/helper.js", "");
+      fs.writeFileSync("/dist/a.ts", "");
+      fs.writeFileSync("/build/b.ts", "");
+
+      const resolver = getResolver(fs);
+      expect(resolver.getParsedCommandLine().fileNames.sort()).to.deep.equal(["/build/b.ts", "/helper.js", "/index.ts"]);
+
+      const overridden = resolver.getParsedCommandLine({ allowJs: false, outDir: "build" });
+      expect(overridden.fileNames.sort()).to.deep.equal(["/dist/a.ts", "/index.ts"]);
+      expect(resolver.getParsedCommandLine().fileNames.sort()).to.deep.equal(["/build/b.ts", "/helper.js", "/index.ts"]);
     });
   });
 
@@ -517,6 +597,129 @@ describe("TsConfigResolver", () => {
         files: ["/test2/file2.ts"],
         dirs: ["/test2"],
       });
+    });
+
+    it("should discover js and jsx files when passing allowJs compiler option", () => {
+      const fs = new InMemoryFileSystemHost();
+      fs.writeFileSync("tsconfig.json", `{ "compilerOptions": {} }`);
+      fs.writeFileSync("/index.ts", "");
+      fs.writeFileSync("/helper.js", "");
+      fs.writeFileSync("/sub/component.jsx", "");
+
+      const resolver = getResolver(fs);
+      const defaultPaths = resolver.getPaths();
+      expect({
+        filePaths: [...defaultPaths.filePaths].sort(),
+        directoryPaths: [...defaultPaths.directoryPaths].sort(),
+      }).to.deep.equal({
+        filePaths: ["/index.ts"],
+        directoryPaths: ["/", "/sub"],
+      });
+
+      const allowJsPaths = resolver.getPaths({ allowJs: true });
+      expect({
+        filePaths: [...allowJsPaths.filePaths].sort(),
+        directoryPaths: [...allowJsPaths.directoryPaths].sort(),
+      }).to.deep.equal({
+        filePaths: ["/helper.js", "/index.ts", "/sub/component.jsx"],
+        directoryPaths: ["/", "/sub"],
+      });
+
+      expect(resolver.getPaths()).to.equal(defaultPaths);
+    });
+
+    it("should allow compilerOptions to disable allowJs set in tsconfig.json", () => {
+      const fs = new InMemoryFileSystemHost();
+      fs.writeFileSync("tsconfig.json", `{ "compilerOptions": { "allowJs": true } }`);
+      fs.writeFileSync("/index.ts", "");
+      fs.writeFileSync("/helper.js", "");
+
+      const resolver = getResolver(fs);
+      const defaultPaths = resolver.getPaths();
+      expect([...defaultPaths.filePaths].sort()).to.deep.equal(["/helper.js", "/index.ts"]);
+
+      const withoutJsPaths = resolver.getPaths({ allowJs: false });
+      expect([...withoutJsPaths.filePaths].sort()).to.deep.equal(["/index.ts"]);
+
+      expect(resolver.getPaths()).to.equal(defaultPaths);
+    });
+
+    it("should support calling with different compiler options without polluting the cached default result", () => {
+      const fs = new InMemoryFileSystemHost();
+      fs.writeFileSync("tsconfig.json", `{ "compilerOptions": {} }`);
+      fs.writeFileSync("/index.ts", "");
+      fs.writeFileSync("/helper.js", "");
+      fs.writeFileSync("/dist/out.ts", "");
+      fs.writeFileSync("/build/out.ts", "");
+
+      const resolver = getResolver(fs);
+      expect([...resolver.getPaths({ allowJs: true }).filePaths].sort()).to.deep.equal([
+        "/build/out.ts",
+        "/dist/out.ts",
+        "/helper.js",
+        "/index.ts",
+      ]);
+      expect([...resolver.getPaths({ outDir: "dist" }).filePaths].sort()).to.deep.equal([
+        "/build/out.ts",
+        "/index.ts",
+      ]);
+      expect([...resolver.getPaths({ outDir: "build" }).filePaths].sort()).to.deep.equal([
+        "/dist/out.ts",
+        "/index.ts",
+      ]);
+
+      const defaultPaths = resolver.getPaths();
+      expect([...defaultPaths.filePaths].sort()).to.deep.equal([
+        "/build/out.ts",
+        "/dist/out.ts",
+        "/index.ts",
+      ]);
+      expect(resolver.getPaths()).to.equal(defaultPaths);
+    });
+
+    it("should reuse the cached default parse and paths when passing the default compiler options", () => {
+      const fs = new InMemoryFileSystemHost();
+      fs.writeFileSync("tsconfig.json", `{ "compilerOptions": { "target": "ES5" } }`);
+      fs.writeFileSync("/index.ts", "");
+      fs.writeFileSync("/helper.js", "");
+
+      let readCount = 0;
+      const originalReadFileSync = fs.readFileSync.bind(fs);
+      fs.readFileSync = (filePath, encoding) => {
+        if (filePath.endsWith("tsconfig.json"))
+          readCount++;
+        return originalReadFileSync(filePath, encoding);
+      };
+
+      const resolver = getResolver(fs);
+      const compilerOptions = resolver.getCompilerOptions();
+      expect(readCount).to.equal(1);
+
+      const pathsWithDefaultRef = resolver.getPaths(compilerOptions);
+      const pathsWithShallowCopy = resolver.getPaths({ ...compilerOptions });
+      const pathsWithNoArg = resolver.getPaths();
+      expect(readCount).to.equal(1);
+      expect(pathsWithDefaultRef).to.equal(pathsWithNoArg);
+      expect(pathsWithShallowCopy).to.equal(pathsWithNoArg);
+      expect(pathsWithNoArg.filePaths).to.deep.equal(["/index.ts"]);
+
+      const customPaths = resolver.getPaths({ ...compilerOptions, allowJs: true });
+      expect(readCount).to.equal(2);
+      expect([...customPaths.filePaths].sort()).to.deep.equal(["/helper.js", "/index.ts"]);
+      expect(resolver.getPaths()).to.equal(pathsWithNoArg);
+    });
+
+    it("should handle compilerOptions containing circular object references", () => {
+      const fs = new InMemoryFileSystemHost();
+      fs.writeFileSync("tsconfig.json", `{ "compilerOptions": {} }`);
+      fs.writeFileSync("/index.ts", "");
+      fs.writeFileSync("/helper.js", "");
+
+      const circular: Record<string, unknown> = {};
+      circular.self = circular;
+      const resolver = getResolver(fs);
+      const paths = resolver.getPaths({ allowJs: true, configFile: circular } as ts.CompilerOptions);
+      expect([...paths.filePaths].sort()).to.deep.equal(["/helper.js", "/index.ts"]);
     });
   });
 });

@@ -22,8 +22,9 @@ export declare class TsConfigResolver {
     constructor(fileSystem: TransactionalFileSystem, tsConfigFilePath: StandardizedFilePath, encoding: string);
     /**
      * Gets the parsed command line from the tsconfig.json file.
+     * @param existingOptions - Optional compiler options to override those in the tsconfig.json file.
      */
-    getParsedCommandLine(): ts.ParsedCommandLine;
+    getParsedCommandLine(existingOptions?: ts.CompilerOptions): ts.ParsedCommandLine;
     getCompilerOptions(): ts.CompilerOptions;
     getErrors(): ts.Diagnostic[];
     getProjectReferences(): ReadonlyArray<ts.ProjectReference> | undefined;
