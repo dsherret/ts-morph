@@ -1,5 +1,6 @@
 export * from "./BindingNamedNode";
 export * from "./ImportAttributeNamedNode";
+export * from "./MemberNamedNode";
 export * from "./ModuleNamedNode";
 export * from "./NameableNode";
 export * from "./NamedNode";

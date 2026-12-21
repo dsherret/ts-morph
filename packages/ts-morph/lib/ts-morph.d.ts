@@ -1012,6 +1012,7 @@ export type WriterFunctionOrValue = string | number | WriterFunction;
 export type AssertionKey = Identifier | StringLiteral;
 export type PropertyName = Identifier | StringLiteral | NumericLiteral | ComputedPropertyName | PrivateIdentifier | NoSubstitutionTemplateLiteral | BigIntLiteral;
 export type ModuleName = Identifier | StringLiteral;
+export type MemberName = Identifier | PrivateIdentifier;
 export type AccessorDeclaration = GetAccessorDeclaration | SetAccessorDeclaration;
 export type ArrayBindingElement = BindingElement | OmittedExpression;
 export type BindingName = Identifier | BindingPattern;
@@ -1702,6 +1703,13 @@ export interface ImportAttributeNamedNode extends ImportAttributeNamedNodeSpecif
 
 type ImportAttributeNamedNodeExtensionType = NamedNodeBaseExtensionType<ts.ImportAttributeName>;
 export type ImportAttributeNamedNodeSpecific = NamedNodeSpecificBase<AssertionKey>;
+export declare function MemberNamedNode<T extends Constructor<MemberNamedNodeExtensionType>>(Base: T): Constructor<MemberNamedNode> & T;
+
+export interface MemberNamedNode extends MemberNamedNodeSpecific, ReferenceFindableNode, RenameableNode {
+}
+
+type MemberNamedNodeExtensionType = NamedNodeBaseExtensionType<ts.MemberName>;
+export type MemberNamedNodeSpecific = NamedNodeSpecificBase<MemberName>;
 export declare function ModuleNamedNode<T extends Constructor<ModuleNamedNodeExtensionType>>(Base: T): Constructor<ModuleNamedNode> & T;
 
 export interface ModuleNamedNode extends ModuleNamedNodeSpecific, ReferenceFindableNode, RenameableNode {
@@ -4582,6 +4590,8 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static isMappedTypeNode(node: Node | undefined): node is MappedTypeNode;
   /** Gets if the node is a MemberExpression. */
   static isMemberExpression(node: Node | undefined): node is MemberExpression;
+  /** Gets if the node is a MemberNamedNode. */
+  static isMemberNamed<T extends Node>(node: T | undefined): node is MemberNamedNode & MemberNamedNodeExtensionType & T;
   /** Gets if the node is a ModifierableNode. */
   static isModifierable<T extends Node>(node: T | undefined): node is ModifierableNode & ModifierableNodeExtensionType & T;
   /** Gets if the node is a ModuleChildableNode. */
@@ -6433,7 +6443,7 @@ export declare class PrefixUnaryExpression extends PrefixUnaryExpressionBase<ts.
 export declare class PrimaryExpression<T extends ts.PrimaryExpression = ts.PrimaryExpression> extends MemberExpression<T> {
 }
 
-declare const PropertyAccessExpressionBase: Constructor<NamedNode> & Constructor<QuestionDotTokenableNode> & Constructor<LeftHandSideExpressionedNode> & typeof MemberExpression;
+declare const PropertyAccessExpressionBase: Constructor<MemberNamedNode> & Constructor<QuestionDotTokenableNode> & Constructor<LeftHandSideExpressionedNode> & typeof MemberExpression;
 
 export declare class PropertyAccessExpression<T extends ts.PropertyAccessExpression = ts.PropertyAccessExpression> extends PropertyAccessExpressionBase<T> {
 }
