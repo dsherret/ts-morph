@@ -97,7 +97,7 @@ const result = node.forEachDescendant((node, traversal) => {
 
 ### Traversal Order
 
-By default, descendant traversal methods (`forEachDescendant`, `forEachDescendantAsArray`, `getDescendants`, and `getDescendantsOfKind`) traverse the tree in pre-order (`TreeOrder.Pre`), visiting each node before its descendants.
+By default, descendant traversal methods (`forEachDescendant`, `forEachDescendantAsArray`, `getDescendants`, `getDescendantsOfKind`, `getDescendantStatements`, `getFirstDescendantByKind`, and `getFirstDescendantByKindOrThrow`) traverse the tree in pre-order (`TreeOrder.Pre`), visiting each node before its descendants.
 
 Pass `TreeOrder.Post` to traverse in post-order, visiting each node's descendants before the node itself. This is useful when modifying or removing nested nodes during traversal, because child nodes are processed before an ancestor manipulation can forget them:
 
@@ -110,7 +110,8 @@ node.forEachDescendant(TreeOrder.Post, descendant => {
     descendant.replaceWithText(`wrapped(${descendant.getText()})`);
 });
 
-// also supported on getDescendantsOfKind, getDescendants, and forEachDescendantAsArray
+// also supported on getDescendantsOfKind, getDescendants, forEachDescendantAsArray,
+// getDescendantStatements, getFirstDescendantByKind, and getFirstDescendantByKindOrThrow
 const classes = sourceFile.getDescendantsOfKind(SyntaxKind.ClassDeclaration, TreeOrder.Post);
 for (const classDec of classes)
   classDec.remove();

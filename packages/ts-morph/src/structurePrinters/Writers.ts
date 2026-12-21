@@ -1,4 +1,4 @@
-import { errors } from "@ts-morph/common";
+import { ArrayUtils, errors } from "@ts-morph/common";
 import { CodeBlockWriter } from "../codeBlockWriter";
 import { StructurePrinterFactory } from "../factories/StructurePrinterFactory";
 import { TypeElementMemberedNodeStructure } from "../structures";
@@ -70,14 +70,28 @@ export class Writers {
     };
   }
 
-  /** Gets a writer function for writing an object type. */
-  static objectType(structure: TypeElementMemberedNodeStructure): WriterFunction {
+  /**
+   * Gets a writer function for writing an object type.
+   * @param structure - Structure to write.
+   * @param options - Options.
+   */
+  static objectType(structure: TypeElementMemberedNodeStructure, options?: { useNewLines?: boolean }): WriterFunction {
+    const useNewLines = options?.useNewLines ?? true;
+
     return (writer: CodeBlockWriter) => {
       writer.write("{");
-      if (anyPropertyHasValue(structure)) {
-        writer.indent(() => {
-          structurePrinterFactory.forTypeElementMemberedNode().printText(writer, structure);
-        });
+      if (hasTypeElementMembers(structure)) {
+        if (useNewLines) {
+          writer.indent(() => {
+            structurePrinterFactory.forTypeElementMemberedNode().printText(writer, structure);
+          });
+        } else {
+          writer.space();
+          structurePrinterFactory.forTypeElementMemberedNode().printText(writer, structure, { useNewLines: false });
+          writer.closeComment();
+          if (!writer.isLastNewLine())
+            writer.spaceIfLastNot();
+        }
       }
       writer.write("}");
     };
@@ -123,17 +137,14 @@ function getWriteFunctionForUnionOrIntersectionType(separator: "|" | "&", args: 
   };
 }
 
-function anyPropertyHasValue(obj: any) {
-  for (const key of Object.keys(obj)) {
-    if (obj[key] == null)
-      continue;
-    if (obj[key] instanceof Array && obj[key].length === 0)
-      continue;
-
-    return true;
-  }
-
-  return false;
+function hasTypeElementMembers(structure: TypeElementMemberedNodeStructure) {
+  return !ArrayUtils.isNullOrEmpty(structure.callSignatures)
+    || !ArrayUtils.isNullOrEmpty(structure.constructSignatures)
+    || !ArrayUtils.isNullOrEmpty(structure.indexSignatures)
+    || !ArrayUtils.isNullOrEmpty(structure.getAccessors)
+    || !ArrayUtils.isNullOrEmpty(structure.setAccessors)
+    || !ArrayUtils.isNullOrEmpty(structure.properties)
+    || !ArrayUtils.isNullOrEmpty(structure.methods);
 }
 
 function writeSeparatedByString(writer: CodeBlockWriter, separator: string, values: WriterFunctionOrValue[]) {

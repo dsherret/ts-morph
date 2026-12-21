@@ -2,7 +2,7 @@ import { ArrayUtils } from "@ts-morph/common";
 import { CodeBlockWriter } from "../../codeBlockWriter";
 import { StructurePrinterFactory } from "../../factories";
 import { TypeElementMemberedNodeStructure } from "../../structures";
-import { GetAndSetAccessorStructurePrinter as GetAndSetAccessorStructurePrinter } from "../class/GetAndSetAccessorStructurePrinter";
+import { GetAndSetAccessorStructurePrinter } from "../class/GetAndSetAccessorStructurePrinter";
 import { Printer } from "../Printer";
 
 export class TypeElementMemberedNodeStructurePrinter extends Printer<TypeElementMemberedNodeStructure> {
@@ -13,7 +13,14 @@ export class TypeElementMemberedNodeStructurePrinter extends Printer<TypeElement
     this.#factory = factory;
   }
 
-  printText(writer: CodeBlockWriter, structure: TypeElementMemberedNodeStructure) {
+  printText(writer: CodeBlockWriter, structure: TypeElementMemberedNodeStructure, options?: { useNewLines?: boolean }) {
+    if (options?.useNewLines ?? true)
+      this.#printMultiLine(writer, structure);
+    else
+      this.#printSingleLine(writer, structure);
+  }
+
+  #printMultiLine(writer: CodeBlockWriter, structure: TypeElementMemberedNodeStructure) {
     this.#factory.forCallSignatureDeclaration().printTexts(writer, structure.callSignatures);
 
     this.#conditionalSeparator(writer, structure.constructSignatures);
@@ -31,7 +38,37 @@ export class TypeElementMemberedNodeStructurePrinter extends Printer<TypeElement
     this.#factory.forMethodSignature().printTexts(writer, structure.methods);
   }
 
-  #printGetAndSet(writer: CodeBlockWriter, structure: TypeElementMemberedNodeStructure) {
+  #printSingleLine(writer: CodeBlockWriter, structure: TypeElementMemberedNodeStructure) {
+    let hasWritten = false;
+    const writeSeparator = () => {
+      if (!hasWritten) {
+        hasWritten = true;
+        return;
+      }
+
+      writer.closeComment();
+      if (!writer.isLastNewLine())
+        writer.spaceIfLastNot();
+    };
+    const printItems = <T>(printer: Printer<T>, structures: ReadonlyArray<T> | undefined) => {
+      if (structures == null)
+        return;
+
+      for (const item of structures) {
+        writeSeparator();
+        printer.printText(writer, item);
+      }
+    };
+
+    printItems(this.#factory.forCallSignatureDeclaration(), structure.callSignatures);
+    printItems(this.#factory.forConstructSignatureDeclaration(), structure.constructSignatures);
+    printItems(this.#factory.forIndexSignatureDeclaration(), structure.indexSignatures);
+    this.#printGetAndSet(writer, structure, writeSeparator);
+    printItems(this.#factory.forPropertySignature(), structure.properties);
+    printItems(this.#factory.forMethodSignature(), structure.methods);
+  }
+
+  #printGetAndSet(writer: CodeBlockWriter, structure: TypeElementMemberedNodeStructure, separator?: () => void) {
     if (structure.getAccessors == null && structure.setAccessors == null)
       return;
 
@@ -39,7 +76,7 @@ export class TypeElementMemberedNodeStructurePrinter extends Printer<TypeElement
     const setAccessorWriter = this.#factory.forSetAccessorDeclaration({ isAmbient: true, allowPrivateIdentifier: false });
 
     const combinedPrinter = new GetAndSetAccessorStructurePrinter(getAccessorWriter, setAccessorWriter);
-    combinedPrinter.printGetAndSet(writer, structure.getAccessors, structure.setAccessors, /* isAmbient */ true);
+    combinedPrinter.printGetAndSet(writer, structure.getAccessors, structure.setAccessors, /* isAmbient */ true, separator);
   }
 
   #conditionalSeparator(writer: CodeBlockWriter, structures: ReadonlyArray<any> | undefined) {
