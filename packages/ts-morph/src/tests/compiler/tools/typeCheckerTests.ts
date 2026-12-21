@@ -2,6 +2,7 @@ import { errors, IndexKind, nameof, SymbolFlags, SyntaxKind, ts, TypeFlags, Type
 import { expect } from "chai";
 import { assert, IsExact } from "conditional-type-checks";
 import { CallExpression, NamedNode, Node, Signature, SourceFile, Symbol, Type, TypeChecker, TypeParameter } from "../../../compiler";
+import { SymbolFlags as MainSymbolFlags } from "../../../main";
 import { Project } from "../../../Project";
 import { createWrappedNode } from "../../../utils/compiler/createWrappedNode";
 import { getInfoFromText, getInfoFromTextWithDescendant } from "../testHelpers";
@@ -936,6 +937,592 @@ export function assertDefined(x: unknown): asserts x { if (!x) throw new Error()
       expect(typeChecker.isTypeAssignableTo(sourceFile.getVariableDeclarationOrThrow("b").getType(), nonPrimitiveType)).to.be.true;
       expect(typeChecker.isTypeAssignableTo(typeChecker.getStringType(), nonPrimitiveType)).to.be.false;
       expect(typeChecker.isTypeAssignableTo(typeChecker.getNullType(), nonPrimitiveType)).to.be.false;
+    });
+  });
+
+  describe(nameof<TypeChecker>("isArrayType"), () => {
+    it("should return true only for Array and ReadonlyArray types from lib.d.ts", () => {
+      const { sourceFile, project } = getInfoFromText(
+        `
+export {};
+interface Array<T> { custom: T; }
+interface ReadonlyArray<T> { customRo: T; }
+interface SubArray<T> extends globalThis.Array<T> { extra: number; }
+let arr: string[];
+let genArr: globalThis.Array<string>;
+let roArr: readonly string[];
+let genRoArr: globalThis.ReadonlyArray<string>;
+let shadowedArr: Array<string>;
+let shadowedRoArr: ReadonlyArray<string>;
+let subArr: SubArray<string>;
+let tup: [string, number];
+let roTup: readonly [string, number];
+let emptyTup: [];
+let unionArr: string[] | number[];
+let str: string;
+let obj: {};
+let anyVal: any;
+let unknownVal: unknown;
+let neverVal: never;
+let nullVal: null;
+let undefVal: undefined;
+`,
+        { includeLibDts: true, compilerOptions: { strictNullChecks: true } },
+      );
+      const typeChecker = project.getTypeChecker();
+      const getType = (name: string) => sourceFile.getVariableDeclarationOrThrow(name).getType();
+
+      expect(typeChecker.isArrayType(getType("arr"))).to.be.true;
+      expect(typeChecker.isArrayType(getType("genArr"))).to.be.true;
+      expect(typeChecker.isArrayType(getType("roArr"))).to.be.true;
+      expect(typeChecker.isArrayType(getType("genRoArr"))).to.be.true;
+      expect(typeChecker.isArrayType(getType("genArr").getTargetTypeOrThrow())).to.be.true;
+
+      for (
+        const name of [
+          "shadowedArr",
+          "shadowedRoArr",
+          "subArr",
+          "tup",
+          "roTup",
+          "emptyTup",
+          "unionArr",
+          "str",
+          "obj",
+          "anyVal",
+          "unknownVal",
+          "neverVal",
+          "nullVal",
+          "undefVal",
+        ]
+      ) {
+        expect(typeChecker.isArrayType(getType(name)), name).to.be.false;
+      }
+    });
+  });
+
+  describe(nameof<TypeChecker>("isArrayLikeType"), () => {
+    it("should check assignability to ReadonlyArray<any>", () => {
+      const { sourceFile, project } = getInfoFromText(
+        `
+interface SubArray<T> extends Array<T> { extra: number; }
+interface SubReadonlyArray<T> extends ReadonlyArray<T> { extra: number; }
+interface PlainArrayLike { readonly length: number; readonly [n: number]: string; }
+let arr: string[];
+let roArr: readonly string[];
+let tup: [string, number];
+let roTup: readonly [string, number];
+let emptyTup: [];
+let subArr: SubArray<string>;
+let subRoArr: SubReadonlyArray<string>;
+let unionArr: string[] | number[];
+let anyVal: any;
+let neverVal: never;
+let plainArrayLike: PlainArrayLike;
+let arrOrUndef: string[] | undefined;
+let str: string;
+let num: number;
+let obj: {};
+let unknownVal: unknown;
+let nullVal: null;
+let undefVal: undefined;
+`,
+        { includeLibDts: true, compilerOptions: { strictNullChecks: true } },
+      );
+      const typeChecker = project.getTypeChecker();
+      const getType = (name: string) => sourceFile.getVariableDeclarationOrThrow(name).getType();
+
+      for (const name of ["arr", "roArr", "tup", "roTup", "emptyTup", "subArr", "subRoArr", "unionArr", "anyVal", "neverVal"])
+        expect(typeChecker.isArrayLikeType(getType(name)), name).to.be.true;
+
+      for (const name of ["plainArrayLike", "arrOrUndef", "str", "num", "obj", "unknownVal", "nullVal", "undefVal"])
+        expect(typeChecker.isArrayLikeType(getType(name)), name).to.be.false;
+    });
+  });
+
+  describe(nameof<TypeChecker>("isTupleType"), () => {
+    it("should return true only for tuple types", () => {
+      const { sourceFile, project } = getInfoFromText(
+        `
+interface SubTuple extends Array<string> { 0: string; length: 1; }
+let single: [string];
+let multi: [string, number];
+let roTup: readonly [string, number];
+let emptyTup: [];
+let roEmptyTup: readonly [];
+let restTup: [string, ...number[]];
+let labeledTup: [a: string, b?: number];
+let arr: string[];
+let roArr: readonly string[];
+let subTup: SubTuple;
+let unionTup: [string] | [number];
+let interTup: [string] & { tag: true };
+let str: string;
+let anyVal: any;
+let unknownVal: unknown;
+let neverVal: never;
+let nullVal: null;
+let undefVal: undefined;
+`,
+        { includeLibDts: true, compilerOptions: { strictNullChecks: true } },
+      );
+      const typeChecker = project.getTypeChecker();
+      const getType = (name: string) => sourceFile.getVariableDeclarationOrThrow(name).getType();
+
+      for (const name of ["single", "multi", "roTup", "emptyTup", "roEmptyTup", "restTup", "labeledTup"])
+        expect(typeChecker.isTupleType(getType(name)), name).to.be.true;
+      expect(typeChecker.isTupleType(getType("multi").getTargetTypeOrThrow())).to.be.true;
+
+      for (const name of ["arr", "roArr", "subTup", "unionTup", "interTup", "str", "anyVal", "unknownVal", "neverVal", "nullVal", "undefVal"])
+        expect(typeChecker.isTupleType(getType(name)), name).to.be.false;
+    });
+  });
+
+  describe(nameof<TypeChecker>("getBaseConstraintOfType"), () => {
+    it("should get the resolved base constraint or undefined when none exists", () => {
+      const { sourceFile, project } = getInfoFromText(
+        `
+function f<
+  T1 extends string,
+  T2 extends T1,
+  T3,
+  TCirc1 extends TCirc2,
+  TCirc2 extends TCirc1,
+  TObj extends { a: number },
+  K extends keyof TObj,
+>(
+  pDirect: T1,
+  pChained: T2,
+  pUnconstrained: T3,
+  pCircular: TCirc1,
+  pKeyofParam: K,
+  pKeyof: keyof TObj,
+  pTemplate: \`id-\${T1}\`,
+  pConditional: T3 extends string ? number : boolean,
+  pConcrete: string,
+  pAny: any,
+  pNever: never,
+) {}
+`,
+        { includeLibDts: true, compilerOptions: { strictNullChecks: true } },
+      );
+      const typeChecker = project.getTypeChecker();
+      const paramsByName = new Map(sourceFile.getFunctionOrThrow("f").getParameters().map(p => [p.getName(), p.getType()]));
+
+      const directConstraint = typeChecker.getBaseConstraintOfType(paramsByName.get("pDirect")!)!;
+      expect(directConstraint.getText()).to.equal("string");
+      expect(directConstraint).to.equal(paramsByName.get("pDirect")!.getBaseConstraint());
+      expect(typeChecker.getBaseConstraintOfType(paramsByName.get("pChained")!)!.getText()).to.equal("string");
+      expect(typeChecker.getBaseConstraintOfType(paramsByName.get("pKeyofParam")!)!.getText()).to.equal("string | number | symbol");
+      expect(typeChecker.getBaseConstraintOfType(paramsByName.get("pKeyof")!)!.getText()).to.equal("string | number | symbol");
+      expect(typeChecker.getBaseConstraintOfType(paramsByName.get("pTemplate")!)!.getText()).to.equal("`id-${string}`");
+      expect(typeChecker.getBaseConstraintOfType(paramsByName.get("pConditional")!)!.getText()).to.equal("number | boolean");
+
+      expect(typeChecker.getBaseConstraintOfType(paramsByName.get("pUnconstrained")!)).to.be.undefined;
+      expect(typeChecker.getBaseConstraintOfType(paramsByName.get("pCircular")!)).to.be.undefined;
+      expect(typeChecker.getBaseConstraintOfType(paramsByName.get("pConcrete")!)).to.be.undefined;
+      expect(typeChecker.getBaseConstraintOfType(paramsByName.get("pAny")!)).to.be.undefined;
+      expect(typeChecker.getBaseConstraintOfType(paramsByName.get("pNever")!)).to.be.undefined;
+    });
+  });
+
+  describe(nameof<TypeChecker>("getBaseConstraintOfTypeOrThrow"), () => {
+    it("should get the base constraint when it exists", () => {
+      const { sourceFile, project } = getInfoFromText("function f<T extends U, U extends string>(x: T) {}");
+      const type = sourceFile.getFunctionOrThrow("f").getParameters()[0].getType();
+      expect(project.getTypeChecker().getBaseConstraintOfTypeOrThrow(type).getText()).to.equal("string");
+    });
+
+    it("should throw when no base constraint exists", () => {
+      const { sourceFile, project } = getInfoFromText("function f<T>(x: T, y: string) {}");
+      const typeChecker = project.getTypeChecker();
+      const unconstrained = sourceFile.getFunctionOrThrow("f").getParameters()[0].getType();
+      const concrete = sourceFile.getFunctionOrThrow("f").getParameters()[1].getType();
+
+      expect(() => typeChecker.getBaseConstraintOfTypeOrThrow(unconstrained))
+        .to.throw(errors.InvalidOperationError, "Expected to find a base constraint.");
+      expect(() => typeChecker.getBaseConstraintOfTypeOrThrow(concrete, "Custom message."))
+        .to.throw(errors.InvalidOperationError, "Custom message.");
+      expect(() => typeChecker.getBaseConstraintOfTypeOrThrow(unconstrained, () => "Custom lazy message."))
+        .to.throw(errors.InvalidOperationError, "Custom lazy message.");
+    });
+  });
+
+  describe(nameof<TypeChecker>("getDefaultFromTypeParameter"), () => {
+    it("should get the default type of type parameters and safely return undefined otherwise", () => {
+      const { sourceFile, project } = getInfoFromText(
+        `
+type SimpleDefault<T = string> = T;
+type NoDefault<T> = T;
+type ChainedDefault<U = number, T = U> = [U, T];
+interface Merged<T> { a: T; }
+interface Merged<T = boolean> { b: T; }
+function fn<T extends object = { a: number }>(x: T) {}
+let str: string;
+let num: number;
+let obj: { a: 1 };
+let unionVal: string | number;
+let anyVal: any;
+let unknownVal: unknown;
+let neverVal: never;
+let nullVal: null;
+let undefVal: undefined;
+`,
+        { compilerOptions: { strictNullChecks: true } },
+      );
+      const typeChecker = project.getTypeChecker();
+
+      const simpleTp = sourceFile.getTypeAliasOrThrow("SimpleDefault").getTypeParameterOrThrow("T").getType();
+      const noDefaultTp = sourceFile.getTypeAliasOrThrow("NoDefault").getTypeParameterOrThrow("T").getType();
+      const chainedT = sourceFile.getTypeAliasOrThrow("ChainedDefault").getTypeParameterOrThrow("T").getType();
+      const mergedTp = sourceFile.getInterfaces()[0].getTypeParameterOrThrow("T").getType();
+      const fnTp = sourceFile.getFunctionOrThrow("fn").getTypeParameterOrThrow("T").getType();
+
+      expect(typeChecker.getDefaultFromTypeParameter(simpleTp)!.getText()).to.equal("string");
+      expect(typeChecker.getDefaultFromTypeParameter(noDefaultTp)).to.be.undefined;
+      const chainedDefault = typeChecker.getDefaultFromTypeParameter(chainedT)!;
+      expect(chainedDefault.getText()).to.equal("U");
+      expect(chainedDefault.isTypeParameter()).to.be.true;
+      expect(typeChecker.getDefaultFromTypeParameter(mergedTp)!.getText()).to.equal("boolean");
+      expect(typeChecker.getDefaultFromTypeParameter(fnTp)!.getText()).to.equal("{ a: number; }");
+
+      for (const name of ["str", "num", "obj", "unionVal", "anyVal", "unknownVal", "neverVal", "nullVal", "undefVal"])
+        expect(typeChecker.getDefaultFromTypeParameter(sourceFile.getVariableDeclarationOrThrow(name).getType()), name).to.be.undefined;
+    });
+
+    it("should throw when the type checker has been disposed even for non-type-parameter inputs", () => {
+      const { sourceFile, project } = getInfoFromText("let str: string;");
+      const typeChecker = project.getTypeChecker();
+      const strType = sourceFile.getVariableDeclarationOrThrow("str").getType();
+
+      project.getLanguageService().dispose();
+      expect(() => typeChecker.getDefaultFromTypeParameter(strType)).to.throw(
+        errors.InvalidOperationError,
+        "Cannot perform this operation on a disposed TypeChecker.",
+      );
+    });
+  });
+
+  describe(nameof<TypeChecker>("getDefaultFromTypeParameterOrThrow"), () => {
+    it("should get the default type when it exists", () => {
+      const { sourceFile, project } = getInfoFromText("type Box<T = string> = { value: T };");
+      const tp = sourceFile.getTypeAliasOrThrow("Box").getTypeParameterOrThrow("T").getType();
+      expect(project.getTypeChecker().getDefaultFromTypeParameterOrThrow(tp).getText()).to.equal("string");
+    });
+
+    it("should throw when there is no default or the input is not a type parameter", () => {
+      const { sourceFile, project } = getInfoFromText("type Box<T> = { value: T }; let str: string;");
+      const typeChecker = project.getTypeChecker();
+      const tp = sourceFile.getTypeAliasOrThrow("Box").getTypeParameterOrThrow("T").getType();
+      const strType = sourceFile.getVariableDeclarationOrThrow("str").getType();
+
+      expect(() => typeChecker.getDefaultFromTypeParameterOrThrow(tp))
+        .to.throw(errors.InvalidOperationError, "Expected to find a default type.");
+      expect(() => typeChecker.getDefaultFromTypeParameterOrThrow(strType))
+        .to.throw(errors.InvalidOperationError, "Expected to find a default type.");
+      expect(() => typeChecker.getDefaultFromTypeParameterOrThrow(strType, "Custom message."))
+        .to.throw(errors.InvalidOperationError, "Custom message.");
+      expect(() => typeChecker.getDefaultFromTypeParameterOrThrow(tp, () => "Custom lazy message."))
+        .to.throw(errors.InvalidOperationError, "Custom lazy message.");
+    });
+  });
+
+  describe(nameof<TypeChecker>("getRootSymbols"), () => {
+    it("should get root symbols for synthetic union, intersection, spread, mapped, and plain symbols", () => {
+      const { sourceFile, project } = getInfoFromText(
+        `
+interface A { prop: string; }
+interface B { prop?: number; }
+let unionVal: A | B;
+let interVal: A & B;
+let mappedVal: Readonly<A>;
+declare const objA: A;
+declare const objB: B;
+const spreadVal = { ...objA, ...objB };
+let plainVal: A;
+`,
+        { includeLibDts: true, compilerOptions: { strictNullChecks: true } },
+      );
+      const typeChecker = project.getTypeChecker();
+      const propA = sourceFile.getInterfaceOrThrow("A").getPropertyOrThrow("prop");
+      const propB = sourceFile.getInterfaceOrThrow("B").getPropertyOrThrow("prop");
+      const propASymbol = propA.getSymbolOrThrow();
+      const propBSymbol = propB.getSymbolOrThrow();
+
+      const getPropRootSymbols = (varName: string) =>
+        typeChecker.getRootSymbols(sourceFile.getVariableDeclarationOrThrow(varName).getType().getPropertyOrThrow("prop"));
+
+      expect(getPropRootSymbols("unionVal")).to.deep.equal([propASymbol, propBSymbol]);
+      expect(getPropRootSymbols("interVal")).to.deep.equal([propASymbol, propBSymbol]);
+      expect(getPropRootSymbols("spreadVal")).to.deep.equal([propASymbol, propBSymbol]);
+      expect(getPropRootSymbols("mappedVal")).to.deep.equal([propASymbol]);
+      expect(getPropRootSymbols("plainVal")).to.deep.equal([propASymbol]);
+    });
+  });
+
+  describe(nameof<TypeChecker>("getTypeFromTypeNode"), () => {
+    it("should get the type for various type nodes", () => {
+      const { sourceFile, project } = getInfoFromText(
+        `
+interface MyInterface { x: number; }
+type AliasUnion = string | number;
+type AliasTuple = [MyInterface, \`id-\${number}\`];
+let inlineUnion: string | number;
+function greet(name?: string): Array<number> { return []; }
+`,
+        { includeLibDts: true, compilerOptions: { strictNullChecks: true } },
+      );
+      const typeChecker = project.getTypeChecker();
+
+      const aliasUnion = sourceFile.getTypeAliasOrThrow("AliasUnion");
+      const unionNode = aliasUnion.getTypeNodeOrThrow();
+      const inlineUnionNode = sourceFile.getVariableDeclarationOrThrow("inlineUnion").getTypeNodeOrThrow();
+      const tupleNode = sourceFile.getTypeAliasOrThrow("AliasTuple").getTypeNodeOrThrow();
+      const param = sourceFile.getFunctionOrThrow("greet").getParameterOrThrow("name");
+      const paramTypeNode = param.getTypeNodeOrThrow();
+      const returnTypeNode = sourceFile.getFunctionOrThrow("greet").getReturnTypeNodeOrThrow();
+
+      const unionType = typeChecker.getTypeFromTypeNode(unionNode);
+      expect(unionType.isUnion()).to.be.true;
+      expect(unionType.getUnionTypes().map(t => t.getText())).to.deep.equal(["string", "number"]);
+      expect(unionType.getText(aliasUnion)).to.equal("string | number");
+      expect(unionType).to.equal(typeChecker.getTypeFromTypeNode(unionNode));
+
+      const inlineUnionType = typeChecker.getTypeFromTypeNode(inlineUnionNode);
+      expect(inlineUnionType.getText()).to.equal("string | number");
+
+      const tupleType = typeChecker.getTypeFromTypeNode(tupleNode);
+      expect(tupleType.isTuple()).to.be.true;
+      expect(tupleType.getTupleElements().map(t => t.getText())).to.deep.equal(["MyInterface", "`id-${number}`"]);
+
+      // optional parameter type node resolves to the declared annotation without | undefined
+      expect(param.getType().getText()).to.equal("string | undefined");
+      expect(typeChecker.getTypeFromTypeNode(paramTypeNode).getText()).to.equal("string");
+
+      const returnType = typeChecker.getTypeFromTypeNode(returnTypeNode);
+      expect(returnType.isArray()).to.be.true;
+      expect(returnType.getArrayElementTypeOrThrow().getText()).to.equal("number");
+    });
+  });
+
+  describe(nameof<TypeChecker>("getPrivateIdentifierPropertyOfType"), () => {
+    it("should resolve private identifier properties according to lexical class scope", () => {
+      const { sourceFile, project } = getInfoFromText(
+        `
+class Base {
+  #secret = 42;
+  #compute() { return this.#secret; }
+  get #value() { return this.#secret; }
+  static #staticSecret = "hi";
+  insideMethod(other: Base) {
+    return other.#secret;
+  }
+  static insideStatic() {
+    return Base.#staticSecret;
+  }
+}
+
+class Sub extends Base {
+  subMethod(b: Base) {
+    return b;
+  }
+}
+
+class Unrelated {
+  #secret = "other";
+  unrelatedMethod(b: Base) {
+    return b;
+  }
+}
+
+const outside = new Base();
+const baseCtor = Base;
+`,
+        { includeLibDts: true, compilerOptions: { strictNullChecks: true, target: ts.ScriptTarget.ES2022 } },
+      );
+      const typeChecker = project.getTypeChecker();
+      const baseClass = sourceFile.getClassOrThrow("Base");
+      const baseInstanceType = sourceFile.getVariableDeclarationOrThrow("outside").getType();
+      const baseCtorType = sourceFile.getVariableDeclarationOrThrow("baseCtor").getType();
+      const insideMethod = baseClass.getMethodOrThrow("insideMethod");
+      const insideStatic = baseClass.getStaticMethodOrThrow("insideStatic");
+      const subMethod = sourceFile.getClassOrThrow("Sub").getMethodOrThrow("subMethod");
+      const unrelatedMethod = sourceFile.getClassOrThrow("Unrelated").getMethodOrThrow("unrelatedMethod");
+      const outsideDecl = sourceFile.getVariableDeclarationOrThrow("outside");
+
+      const secretSymbol = typeChecker.getPrivateIdentifierPropertyOfType(baseInstanceType, "#secret", insideMethod)!;
+      expect(secretSymbol.getName()).to.equal("#secret");
+      expect(secretSymbol.getValueDeclaration()).to.equal(baseClass.getPropertyOrThrow("#secret"));
+      expect(typeChecker.getPrivateIdentifierPropertyOfType(baseInstanceType, "#secret", insideMethod)).to.equal(secretSymbol);
+
+      const methodSymbol = typeChecker.getPrivateIdentifierPropertyOfType(baseInstanceType, "#compute", insideMethod)!;
+      expect(methodSymbol.getName()).to.equal("#compute");
+      expect(methodSymbol.getValueDeclaration()).to.equal(baseClass.getMethodOrThrow("#compute"));
+
+      const getterSymbol = typeChecker.getPrivateIdentifierPropertyOfType(baseInstanceType, "#value", insideMethod)!;
+      expect(getterSymbol.getName()).to.equal("#value");
+      expect(getterSymbol.getValueDeclaration()).to.equal(baseClass.getGetAccessorOrThrow("#value"));
+
+      const staticSymbol = typeChecker.getPrivateIdentifierPropertyOfType(baseCtorType, "#staticSecret", insideStatic)!;
+      expect(staticSymbol.getName()).to.equal("#staticSecret");
+      expect(staticSymbol.getValueDeclaration()).to.equal(baseClass.getStaticPropertyOrThrow("#staticSecret"));
+
+      expect(typeChecker.getPrivateIdentifierPropertyOfType(baseInstanceType, "#missing", insideMethod)).to.be.undefined;
+      expect(typeChecker.getPrivateIdentifierPropertyOfType(baseInstanceType, "secret", insideMethod)).to.be.undefined;
+      expect(typeChecker.getPrivateIdentifierPropertyOfType(baseInstanceType, "#secret", subMethod)).to.be.undefined;
+      expect(typeChecker.getPrivateIdentifierPropertyOfType(baseInstanceType, "#secret", unrelatedMethod)).to.be.undefined;
+      expect(typeChecker.getPrivateIdentifierPropertyOfType(baseInstanceType, "#secret", outsideDecl)).to.be.undefined;
+    });
+  });
+
+  describe(nameof<TypeChecker>("getPrivateIdentifierPropertyOfTypeOrThrow"), () => {
+    it("should get the private identifier symbol when accessible", () => {
+      const { sourceFile, project } = getInfoFromText(
+        `
+class Box {
+  #value = 1;
+  read() { return this.#value; }
+}
+const b = new Box();
+`,
+        { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
+      );
+      const typeChecker = project.getTypeChecker();
+      const boxType = sourceFile.getVariableDeclarationOrThrow("b").getType();
+      const readMethod = sourceFile.getClassOrThrow("Box").getMethodOrThrow("read");
+
+      const sym = typeChecker.getPrivateIdentifierPropertyOfTypeOrThrow(boxType, "#value", readMethod);
+      expect(sym.getName()).to.equal("#value");
+    });
+
+    it("should throw when the private identifier property does not exist or is out of scope", () => {
+      const { sourceFile, project } = getInfoFromText(
+        `
+class Box {
+  #value = 1;
+  read() { return this.#value; }
+}
+const b = new Box();
+`,
+        { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
+      );
+      const typeChecker = project.getTypeChecker();
+      const boxType = sourceFile.getVariableDeclarationOrThrow("b").getType();
+      const readMethod = sourceFile.getClassOrThrow("Box").getMethodOrThrow("read");
+      const outsideDecl = sourceFile.getVariableDeclarationOrThrow("b");
+
+      expect(() => typeChecker.getPrivateIdentifierPropertyOfTypeOrThrow(boxType, "#missing", readMethod))
+        .to.throw(errors.InvalidOperationError, "Expected to find private identifier property '#missing'.");
+      expect(() => typeChecker.getPrivateIdentifierPropertyOfTypeOrThrow(boxType, "#value", outsideDecl))
+        .to.throw(errors.InvalidOperationError, "Expected to find private identifier property '#value'.");
+      expect(() => typeChecker.getPrivateIdentifierPropertyOfTypeOrThrow(boxType, "#value", outsideDecl, "Custom message."))
+        .to.throw(errors.InvalidOperationError, "Custom message.");
+      expect(() => typeChecker.getPrivateIdentifierPropertyOfTypeOrThrow(boxType, "#value", outsideDecl, () => "Custom lazy message."))
+        .to.throw(errors.InvalidOperationError, "Custom lazy message.");
+    });
+  });
+
+  describe(nameof<TypeChecker>("isOptionalParameter"), () => {
+    it("should check whether parameter declarations are semantically optional", () => {
+      const { sourceFile, project } = getInfoFromText(
+        `
+function f1(req: number, opt?: string, def = 1, ...rest: boolean[]) {}
+function f2(defBeforeReq = 1, req: number, trailingDef = 2) {}
+function f3(voidParam: void, undefParam: number | undefined) {}
+((iifePassed, iifeOmitted) => {})(1);
+`,
+        { compilerOptions: { strictNullChecks: true } },
+      );
+      const typeChecker = project.getTypeChecker();
+
+      const f1 = sourceFile.getFunctionOrThrow("f1");
+      expect(typeChecker.isOptionalParameter(f1.getParameterOrThrow("req"))).to.be.false;
+      expect(typeChecker.isOptionalParameter(f1.getParameterOrThrow("opt"))).to.be.true;
+      expect(typeChecker.isOptionalParameter(f1.getParameterOrThrow("def"))).to.be.true;
+      expect(typeChecker.isOptionalParameter(f1.getParameterOrThrow("rest"))).to.be.false;
+
+      const f2 = sourceFile.getFunctionOrThrow("f2");
+      expect(typeChecker.isOptionalParameter(f2.getParameterOrThrow("defBeforeReq"))).to.be.false;
+      expect(typeChecker.isOptionalParameter(f2.getParameterOrThrow("req"))).to.be.false;
+      expect(typeChecker.isOptionalParameter(f2.getParameterOrThrow("trailingDef"))).to.be.true;
+
+      const f3 = sourceFile.getFunctionOrThrow("f3");
+      expect(typeChecker.isOptionalParameter(f3.getParameterOrThrow("voidParam"))).to.be.false;
+      expect(typeChecker.isOptionalParameter(f3.getParameterOrThrow("undefParam"))).to.be.false;
+
+      const iifeArrow = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ArrowFunction);
+      expect(typeChecker.isOptionalParameter(iifeArrow.getParameterOrThrow("iifePassed"))).to.be.false;
+      expect(typeChecker.isOptionalParameter(iifeArrow.getParameterOrThrow("iifeOmitted"))).to.be.true;
+    });
+
+    it("should recognize JSDoc optional parameters in JavaScript files", () => {
+      const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { allowJs: true, checkJs: true } });
+      const jsFile = project.createSourceFile(
+        "/test.js",
+        `
+/**
+ * @param {number} required
+ * @param {string} [optional]
+ */
+function jsFn(required, optional) {}
+`,
+      );
+      const typeChecker = project.getTypeChecker();
+      const fn = jsFile.getFunctionOrThrow("jsFn");
+      expect(typeChecker.isOptionalParameter(fn.getParameterOrThrow("required"))).to.be.false;
+      expect(typeChecker.isOptionalParameter(fn.getParameterOrThrow("optional"))).to.be.true;
+    });
+  });
+
+  describe(nameof<TypeChecker>("symbolToString"), () => {
+    it("should re-export SymbolFlags from main", () => {
+      expect(MainSymbolFlags).to.equal(SymbolFlags);
+      expect(MainSymbolFlags).to.equal(ts.SymbolFlags);
+    });
+
+    it("should format symbols with optional enclosingDeclaration, meaning, and flags", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const otherFile = project.createSourceFile(
+        "/other.ts",
+        `
+export interface Bar { a: number; }
+export const Bar = { b: 2 };
+export namespace NS {
+  export class Inner {}
+}
+export import AliasedInner = NS.Inner;
+`,
+      );
+      const mainFile = project.createSourceFile(
+        "/main.ts",
+        `
+import { Bar as AliasedBar, NS } from "./other";
+export const ref = NS.Inner;
+export function shadowValue() {
+  const AliasedBar = 1;
+  return AliasedBar;
+}
+export type UseBar = AliasedBar;
+`,
+      );
+      const typeChecker = project.getTypeChecker();
+
+      const barSymbol = otherFile.getInterfaceOrThrow("Bar").getSymbolOrThrow();
+      const nsDecl = otherFile.getModuleOrThrow("NS");
+      const innerSymbol = nsDecl.getClassOrThrow("Inner").getSymbolOrThrow();
+      const shadowBody = mainFile.getFunctionOrThrow("shadowValue").getBodyOrThrow();
+
+      expect(typeChecker.symbolToString(barSymbol)).to.equal("Bar");
+      expect(typeChecker.symbolToString(barSymbol, mainFile)).to.equal("AliasedBar");
+      expect(typeChecker.symbolToString(barSymbol, mainFile, SymbolFlags.Type, ts.SymbolFormatFlags.UseOnlyExternalAliasing)).to.equal("Bar");
+      expect(typeChecker.symbolToString(barSymbol, shadowBody, SymbolFlags.Type)).to.equal("AliasedBar");
+      expect(typeChecker.symbolToString(barSymbol, shadowBody, SymbolFlags.Value)).to.equal("Bar");
+
+      expect(typeChecker.symbolToString(innerSymbol)).to.equal("Inner");
+      expect(typeChecker.symbolToString(innerSymbol, nsDecl)).to.equal("Inner");
+      expect(typeChecker.symbolToString(innerSymbol, otherFile)).to.equal("AliasedInner");
+      expect(typeChecker.symbolToString(innerSymbol, otherFile, SymbolFlags.Type, ts.SymbolFormatFlags.UseOnlyExternalAliasing)).to.equal("NS.Inner");
+      expect(typeChecker.symbolToString(innerSymbol, mainFile)).to.equal("NS.Inner");
     });
   });
 });

@@ -1,5 +1,6 @@
 import { ElementFlags, errors, IndexKind, InMemoryFileSystemHost, nameof, ObjectFlags, SymbolFlags, ts, TypeFlags, TypeFormatFlags } from "@ts-morph/common";
 import { expect } from "chai";
+import { assert, IsExact } from "conditional-type-checks";
 import { FunctionDeclaration, Node, Symbol, Type, TypeAliasDeclaration, VariableStatement } from "../../../compiler";
 import { ElementFlags as MainElementFlags } from "../../../main";
 import { getInfoFromText } from "../testHelpers";
@@ -605,6 +606,7 @@ export class TestClass {
 
       it("should be when an array", () => {
         doTest("arrayType", true);
+        doTest("genericArrayType", true);
       });
 
       it("should be when a readonly array", () => {
@@ -615,8 +617,32 @@ export class TestClass {
         doTest("explicitReadonlyArrayType", true);
       });
 
+      it("should not be when a tuple", () => {
+        doTest("tupleType", false);
+        doTest("tupleTypeMultiple", false);
+      });
+
       it("should not be when not", () => {
         doTest("stringType", false);
+      });
+
+      it("should not be for module-shadowed Array or ReadonlyArray interfaces or array subtypes", () => {
+        const { sourceFile: shadowedFile } = getInfoFromTextWithTypeChecking(`
+export {};
+interface Array<T> { custom: T; }
+interface ReadonlyArray<T> { customRo: T; }
+interface SubArray<T> extends globalThis.Array<T> { extra: number; }
+let shadowedArr: Array<string>;
+let shadowedRoArr: ReadonlyArray<string>;
+let subArr: SubArray<string>;
+let realArr: string[];
+let realRoArr: readonly string[];
+`);
+        expect(shadowedFile.getVariableDeclarationOrThrow("shadowedArr").getType().isArray()).to.be.false;
+        expect(shadowedFile.getVariableDeclarationOrThrow("shadowedRoArr").getType().isArray()).to.be.false;
+        expect(shadowedFile.getVariableDeclarationOrThrow("subArr").getType().isArray()).to.be.false;
+        expect(shadowedFile.getVariableDeclarationOrThrow("realArr").getType().isArray()).to.be.true;
+        expect(shadowedFile.getVariableDeclarationOrThrow("realRoArr").getType().isArray()).to.be.true;
       });
     });
 
@@ -627,6 +653,7 @@ export class TestClass {
 
       it("should not be when an array", () => {
         doTest("arrayType", false);
+        doTest("genericArrayType", false);
       });
 
       it("should be when a readonly array", () => {
@@ -639,6 +666,18 @@ export class TestClass {
 
       it("should not be when not", () => {
         doTest("stringType", false);
+        doTest("tupleType", false);
+      });
+
+      it("should not be for a module-shadowed ReadonlyArray interface", () => {
+        const { sourceFile: shadowedFile } = getInfoFromTextWithTypeChecking(`
+export {};
+interface ReadonlyArray<T> { customRo: T; }
+let shadowedRoArr: ReadonlyArray<string>;
+let realRoArr: readonly string[];
+`);
+        expect(shadowedFile.getVariableDeclarationOrThrow("shadowedRoArr").getType().isReadonlyArray()).to.be.false;
+        expect(shadowedFile.getVariableDeclarationOrThrow("realRoArr").getType().isReadonlyArray()).to.be.true;
       });
     });
 
@@ -2917,6 +2956,379 @@ let anyType: any;
         .to.throw(errors.InvalidOperationError, "Custom message.");
       expect(() => firstType.getIndexTypeOfTypeOrThrow(IndexKind.Number, () => "Custom lazy message."))
         .to.throw(errors.InvalidOperationError, "Custom lazy message.");
+    });
+  });
+
+  describe("template literal type helpers", () => {
+    const text = `
+type Simple = \`prefix-\${string}-suffix\`;
+type Multi = \`a-\${string}-b-\${number}-c-\${bigint}-d\`;
+type OnlyType = \`\${number}\`;
+type Prefixed<T extends string> = \`pre-\${T}\`;
+type Upper<T extends string> = \`id_\${Uppercase<T>}\`;
+type UnionExpanded = \`\${number}:\${boolean}\`;
+type StaticTpl = \`static\`;
+type PureString = \`\${string}\`;
+
+let simple: Simple;
+let multi: Multi;
+let onlyType: OnlyType;
+let unionExpanded: UnionExpanded;
+let staticTpl: StaticTpl;
+let pureString: PureString;
+let stringType: string;
+let numberType: number;
+let stringLiteral: "hello";
+let objectType: { a: string };
+let anyType: any;
+let unknownType: unknown;
+let neverType: never;
+`;
+    const { sourceFile } = getInfoFromTextWithTypeChecking(text);
+    const typesByName: { [name: string]: Type } = {};
+    for (const dec of sourceFile.getVariableDeclarations())
+      typesByName[dec.getName()] = dec.getType();
+    typesByName["prefixed"] = sourceFile.getTypeAliasOrThrow("Prefixed").getType();
+    typesByName["upper"] = sourceFile.getTypeAliasOrThrow("Upper").getType();
+
+    describe(nameof<Type>("getTemplateLiteralTexts"), () => {
+      it("should get the literal text segments for template literal types", () => {
+        expect(typesByName["simple"].isTemplateLiteral()).to.be.true;
+        expect(typesByName["simple"].getTemplateLiteralTexts()).to.deep.equal(["prefix-", "-suffix"]);
+        expect(typesByName["multi"].getTemplateLiteralTexts()).to.deep.equal(["a-", "-b-", "-c-", "-d"]);
+        expect(typesByName["onlyType"].getTemplateLiteralTexts()).to.deep.equal(["", ""]);
+        expect(typesByName["prefixed"].getTemplateLiteralTexts()).to.deep.equal(["pre-", ""]);
+        expect(typesByName["upper"].getTemplateLiteralTexts()).to.deep.equal(["id_", ""]);
+      });
+
+      it("should return an empty array for non-template-literal types including collapsed or union-expanded ones", () => {
+        for (
+          const name of [
+            "unionExpanded",
+            "staticTpl",
+            "pureString",
+            "stringType",
+            "numberType",
+            "stringLiteral",
+            "objectType",
+            "anyType",
+            "unknownType",
+            "neverType",
+          ]
+        ) {
+          expect(typesByName[name].isTemplateLiteral(), name).to.be.false;
+          expect(typesByName[name].getTemplateLiteralTexts(), name).to.deep.equal([]);
+        }
+
+        const unionParts = typesByName["unionExpanded"].getUnionTypes();
+        expect(unionParts.map(t => t.getTemplateLiteralTexts())).to.deep.equal([
+          ["", ":false"],
+          ["", ":true"],
+        ]);
+      });
+
+      it("should return a fresh copy so mutating the returned array does not affect subsequent calls", () => {
+        const texts = typesByName["simple"].getTemplateLiteralTexts();
+        texts.push("mutated");
+        expect(typesByName["simple"].getTemplateLiteralTexts()).to.deep.equal(["prefix-", "-suffix"]);
+      });
+    });
+
+    describe(nameof<Type>("getTemplateLiteralTypes"), () => {
+      it("should get the interpolated types for template literal types", () => {
+        expect(typesByName["simple"].getTemplateLiteralTypes().map(t => t.getText())).to.deep.equal(["string"]);
+        expect(typesByName["multi"].getTemplateLiteralTypes().map(t => t.getText())).to.deep.equal(["string", "number", "bigint"]);
+        expect(typesByName["onlyType"].getTemplateLiteralTypes().map(t => t.getText())).to.deep.equal(["number"]);
+
+        const prefixedTypes = typesByName["prefixed"].getTemplateLiteralTypes();
+        expect(prefixedTypes.map(t => t.getText())).to.deep.equal(["T"]);
+        expect(prefixedTypes[0].isTypeParameter()).to.be.true;
+
+        expect(typesByName["upper"].getTemplateLiteralTypes().map(t => t.getText())).to.deep.equal(["Uppercase<T>"]);
+      });
+
+      it("should return an empty array for non-template-literal types including collapsed or union-expanded ones", () => {
+        for (
+          const name of [
+            "unionExpanded",
+            "staticTpl",
+            "pureString",
+            "stringType",
+            "numberType",
+            "stringLiteral",
+            "objectType",
+            "anyType",
+            "unknownType",
+            "neverType",
+          ]
+        ) {
+          expect(typesByName[name].getTemplateLiteralTypes(), name).to.deep.equal([]);
+        }
+
+        const unionParts = typesByName["unionExpanded"].getUnionTypes();
+        expect(unionParts.map(t => t.getTemplateLiteralTypes().map(inner => inner.getText()))).to.deep.equal([
+          ["number"],
+          ["number"],
+        ]);
+      });
+
+      it("should return cached Type wrapper instances", () => {
+        const first = typesByName["multi"].getTemplateLiteralTypes();
+        const second = typesByName["multi"].getTemplateLiteralTypes();
+        expect(first[0]).to.equal(second[0]);
+        expect(first[1]).to.equal(second[1]);
+        expect(first[2]).to.equal(second[2]);
+        expect(first[0]).to.equal(typesByName["stringType"]);
+        expect(first[1]).to.equal(typesByName["numberType"]);
+      });
+    });
+  });
+
+  describe("symbol and non-primitive type predicates", () => {
+    const text = `
+interface MyInterface { a: string; }
+class MyClass { static readonly key = Symbol(); }
+let symType: symbol;
+const uniqueSym = Symbol();
+declare const declaredUniqueSym: unique symbol;
+let symUnion: symbol | string;
+let uniqueSymUnion: typeof uniqueSym | typeof declaredUniqueSym;
+let symIntersection: symbol & { __brand: true };
+let nonPrimitiveType: object;
+let nonPrimitiveUnion: object | null;
+let emptyObjectType: {};
+let plainObjectType: { prop: string };
+let interfaceType: MyInterface;
+let classType: MyClass;
+let arrayType: string[];
+let tupleType: [string];
+let fnType: () => void;
+let stringType: string;
+let numberType: number;
+let booleanType: boolean;
+let bigIntType: bigint;
+let nullType: null;
+let undefinedType: undefined;
+let voidType: void;
+let anyType: any;
+let unknownType: unknown;
+let neverType: never;
+`;
+    const { project, sourceFile } = getInfoFromTextWithTypeChecking(text);
+    const typesByName: { [name: string]: Type } = {};
+    for (const dec of sourceFile.getVariableDeclarations())
+      typesByName[dec.getName()] = dec.getType();
+    typesByName["staticUniqueSym"] = sourceFile.getClassOrThrow("MyClass").getStaticPropertyOrThrow("key").getType();
+
+    describe(nameof<Type>("isESSymbol"), () => {
+      it("should return true only for the general symbol type", () => {
+        expect(typesByName["symType"].isESSymbol()).to.be.true;
+        expect(project.getTypeChecker().getESSymbolType().isESSymbol()).to.be.true;
+      });
+
+      it("should return false for unique symbols, unions, intersections, and non-symbol types", () => {
+        for (
+          const name of [
+            "uniqueSym",
+            "declaredUniqueSym",
+            "staticUniqueSym",
+            "symUnion",
+            "uniqueSymUnion",
+            "symIntersection",
+            "nonPrimitiveType",
+            "emptyObjectType",
+            "stringType",
+            "numberType",
+            "booleanType",
+            "bigIntType",
+            "nullType",
+            "undefinedType",
+            "voidType",
+            "anyType",
+            "unknownType",
+            "neverType",
+          ]
+        ) {
+          expect(typesByName[name].isESSymbol(), name).to.be.false;
+        }
+      });
+    });
+
+    describe(nameof<Type>("isUniqueESSymbol"), () => {
+      it("should return true and narrow the compilerType for unique symbol types", () => {
+        for (const name of ["uniqueSym", "declaredUniqueSym", "staticUniqueSym"]) {
+          const type = typesByName[name];
+          expect(type.isUniqueESSymbol(), name).to.be.true;
+          if (type.isUniqueESSymbol()) {
+            assert<IsExact<typeof type, Type<ts.UniqueESSymbolType>>>(true);
+            expect(type.compilerType.escapedName).to.be.a("string");
+          }
+        }
+      });
+
+      it("should return false for general symbol, unions, and non-symbol types", () => {
+        for (
+          const name of [
+            "symType",
+            "symUnion",
+            "uniqueSymUnion",
+            "symIntersection",
+            "nonPrimitiveType",
+            "stringType",
+            "numberType",
+            "nullType",
+            "undefinedType",
+            "anyType",
+            "unknownType",
+            "neverType",
+          ]
+        ) {
+          expect(typesByName[name].isUniqueESSymbol(), name).to.be.false;
+        }
+
+        expect(typesByName["uniqueSymUnion"].getUnionTypes().every(t => t.isUniqueESSymbol())).to.be.true;
+      });
+    });
+
+    describe(nameof<Type>("isNonPrimitive"), () => {
+      it("should return true only for the intrinsic object type", () => {
+        expect(typesByName["nonPrimitiveType"].isNonPrimitive()).to.be.true;
+        expect(typesByName["nonPrimitiveType"].isObject()).to.be.false;
+        expect(project.getTypeChecker().getNonPrimitiveType().isNonPrimitive()).to.be.true;
+      });
+
+      it("should return false for structured object types, primitives, and special types", () => {
+        for (
+          const name of [
+            "nonPrimitiveUnion",
+            "emptyObjectType",
+            "plainObjectType",
+            "interfaceType",
+            "classType",
+            "arrayType",
+            "tupleType",
+            "fnType",
+            "symType",
+            "uniqueSym",
+            "stringType",
+            "numberType",
+            "booleanType",
+            "bigIntType",
+            "nullType",
+            "undefinedType",
+            "voidType",
+            "anyType",
+            "unknownType",
+            "neverType",
+          ]
+        ) {
+          expect(typesByName[name].isNonPrimitive(), name).to.be.false;
+        }
+      });
+    });
+  });
+
+  describe(nameof<Type>("isArrayLike"), () => {
+    const text = `
+interface SubArray<T> extends Array<T> { extra: number; }
+interface SubReadonlyArray<T> extends ReadonlyArray<T> { extra: number; }
+interface PlainArrayLike { readonly length: number; readonly [n: number]: string; }
+
+let arr: string[];
+let genArr: Array<string>;
+let roArr: readonly string[];
+let genRoArr: ReadonlyArray<string>;
+let tup: [string, number];
+let roTup: readonly [string, number];
+let emptyTup: [];
+let subArr: SubArray<string>;
+let subRoArr: SubReadonlyArray<string>;
+let unionArr: string[] | number[];
+let anyType: any;
+let neverType: never;
+let plainArrayLike: PlainArrayLike;
+let arrOrUndefined: string[] | undefined;
+let arrOrNull: string[] | null;
+let nullType: null;
+let undefinedType: undefined;
+let stringType: string;
+let numberType: number;
+let emptyObj: {};
+let unknownType: unknown;
+`;
+    const { sourceFile } = getInfoFromTextWithTypeChecking(text);
+    const typesByName: { [name: string]: Type } = {};
+    for (const dec of sourceFile.getVariableDeclarations())
+      typesByName[dec.getName()] = dec.getType();
+
+    it("should return true for arrays, tuples, array subtypes, unions of arrays, any, and never", () => {
+      for (const name of ["arr", "genArr", "roArr", "genRoArr", "tup", "roTup", "emptyTup", "subArr", "subRoArr", "unionArr", "anyType", "neverType"])
+        expect(typesByName[name].isArrayLike(), name).to.be.true;
+    });
+
+    it("should return false for types not assignable to ReadonlyArray<any> or nullable types", () => {
+      for (const name of ["plainArrayLike", "arrOrUndefined", "arrOrNull", "nullType", "undefinedType", "stringType", "numberType", "emptyObj", "unknownType"])
+        expect(typesByName[name].isArrayLike(), name).to.be.false;
+    });
+  });
+
+  describe(nameof<Type>("getBaseConstraint"), () => {
+    const text = `
+function f<
+  T1 extends string,
+  T2 extends T1,
+  T3,
+  TCirc1 extends TCirc2,
+  TCirc2 extends TCirc1,
+  TObj extends { a: number },
+  K extends keyof TObj,
+>(
+  pDirect: T1,
+  pChained: T2,
+  pUnconstrained: T3,
+  pCircular: TCirc1,
+  pKeyofParam: K,
+  pKeyof: keyof TObj,
+  pTemplate: \`prefix-\${T1}\`,
+  pConditional: T3 extends string ? number : boolean,
+  pConcrete: string,
+) {}
+`;
+    const { sourceFile } = getInfoFromTextWithTypeChecking(text);
+    const typesByName: { [name: string]: Type } = {};
+    for (const param of sourceFile.getFunctionOrThrow("f").getParameters())
+      typesByName[param.getName()] = param.getType();
+
+    it("should return the resolved base constraint including transitive type parameter chains", () => {
+      expect(typesByName["pDirect"].getBaseConstraint()!.getText()).to.equal("string");
+      expect(typesByName["pChained"].getConstraint()!.getText()).to.equal("T1");
+      expect(typesByName["pChained"].getBaseConstraint()!.getText()).to.equal("string");
+      expect(typesByName["pKeyofParam"].getBaseConstraint()!.getText()).to.equal("string | number | symbol");
+      expect(typesByName["pKeyof"].getBaseConstraint()!.getText()).to.equal("string | number | symbol");
+      expect(typesByName["pTemplate"].getBaseConstraint()!.getText()).to.equal("`prefix-${string}`");
+      expect(typesByName["pConditional"].getBaseConstraint()!.getText()).to.equal("number | boolean");
+    });
+
+    it("should return undefined for unconstrained, circular, and non-constrained types", () => {
+      expect(typesByName["pUnconstrained"].getBaseConstraint()).to.be.undefined;
+      expect(typesByName["pCircular"].getBaseConstraint()).to.be.undefined;
+      expect(typesByName["pConcrete"].getBaseConstraint()).to.be.undefined;
+    });
+  });
+
+  describe(nameof<Type>("getBaseConstraintOrThrow"), () => {
+    it("should return the base constraint when it exists", () => {
+      const { sourceFile } = getInfoFromTextWithTypeChecking("function f<T extends U, U extends number>(x: T) {}");
+      const paramType = sourceFile.getFunctionOrThrow("f").getParameters()[0].getType();
+      expect(paramType.getBaseConstraintOrThrow().getText()).to.equal("number");
+    });
+
+    it("should throw when no base constraint exists", () => {
+      const { sourceFile } = getInfoFromTextWithTypeChecking("function f<T>(x: T) {}");
+      const paramType = sourceFile.getFunctionOrThrow("f").getParameters()[0].getType();
+      expect(() => paramType.getBaseConstraintOrThrow()).to.throw(errors.InvalidOperationError, "Expected to find a base constraint.");
+      expect(() => paramType.getBaseConstraintOrThrow("Custom message.")).to.throw(errors.InvalidOperationError, "Custom message.");
+      expect(() => paramType.getBaseConstraintOrThrow(() => "Custom lazy message.")).to.throw(errors.InvalidOperationError, "Custom lazy message.");
     });
   });
 });

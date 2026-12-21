@@ -146,6 +146,23 @@ export class Type<TType extends ts.Type = ts.Type> {
   }
 
   /**
+   * Gets the base constraint or throws if it doesn't exist.
+   * @param message - Optional error message.
+   */
+  getBaseConstraintOrThrow(message?: string | (() => string)): Type {
+    return this._context.typeChecker.getBaseConstraintOfTypeOrThrow(this, message);
+  }
+
+  /**
+   * Gets the base constraint or returns undefined if it doesn't exist.
+   *
+   * Resolves chained type parameter constraints and returns undefined for circular constraints.
+   */
+  getBaseConstraint(): Type | undefined {
+    return this._context.typeChecker.getBaseConstraintOfType(this);
+  }
+
+  /**
    * Gets the default type or throws if it doesn't exist.
    */
   getDefaultOrThrow(message?: string | (() => string)) {
@@ -439,6 +456,30 @@ export class Type<TType extends ts.Type = ts.Type> {
   }
 
   /**
+   * Gets the literal text segments of a template literal type (ex. for `` `prefix-${string}-suffix` `` it returns `["prefix-", "-suffix"]`).
+   *
+   * Returns an empty array if this is not a template literal type.
+   */
+  getTemplateLiteralTexts(): string[] {
+    if (!this.isTemplateLiteral())
+      return [];
+
+    return [...this.compilerType.texts];
+  }
+
+  /**
+   * Gets the interpolated types of a template literal type (ex. for `` `prefix-${string}-${number}` `` it returns `[string, number]`).
+   *
+   * Returns an empty array if this is not a template literal type.
+   */
+  getTemplateLiteralTypes(): Type[] {
+    if (!this.isTemplateLiteral())
+      return [];
+
+    return this.compilerType.types.map(t => this._context.compilerFactory.getType(t));
+  }
+
+  /**
    * Gets the value of a literal or returns undefined if this is not a literal type.
    */
   getLiteralValue() {
@@ -541,25 +582,24 @@ export class Type<TType extends ts.Type = ts.Type> {
   }
 
   /**
-   * Gets if this is an array type.
+   * Gets if this is an array type (`Array<T>` or `ReadonlyArray<T>`).
    */
-  isArray() {
-    const symbol = this.getSymbol();
-    if (symbol == null)
-      return false;
-    // this is not bulletproof and should be improved
-    return (symbol.getName() === "Array" || symbol.getName() === "ReadonlyArray") && this.getTypeArguments().length === 1;
+  isArray(): boolean {
+    return this._context.typeChecker.isArrayType(this);
   }
 
   /**
-   * Gets if this is a readonly array type.
+   * Gets if this is a readonly array type (`ReadonlyArray<T>`).
    */
-  isReadonlyArray() {
-    const symbol = this.getSymbol();
-    if (symbol == null)
-      return false;
-    // this is not bulletproof and should be improved
-    return symbol.getName() === "ReadonlyArray" && this.getTypeArguments().length === 1;
+  isReadonlyArray(): boolean {
+    return this.isArray() && this.getSymbol()?.getName() === "ReadonlyArray";
+  }
+
+  /**
+   * Gets if this is an array-like type (assignable to `ReadonlyArray<any>`).
+   */
+  isArrayLike(): boolean {
+    return this._context.typeChecker.isArrayLikeType(this);
   }
 
   /**
@@ -595,6 +635,20 @@ export class Type<TType extends ts.Type = ts.Type> {
    */
   isBigInt() {
     return this.#hasTypeFlag(TypeFlags.BigInt);
+  }
+
+  /**
+   * Gets if this is the `symbol` type.
+   */
+  isESSymbol(): boolean {
+    return this.#hasTypeFlag(TypeFlags.ESSymbol);
+  }
+
+  /**
+   * Gets if this is a `unique symbol` type.
+   */
+  isUniqueESSymbol(): this is Type<ts.UniqueESSymbolType> {
+    return this.#hasTypeFlag(TypeFlags.UniqueESSymbol);
   }
 
   /**
@@ -709,6 +763,13 @@ export class Type<TType extends ts.Type = ts.Type> {
   }
 
   /**
+   * Gets if this is the non-primitive `object` type.
+   */
+  isNonPrimitive(): boolean {
+    return this.#hasTypeFlag(TypeFlags.NonPrimitive);
+  }
+
+  /**
    * Gets if this is a type parameter.
    */
   isTypeParameter(): this is TypeParameter {
@@ -719,7 +780,7 @@ export class Type<TType extends ts.Type = ts.Type> {
    * Gets if this is a tuple type.
    */
   isTuple(): this is Type<ts.TupleType> {
-    return this.#getTupleTargetType() != null;
+    return this._context.typeChecker.isTupleType(this);
   }
 
   /**
@@ -817,10 +878,9 @@ export class Type<TType extends ts.Type = ts.Type> {
 
   /** @internal */
   #getTupleTargetType(): ts.TupleType | undefined {
-    const targetType = this.getTargetType();
-    if (targetType == null || !targetType.#hasObjectFlag(ObjectFlags.Tuple))
+    if (!this._context.typeChecker.isTupleType(this))
       return undefined;
-    return targetType.compilerType as ts.TupleType;
+    return (this.compilerType as unknown as ts.TupleTypeReference).target;
   }
 
   /** @internal */
