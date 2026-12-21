@@ -711,15 +711,19 @@ export class Directory {
       oldPath: directory.getPath(),
       newDirPath: directory === this ? newPath : fileSystem.getStandardizedAbsolutePath(this.getRelativePathTo(directory), newPath),
     }));
-    const movingSourceFiles = this.getDescendantSourceFiles().map(sourceFile => ({
-      sourceFile,
-      oldFilePath: sourceFile.getFilePath(),
-      oldDirPath: sourceFile.getDirectoryPath(),
-      oldExt: ModuleUtils.getModuleFileExtension(sourceFile.getFilePath()),
-      oldImpliedNodeFormat: sourceFile._getImpliedNodeFormat(),
-      newFilePath: fileSystem.getStandardizedAbsolutePath(this.getRelativePathTo(sourceFile), newPath),
-      references: this.#getReferencesForMove(sourceFile),
-    }));
+    const movingSourceFiles = this.getDescendantSourceFiles().map(sourceFile => {
+      const oldImpliedNodeFormat = sourceFile._getImpliedNodeFormat();
+      const references = this.#getReferencesForMove(sourceFile);
+      return {
+        sourceFile,
+        oldFilePath: sourceFile.getFilePath(),
+        oldDirPath: sourceFile.getDirectoryPath(),
+        oldExt: ModuleUtils.getModuleFileExtension(sourceFile.getFilePath()),
+        oldImpliedNodeFormat,
+        newFilePath: fileSystem.getStandardizedAbsolutePath(this.getRelativePathTo(sourceFile), newPath),
+        references,
+      };
+    });
 
     // detect merging into a non-empty destination directory so shadowed relative imports refresh
     const existingMergeDestFiles = new Set<SourceFile>();
@@ -1049,7 +1053,7 @@ export class Directory {
     const { literalReferences, referencingLiterals } = sourceFile._getReferencesForMoveInternal();
     return {
       literalReferences: literalReferences.filter(r => !this.isAncestorOf(r[1])),
-      // retain non-relative intra-directory references so they are marked dirty when targets move
+      // retain non-relative intra-directory references so path-mapped imports update and other non-relative imports refresh
       referencingLiterals: referencingLiterals.filter(l =>
         !this.isAncestorOf(l._sourceFile)
         || (!l.wasForgotten() && !ModuleUtils.isModuleSpecifierRelative(l.getLiteralText()))

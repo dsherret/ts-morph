@@ -5,6 +5,7 @@ type PrintNodeOptions = ts.PrintNodeOptions;
 type Node = ts.Node;
 type SourceFile = ts.SourceFile;
 import printNode = ts.printNode;
+import resolveModuleName = ts.resolveModuleName;
 import ProjectReference = ts.ProjectReference;
 type Diagnostic = ts.Diagnostic;
 import ModuleResolutionHost = ts.ModuleResolutionHost;

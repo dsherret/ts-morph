@@ -197,6 +197,10 @@ import type { Diagnostic as TsgoDiagnostic } from "./tsgo/dist/api/sync/types";
 export type DiagnosticWithLocation = TsgoDiagnostic & {
     readonly fileName: string;
 };
+/** A dictionary mapping string keys to values of type `T`. */
+export interface MapLike<T> {
+    [index: string]: T;
+}
 /** The file system questions module resolution asks. */
 export interface ModuleResolutionHost {
     fileExists(fileName: string): boolean;
@@ -206,8 +210,30 @@ export interface ModuleResolutionHost {
     realpath?(path: string): string;
     getCurrentDirectory?(): string;
     getDirectories?(path: string): string[];
+    useCaseSensitiveFileNames?(): boolean;
 }
+import type { ResolutionMode as TsgoResolutionMode, ResolvedModule as TsgoResolvedModule, ResolveModuleNameResult as TsgoResolveModuleNameResult } from "./tsgo/dist/api/proto";
 import type { Program as TsgoProgram } from "./tsgo/dist/api/sync/api";
+export type ResolutionMode = TsgoResolutionMode | undefined;
+export type ResolvedModule = TsgoResolvedModule;
+export type ResolveModuleNameResult = TsgoResolveModuleNameResult;
+export interface PackageJsonInfoCache {
+    clear(): void;
+}
+export interface ModuleResolutionCache {
+    clear(): void;
+    getPackageJsonInfoCache(): PackageJsonInfoCache | undefined;
+    /** @internal */
+    readonly _useCaseSensitiveFileNames: boolean;
+    /** @internal */
+    readonly _getCanonicalFileName: (fileName: string) => string;
+    /** @internal */
+    readonly _entries: Map<string, TsgoResolvedModule | undefined>;
+}
+/** Creates a cache for {@link resolveModuleName}. */
+export declare function createModuleResolutionCache(_currentDirectory: string, getCanonicalFileName: (fileName: string) => string, _options?: CompilerOptions): ModuleResolutionCache;
+/** Resolves a module specifier using the compiler's module resolver. */
+export declare function resolveModuleName(moduleName: string, containingFile: string, compilerOptions: CompilerOptions, host: ModuleResolutionHost, cache?: ModuleResolutionCache, _redirectedReference?: unknown, resolutionMode?: ResolutionMode): TsgoResolveModuleNameResult;
 /** Cooperative cancellation token checked before compiler operations. */
 export interface CancellationToken {
     isCancellationRequested(): boolean;

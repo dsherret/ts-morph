@@ -515,6 +515,11 @@ import type { Diagnostic as TsgoDiagnostic } from "../../../../submodules/typesc
 /** A diagnostic that belongs to a file. */
 export type DiagnosticWithLocation = TsgoDiagnostic & { readonly fileName: string };
 
+/** A dictionary mapping string keys to values of type `T`. */
+export interface MapLike<T> {
+  [index: string]: T;
+}
+
 /** The file system questions module resolution asks. */
 export interface ModuleResolutionHost {
   fileExists(fileName: string): boolean;
@@ -524,9 +529,176 @@ export interface ModuleResolutionHost {
   realpath?(path: string): string;
   getCurrentDirectory?(): string;
   getDirectories?(path: string): string[];
+  useCaseSensitiveFileNames?(): boolean;
 }
 
+import type {
+  RawCompilerOptions as TsgoRawCompilerOptions,
+  ResolutionMode as TsgoResolutionMode,
+  ResolvedModule as TsgoResolvedModule,
+  ResolveModuleNameResult as TsgoResolveModuleNameResult,
+} from "../../../../submodules/typescript-go/packages/typescript/dist/api/proto.js";
 import type { Program as TsgoProgram } from "../../../../submodules/typescript-go/packages/typescript/dist/api/sync/api.js";
+
+export type ResolutionMode = TsgoResolutionMode | undefined;
+export type ResolvedModule = TsgoResolvedModule;
+export type ResolveModuleNameResult = TsgoResolveModuleNameResult;
+
+export interface PackageJsonInfoCache {
+  clear(): void;
+}
+
+export interface ModuleResolutionCache {
+  clear(): void;
+  getPackageJsonInfoCache(): PackageJsonInfoCache | undefined;
+  /** @internal */
+  readonly _useCaseSensitiveFileNames: boolean;
+  /** @internal */
+  readonly _getCanonicalFileName: (fileName: string) => string;
+  /** @internal */
+  readonly _entries: Map<string, TsgoResolvedModule | undefined>;
+}
+
+/** Creates a cache for {@link resolveModuleName}. */
+export function createModuleResolutionCache(
+  _currentDirectory: string,
+  getCanonicalFileName: (fileName: string) => string,
+  _options?: CompilerOptions,
+): ModuleResolutionCache {
+  const entries = new Map<string, TsgoResolvedModule | undefined>();
+  return {
+    clear() {
+      entries.clear();
+    },
+    getPackageJsonInfoCache() {
+      return undefined;
+    },
+    _useCaseSensitiveFileNames: getCanonicalFileName("A") === "A",
+    _getCanonicalFileName: getCanonicalFileName,
+    _entries: entries,
+  };
+}
+
+let activeResolutionHost: ModuleResolutionHost | undefined;
+let resolutionApiCaseSensitive: API | undefined;
+let resolutionApiCaseInsensitive: API | undefined;
+
+function getModuleResolutionApi(useCaseSensitiveFileNames: boolean): API {
+  if (useCaseSensitiveFileNames)
+    return resolutionApiCaseSensitive ??= createResolutionApi(true);
+  return resolutionApiCaseInsensitive ??= createResolutionApi(false);
+}
+
+function createResolutionApi(useCaseSensitiveFileNames: boolean): API {
+  return createWasmAPI({
+    cwd: "/",
+    useCaseSensitiveFileNames,
+    initialHeapSize: 0,
+    fs: {
+      fileExists(path: string) {
+        try {
+          return activeResolutionHost?.fileExists(path) ?? false;
+        } catch {
+          return false;
+        }
+      },
+      directoryExists(path: string) {
+        try {
+          return activeResolutionHost?.directoryExists?.(path) ?? false;
+        } catch {
+          return false;
+        }
+      },
+      realpath(path: string) {
+        try {
+          return activeResolutionHost?.realpath?.(path) ?? path;
+        } catch {
+          return path;
+        }
+      },
+      readFile(path: string) {
+        try {
+          return activeResolutionHost?.readFile(path) ?? null;
+        } catch {
+          return null;
+        }
+      },
+      getAccessibleEntries(path: string) {
+        try {
+          const directories = activeResolutionHost?.getDirectories?.(path);
+          return { files: [], directories: directories ?? [] };
+        } catch {
+          return { files: [], directories: [] };
+        }
+      },
+    },
+  });
+}
+
+/** Resolves a module specifier using the compiler's module resolver. */
+export function resolveModuleName(
+  moduleName: string,
+  containingFile: string,
+  compilerOptions: CompilerOptions,
+  host: ModuleResolutionHost,
+  cache?: ModuleResolutionCache,
+  _redirectedReference?: unknown,
+  resolutionMode?: ResolutionMode,
+): TsgoResolveModuleNameResult {
+  if (moduleName.length === 0)
+    return { resolvedModule: undefined };
+
+  const containingDirectory = getContainingDirectoryPath(containingFile);
+  const cacheKey = cache != null
+    ? `${cache._getCanonicalFileName(containingDirectory)}\0${resolutionMode ?? ""}\0${moduleName}`
+    : undefined;
+  if (cache != null && cacheKey != null && cache._entries.has(cacheKey))
+    return { resolvedModule: cache._entries.get(cacheKey) };
+
+  const useCaseSensitiveFileNames = cache?._useCaseSensitiveFileNames
+    ?? host.useCaseSensitiveFileNames?.()
+    ?? true;
+  const rawOptions = toRawModuleResolverOptions(compilerOptions, host);
+  const api = getModuleResolutionApi(useCaseSensitiveFileNames);
+  const prevHost = activeResolutionHost;
+  activeResolutionHost = host;
+  let resolver: ReturnType<API["createModuleResolver"]> | undefined;
+  try {
+    resolver = api.createModuleResolver(rawOptions);
+    const result = resolver.resolveModuleName(moduleName, containingDirectory, resolutionMode);
+    if (cache != null && cacheKey != null)
+      cache._entries.set(cacheKey, result.resolvedModule);
+    return result;
+  } finally {
+    resolver?.dispose();
+    activeResolutionHost = prevHost;
+  }
+}
+
+function getContainingDirectoryPath(filePath: string): string {
+  const standardized = filePath.replace(/\\/g, "/");
+  const lastSlash = standardized.lastIndexOf("/");
+  if (lastSlash < 0)
+    return "/";
+  if (lastSlash === 0)
+    return "/";
+  // keep trailing slash on drive roots like "C:/"
+  if (lastSlash === 2 && standardized[1] === ":")
+    return standardized.slice(0, 3);
+  return standardized.slice(0, lastSlash);
+}
+
+function toRawModuleResolverOptions(compilerOptions: CompilerOptions, host: ModuleResolutionHost): TsgoRawCompilerOptions {
+  const result: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(compilerOptions)) {
+    if (value === undefined || name === "configFilePath" || name === "baseUrl")
+      continue;
+    result[name] = value;
+  }
+  if (result.paths != null && result.pathsBasePath == null)
+    result.pathsBasePath = host.getCurrentDirectory?.() ?? "/";
+  return result as TsgoRawCompilerOptions;
+}
 
 /** Cooperative cancellation token checked before compiler operations. */
 export interface CancellationToken {

@@ -13,16 +13,17 @@ export function getNormalizedCompilerOptions(
 ): ts.CompilerOptions {
   const hasConfigFilePath = typeof compilerOptions.configFilePath === "string" && compilerOptions.configFilePath.length > 0;
   const hasRelativePathsBasePath = isRelativePathOption(compilerOptions.pathsBasePath);
-  const needsConfigPathsBasePath = hasConfigFilePath && compilerOptions.paths != null && compilerOptions.pathsBasePath == null;
+  const needsPathsBasePath = compilerOptions.paths != null && compilerOptions.pathsBasePath == null
+    && (hasConfigFilePath || transactionalFileSystem.getCurrentDirectory() !== "/");
 
-  if (!hasRelativePathsBasePath && !needsConfigPathsBasePath)
+  if (!hasRelativePathsBasePath && !needsPathsBasePath)
     return compilerOptions;
 
   const baseDir = getBaseDir(compilerOptions, transactionalFileSystem);
   const result = { ...compilerOptions };
   if (hasRelativePathsBasePath)
     result.pathsBasePath = resolveRelativeOptionPath(baseDir, compilerOptions.pathsBasePath!);
-  else if (needsConfigPathsBasePath)
+  else if (needsPathsBasePath)
     result.pathsBasePath = baseDir;
   return result;
 }
