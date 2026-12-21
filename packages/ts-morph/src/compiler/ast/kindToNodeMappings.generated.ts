@@ -136,6 +136,7 @@ export interface ImplementedKindToNodeMappings {
   [SyntaxKind.NamedImports]: compiler.NamedImports;
   [SyntaxKind.NamedTupleMember]: compiler.NamedTupleMember;
   [SyntaxKind.NamespaceExport]: compiler.NamespaceExport;
+  [SyntaxKind.NamespaceExportDeclaration]: compiler.NamespaceExportDeclaration;
   [SyntaxKind.NamespaceImport]: compiler.NamespaceImport;
   [SyntaxKind.NewExpression]: compiler.NewExpression;
   [SyntaxKind.NonNullExpression]: compiler.NonNullExpression;
@@ -172,6 +173,7 @@ export interface ImplementedKindToNodeMappings {
   [SyntaxKind.TemplateExpression]: compiler.TemplateExpression;
   [SyntaxKind.TemplateHead]: compiler.TemplateHead;
   [SyntaxKind.TemplateLiteralType]: compiler.TemplateLiteralTypeNode;
+  [SyntaxKind.TemplateLiteralTypeSpan]: compiler.TemplateLiteralTypeSpan;
   [SyntaxKind.TemplateMiddle]: compiler.TemplateMiddle;
   [SyntaxKind.TemplateSpan]: compiler.TemplateSpan;
   [SyntaxKind.TemplateTail]: compiler.TemplateTail;
@@ -221,10 +223,8 @@ export interface ImplementedKindToNodeMappings {
   [SyntaxKind.ThisKeyword]: compiler.ThisExpression;
   [SyntaxKind.TrueKeyword]: compiler.TrueLiteral;
   [SyntaxKind.VoidExpression]: compiler.VoidExpression;
-  [SyntaxKind.NamespaceExportDeclaration]: compiler.Statement<ts.NamespaceExportDeclaration>;
   [SyntaxKind.NotEmittedTypeElement]: compiler.TypeElement<ts.NotEmittedTypeElement>;
   [SyntaxKind.SemicolonClassElement]: compiler.ClassElement<ts.SemicolonClassElement>;
-  [SyntaxKind.TemplateLiteralTypeSpan]: compiler.TypeNode<ts.TemplateLiteralTypeSpan>;
 }
 
 export interface KindToNodeMappings extends ImplementedKindToNodeMappings {

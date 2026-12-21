@@ -1,6 +1,7 @@
 import { ts } from "@ts-morph/common";
 import { replaceNodeText } from "../../../manipulation";
 import { TemplateHead } from "../literal";
+import { TemplateLiteralTypeSpan } from "./TemplateLiteralTypeSpan";
 import { TypeNode } from "./TypeNode";
 
 export class TemplateLiteralTypeNode extends TypeNode<ts.TemplateLiteralTypeNode> {
@@ -14,7 +15,7 @@ export class TemplateLiteralTypeNode extends TypeNode<ts.TemplateLiteralTypeNode
   /**
    * Gets the template spans.
    */
-  getTemplateSpans() {
+  getTemplateSpans(): TemplateLiteralTypeSpan[] {
     return this.compilerNode.templateSpans.map(s => this._getNodeFromCompilerNode(s));
   }
 
