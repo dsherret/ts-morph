@@ -8035,6 +8035,13 @@ declare const ImportAttributeBase: Constructor<ChildOrderableNode> & Constructor
 export declare class ImportAttribute extends ImportAttributeBase<ts.ImportAttribute> {
   /** Gets the value of the assert entry. */
   getValue(): Expression;
+  /**
+   * Sets the value of the import attribute.
+   * @param value - Value text or writer function. Quote this when providing a string literal.
+   */
+  setValue(value: string | WriterFunction): this;
+  /** Removes the import attribute. */
+  remove(): void;
   /** Sets the name and value. */
   set(structure: Partial<ImportAttributeStructure>): this;
   /** Gets the structure equivalent to this node. */
@@ -8048,12 +8055,74 @@ export declare class ImportAttribute extends ImportAttributeBase<ts.ImportAttrib
 declare const ImportAttributesBase: typeof Node;
 
 export declare class ImportAttributes extends ImportAttributesBase<ts.ImportAttributes> {
-  /** Sets the elements in the import attributes */
-  setElements(elements: ReadonlyArray<OptionalKind<ImportAttributeStructure>>): this;
+  /** Gets the import attributes token (`SyntaxKind.WithKeyword` or `SyntaxKind.AssertKeyword`). */
+  getToken(): SyntaxKind.WithKeyword | SyntaxKind.AssertKeyword;
+  /** Gets the `with` or `assert` keyword node. */
+  getKeyword(): Node;
+  /**
+   * Gets an element by name or returns undefined if it doesn't exist.
+   * @param name - Name of the import attribute.
+   */
+  getElement(name: string): ImportAttribute | undefined;
+  /**
+   * Gets an element by a find function or returns undefined if it doesn't exist.
+   * @param findFunction - Function to use to find the import attribute.
+   */
+  getElement(findFunction: (element: ImportAttribute) => boolean): ImportAttribute | undefined;
+  /**
+   * Gets an element by name or throws if it doesn't exist.
+   * @param name - Name of the import attribute.
+   * @param message - Optional error message.
+   */
+  getElementOrThrow(name: string, message?: string | (() => string)): ImportAttribute;
+  /**
+   * Gets an element by a find function or throws if it doesn't exist.
+   * @param findFunction - Function to use to find the import attribute.
+   * @param message - Optional error message.
+   */
+  getElementOrThrow(findFunction: (element: ImportAttribute) => boolean, message?: string | (() => string)): ImportAttribute;
   /** Gets the elements of the import attributes. */
   getElements(): ImportAttribute[];
-  /** Removes the assert clause. */
+  /**
+   * Adds an element to the import attributes.
+   * @param structure - Structure that represents the import attribute to add.
+   * @param options - Options.
+   */
+  addElement(structure: OptionalKind<ImportAttributeStructure>, options?: {
+        useNewLines?: boolean;
+    }): ImportAttribute;
+  /**
+   * Adds elements to the import attributes.
+   * @param structures - Structures that represent the import attributes to add.
+   * @param options - Options.
+   */
+  addElements(structures: ReadonlyArray<OptionalKind<ImportAttributeStructure>>, options?: {
+        useNewLines?: boolean;
+    }): ImportAttribute[];
+  /**
+   * Inserts an element into the import attributes.
+   * @param index - Child index to insert at.
+   * @param structure - Structure that represents the import attribute to insert.
+   * @param options - Options.
+   */
+  insertElement(index: number, structure: OptionalKind<ImportAttributeStructure>, options?: {
+        useNewLines?: boolean;
+    }): ImportAttribute;
+  /**
+   * Inserts elements into the import attributes.
+   * @param index - Child index to insert at.
+   * @param structures - Structures that represent the import attributes to insert.
+   * @param options - Options.
+   */
+  insertElements(index: number, structures: ReadonlyArray<OptionalKind<ImportAttributeStructure>>, options?: {
+        useNewLines?: boolean;
+    }): ImportAttribute[];
+  /** Sets the elements in the import attributes. */
+  setElements(elements: ReadonlyArray<OptionalKind<ImportAttributeStructure>>): this;
+  /** Removes the import attributes. */
   remove(): void;
+  /** Gets the indentation level of the current node. */
+  getIndentationLevel(): number;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.ImportAttributes>;
   /** @inheritdoc **/
