@@ -1,4 +1,4 @@
-import { nameof, SymbolFlags, SyntaxKind } from "@ts-morph/common";
+import { IndexKind, nameof, SymbolFlags, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
 import { CallExpression, NamedNode, Node, SourceFile, TypeChecker } from "../../../compiler";
 import { Project } from "../../../Project";
@@ -177,6 +177,81 @@ describe("TypeChecker", () => {
       const { sourceFile, project } = getInfoFromText("let x: string;");
       const type = sourceFile.getVariableDeclarationOrThrow("x").getType();
       expect(project.getTypeChecker().getWidenedType(type)).to.equal(type);
+    });
+  });
+
+  describe(nameof<TypeChecker>("getIndexInfosOfType"), () => {
+    it("should return an empty array when there are none", () => {
+      const { sourceFile, project } = getInfoFromText("interface Empty {}");
+      const type = sourceFile.getInterfaceOrThrow("Empty").getType();
+      expect(project.getTypeChecker().getIndexInfosOfType(type)).to.deep.equal([]);
+    });
+
+    it("should get all index infos of a type", () => {
+      const { sourceFile, project } = getInfoFromText(
+        "interface Indexed { readonly [k: string]: object; [k: number]: Date; [k: symbol]: boolean; [k: `id_${number}`]: string; }",
+      );
+      const interfaceDec = sourceFile.getInterfaceOrThrow("Indexed");
+      const indexInfos = project.getTypeChecker().getIndexInfosOfType(interfaceDec.getType());
+      expect(indexInfos.map(info => ({
+        keyType: info.getKeyType().getText(),
+        type: info.getType().getText(),
+        isReadonly: info.isReadonly(),
+        declaration: info.getDeclaration(),
+      }))).to.deep.equal([
+        { keyType: "string", type: "object", isReadonly: true, declaration: interfaceDec.getIndexSignatures()[0] },
+        { keyType: "number", type: "Date", isReadonly: false, declaration: interfaceDec.getIndexSignatures()[1] },
+        { keyType: "symbol", type: "boolean", isReadonly: false, declaration: interfaceDec.getIndexSignatures()[2] },
+        { keyType: "`id_${number}`", type: "string", isReadonly: false, declaration: interfaceDec.getIndexSignatures()[3] },
+      ]);
+    });
+  });
+
+  describe(nameof<TypeChecker>("getIndexInfoOfType"), () => {
+    it("should return undefined when no matching index info exists", () => {
+      const { sourceFile, project } = getInfoFromText("interface Empty {}");
+      const type = sourceFile.getInterfaceOrThrow("Empty").getType();
+      const typeChecker = project.getTypeChecker();
+      expect(typeChecker.getIndexInfoOfType(type, IndexKind.String)).to.be.undefined;
+      expect(typeChecker.getIndexInfoOfType(type, IndexKind.Number)).to.be.undefined;
+    });
+
+    it("should get the index info for string and number kinds", () => {
+      const { sourceFile, project } = getInfoFromText("interface Indexed { readonly [k: string]: object; [k: number]: Date; }");
+      const interfaceDec = sourceFile.getInterfaceOrThrow("Indexed");
+      const type = interfaceDec.getType();
+      const typeChecker = project.getTypeChecker();
+
+      const stringInfo = typeChecker.getIndexInfoOfType(type, IndexKind.String)!;
+      const numberInfo = typeChecker.getIndexInfoOfType(type, IndexKind.Number)!;
+      expect(stringInfo.getType().getText()).to.equal("object");
+      expect(stringInfo.isReadonly()).to.be.true;
+      expect(stringInfo.getDeclaration()).to.equal(interfaceDec.getIndexSignatures()[0]);
+      expect(numberInfo.getType().getText()).to.equal("Date");
+      expect(numberInfo.isReadonly()).to.be.false;
+      expect(numberInfo.getDeclaration()).to.equal(interfaceDec.getIndexSignatures()[1]);
+      const fromType = type.getIndexInfo(IndexKind.String)!;
+      expect(fromType.getType()).to.equal(stringInfo.getType());
+      expect(fromType.isReadonly()).to.equal(stringInfo.isReadonly());
+      expect(fromType.getDeclaration()).to.equal(stringInfo.getDeclaration());
+    });
+  });
+
+  describe(nameof<TypeChecker>("getIndexInfoOfTypeOrThrow"), () => {
+    it("should throw when no matching index info exists", () => {
+      const { sourceFile, project } = getInfoFromText("interface Empty {}");
+      const type = sourceFile.getInterfaceOrThrow("Empty").getType();
+      const typeChecker = project.getTypeChecker();
+      expect(() => typeChecker.getIndexInfoOfTypeOrThrow(type, IndexKind.String)).to.throw("Expected to find a string index info.");
+      expect(() => typeChecker.getIndexInfoOfTypeOrThrow(type, IndexKind.Number)).to.throw("Expected to find a number index info.");
+      expect(() => typeChecker.getIndexInfoOfTypeOrThrow(type, IndexKind.String, "Custom message.")).to.throw("Custom message.");
+    });
+
+    it("should get the index info when it exists", () => {
+      const { sourceFile, project } = getInfoFromText("interface Indexed { [k: string]: number; }");
+      const type = sourceFile.getInterfaceOrThrow("Indexed").getType();
+      const info = project.getTypeChecker().getIndexInfoOfTypeOrThrow(type, IndexKind.String);
+      expect(info.getType().getText()).to.equal("number");
     });
   });
 });

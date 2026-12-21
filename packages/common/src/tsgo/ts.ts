@@ -14,6 +14,7 @@ export { DiagnosticCategory } from "../../../../submodules/typescript-go/package
 export { ElementFlags } from "../../../../submodules/typescript-go/packages/typescript/enums/elementFlags.js";
 export { EmitFlags } from "../../../../submodules/typescript-go/packages/typescript/enums/emitFlags.js";
 export { EmitOnly } from "../../../../submodules/typescript-go/packages/typescript/enums/emitOnly.js";
+export { IndexKind } from "../../../../submodules/typescript-go/packages/typescript/enums/indexKind.js";
 export { InternalSymbolName } from "../../../../submodules/typescript-go/packages/typescript/enums/internalSymbolName.js";
 export { JsxEmit } from "../../../../submodules/typescript-go/packages/typescript/enums/jsxEmit.js";
 export { LanguageVariant } from "../../../../submodules/typescript-go/packages/typescript/enums/languageVariant.js";
@@ -504,7 +505,7 @@ export {
   formatDiagnosticsWithColorAndContext,
 } from "../../../../submodules/typescript-go/packages/typescript/dist/api/sync/api.js";
 
-export type { Diagnostic } from "../../../../submodules/typescript-go/packages/typescript/dist/api/sync/types.js";
+export type { Diagnostic, IndexInfo } from "../../../../submodules/typescript-go/packages/typescript/dist/api/sync/types.js";
 import type { Diagnostic as TsgoDiagnostic } from "../../../../submodules/typescript-go/packages/typescript/dist/api/sync/types.js";
 
 /** A diagnostic that belongs to a file. */

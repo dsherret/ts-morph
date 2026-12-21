@@ -1321,6 +1321,7 @@ export import EmitHint = ts.EmitHint;
 export type FreshableType = ts.FreshableType;
 export type ImportPhaseModifierSyntaxKind = ts.ImportPhaseModifierSyntaxKind;
 export import IndentStyle = ts.IndentStyle;
+export import IndexKind = ts.IndexKind;
 export import LanguageVariant = ts.LanguageVariant;
 export import ModuleKind = ts.ModuleKind;
 export import ModuleResolutionKind = ts.ModuleResolutionKind;

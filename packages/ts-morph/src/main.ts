@@ -8,6 +8,7 @@ export {
   EmitHint,
   type FileSystemHost,
   type ImportPhaseModifierSyntaxKind,
+  IndexKind,
   initializeWasm,
   type InitializeWasmOptions,
   InMemoryFileSystemHost,

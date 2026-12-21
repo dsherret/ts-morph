@@ -12,6 +12,7 @@ export { DiagnosticCategory } from "./tsgo/enums/diagnosticCategory";
 export { ElementFlags } from "./tsgo/enums/elementFlags";
 export { EmitFlags } from "./tsgo/enums/emitFlags";
 export { EmitOnly } from "./tsgo/enums/emitOnly";
+export { IndexKind } from "./tsgo/enums/indexKind";
 export { InternalSymbolName } from "./tsgo/enums/internalSymbolName";
 export { JsxEmit } from "./tsgo/enums/jsxEmit";
 export { LanguageVariant } from "./tsgo/enums/languageVariant";
@@ -190,7 +191,7 @@ export declare function printNode(node: Node, options?: PrintNodeOptions): strin
  */
 export declare function getVersion(): string;
 export { flattenDiagnosticMessage, formatDiagnostics, type FormatDiagnosticsHost, formatDiagnosticsWithColorAndContext, } from "./tsgo/dist/api/sync/api";
-export type { Diagnostic } from "./tsgo/dist/api/sync/types";
+export type { Diagnostic, IndexInfo } from "./tsgo/dist/api/sync/types";
 import type { Diagnostic as TsgoDiagnostic } from "./tsgo/dist/api/sync/types";
 /** A diagnostic that belongs to a file. */
 export type DiagnosticWithLocation = TsgoDiagnostic & {
