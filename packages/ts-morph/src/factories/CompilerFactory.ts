@@ -309,10 +309,23 @@ export class CompilerFactory {
     filePath = this.#context.fileSystemWrapper.getStandardizedAbsolutePath(filePath);
     let sourceFile = this.#sourceFileCacheByFilePath.get(filePath);
     if (sourceFile == null) {
+      if (!options.markInProject && options.scriptKind == null) {
+        const compilerSourceFile = this.documentRegistry.getExistingSourceFile(filePath);
+        if (compilerSourceFile != null) {
+          sourceFile = this.getSourceFile(compilerSourceFile, { markInProject: false });
+          sourceFile._setIsSaved(true);
+          const fileText = this.#context.fileSystemWrapper.readFileIfExistsSync(filePath, this.#context.getEncoding());
+          if (fileText != null && StringUtils.hasBom(fileText))
+            sourceFile._hasBom = true;
+          return sourceFile;
+        }
+      }
       const fileText = this.#context.fileSystemWrapper.readFileIfExistsSync(filePath, this.#context.getEncoding());
       if (fileText != null) {
         this.#context.logger.log(`Loaded file: ${filePath}`);
-        sourceFile = this.#createSourceFileFromTextInternal(filePath, fileText, options);
+        sourceFile = options.markInProject
+          ? this.#createSourceFileFromTextInternal(filePath, fileText, options)
+          : this.#createDetachedSourceFileFromDiskText(filePath, fileText, options.scriptKind);
         sourceFile._setIsSaved(true); // source files loaded from the disk are saved to start with
       }
     }
@@ -656,6 +669,35 @@ export class CompilerFactory {
       sourceFile._markAsInProject();
       this.documentRegistry.addRootFile(sourceFile.getFilePath());
     }
+    this.#fireSourceFileAdded(sourceFile);
+
+    return sourceFile;
+  }
+
+  /**
+   * Wraps an unmodified disk file outside the project without writing into the
+   * document registry, so loading an external file never invalidates an open snapshot.
+   */
+  #createDetachedSourceFileFromDiskText(
+    filePath: StandardizedFilePath,
+    text: string,
+    scriptKind: ScriptKind | undefined,
+  ): SourceFile {
+    const hasBom = StringUtils.hasBom(text);
+    if (hasBom)
+      text = StringUtils.stripBom(text);
+
+    const sourceFile: SourceFile = new SourceFile(this.#context, () => {
+      const compilerSourceFile = (scriptKind == null ? this.documentRegistry.getExistingSourceFile(filePath) : undefined)
+        ?? this.documentRegistry.parseDetachedSourceFile(filePath, text, scriptKind);
+      this.#nodeCache.set(compilerSourceFile, sourceFile);
+      return compilerSourceFile;
+    }, filePath);
+
+    this.#context.inProjectCoordinator.setSourceFileNotInProject(sourceFile);
+    this.#addSourceFileToCache(sourceFile);
+    if (hasBom)
+      sourceFile._hasBom = true;
     this.#fireSourceFileAdded(sourceFile);
 
     return sourceFile;

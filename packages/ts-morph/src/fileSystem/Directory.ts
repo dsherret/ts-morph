@@ -1,5 +1,5 @@
 import { errors, FileUtils, matchGlobs, ModuleResolutionKind, ObjectUtils, StandardizedFilePath } from "@ts-morph/common";
-import { SourceFile, SourceFileCopyOptions, SourceFileMoveOptions } from "../compiler";
+import { ResolveModuleSpecifierOptions, SourceFile, SourceFileCopyOptions, SourceFileMoveOptions } from "../compiler";
 import { Project, SourceFileCreateOptions } from "../Project";
 import { ProjectContext } from "../ProjectContext";
 import { OptionalKind, SourceFileStructure } from "../structures";
@@ -1007,6 +1007,46 @@ export class Directory {
         ? FileUtils.pathJoin(sourceFileDirOrFilePath.getPath(), "index.ts")
         : thisDirectory._context.fileSystemWrapper.getStandardizedAbsolutePath(sourceFileDirOrFilePath, thisDirectory.getPath());
     }
+  }
+
+  /**
+   * Resolves a module specifier relative to this directory using the project's module resolution settings.
+   * @param moduleSpecifier - Module specifier to resolve (ex. `"./foo"`, `"express"`).
+   * @param options - Optional resolution options.
+   */
+  resolveModuleSpecifier(moduleSpecifier: string, options?: ResolveModuleSpecifierOptions): SourceFile | undefined {
+    return this._context.resolveModuleSpecifierFromDirectory(moduleSpecifier, this.getPath(), options);
+  }
+
+  /**
+   * Resolves a module specifier relative to this directory using the project's module resolution settings,
+   * or throws if it cannot be resolved.
+   * @param moduleSpecifier - Module specifier to resolve (ex. `"./foo"`, `"express"`).
+   * @param message - Optional error message.
+   */
+  resolveModuleSpecifierOrThrow(moduleSpecifier: string, message?: string | (() => string)): SourceFile;
+  /**
+   * Resolves a module specifier relative to this directory using the project's module resolution settings,
+   * or throws if it cannot be resolved.
+   * @param moduleSpecifier - Module specifier to resolve (ex. `"./foo"`, `"express"`).
+   * @param options - Optional resolution options.
+   * @param message - Optional error message.
+   */
+  resolveModuleSpecifierOrThrow(
+    moduleSpecifier: string,
+    options: ResolveModuleSpecifierOptions | undefined,
+    message?: string | (() => string),
+  ): SourceFile;
+  resolveModuleSpecifierOrThrow(
+    moduleSpecifier: string,
+    optionsOrMessage?: ResolveModuleSpecifierOptions | string | (() => string),
+    message?: string | (() => string),
+  ): SourceFile {
+    const parsed = ModuleUtils.parseResolveModuleSpecifierOrThrowArgs(optionsOrMessage, message);
+    return errors.throwIfNullOrUndefined(
+      this.resolveModuleSpecifier(moduleSpecifier, parsed.options),
+      parsed.message ?? (() => `Could not resolve module specifier '${moduleSpecifier}' from '${this.getPath()}'.`),
+    );
   }
 
   /** Gets the project. */

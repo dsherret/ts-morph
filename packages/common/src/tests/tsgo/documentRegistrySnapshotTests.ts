@@ -104,6 +104,8 @@ describe("DocumentRegistry snapshots", () => {
     const syntactic: Record<string, (registry: DocumentRegistry) => unknown> = {
       parseSourceFileText: registry => registry.parseSourceFileText("/a.ts", "export class A { e() {} }\n"),
       parseSourceFileAt: registry => registry.parseSourceFileAt("/a.ts"),
+      parseDetachedSourceFile: registry => registry.parseDetachedSourceFile("/detached.ts", "export class D {}\n"),
+      getExistingSourceFile: registry => registry.getExistingSourceFile("/a.ts"),
       setSourceFileText: registry => registry.setSourceFileText("/a.ts", "export class A { f() {} }\n"),
       addRootFile: registry => registry.addRootFile("/b.ts"),
       setCompilerOptions: registry => registry.setCompilerOptions({}),

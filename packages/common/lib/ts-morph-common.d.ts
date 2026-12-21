@@ -850,6 +850,16 @@ export declare class DocumentRegistry {
      */
     parseSourceFileAt(fileName: string, scriptKind?: ScriptKind): SourceFile;
     /**
+     * Parses `text` as a source file without writing it into the registry or
+     * invalidating an open project snapshot.
+     */
+    parseDetachedSourceFile(fileName: string, text: string, scriptKind?: ScriptKind): SourceFile;
+    /**
+     * Returns the parsed file from the currently open project snapshot without
+     * flushing pending changes or opening a snapshot.
+     */
+    getExistingSourceFile(fileName: string): SourceFile | undefined;
+    /**
      * Replaces the compiler options the registry's project is opened with.
      */
     setCompilerOptions(compilerOptions: CompilerOptions): void;

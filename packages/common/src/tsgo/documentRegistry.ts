@@ -245,6 +245,31 @@ export class DocumentRegistry {
   }
 
   /**
+   * Parses `text` as a source file without writing it into the registry or
+   * invalidating an open project snapshot.
+   */
+  parseDetachedSourceFile(fileName: string, text: string, scriptKind?: ScriptKind): SourceFile {
+    this.#assertNotDisposed();
+    const retained = this.#api.createSourceFile(fileName, text, scriptKind == null ? {} : { scriptKind });
+    this.#leases.get(fileName)?.dispose();
+    this.#leases.set(fileName, retained);
+    return retained.sourceFile;
+  }
+
+  /**
+   * Returns the parsed file from the currently open project snapshot without
+   * flushing pending changes or opening a snapshot.
+   */
+  getExistingSourceFile(fileName: string): SourceFile | undefined {
+    this.#assertNotDisposed();
+    if (this.#project == null)
+      return undefined;
+    if (this.#pendingChanged.has(fileName) || this.#pendingCreated.has(fileName) || this.#pendingDeleted.has(fileName))
+      return undefined;
+    return this.#project.program.getSourceFile(fileName);
+  }
+
+  /**
    * Replaces the compiler options the registry's project is opened with.
    */
   setCompilerOptions(compilerOptions: CompilerOptions): void {
@@ -276,10 +301,10 @@ export class DocumentRegistry {
     this.#assertNotDisposed();
     const wasVersioned = this.#versions.delete(fileName);
     const wasRoot = this.#rootFiles.delete(fileName);
+    this.#releaseLease(fileName);
     if (!wasVersioned && !wasRoot)
       return;
     this.#recordEdit();
-    this.#releaseLease(fileName);
     if (wasVersioned)
       this.#fs.removeFile!(fileName);
     if (wasRoot) {

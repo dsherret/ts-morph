@@ -1,5 +1,5 @@
 import { CompilerOptions, FileUtils, StandardizedFilePath, SyntaxKind, ts } from "@ts-morph/common";
-import { SourceFile, StringLiteral, Symbol } from "../../compiler";
+import { ResolveModuleSpecifierOptions, SourceFile, StringLiteral, Symbol } from "../../compiler";
 
 export class ModuleUtils {
   private constructor() {
@@ -83,5 +83,14 @@ export class ModuleUtils {
       return undefined;
 
     return context.compilerFactory.getSourceFile(resolvedCompilerSourceFile, { markInProject: false });
+  }
+
+  static parseResolveModuleSpecifierOrThrowArgs<TOptions extends ResolveModuleSpecifierOptions>(
+    optionsOrMessage: TOptions | string | (() => string) | undefined,
+    message: string | (() => string) | undefined,
+  ): { options: TOptions | undefined; message: string | (() => string) | undefined } {
+    if (typeof optionsOrMessage === "string" || typeof optionsOrMessage === "function")
+      return { options: undefined, message: optionsOrMessage };
+    return { options: optionsOrMessage, message };
   }
 }
