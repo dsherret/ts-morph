@@ -6,4 +6,10 @@ import { Node } from "../../compiler";
  */
 export interface NodeHandler {
   handleNode(currentNode: Node, newNode: ts.Node, newSourceFile: ts.SourceFile): void;
+  handleUnwrappedSyntaxList?(
+    currentNode: ts.SyntaxList,
+    newNode: ts.Node,
+    currentSourceFile: ts.SourceFile,
+    newSourceFile: ts.SourceFile,
+  ): void;
 }

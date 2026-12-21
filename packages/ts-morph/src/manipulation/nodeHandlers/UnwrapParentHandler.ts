@@ -1,4 +1,4 @@
-import { ts } from "@ts-morph/common";
+import { errors, ts } from "@ts-morph/common";
 import { Node } from "../../compiler";
 import { ExtendedParser } from "../../compiler/ast/utils";
 import { CompilerFactory } from "../../factories";
@@ -16,48 +16,83 @@ export class UnwrapParentHandler implements NodeHandler {
   readonly #helper: NodeHandlerHelper;
 
   constructor(compilerFactory: CompilerFactory, childIndex: number) {
-    this.#straightReplacementNodeHandler = new StraightReplacementNodeHandler(compilerFactory);
     this.#helper = new NodeHandlerHelper(compilerFactory);
+    this.#straightReplacementNodeHandler = new StraightReplacementNodeHandler(compilerFactory, this.#helper);
     this.#compilerFactory = compilerFactory;
     this.#childIndex = childIndex;
   }
 
   handleNode(currentNode: Node, newNode: ts.Node, newSourceFile: ts.SourceFile) {
-    const [currentChildren, newChildren] = this.#helper.getCompilerChildrenAsIterators(currentNode, newNode, newSourceFile);
-    let index = 0;
+    const currentSourceFile = currentNode._sourceFile.compilerNode;
+    const currentChildren = ExtendedParser.getCompilerChildren(currentNode.compilerNode, currentSourceFile);
+    const newChildren = ExtendedParser.getCompilerChildren(newNode, newSourceFile);
+    const currentLen = currentChildren.length;
+    const newLen = newChildren.length;
+    let currentIndex = 0;
+    let newIndex = 0;
 
     // replace normally until reaching the first child
-    while (!currentChildren.done && !newChildren.done && index++ < this.#childIndex)
-      this.#helper.handleForValues(this.#straightReplacementNodeHandler, currentChildren.next(), newChildren.next(), newSourceFile);
-
-    // the child syntax list's children should map to the newNodes next children
-    const currentChild = this.#compilerFactory.getExistingNodeFromCompilerNode(currentChildren.next())!;
-    const childSyntaxList = currentChild.getChildSyntaxListOrThrow();
-    for (const child of ExtendedParser.getCompilerChildren(childSyntaxList.compilerNode, childSyntaxList._sourceFile.compilerNode))
-      this.#helper.handleForValues(this.#straightReplacementNodeHandler, child, newChildren.next(), newSourceFile);
-
-    // destroy all the current child's children except for the children of its child syntax list
-    forgetNodes(currentChild);
-    function forgetNodes(node: Node) {
-      if (node === childSyntaxList) {
-        node._forgetOnlyThis();
-        return;
-      }
-
-      for (const child of node._getChildrenInCacheIterator())
-        forgetNodes(child);
-
-      node._forgetOnlyThis();
+    while (currentIndex < currentLen && newIndex < newLen && currentIndex < this.#childIndex) {
+      this.#helper.handleForValues(
+        this.#straightReplacementNodeHandler,
+        currentChildren[currentIndex++],
+        newChildren[newIndex++],
+        newSourceFile,
+        currentSourceFile,
+      );
     }
 
-    // handle the rest
-    while (!currentChildren.done)
-      this.#helper.handleForValues(this.#straightReplacementNodeHandler, currentChildren.next(), newChildren.next(), newSourceFile);
+    if (currentIndex >= currentLen)
+      throw new errors.InvalidOperationError("Cannot get the next when at the end of the iterator.");
 
-    // ensure the new children iterator is done too
-    if (!newChildren.done)
+    // the child syntax list's children should map to the newNodes next children
+    const currentChild = this.#compilerFactory.getExistingNodeFromCompilerNode(currentChildren[currentIndex++])!;
+    const childSyntaxList = currentChild.getChildSyntaxListOrThrow();
+    const syntaxListChildren = ExtendedParser.getCompilerChildren(childSyntaxList.compilerNode, childSyntaxList._sourceFile.compilerNode);
+    for (let i = 0; i < syntaxListChildren.length; i++) {
+      if (newIndex >= newLen)
+        throw new errors.InvalidOperationError("Cannot get the next when at the end of the iterator.");
+      this.#helper.handleForValues(
+        this.#straightReplacementNodeHandler,
+        syntaxListChildren[i],
+        newChildren[newIndex++],
+        newSourceFile,
+        currentSourceFile,
+      );
+    }
+
+    // destroy all the current child's children except for the children of its child syntax list
+    forgetNodesExceptChildSyntaxList(currentChild, childSyntaxList);
+
+    // handle the rest
+    while (currentIndex < currentLen) {
+      if (newIndex >= newLen)
+        throw new errors.InvalidOperationError("Cannot get the next when at the end of the iterator.");
+      this.#helper.handleForValues(
+        this.#straightReplacementNodeHandler,
+        currentChildren[currentIndex++],
+        newChildren[newIndex++],
+        newSourceFile,
+        currentSourceFile,
+      );
+    }
+
+    // ensure all new children were handled too
+    if (newIndex < newLen)
       throw new Error("Error replacing tree: Should not have children left over.");
 
     this.#compilerFactory.replaceCompilerNode(currentNode, newNode);
   }
+}
+
+function forgetNodesExceptChildSyntaxList(node: Node, childSyntaxList: Node) {
+  if (node === childSyntaxList) {
+    node._forgetOnlyThis();
+    return;
+  }
+
+  for (const child of node._getChildrenInCacheIterator())
+    forgetNodesExceptChildSyntaxList(child, childSyntaxList);
+
+  node._forgetOnlyThis();
 }

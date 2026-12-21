@@ -14,6 +14,8 @@ import { getPreviousMatchingPos } from "../textSeek";
 import { doManipulation } from "./doManipulation";
 import { insertIntoParentTextRange } from "./insertion";
 
+const nodeHandlerFactory = new NodeHandlerFactory();
+
 export interface RemoveChildrenOptions {
   children: Node[];
   removePrecedingSpaces?: boolean;
@@ -30,12 +32,14 @@ export function removeChildren(opts: RemoveChildrenOptions) {
   if (children.length === 0)
     return;
 
+  const firstChild = children[0];
+  const parent = firstChild.getParentSyntaxList() || firstChild.getParentOrThrow();
   doManipulation(
-    children[0].getSourceFile(),
+    firstChild.getSourceFile(),
     new RemoveChildrenTextManipulator(opts),
-    new NodeHandlerFactory().getForChildIndex({
-      parent: children[0].getParentSyntaxList() || children[0].getParentOrThrow(),
-      childIndex: children[0].getChildIndex(),
+    nodeHandlerFactory.getForChildIndex({
+      parent,
+      childIndex: getChildIndexInParent(parent, firstChild),
       childCount: -1 * children.length,
     }),
   );
@@ -56,7 +60,7 @@ export function removeChildrenWithFormattingFromCollapsibleSyntaxList<TNode exte
   if (syntaxList.getChildCount() === children.length) {
     removeChildrenWithFormatting({
       children: [syntaxList],
-      getSiblingFormatting: () => FormattingKind.None,
+      getSiblingFormatting: returnFormattingNone,
     });
   } else {
     removeChildrenWithFormatting(opts);
@@ -68,16 +72,18 @@ export function removeChildrenWithFormatting<TNode extends Node>(opts: RemoveChi
   if (children.length === 0)
     return;
 
+  const firstChild = children[0];
+  const parent = firstChild.getParentSyntaxList() || firstChild.getParentOrThrow();
   doManipulation(
-    children[0]._sourceFile,
+    firstChild._sourceFile,
     new RemoveChildrenWithFormattingTextManipulator<TNode>({
       children,
       getSiblingFormatting,
       preserveBlankLines,
     }),
-    new NodeHandlerFactory().getForChildIndex({
-      parent: children[0].getParentSyntaxList() || children[0].getParentOrThrow(),
-      childIndex: children[0].getChildIndex(),
+    nodeHandlerFactory.getForChildIndex({
+      parent,
+      childIndex: getChildIndexInParent(parent, firstChild),
       childCount: -1 * children.length,
     }),
   );
@@ -85,9 +91,11 @@ export function removeChildrenWithFormatting<TNode extends Node>(opts: RemoveChi
 
 export function removeClassMember(classMember: Node) {
   if (Node.isOverloadable(classMember)) {
-    if (classMember.isImplementation())
-      removeClassMembers([...classMember.getOverloads(), classMember]);
-    else {
+    if (classMember.isImplementation()) {
+      const membersToRemove: Node[] = classMember.getOverloads();
+      membersToRemove.push(classMember);
+      removeClassMembers(membersToRemove);
+    } else {
       const parent = classMember.getParentOrThrow();
       if (Node.isAmbientable(parent) && parent.isAmbient())
         removeClassMembers([classMember]);
@@ -118,20 +126,35 @@ export function removeInterfaceMembers(interfaceMembers: Node[]) {
 }
 
 export function removeCommaSeparatedChild(child: Node) {
-  const childrenToRemove: Node[] = [child];
   const syntaxList = child.getParentSyntaxListOrThrow();
-  const isRemovingFirstChild = childrenToRemove[0] === syntaxList.getFirstChild();
+  const compilerChildren = syntaxList._getCompilerChildren();
+  const childIndex = compilerChildren.indexOf(child.compilerNode);
+  if (childIndex === -1)
+    throw new errors.NotImplementedError("For some reason the child's parent did not contain the child.");
 
-  addNextCommaIfAble();
-  addPreviousCommaIfAble();
+  const childrenToRemove: Node[] = [child];
+  const isRemovingFirstChild = childIndex === 0;
+  let lastRemovedIndex = childIndex;
+
+  if (childIndex + 1 < compilerChildren.length && compilerChildren[childIndex + 1].kind === SyntaxKind.CommaToken) {
+    childrenToRemove.push(syntaxList._getNodeFromCompilerNode(compilerChildren[childIndex + 1]));
+    lastRemovedIndex = childIndex + 1;
+  }
+
+  if (lastRemovedIndex === compilerChildren.length - 1 && childIndex > 0 && compilerChildren[childIndex - 1].kind === SyntaxKind.CommaToken) {
+    // keep the comma when it belongs to a preceding omitted expression (e.g. `[, a]` -> `[,]`)
+    if (childIndex < 2 || compilerChildren[childIndex - 2].kind !== SyntaxKind.OmittedExpression)
+      childrenToRemove.unshift(syntaxList._getNodeFromCompilerNode(compilerChildren[childIndex - 1]));
+  }
 
   let customRemovalPos: number | undefined;
-  let removePrecedingSpaces = !isRemovingFirstChild || syntaxList.getChildren().length === childrenToRemove.length && childrenToRemove[0].isFirstNodeOnLine();
+  const isRemovingAllChildren = compilerChildren.length === childrenToRemove.length;
+  let removePrecedingSpaces = !isRemovingFirstChild || (isRemovingAllChildren && childrenToRemove[0].isFirstNodeOnLine());
   // an omitted expression sits at zero width before its comma's leading whitespace, so anchor on the comma
   if (Node.isOmittedExpression(childrenToRemove[0]) && childrenToRemove.length > 1) {
     const comma = childrenToRemove[1];
     if (isRemovingFirstChild) {
-      if (syntaxList.getChildren().length === childrenToRemove.length) {
+      if (isRemovingAllChildren) {
         if (comma.isFirstNodeOnLine()) {
           customRemovalPos = comma.getStartLinePos();
           removePrecedingSpaces = false;
@@ -143,11 +166,7 @@ export function removeCommaSeparatedChild(child: Node) {
       customRemovalPos = getPreviousMatchingPos(
         child._sourceFile.getFullText(),
         comma.getNonWhitespaceStart(),
-        charCode =>
-          charCode !== CharCodes.SPACE
-          && charCode !== CharCodes.TAB
-          && charCode !== CharCodes.NEWLINE
-          && charCode !== CharCodes.CARRIAGE_RETURN,
+        isNotSpaceTabOrNewLine,
       );
     }
   }
@@ -160,30 +179,16 @@ export function removeCommaSeparatedChild(child: Node) {
     removePrecedingNewLines: !isRemovingFirstChild,
     removeFollowingNewLines: isRemovingFirstChild,
   });
-
-  function addNextCommaIfAble() {
-    const commaToken = child.getNextSiblingIfKind(SyntaxKind.CommaToken);
-
-    if (commaToken != null)
-      childrenToRemove.push(commaToken);
-  }
-
-  function addPreviousCommaIfAble() {
-    if (syntaxList.getLastChild() !== childrenToRemove[childrenToRemove.length - 1])
-      return;
-
-    const precedingComma = child.getPreviousSiblingIfKind(SyntaxKind.CommaToken);
-    // keep the comma when it belongs to a preceding omitted expression (e.g. `[, a]` -> `[,]`)
-    if (precedingComma != null && precedingComma.getPreviousSiblingIfKind(SyntaxKind.OmittedExpression) == null)
-      childrenToRemove.unshift(precedingComma);
-  }
 }
 
 export function removeOverloadableStatementedNodeChild(node: Node & OverloadableNode) {
   if (node.isOverload())
     removeChildren({ children: [node], removeFollowingSpaces: true, removeFollowingNewLines: true });
-  else
-    removeStatementedNodeChildren([...node.getOverloads(), node]);
+  else {
+    const nodesToRemove: Node[] = node.getOverloads();
+    nodesToRemove.push(node);
+    removeStatementedNodeChildren(nodesToRemove);
+  }
 }
 
 export function removeStatementedNodeChild(node: Node) {
@@ -213,7 +218,7 @@ export function unwrapNode(node: Node) {
   doManipulation(
     node._sourceFile,
     new UnwrapTextManipulator(node),
-    new NodeHandlerFactory().getForUnwrappingNode(node),
+    nodeHandlerFactory.getForUnwrappingNode(node),
   );
 }
 
@@ -489,4 +494,22 @@ function hasNonJsxWhitespaceInRange(fullText: string, start: number, end: number
 
 function isJsxWhitespace(charCode: number) {
   return isHorizontalSpace(charCode) || charCode === CharCodes.NEWLINE || charCode === CharCodes.CARRIAGE_RETURN;
+}
+
+function getChildIndexInParent(parent: Node, child: Node) {
+  const index = parent._getCompilerChildren().indexOf(child.compilerNode);
+  if (index === -1)
+    throw new errors.NotImplementedError("For some reason the child's parent did not contain the child.");
+  return index;
+}
+
+function returnFormattingNone() {
+  return FormattingKind.None;
+}
+
+function isNotSpaceTabOrNewLine(charCode: number) {
+  return charCode !== CharCodes.SPACE
+    && charCode !== CharCodes.TAB
+    && charCode !== CharCodes.NEWLINE
+    && charCode !== CharCodes.CARRIAGE_RETURN;
 }
