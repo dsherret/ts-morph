@@ -1,6 +1,8 @@
 import { errors, nameof, SymbolFlags } from "@ts-morph/common";
 import { expect } from "chai";
-import { Symbol, TypeAliasDeclaration } from "../../../compiler";
+import { SourceFile, Symbol, TypeAliasDeclaration } from "../../../compiler";
+import { Project } from "../../../Project";
+import { createWrappedNode } from "../../../utils/compiler/createWrappedNode";
 import { getInfoFromText } from "../testHelpers";
 
 describe("Symbol", () => {
@@ -243,6 +245,145 @@ describe("Symbol", () => {
 
       expect(() => symbol.getFullyQualifiedName())
         .to.throw(errors.InvalidOperationError, "This symbol came from a program that a manipulation has since replaced.");
+    });
+  });
+
+  describe(nameof<Symbol>("getDocumentationComment"), () => {
+    it("should return an empty array when there is no documentation comment", () => {
+      const { sourceFile } = getInfoFromText("class MyClass {}");
+      const symbol = sourceFile.getClassOrThrow("MyClass").getSymbolOrThrow();
+      expect(symbol.getDocumentationComment()).to.deep.equal([]);
+    });
+
+    it("should get the documentation comment when it exists", () => {
+      const { sourceFile } = getInfoFromText(`
+/**
+ * My class docs.
+ */
+class MyClass {}
+`);
+      const symbol = sourceFile.getClassOrThrow("MyClass").getSymbolOrThrow();
+      const parts = symbol.getDocumentationComment();
+
+      expect(parts.map(c => ({ text: c.getText(), kind: c.getKind() }))).to.deep.equal([
+        { text: "My class docs.", kind: "text" },
+      ]);
+    });
+
+    it("should get the documentation comment description excluding JSDoc tags", () => {
+      const { sourceFile } = getInfoFromText(`
+/**
+ * Adds two numbers.
+ * @param a First number.
+ * @param b Second number.
+ * @returns The sum.
+ */
+function add(a: number, b: number) {
+  return a + b;
+}
+`);
+      const symbol = sourceFile.getFunctionOrThrow("add").getSymbolOrThrow();
+      expect(symbol.getDocumentationComment().map(c => ({ text: c.getText(), kind: c.getKind() }))).to.deep.equal([
+        { text: "Adds two numbers.", kind: "text" },
+      ]);
+    });
+
+    it("should include inline links in the documentation comment", () => {
+      const { sourceFile } = getInfoFromText(`
+class Target {}
+
+/**
+ * References {@link Target}.
+ */
+const value = 1;
+`);
+      const symbol = sourceFile.getVariableDeclarationOrThrow("value").getSymbolOrThrow();
+      expect(symbol.getDocumentationComment().map(c => ({ text: c.getText(), kind: c.getKind() }))).to.deep.equal([
+        { text: "References Target.", kind: "text" },
+      ]);
+    });
+
+    it("should get documentation comments from merged declarations", () => {
+      const { sourceFile } = getInfoFromText(`
+/** First doc. */
+interface MyInterface { a: string; }
+/** Second doc. */
+interface MyInterface { b: number; }
+`);
+      const symbol = sourceFile.getInterfaceOrThrow("MyInterface").getSymbolOrThrow();
+      expect(symbol.getDocumentationComment().map(c => ({ text: c.getText(), kind: c.getKind() }))).to.deep.equal([
+        { text: "First doc.\nSecond doc.", kind: "text" },
+      ]);
+    });
+
+    it("should inherit documentation comments from base classes using the type checker", () => {
+      const { sourceFile } = getInfoFromText(`
+class Base {
+  /** Base method docs. */
+  greet() {}
+}
+
+class Derived extends Base {
+  greet() {}
+}
+
+class DerivedInheritDoc extends Base {
+  /**
+   * @inheritDoc
+   * Extra docs.
+   */
+  greet() {}
+}
+`);
+      const derivedSymbol = sourceFile.getClassOrThrow("Derived").getMethodOrThrow("greet").getSymbolOrThrow();
+      expect(derivedSymbol.getDocumentationComment().map(c => ({ text: c.getText(), kind: c.getKind() }))).to.deep.equal([
+        { text: "Base method docs.", kind: "text" },
+      ]);
+    });
+
+    it("should get the documentation comment of a re-exported aliased symbol", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      project.createSourceFile(
+        "a.ts",
+        `
+/** Original class docs. */
+export class Original {}
+`,
+      );
+      const reExportFile = project.createSourceFile(
+        "b.ts",
+        `
+export { Original as Renamed } from "./a";
+`,
+      );
+      const aliasSymbol = reExportFile.getSymbolOrThrow().getExportOrThrow("Renamed");
+      expect(aliasSymbol.getDocumentationComment()).to.deep.equal([]);
+      expect(aliasSymbol.getAliasedSymbolOrThrow().getDocumentationComment().map(c => ({ text: c.getText(), kind: c.getKind() }))).to.deep.equal([
+        { text: "Original class docs.", kind: "text" },
+      ]);
+    });
+
+    it("should use the custom type checker on a wrapped node when provided", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const sourceFile = project.createSourceFile(
+        "test.ts",
+        `
+class Base {
+  /** Base docs. */
+  method() {}
+}
+class Sub extends Base {
+  method() {}
+}
+`,
+      );
+      const wrappedSourceFile = createWrappedNode(sourceFile.compilerNode, {
+        typeChecker: project.getTypeChecker().compilerObject,
+      }) as SourceFile;
+      const symbol = wrappedSourceFile.getClassOrThrow("Sub").getMethodOrThrow("method").getSymbolOrThrow();
+      expect(symbol.getDocumentationComment().map(c => ({ text: c.getText(), kind: c.getKind() }))).to.deep.equal([
+        { text: "Base docs.", kind: "text" },
+      ]);
     });
   });
 });

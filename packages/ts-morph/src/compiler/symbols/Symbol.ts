@@ -1,7 +1,9 @@
 import { ArrayUtils, errors, SymbolFlags, SyntaxKind, ts } from "@ts-morph/common";
 import { ProjectContext } from "../../ProjectContext";
+import { toSymbolDisplayParts } from "../../utils";
 import { wrapStaleHandleErrors } from "../../utils/compiler/wrapStaleHandleErrors";
 import { JSDocTagInfo, Node } from "../ast";
+import { SymbolDisplayPart } from "../tools";
 import { Type } from "../types";
 
 export class Symbol {
@@ -260,6 +262,14 @@ export class Symbol {
    */
   getTypeAtLocation(node: Node) {
     return this.#context.typeChecker.getTypeOfSymbolAtLocation(this, node);
+  }
+
+  /**
+   * Gets the documentation comment of the symbol.
+   */
+  getDocumentationComment(): SymbolDisplayPart[] {
+    return toSymbolDisplayParts(this.compilerSymbol.getDocumentationComment(this.#context.typeChecker.compilerObject))
+      .map(part => new SymbolDisplayPart(part));
   }
 
   /** Gets the JS doc tag infos of the symbol. */

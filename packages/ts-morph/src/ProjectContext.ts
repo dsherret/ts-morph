@@ -141,6 +141,13 @@ export class ProjectContext {
   }
 
   /**
+   * Gets if this object has a type checker.
+   */
+  hasTypeChecker() {
+    return this.#customTypeChecker != null || this.#languageService != null;
+  }
+
+  /**
    * Gets if this object has a language service.
    */
   hasLanguageService() {
