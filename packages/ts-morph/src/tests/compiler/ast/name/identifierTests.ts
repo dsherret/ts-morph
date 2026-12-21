@@ -1,7 +1,10 @@
-import { nameof, SyntaxKind, ts } from "@ts-morph/common";
+import { errors, nameof, SyntaxKind, ts } from "@ts-morph/common";
 import { expect } from "chai";
+import { assert, IsExact } from "conditional-type-checks";
 import {
   CallExpression,
+  ClassDeclaration,
+  ConstructorDeclaration,
   FunctionDeclaration,
   Identifier,
   InterfaceDeclaration,
@@ -573,6 +576,145 @@ const t = MyNamespace.MyClass;
           { kind: SyntaxKind.PropertySignature, text: `[key]: number;` },
         ]);
       }
+    });
+  });
+
+  describe(nameof<Identifier>("getDefinitionNodeByKind"), () => {
+    it("should get the definition node matching the specified syntax kind", () => {
+      const { sourceFile } = getInfoFromText("class MyClass {}\nconst reference = MyClass;");
+      const ident = sourceFile.getVariableDeclarationOrThrow("reference").getInitializerIfKindOrThrow(SyntaxKind.Identifier);
+      const result = ident.getDefinitionNodeByKind(SyntaxKind.ClassDeclaration);
+      assert<IsExact<typeof result, ClassDeclaration | undefined>>(true);
+      expect(result).to.equal(sourceFile.getClassOrThrow("MyClass"));
+    });
+
+    it("should return undefined when no definition node matches the specified syntax kind", () => {
+      const { sourceFile } = getInfoFromText("function myFunction() {}\nconst reference = myFunction;");
+      const ident = sourceFile.getVariableDeclarationOrThrow("reference").getInitializerIfKindOrThrow(SyntaxKind.Identifier);
+      const result = ident.getDefinitionNodeByKind(SyntaxKind.ClassDeclaration);
+      assert<IsExact<typeof result, ClassDeclaration | undefined>>(true);
+      expect(result).to.be.undefined;
+    });
+
+    it("should return undefined when the identifier has no definitions", () => {
+      const { sourceFile } = getInfoFromText("const reference = unresolvedIdentifier;");
+      const ident = sourceFile.getVariableDeclarationOrThrow("reference").getInitializerIfKindOrThrow(SyntaxKind.Identifier);
+      const result = ident.getDefinitionNodeByKind(SyntaxKind.VariableDeclaration);
+      expect(result).to.be.undefined;
+    });
+
+    it("should get the matching definition node when there are multiple definitions of different kinds", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const exportFile = project.createSourceFile("export.ts", "export default class { constructor() {} }\n");
+      const mainFile = project.createSourceFile("main.ts", `import value from "./export";\nnew value();`);
+      const ident = mainFile.getStatements()[1].getFirstDescendantByKindOrThrow(SyntaxKind.Identifier);
+
+      const classDec = ident.getDefinitionNodeByKind(SyntaxKind.ClassDeclaration);
+      assert<IsExact<typeof classDec, ClassDeclaration | undefined>>(true);
+      expect(classDec).to.equal(exportFile.getClasses()[0]);
+
+      const ctor = ident.getDefinitionNodeByKind(SyntaxKind.Constructor);
+      assert<IsExact<typeof ctor, ConstructorDeclaration | undefined>>(true);
+      expect(ctor).to.equal(exportFile.getClasses()[0].getConstructors()[0]);
+
+      expect(ident.getDefinitionNodeByKind(SyntaxKind.InterfaceDeclaration)).to.be.undefined;
+    });
+
+    it("should get the matching definition node for merged class and interface declarations", () => {
+      const { sourceFile } = getInfoFromText("class Merged {}\ninterface Merged { a: number; }\nlet value: Merged;");
+      const ident = sourceFile.getVariableDeclarationOrThrow("value").getTypeNodeOrThrow().getFirstDescendantByKindOrThrow(SyntaxKind.Identifier);
+
+      const classDec = ident.getDefinitionNodeByKind(SyntaxKind.ClassDeclaration);
+      assert<IsExact<typeof classDec, ClassDeclaration | undefined>>(true);
+      expect(classDec).to.equal(sourceFile.getClassOrThrow("Merged"));
+
+      const interfaceDec = ident.getDefinitionNodeByKind(SyntaxKind.InterfaceDeclaration);
+      assert<IsExact<typeof interfaceDec, InterfaceDeclaration | undefined>>(true);
+      expect(interfaceDec).to.equal(sourceFile.getInterfaceOrThrow("Merged"));
+
+      expect(ident.getDefinitionNodeByKind(SyntaxKind.FunctionDeclaration)).to.be.undefined;
+    });
+
+    it("should return the first matching definition node when there are multiple definitions of the same kind", () => {
+      const { sourceFile } = getInfoFromText("interface Merged { a: string; }\ninterface Merged { b: number; }\nlet value: Merged;");
+      const ident = sourceFile.getVariableDeclarationOrThrow("value").getTypeNodeOrThrow().getFirstDescendantByKindOrThrow(SyntaxKind.Identifier);
+
+      const interfaceDec = ident.getDefinitionNodeByKind(SyntaxKind.InterfaceDeclaration);
+      assert<IsExact<typeof interfaceDec, InterfaceDeclaration | undefined>>(true);
+      expect(interfaceDec).to.equal(sourceFile.getInterfaces()[0]);
+    });
+
+    it("should get the source file definition node for a namespace import", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const mainSourceFile = project.createSourceFile("main.ts", `import * as ts from "./Test"; export { ts };`);
+      const testSourceFile = project.createSourceFile("Test.ts", `// comment\nexport class Test {}`);
+
+      const ident = mainSourceFile.getExportDeclarations()[0].getNamedExports()[0].getNameNode() as Identifier;
+      const result = ident.getDefinitionNodeByKind(SyntaxKind.SourceFile);
+      assert<IsExact<typeof result, SourceFile | undefined>>(true);
+      expect(result).to.equal(testSourceFile);
+    });
+  });
+
+  describe(nameof<Identifier>("getDefinitionNodeByKindOrThrow"), () => {
+    it("should get the definition node matching the specified syntax kind", () => {
+      const { sourceFile } = getInfoFromText("class MyClass {}\nconst reference = MyClass;");
+      const ident = sourceFile.getVariableDeclarationOrThrow("reference").getInitializerIfKindOrThrow(SyntaxKind.Identifier);
+      const result = ident.getDefinitionNodeByKindOrThrow(SyntaxKind.ClassDeclaration);
+      assert<IsExact<typeof result, ClassDeclaration>>(true);
+      expect(result).to.equal(sourceFile.getClassOrThrow("MyClass"));
+    });
+
+    it("should get the matching definition node when there are multiple definitions of different kinds", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const exportFile = project.createSourceFile("export.ts", "export default class { constructor() {} }\n");
+      const mainFile = project.createSourceFile("main.ts", `import value from "./export";\nnew value();`);
+      const ident = mainFile.getStatements()[1].getFirstDescendantByKindOrThrow(SyntaxKind.Identifier);
+
+      const ctor = ident.getDefinitionNodeByKindOrThrow(SyntaxKind.Constructor);
+      assert<IsExact<typeof ctor, ConstructorDeclaration>>(true);
+      expect(ctor).to.equal(exportFile.getClasses()[0].getConstructors()[0]);
+    });
+
+    it("should not invoke the custom message function when a matching definition node is found", () => {
+      const { sourceFile } = getInfoFromText("function myFunction() {}\nconst reference = myFunction;");
+      const ident = sourceFile.getVariableDeclarationOrThrow("reference").getInitializerIfKindOrThrow(SyntaxKind.Identifier);
+      let called = false;
+      const result = ident.getDefinitionNodeByKindOrThrow(SyntaxKind.FunctionDeclaration, () => {
+        called = true;
+        return "Should not throw";
+      });
+      assert<IsExact<typeof result, FunctionDeclaration>>(true);
+      expect(result).to.equal(sourceFile.getFunctionOrThrow("myFunction"));
+      expect(called).to.be.false;
+    });
+
+    it("should throw with the default message when no definition node matches the specified syntax kind", () => {
+      const { sourceFile } = getInfoFromText("function myFunction() {}\nconst reference = myFunction;");
+      const ident = sourceFile.getVariableDeclarationOrThrow("reference").getInitializerIfKindOrThrow(SyntaxKind.Identifier);
+      expect(() => ident.getDefinitionNodeByKindOrThrow(SyntaxKind.ClassDeclaration))
+        .to.throw(errors.InvalidOperationError, /Expected to find a definition node with syntax kind ClassDeclaration\./);
+    });
+
+    it("should throw when the identifier has no definitions", () => {
+      const { sourceFile } = getInfoFromText("const reference = unresolvedIdentifier;");
+      const ident = sourceFile.getVariableDeclarationOrThrow("reference").getInitializerIfKindOrThrow(SyntaxKind.Identifier);
+      expect(() => ident.getDefinitionNodeByKindOrThrow(SyntaxKind.VariableDeclaration))
+        .to.throw(errors.InvalidOperationError, /Expected to find a definition node with syntax kind VariableDeclaration\./);
+    });
+
+    it("should throw with a custom string message when provided", () => {
+      const { sourceFile } = getInfoFromText("function myFunction() {}\nconst reference = myFunction;");
+      const ident = sourceFile.getVariableDeclarationOrThrow("reference").getInitializerIfKindOrThrow(SyntaxKind.Identifier);
+      expect(() => ident.getDefinitionNodeByKindOrThrow(SyntaxKind.ClassDeclaration, "Custom error message"))
+        .to.throw(errors.InvalidOperationError, /Custom error message/);
+    });
+
+    it("should throw with a custom message function when provided", () => {
+      const { sourceFile } = getInfoFromText("function myFunction() {}\nconst reference = myFunction;");
+      const ident = sourceFile.getVariableDeclarationOrThrow("reference").getInitializerIfKindOrThrow(SyntaxKind.Identifier);
+      expect(() => ident.getDefinitionNodeByKindOrThrow(SyntaxKind.ClassDeclaration, () => "Custom lazy error message"))
+        .to.throw(errors.InvalidOperationError, /Custom lazy error message/);
     });
   });
 
