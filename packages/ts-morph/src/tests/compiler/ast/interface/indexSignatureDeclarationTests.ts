@@ -1,6 +1,7 @@
 import { errors, nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
-import { ClassDeclaration, ClassExpression, IndexSignatureDeclaration, InterfaceDeclaration } from "../../../../compiler";
+import { ClassDeclaration, ClassExpression, IndexSignatureDeclaration, InterfaceDeclaration, TypeLiteralNode } from "../../../../compiler";
+import { Writers } from "../../../../structurePrinters/Writers";
 import { IndexSignatureDeclarationStructure, StructureKind } from "../../../../structures";
 import { WriterFunction } from "../../../../types";
 import { MakeRequired } from "../../../../typings";
@@ -78,23 +79,63 @@ describe("IndexSignatureDeclaration", () => {
   });
 
   describe(nameof<IndexSignatureDeclaration>("setKeyType"), () => {
-    function doTest(code: string, name: string, expectedCode: string) {
+    function doTest(code: string, textOrWriterFunction: string | WriterFunction, expectedCode: string) {
       const { firstIndexSignature, sourceFile } = getFirstIndexSignatureWithInfo(code);
-      firstIndexSignature.setKeyType(name);
+      firstIndexSignature.setKeyType(textOrWriterFunction);
       expect(sourceFile.getFullText()).to.equal(expectedCode);
     }
 
-    it("should set", () => {
+    it("should set with a string", () => {
       doTest("interface Identifier { [keyName: string]: number; }", "number", "interface Identifier { [keyName: number]: number; }");
     });
 
-    function doThrowTest(name: string) {
+    it("should set with a writer function", () => {
+      doTest("interface Identifier { [keyName: string]: number; }", writer => writer.write("number"), "interface Identifier { [keyName: number]: number; }");
+    });
+
+    it("should set with Writers.unionType", () => {
+      doTest(
+        "interface Identifier { [keyName: string]: number; }",
+        Writers.unionType("string", "number"),
+        "interface Identifier { [keyName: string | number]: number; }",
+      );
+    });
+
+    it("should set with a multi-line writer function using child indentation", () => {
+      doTest(
+        "interface Identifier {\n    [keyName: string]: number;\n}",
+        writer => writer.writeLine("string |").write("number"),
+        "interface Identifier {\n    [keyName: string |\n        number]: number;\n}",
+      );
+    });
+
+    it("should not modify when the writer produces the same key type", () => {
+      const { firstIndexSignature, sourceFile } = getFirstIndexSignatureWithInfo("interface Identifier { [keyName: string]: number; }");
+      const keyTypeNode = firstIndexSignature.getKeyTypeNode();
+      firstIndexSignature.setKeyType(writer => writer.write("string"));
+      expect(keyTypeNode.wasForgotten()).to.be.false;
+      expect(sourceFile.getFullText()).to.equal("interface Identifier { [keyName: string]: number; }");
+    });
+
+    function doThrowTest(textOrWriterFunction: string | WriterFunction) {
       const { firstIndexSignature } = getFirstIndexSignatureWithInfo("interface Identifier { [keyName: string]: number; }");
-      expect(() => firstIndexSignature.setKeyType(name)).to.throw(errors.ArgumentNullOrWhitespaceError);
+      expect(() => firstIndexSignature.setKeyType(textOrWriterFunction)).to.throw(errors.ArgumentNullOrWhitespaceError);
     }
 
     it("should throw when specifying an empty string", () => {
       doThrowTest("");
+    });
+
+    it("should throw when specifying a whitespace string", () => {
+      doThrowTest("   ");
+    });
+
+    it("should throw when specifying a writer that writes nothing", () => {
+      doThrowTest(() => {});
+    });
+
+    it("should throw when specifying a writer that writes whitespace", () => {
+      doThrowTest(writer => writer.write("   "));
     });
   });
 
@@ -338,6 +379,25 @@ describe("IndexSignatureDeclaration", () => {
         "interface Identifier { [key: string]: string; }",
       );
     });
+
+    it("should change the key type when using a writer", () => {
+      doTest(
+        "interface Identifier { [key: string]: number; }",
+        { keyType: writer => writer.write("number") },
+        "interface Identifier { [key: number]: number; }",
+      );
+    });
+
+    it("should change both key type and return type when using writers", () => {
+      doTest(
+        "interface Identifier {\n    [key: string]: number;\n}",
+        {
+          keyType: writer => writer.writeLine("string |").write("symbol"),
+          returnType: writer => writer.write("Date"),
+        },
+        "interface Identifier {\n    [key: string |\n        symbol]: Date;\n}",
+      );
+    });
   });
 
   describe(nameof<IndexSignatureDeclaration>("getStructure"), () => {
@@ -406,6 +466,53 @@ class Identifier {
         docs: [{ description: "Test" }],
         returnType: "number",
       }));
+    });
+
+    it("should get multi-line key type without leading indentation", () => {
+      const code = "interface Identifier {\n    [key: string |\n        number]: Date;\n}";
+      doTest(code, {
+        kind: StructureKind.IndexSignature,
+        isReadonly: false,
+        isStatic: false,
+        keyName: "key",
+        keyType: "string |\nnumber",
+        docs: [],
+        returnType: "Date",
+      });
+    });
+  });
+
+  describe("adding index signatures with keyType writer", () => {
+    it("should add to an interface", () => {
+      const { firstChild, sourceFile } = getInfoFromText<InterfaceDeclaration>("interface Identifier {\n}");
+      firstChild.addIndexSignature({
+        keyName: "k",
+        keyType: writer => writer.write("symbol"),
+        returnType: writer => writer.write("boolean"),
+      });
+      expect(sourceFile.getFullText()).to.equal("interface Identifier {\n    [k: symbol]: boolean;\n}");
+    });
+
+    it("should add to a type literal", () => {
+      const { descendant, sourceFile } = getInfoFromTextWithDescendant<TypeLiteralNode>(
+        "type MyType = {\n};",
+        SyntaxKind.TypeLiteral,
+      );
+      descendant.addIndexSignature({
+        keyType: Writers.unionType("string", "number"),
+        returnType: "unknown",
+      });
+      expect(sourceFile.getFullText()).to.equal("type MyType = {\n    [key: string | number]: unknown;\n};");
+    });
+
+    it("should add to a class", () => {
+      const { firstChild, sourceFile } = getInfoFromText<ClassDeclaration>("class Identifier {\n}");
+      firstChild.addIndexSignature({
+        isStatic: true,
+        keyType: writer => writer.writeLine("string |").write("number"),
+        returnType: "any",
+      });
+      expect(sourceFile.getFullText()).to.equal("class Identifier {\n    static [key: string |\n        number]: any;\n}");
     });
   });
 });
