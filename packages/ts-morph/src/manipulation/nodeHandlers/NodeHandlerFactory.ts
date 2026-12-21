@@ -34,6 +34,7 @@ export interface ReplaceTreeWithParentRangeOptions {
   replacingLength?: number;
   replacingNodes?: Node[];
   customMappings?: (newParentNode: ts.Node, newSourceFile: ts.SourceFile) => { currentNode: Node; newNode: ts.Node }[];
+  recurseAncestors?: ReadonlySet<ts.Node>;
 }
 
 export interface ReplaceTreeWithRangeOptions {
@@ -78,11 +79,11 @@ export class NodeHandlerFactory {
   }
 
   getForParentRange(opts: ReplaceTreeWithParentRangeOptions) {
-    const { parent: changingParent, start, end, replacingLength, replacingNodes, customMappings } = opts;
+    const { parent: changingParent, start, end, replacingLength, replacingNodes, customMappings, recurseAncestors } = opts;
     const sourceFile = changingParent.getSourceFile();
     const compilerFactory = sourceFile._context.compilerFactory;
 
-    const parentHandler = new RangeParentHandler(compilerFactory, { start, end, replacingLength, replacingNodes, customMappings });
+    const parentHandler = new RangeParentHandler(compilerFactory, { start, end, replacingLength, replacingNodes, customMappings, recurseAncestors });
     if (changingParent === sourceFile)
       return parentHandler;
     else

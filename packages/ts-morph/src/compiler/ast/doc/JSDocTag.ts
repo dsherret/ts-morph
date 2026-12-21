@@ -1,5 +1,5 @@
 import { StringUtils, SyntaxKind, ts } from "@ts-morph/common";
-import { getPreviousMatchingPos, insertIntoParentTextRange, removeChildren } from "../../../manipulation";
+import { getPreviousMatchingPos, insertIntoParentTextRange } from "../../../manipulation";
 import { JSDocTagSpecificStructure, JSDocTagStructure, StructureKind } from "../../../structures";
 import { WriterFunction } from "../../../types";
 import { CharCodes, getTextFromStringOrWriter } from "../../../utils";
@@ -45,7 +45,7 @@ export class JSDocTag<NodeType extends ts.JSDocTag = ts.JSDocTag> extends JSDocT
     else if (typeof this.compilerNode.comment === "string")
       return this.compilerNode.comment;
     else
-      return this.compilerNode.comment.map(n => this._getNodeFromCompilerNodeIfExists(n));
+      return this.compilerNode.comment.map(n => this._getNodeFromCompilerNode(n));
   }
 
   /** Gets the text of the JS doc tag comment (ex. `"Some description."` for `&#64;param value Some description.`). */
@@ -58,28 +58,32 @@ export class JSDocTag<NodeType extends ts.JSDocTag = ts.JSDocTag> extends JSDocT
 
   /** Removes the JS doc comment. */
   remove() {
-    const jsDocBodyStart = this.getParentOrThrow().getStart() + 3; // +3 for slash star star
+    const enclosingJsDoc = getEnclosingJsDoc(this);
+    const jsDocBodyStart = enclosingJsDoc.getStart() + 3; // +3 for slash star star
     const nextJsDocTag = getNextJsDocTag(this);
     const isLastJsDoc = nextJsDocTag == null;
-    const removalStart = getRemovalStart.call(this);
+    const removalStart = Math.max(jsDocBodyStart, getPreviousNonWhiteSpacePos(this, this.getStart()));
+    const removalEnd = nextJsDocTag != null
+      ? nextJsDocTag.getStart()
+      : enclosingJsDoc.getEnd() - 2; // -2 for star slash
 
-    removeChildren({
-      children: [this],
-      customRemovalPos: removalStart,
-      customRemovalEnd: getNextTagStartOrDocEnd(this, nextJsDocTag),
-      replaceTrivia: getReplaceTrivia.call(this),
+    insertIntoParentTextRange({
+      parent: enclosingJsDoc,
+      insertPos: removalStart,
+      newText: getReplaceTrivia.call(this),
+      replacing: {
+        textLength: removalEnd - removalStart,
+        nodes: [this],
+      },
+      recurseAncestors: getAncestorsUpToJsDoc(this, enclosingJsDoc),
     });
-
-    function getRemovalStart(this: JSDocTag) {
-      return Math.max(jsDocBodyStart, getPreviousNonWhiteSpacePos(this, this.getStart()));
-    }
 
     function getReplaceTrivia(this: JSDocTag) {
       if (removalStart === jsDocBodyStart && isLastJsDoc)
         return "";
 
       const newLineKind = this._context.manipulationSettings.getNewLineKindAsString();
-      const indentationText = this.getParentOrThrow().getIndentationText();
+      const indentationText = enclosingJsDoc.getIndentationText();
       return `${newLineKind}${indentationText} ` + (isLastJsDoc ? "" : "* ");
     }
   }
@@ -108,21 +112,30 @@ export class JSDocTag<NodeType extends ts.JSDocTag = ts.JSDocTag> extends JSDocT
   /** @inheritdoc */
   replaceWithText(textOrWriterFunction: string | WriterFunction): Node {
     // this needs to be custom implemented because of TS issue #35455 where JSDoc start and end widths are wrong
-    const newText = getTextFromStringOrWriter(this._getWriterWithQueuedIndentation(), textOrWriterFunction);
+    const enclosingJsDoc = getEnclosingJsDoc(this);
+    const newText = getTextFromStringOrWriter(enclosingJsDoc._getWriterWithQueuedIndentation(), textOrWriterFunction);
     const parent = this.getParentOrThrow();
     const childIndex = this.getChildIndex();
 
     const start = this.getStart();
     insertIntoParentTextRange({
-      parent,
+      parent: enclosingJsDoc,
       insertPos: start,
       newText,
       replacing: {
         textLength: getTagEnd(this) - start,
       },
+      recurseAncestors: getAncestorsUpToJsDoc(this, enclosingJsDoc),
     });
 
-    return parent.getChildren()[childIndex];
+    if (!this.wasForgotten())
+      return this;
+
+    const replacementTag = findFirstJsDocTagInRange(enclosingJsDoc, start, start + newText.length);
+    if (replacementTag != null)
+      return replacementTag;
+
+    return !parent.wasForgotten() ? parent.getChildren()[childIndex] : enclosingJsDoc;
   }
 
   /**
@@ -150,20 +163,77 @@ function getTagEnd(jsDocTag: JSDocTag) {
   return getPreviousNonWhiteSpacePos(jsDocTag, getNextTagStartOrDocEnd(jsDocTag));
 }
 
-function getNextTagStartOrDocEnd(jsDocTag: JSDocTag, nextJsDocTag?: JSDocTag) {
+function getNextTagStartOrDocEnd(jsDocTag: JSDocTag) {
   // JSDocTag#getEnd() is inconsistent (TS issue #35455)
-  nextJsDocTag = nextJsDocTag ?? getNextJsDocTag(jsDocTag);
+  const nextJsDocTag = getNextJsDocTag(jsDocTag);
 
   return nextJsDocTag != null
     ? nextJsDocTag.getStart()
-    : jsDocTag.getParentOrThrow().getEnd() - 2; // -2 for star slash
+    : getEnclosingJsDoc(jsDocTag).getEnd() - 2; // -2 for star slash
 }
 
 function getNextJsDocTag(jsDocTag: JSDocTag): JSDocTag | undefined {
-  const parent = jsDocTag.getParentIfKindOrThrow(SyntaxKind.JSDoc);
-  const tags = parent.getTags();
-  const thisIndex = tags.indexOf(jsDocTag);
-  return tags[thisIndex + 1];
+  let current: Node = jsDocTag;
+  while (true) {
+    const parent = current.getParent();
+    if (parent == null)
+      return undefined;
+
+    const siblingTags = getDirectChildJsDocTags(parent);
+    if (siblingTags != null) {
+      const thisIndex = siblingTags.indexOf(current as JSDocTag);
+      if (thisIndex !== -1 && thisIndex + 1 < siblingTags.length)
+        return siblingTags[thisIndex + 1];
+    }
+
+    if (Node.isJSDoc(parent))
+      return undefined;
+
+    current = parent;
+  }
+}
+
+function getDirectChildJsDocTags(node: Node): JSDocTag[] | undefined {
+  if (Node.isJSDoc(node))
+    return node.getTags();
+  if (Node.isJSDocTypeLiteral(node))
+    return node.getPropertyTags();
+  if (Node.isJSDocSignature(node)) {
+    const returnTag = node.getReturnTag();
+    const tags: JSDocTag[] = [...node.getTypeParameters(), ...node.getParameters()];
+    if (returnTag != null)
+      tags.push(returnTag);
+    return tags;
+  }
+  return undefined;
+}
+
+function getEnclosingJsDoc(jsDocTag: JSDocTag) {
+  return jsDocTag.getFirstAncestorByKindOrThrow(SyntaxKind.JSDoc);
+}
+
+function getAncestorsUpToJsDoc(jsDocTag: JSDocTag, enclosingJsDoc: Node): ReadonlySet<ts.Node> | undefined {
+  let ancestor = jsDocTag.getParent();
+  if (ancestor == null || ancestor === enclosingJsDoc)
+    return undefined;
+
+  const ancestors = new Set<ts.Node>();
+  while (ancestor != null && ancestor !== enclosingJsDoc) {
+    ancestors.add(ancestor.compilerNode);
+    ancestor = ancestor.getParent();
+  }
+  return ancestors;
+}
+
+function findFirstJsDocTagInRange(jsDoc: Node, start: number, end: number): JSDocTag | undefined {
+  for (const descendant of jsDoc._getDescendantsIterator()) {
+    if (Node.isJSDocTag(descendant)) {
+      const descendantStart = descendant.getStart();
+      if (descendantStart >= start && descendantStart < end)
+        return descendant;
+    }
+  }
+  return undefined;
 }
 
 function getPreviousNonWhiteSpacePos(jsDocTag: JSDocTag, pos: number) {

@@ -1,5 +1,6 @@
 import { nameof, SyntaxKind, ts } from "@ts-morph/common";
 import { expect } from "chai";
+import { assert, IsExact } from "conditional-type-checks";
 import { JSDocParameterTag, JSDocReturnTag, JSDocSignature, JSDocTemplateTag } from "../../../../compiler";
 import { createWrappedNode } from "../../../../utils/compiler/createWrappedNode";
 import { getInfoFromText, getInfoFromTextWithDescendant } from "../../testHelpers";
@@ -8,6 +9,46 @@ describe("JSDocSignature", () => {
   function getInfo(text: string) {
     return getInfoFromTextWithDescendant<JSDocSignature>(text, SyntaxKind.JSDocSignature);
   }
+
+  describe(nameof<JSDocSignature>("getReturnTag"), () => {
+    it("should get the return tag when it exists on @callback", () => {
+      const { descendant } = getInfo("/**\n * @callback cb\n * @param {string} a\n * @returns {boolean} result\n */\nlet x;");
+      const returnTag = descendant.getReturnTag();
+      assert<IsExact<typeof returnTag, JSDocReturnTag | undefined>>(true);
+      expect(returnTag).to.be.instanceOf(JSDocReturnTag);
+      expect(returnTag!.getTagName()).to.equal("returns");
+      expect(returnTag!.getCommentText()).to.equal("result");
+    });
+
+    it("should get the return tag when it exists on @overload", () => {
+      const { descendant } = getInfo("/**\n * @overload\n * @param {string} a\n * @return {number}\n */\nfunction f(a: unknown) {}");
+      const returnTag = descendant.getReturnTag();
+      expect(returnTag).to.be.instanceOf(JSDocReturnTag);
+      expect(returnTag!.getTagName()).to.equal("return");
+    });
+
+    it("should return undefined when it does not exist", () => {
+      const { descendant } = getInfo("/**\n * @callback cb\n * @param {string} a\n */\nlet x;");
+      expect(descendant.getReturnTag()).to.be.undefined;
+    });
+  });
+
+  describe(nameof<JSDocSignature>("getReturnTagOrThrow"), () => {
+    it("should get the return tag when it exists", () => {
+      const { descendant } = getInfo("/**\n * @callback cb\n * @returns {string}\n */\nlet x;");
+      const returnTag = descendant.getReturnTagOrThrow();
+      assert<IsExact<typeof returnTag, JSDocReturnTag>>(true);
+      expect(returnTag).to.be.instanceOf(JSDocReturnTag);
+      expect(returnTag.getTagName()).to.equal("returns");
+    });
+
+    it("should throw when it does not exist", () => {
+      const { descendant } = getInfo("/**\n * @callback cb\n */\nlet x;");
+      expect(() => descendant.getReturnTagOrThrow()).to.throw("Expected to find a JS doc signature return tag.");
+      expect(() => descendant.getReturnTagOrThrow("custom message")).to.throw("custom message");
+      expect(() => descendant.getReturnTagOrThrow(() => "lazy message")).to.throw("lazy message");
+    });
+  });
 
   describe(nameof<JSDocSignature>("getTypeNode"), () => {
     function doTest(text: string, expected: string | undefined) {
