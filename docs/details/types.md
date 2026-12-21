@@ -215,6 +215,7 @@ type.isAny();
 type.isArray();
 type.isBoolean();
 type.isBooleanLiteral();
+type.isCallable();
 type.isClass();
 type.isClassOrInterface();
 type.isEnum();

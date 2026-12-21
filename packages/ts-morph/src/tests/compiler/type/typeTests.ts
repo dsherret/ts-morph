@@ -2465,4 +2465,383 @@ let neverType: never;
       });
     });
   });
+
+  describe(nameof<Type>("isCallable"), () => {
+    const text = `
+class MyClass {}
+abstract class MyAbstractClass {}
+class PrivateCtorClass { private constructor() {} }
+class MergedCallable {}
+interface MergedCallable { (): void; }
+class SubOfFunction extends Function {}
+
+interface Callable { (x: number): string; prop: number; }
+interface SubCallable extends Callable { extra: boolean; }
+interface DeepSubCallable extends SubCallable {}
+interface GenericCallable<T> { (x: T): T; value: T; }
+interface MyFunc extends Function { prop: number; }
+interface SubFunc extends MyFunc {}
+
+function regularFn(x: number): string { return ""; }
+function overloadedFn(x: string): string;
+function overloadedFn(x: number): number;
+function overloadedFn(x: any): any { return x; }
+async function asyncFn() { return 1; }
+function* genFn() { yield 1; }
+function mergedFn() {}
+namespace mergedFn { export const a = 1; }
+namespace plainNamespace { export const a = 1; }
+
+class MethodHolder {
+  method(x: number): void {}
+  static staticMethod(): void {}
+  arrowProp = () => 1;
+  get fnGetter() { return () => 1; }
+  numProp = 1;
+}
+
+const arrowFn = (x: number) => x + 1;
+const fnExpr = function() {};
+let fnType: () => void;
+let genericFnType: <T>(x: T) => T;
+let callableIface: Callable;
+let subCallableIface: SubCallable;
+let deepSubCallableIface: DeepSubCallable;
+let genericCallableInst: GenericCallable<string>;
+let mergedCallableInst: MergedCallable;
+let mergedCallableCtor: typeof MergedCallable;
+let callableIntersection: { a: 1 } & (() => void);
+let callableAndNewable: { (): void; new (): MyClass };
+let dateCtor: typeof Date;
+let functionCtor: typeof Function;
+let readonlyCallable: Readonly<Callable>;
+let partialCallable: Partial<Callable>;
+
+let unionOfArrowsSame: (() => void) | (() => number);
+let unionOfArrowsDiff: ((x: string) => void) | ((x: number) => void);
+let unionOfArrowsArity: (() => void) | ((x: number) => string);
+let unionOfOverloadsMatch: { (x: string): void; (x: number): void } | { (x: string): number; (x: boolean): void };
+let unionOfOverloadsIncompat: { (x: string): void; (x: number): void } | { (x: boolean): void; (x: symbol): void };
+let unionOfGenericDiff: (<T>(x: T) => T) | (<T, U>(x: T, y: U) => T);
+let unionArrayConcat: (string[] | number[])["concat"];
+let unionWithUndefined: (() => void) | undefined;
+let unionWithNull: (() => void) | null;
+let unionWithString: (() => void) | string;
+let unionCallableAndNewable: (() => void) | (new () => MyClass);
+
+let classCtor: typeof MyClass;
+let abstractClassCtor: typeof MyAbstractClass;
+let privateClassCtor: typeof PrivateCtorClass;
+let newableType: new () => MyClass;
+let abstractNewableType: abstract new () => MyClass;
+let unionNewables: (new () => MyClass) | (new (x: number) => MyClass);
+let mapCtor: typeof Map;
+let promiseCtor: typeof Promise;
+
+let globalFn: Function;
+let myFunc: MyFunc;
+let subFunc: SubFunc;
+let subOfFunctionInst: SubOfFunction;
+let callableFunc: CallableFunction;
+let newableFunc: NewableFunction;
+let fnIntersection: Function & { a: 1 };
+let fnAndCtorIntersection: Function & (new () => MyClass);
+let fnAndArrowIntersection: Function & (() => void);
+let readonlyFn: Readonly<Function>;
+let partialFn: Partial<Function>;
+let fnUnionWithArrow: Function | (() => void);
+let fnUnionWithString: Function | string;
+let fnUnionWithUndefined: Function | undefined;
+let fnUnionWithNull: Function | null;
+let fnUnionWithCtor: Function | (new () => MyClass);
+let fnUnionWithMyFunc: Function | MyFunc;
+let myFuncUnionWithArrow: MyFunc | (() => void);
+let impossibleFnInter: Function & { length: "oops" };
+
+let anyType: any;
+let unknownType: unknown;
+let neverType: never;
+let objectType: object;
+let emptyObjectType: {};
+let plainObjectType: { a: number };
+let stringType: string;
+let numberType: number;
+let booleanType: boolean;
+let bigIntType: bigint;
+let symbolType: symbol;
+let nullType: null;
+let undefinedType: undefined;
+let voidType: void;
+let classInstance: MyClass;
+let arrayType: string[];
+let tupleType: [() => void];
+let impossibleInter: { a: 1 } & { a: 2 };
+let mergedFnVal = mergedFn;
+let plainNamespaceVal = plainNamespace;
+
+function genericHost<
+  TUnconstrained,
+  TFn extends () => void,
+  TCallable extends Callable,
+  TGlobalFn extends Function,
+  TMyFunc extends MyFunc,
+  TUnionFn extends (() => void) | ((x: number) => void),
+  TUnionMixed extends (() => void) | string,
+  TArrayConcat extends (string[] | number[])["concat"],
+  TNewable extends new () => MyClass,
+  TNever extends never,
+  TAny extends any,
+  TNull extends null,
+  TUndefined extends undefined,
+  TCirc1 extends TCirc2,
+  TCirc2 extends TCirc1,
+>(
+  pUnconstrained: TUnconstrained,
+  pFn: TFn,
+  pCallable: TCallable,
+  pGlobalFn: TGlobalFn,
+  pMyFunc: TMyFunc,
+  pUnionFn: TUnionFn,
+  pUnionMixed: TUnionMixed,
+  pArrayConcat: TArrayConcat,
+  pNewable: TNewable,
+  pNever: TNever,
+  pAny: TAny,
+  pNull: TNull,
+  pUndefined: TUndefined,
+  pCirc: TCirc1,
+  pInterFn: TUnconstrained & (() => void),
+  pInterGlobalFn: TUnconstrained & Function,
+  pFnAndNull: TFn & null,
+  pCondFn: TUnconstrained extends string ? () => void : () => number,
+  pCondGlobalFn: TUnconstrained extends string ? Function : () => void,
+  pCondMixed: TUnconstrained extends string ? Function : string,
+) {}
+`;
+    const { sourceFile } = getInfoFromTextWithTypeChecking(text);
+    const typesByName: { [name: string]: Type } = {};
+    for (const dec of sourceFile.getVariableDeclarations())
+      typesByName[dec.getName()] = dec.getType();
+    for (const fn of sourceFile.getFunctions()) {
+      if (fn.getName() !== "genericHost")
+        typesByName[fn.getNameOrThrow()] = fn.getType();
+    }
+    const methodHolder = sourceFile.getClassOrThrow("MethodHolder");
+    typesByName["method"] = methodHolder.getMethodOrThrow("method").getType();
+    typesByName["staticMethod"] = methodHolder.getStaticMethodOrThrow("staticMethod").getType();
+    typesByName["arrowProp"] = methodHolder.getPropertyOrThrow("arrowProp").getType();
+    typesByName["fnGetter"] = methodHolder.getGetAccessorOrThrow("fnGetter").getType();
+    typesByName["numProp"] = methodHolder.getPropertyOrThrow("numProp").getType();
+    for (const param of sourceFile.getFunctionOrThrow("genericHost").getParameters())
+      typesByName[param.getName()] = param.getType();
+
+    function doTest(typeName: string, expected: boolean) {
+      expect(typesByName[typeName].isCallable(), typeName).to.equal(expected);
+    }
+
+    it("should return true for functions, methods, and callable members", () => {
+      doTest("arrowFn", true);
+      doTest("fnExpr", true);
+      doTest("fnType", true);
+      doTest("genericFnType", true);
+      doTest("regularFn", true);
+      doTest("overloadedFn", true);
+      doTest("asyncFn", true);
+      doTest("genFn", true);
+      doTest("mergedFnVal", true);
+      doTest("method", true);
+      doTest("staticMethod", true);
+      doTest("arrowProp", true);
+      doTest("fnGetter", true);
+    });
+
+    it("should return true for callable objects, inherited call signatures, and intersections", () => {
+      doTest("callableIface", true);
+      doTest("subCallableIface", true);
+      doTest("deepSubCallableIface", true);
+      doTest("genericCallableInst", true);
+      doTest("mergedCallableInst", true);
+      doTest("callableIntersection", true);
+      doTest("callableAndNewable", true);
+      doTest("dateCtor", true);
+      doTest("functionCtor", true);
+      doTest("readonlyCallable", false);
+      doTest("partialCallable", false);
+    });
+
+    it("should handle union types according to callability", () => {
+      doTest("unionOfArrowsSame", true);
+      doTest("unionOfArrowsDiff", true);
+      doTest("unionOfArrowsArity", true);
+      doTest("unionOfOverloadsMatch", true);
+      doTest("unionArrayConcat", true);
+      doTest("unionOfOverloadsIncompat", false);
+      doTest("unionOfGenericDiff", false);
+      doTest("unionWithUndefined", false);
+      doTest("unionWithNull", false);
+      doTest("unionWithString", false);
+      doTest("unionCallableAndNewable", false);
+    });
+
+    it("should return false for construct-only types", () => {
+      doTest("classCtor", false);
+      doTest("abstractClassCtor", false);
+      doTest("privateClassCtor", false);
+      doTest("mergedCallableCtor", false);
+      doTest("newableType", false);
+      doTest("abstractNewableType", false);
+      doTest("unionNewables", false);
+      doTest("mapCtor", false);
+      doTest("promiseCtor", false);
+    });
+
+    it("should handle global Function and its subtypes", () => {
+      doTest("globalFn", true);
+      doTest("myFunc", true);
+      doTest("subFunc", true);
+      doTest("subOfFunctionInst", true);
+      doTest("callableFunc", true);
+      doTest("newableFunc", true);
+      doTest("fnIntersection", true);
+      doTest("fnAndArrowIntersection", true);
+      doTest("readonlyFn", true);
+      doTest("fnUnionWithArrow", true);
+      doTest("fnAndCtorIntersection", false);
+      doTest("partialFn", false);
+      doTest("fnUnionWithString", false);
+      doTest("fnUnionWithUndefined", false);
+      doTest("fnUnionWithNull", false);
+      doTest("fnUnionWithCtor", false);
+      doTest("fnUnionWithMyFunc", false);
+      doTest("myFuncUnionWithArrow", false);
+      doTest("impossibleFnInter", false);
+    });
+
+    it("should handle type parameters, generic intersections, and conditional types", () => {
+      doTest("pUnconstrained", false);
+      doTest("pFn", true);
+      doTest("pCallable", true);
+      doTest("pGlobalFn", true);
+      doTest("pMyFunc", true);
+      doTest("pUnionFn", true);
+      doTest("pUnionMixed", false);
+      doTest("pArrayConcat", true);
+      doTest("pNewable", false);
+      doTest("pNever", false);
+      doTest("pAny", false);
+      doTest("pNull", false);
+      doTest("pUndefined", false);
+      doTest("pCirc", false);
+      doTest("pInterFn", true);
+      doTest("pInterGlobalFn", true);
+      doTest("pFnAndNull", false);
+      doTest("pCondFn", true);
+      doTest("pCondGlobalFn", true);
+      doTest("pCondMixed", false);
+    });
+
+    it("should return false for non-callable primitives, objects, top, and bottom types", () => {
+      doTest("anyType", false);
+      doTest("unknownType", false);
+      doTest("neverType", false);
+      doTest("objectType", false);
+      doTest("emptyObjectType", false);
+      doTest("plainObjectType", false);
+      doTest("stringType", false);
+      doTest("numberType", false);
+      doTest("booleanType", false);
+      doTest("bigIntType", false);
+      doTest("symbolType", false);
+      doTest("nullType", false);
+      doTest("undefinedType", false);
+      doTest("voidType", false);
+      doTest("classInstance", false);
+      doTest("arrayType", false);
+      doTest("tupleType", false);
+      doTest("numProp", false);
+      doTest("plainNamespaceVal", false);
+      doTest("impossibleInter", false);
+    });
+
+    it("should return false for error types and module-shadowed Function interfaces", () => {
+      const { sourceFile: modFile } = getInfoFromTextWithTypeChecking(`
+export interface Function { foo: string; }
+let localFn: Function;
+let unresolved: DoesNotExist;
+`);
+      expect(modFile.getVariableDeclarationOrThrow("localFn").getType().isCallable()).to.be.false;
+      expect(modFile.getVariableDeclarationOrThrow("unresolved").getType().isCallable()).to.be.false;
+    });
+
+    it("should handle strictNullChecks: false without treating null or undefined as callable", () => {
+      const { sourceFile: nonStrictFile } = getInfoFromText(
+        `
+let nullType: null;
+let undefinedType: undefined;
+let voidType: void;
+let globalFn: Function;
+let fnType: () => void;
+let fnWithUndefined: Function | undefined;
+let arrowWithUndefined: (() => void) | undefined;
+function f<TNull extends null, TUndef extends undefined>(pNull: TNull, pUndef: TUndef) {}
+`,
+        {
+          host: new InMemoryFileSystemHost(),
+          includeLibDts: true,
+          compilerOptions: { strictNullChecks: false },
+        },
+      );
+      expect(nonStrictFile.getVariableDeclarationOrThrow("nullType").getType().isCallable()).to.be.false;
+      expect(nonStrictFile.getVariableDeclarationOrThrow("undefinedType").getType().isCallable()).to.be.false;
+      expect(nonStrictFile.getVariableDeclarationOrThrow("voidType").getType().isCallable()).to.be.false;
+      expect(nonStrictFile.getVariableDeclarationOrThrow("globalFn").getType().isCallable()).to.be.true;
+      expect(nonStrictFile.getVariableDeclarationOrThrow("fnType").getType().isCallable()).to.be.true;
+      expect(nonStrictFile.getVariableDeclarationOrThrow("fnWithUndefined").getType().isCallable()).to.be.true;
+      expect(nonStrictFile.getVariableDeclarationOrThrow("arrowWithUndefined").getType().isCallable()).to.be.true;
+      const params = nonStrictFile.getFunctionOrThrow("f").getParameters();
+      expect(params[0].getType().isCallable()).to.be.false;
+      expect(params[1].getType().isCallable()).to.be.false;
+    });
+
+    it("should work when lib files are not loaded or global Function is non-standard", () => {
+      const { sourceFile: noLibFile } = getInfoFromText(
+        `
+interface Callable { (): void; }
+let arrow: () => void;
+let callable: Callable;
+let num: number;
+let obj: {};
+let fn: Function;
+`,
+        { includeLibDts: false, compilerOptions: { strictNullChecks: true } },
+      );
+      expect(noLibFile.getVariableDeclarationOrThrow("arrow").getType().isCallable()).to.be.true;
+      expect(noLibFile.getVariableDeclarationOrThrow("callable").getType().isCallable()).to.be.true;
+      expect(noLibFile.getVariableDeclarationOrThrow("num").getType().isCallable()).to.be.false;
+      expect(noLibFile.getVariableDeclarationOrThrow("obj").getType().isCallable()).to.be.false;
+      expect(noLibFile.getVariableDeclarationOrThrow("fn").getType().isCallable()).to.be.false;
+
+      const { sourceFile: bogusFnFile } = getInfoFromText(
+        `
+type Function = string;
+let str: string;
+let arrow: () => void;
+`,
+        { includeLibDts: false, compilerOptions: { noLib: true, strictNullChecks: true } },
+      );
+      expect(bogusFnFile.getVariableDeclarationOrThrow("str").getType().isCallable()).to.be.false;
+      expect(bogusFnFile.getVariableDeclarationOrThrow("arrow").getType().isCallable()).to.be.true;
+
+      const { sourceFile: genericFnFile } = getInfoFromText(
+        `
+interface Function<T> { x: T; }
+let obj: { x: number };
+let arrow: () => void;
+`,
+        { includeLibDts: false, compilerOptions: { noLib: true, strictNullChecks: true } },
+      );
+      expect(genericFnFile.getVariableDeclarationOrThrow("obj").getType().isCallable()).to.be.false;
+      expect(genericFnFile.getVariableDeclarationOrThrow("arrow").getType().isCallable()).to.be.true;
+    });
+  });
 });

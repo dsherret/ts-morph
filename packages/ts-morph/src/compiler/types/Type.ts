@@ -1,4 +1,4 @@
-import { ElementFlags, errors, IndexKind, ObjectFlags, ts, TypeFlags, TypeFormatFlags } from "@ts-morph/common";
+import { ElementFlags, errors, IndexKind, ObjectFlags, SymbolFlags, ts, TypeFlags, TypeFormatFlags } from "@ts-morph/common";
 import { ProjectContext } from "../../ProjectContext";
 import { getNotFoundErrorMessageForNameOrFindFunction, getSymbolByNameOrFindFunction } from "../../utils";
 import { wrapStaleHandleErrors } from "../../utils/compiler/wrapStaleHandleErrors";
@@ -607,6 +607,24 @@ export class Type<TType extends ts.Type = ts.Type> {
   }
 
   /**
+   * Gets if this is a callable type.
+   */
+  isCallable(): boolean {
+    if (this.isAny() || this.isNull() || this.isUndefined() || this.isNever())
+      return false;
+
+    const checker = this._context.typeChecker.compilerObject;
+    const apparentType = checker.getApparentType(this.compilerType);
+    if ((apparentType.flags & (TypeFlags.Any | TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Never)) !== 0)
+      return false;
+
+    if (apparentType.getCallSignatures().length > 0)
+      return true;
+
+    return this.#isUntypedFunctionType(apparentType);
+  }
+
+  /**
    * Gets if this is a class type.
    */
   isClass(): this is Type<ts.InterfaceType> {
@@ -768,6 +786,34 @@ export class Type<TType extends ts.Type = ts.Type> {
     if (targetType == null || !targetType.#hasObjectFlag(ObjectFlags.Tuple))
       return undefined;
     return targetType.compilerType as ts.TupleType;
+  }
+
+  /** @internal */
+  #isUntypedFunctionType(apparentType: ts.Type): boolean {
+    // global Function has no call signatures in lib.d.ts; mirror TypeScript's untyped call check
+    const checker = this._context.typeChecker.compilerObject;
+    if (
+      apparentType.getConstructSignatures().length > 0
+      || (apparentType.flags & TypeFlags.Union) !== 0
+      || checker.isTypeAssignableTo(apparentType, checker.getNeverType())
+    ) {
+      return false;
+    }
+
+    const globalFunctionSymbol = checker.resolveName("Function", SymbolFlags.Type, undefined, false);
+    if (globalFunctionSymbol == null)
+      return false;
+
+    const globalFunctionType = checker.getDeclaredTypeOfSymbol(globalFunctionSymbol);
+    if (
+      (globalFunctionType.flags & TypeFlags.Object) === 0
+      || (((globalFunctionType as ts.ObjectType).objectFlags & ObjectFlags.ClassOrInterface) !== 0
+        && (globalFunctionType as ts.InterfaceType).getTypeParameters().length !== 0)
+    ) {
+      return false;
+    }
+
+    return checker.isTypeAssignableTo(this.compilerType, globalFunctionType);
   }
 }
 
