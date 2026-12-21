@@ -2844,4 +2844,173 @@ let arrow: () => void;
       expect(genericFnFile.getVariableDeclarationOrThrow("arrow").getType().isCallable()).to.be.true;
     });
   });
+
+  describe(nameof<Type>("getIndexTypeOfType"), () => {
+    const text = `
+interface EmptyInterface {}
+interface PlainInterface { a: string; b: number; }
+interface StringOnlyInterface { [k: string]: object; }
+interface ReadonlyStringInterface { readonly [k: string]: Date; }
+interface NumberOnlyInterface { [k: number]: boolean; }
+interface ReadonlyNumberInterface { readonly [k: number]: RegExp; }
+interface BothIndexedInterface { readonly [k: string]: object; [k: number]: Date; }
+type MultiIndexed = { [k: string]: object; [k: number]: Date; [k: symbol]: boolean; [k: \`data-\${string}\`]: number; };
+type OtherIndexOnly = { [k: symbol]: boolean; [k: \`data-\${string}\`]: number; };
+class IndexedClass { [k: string]: object; [k: number]: Date; }
+class DerivedIndexedClass extends IndexedClass { a = 1; }
+class StaticIndexedClass { static [k: string]: number; }
+interface BaseIndexed { [k: string]: unknown; [k: number]: object; }
+interface ChildOverrideIndexed extends BaseIndexed { [k: string]: object; [k: number]: Date; }
+interface MergedIndexed { a: string; }
+interface MergedIndexed { [k: string]: string; }
+type UnionBothString = { [k: string]: string; } | { [k: string]: number; };
+type UnionPartialString = { [k: string]: string; } | { a: number; };
+type UnionUndefined = { [k: string]: string; } | undefined;
+type IntersectionBoth = { [k: string]: { a: string; }; } & { [k: string]: { b: number; }; };
+type IntersectionOne = { [k: string]: Date; } & { a: number; };
+type RecordString = Record<string, number>;
+type PartialStringIndexed = Partial<{ [k: string]: Date; }>;
+interface GenericDict<T> { [k: string]: T; }
+function withConstrained<T extends { [k: string]: Date; }, U>(constrainedParam: T, genericDictParam: GenericDict<U>) {}
+
+let emptyInterface: EmptyInterface;
+let emptyObject: {};
+let plainInterface: PlainInterface;
+let stringOnly: StringOnlyInterface;
+let readonlyStringOnly: ReadonlyStringInterface;
+let numberOnly: NumberOnlyInterface;
+let readonlyNumberOnly: ReadonlyNumberInterface;
+let bothIndexed: BothIndexedInterface;
+let multiIndexed: MultiIndexed;
+let otherIndexOnly: OtherIndexOnly;
+let classInstance: IndexedClass;
+let derivedClassInstance: DerivedIndexedClass;
+let staticClassInstance: StaticIndexedClass;
+let staticClassCtor: typeof StaticIndexedClass;
+let childOverride: ChildOverrideIndexed;
+let mergedIndexed: MergedIndexed;
+let unionBothString: UnionBothString;
+let unionPartialString: UnionPartialString;
+let unionUndefined: UnionUndefined;
+let intersectionBoth: IntersectionBoth;
+let intersectionOne: IntersectionOne;
+let recordString: RecordString;
+let partialStringIndexed: PartialStringIndexed;
+let instantiatedGenericDict: GenericDict<Date>;
+let stringArray: string[];
+let readonlyNumberArray: readonly number[];
+let tupleType: [string, number];
+let stringType: string;
+let numberType: number;
+let booleanType: boolean;
+let bigIntType: bigint;
+let symbolType: symbol;
+let nullType: null;
+let undefinedType: undefined;
+let voidType: void;
+let unknownType: unknown;
+let neverType: never;
+let anyType: any;
+`;
+    const { sourceFile } = getInfoFromTextWithTypeChecking(text);
+    const typesByName: { [name: string]: Type } = {};
+    for (const dec of sourceFile.getVariableDeclarations())
+      typesByName[dec.getName()] = dec.getType();
+    for (const param of sourceFile.getFunctionOrThrow("withConstrained").getParameters())
+      typesByName[param.getName()] = param.getType();
+
+    it("should return the string index type and undefined for number index when only a string index signature exists", () => {
+      expect(typesByName["stringOnly"].getIndexTypeOfType(IndexKind.String)!.getText()).to.equal("object");
+      expect(typesByName["stringOnly"].getIndexTypeOfType(IndexKind.Number)).to.be.undefined;
+      expect(typesByName["readonlyStringOnly"].getIndexTypeOfType(IndexKind.String)!.getText()).to.equal("Date");
+      expect(typesByName["readonlyStringOnly"].getIndexTypeOfType(IndexKind.Number)).to.be.undefined;
+      expect(typesByName["recordString"].getIndexTypeOfType(IndexKind.String)!.getText()).to.equal("number");
+      expect(typesByName["recordString"].getIndexTypeOfType(IndexKind.Number)).to.be.undefined;
+      expect(typesByName["partialStringIndexed"].getIndexTypeOfType(IndexKind.String)!.getText()).to.equal("Date | undefined");
+      expect(typesByName["mergedIndexed"].getIndexTypeOfType(IndexKind.String)!.getText()).to.equal("string");
+    });
+
+    it("should return the number index type and undefined for string index when only a number index signature exists", () => {
+      expect(typesByName["numberOnly"].getIndexTypeOfType(IndexKind.Number)!.getText()).to.equal("boolean");
+      expect(typesByName["numberOnly"].getIndexTypeOfType(IndexKind.String)).to.be.undefined;
+      expect(typesByName["readonlyNumberOnly"].getIndexTypeOfType(IndexKind.Number)!.getText()).to.equal("RegExp");
+      expect(typesByName["readonlyNumberOnly"].getIndexTypeOfType(IndexKind.String)).to.be.undefined;
+      expect(typesByName["stringArray"].getIndexTypeOfType(IndexKind.Number)!.getText()).to.equal("string");
+      expect(typesByName["stringArray"].getIndexTypeOfType(IndexKind.String)).to.be.undefined;
+      expect(typesByName["readonlyNumberArray"].getIndexTypeOfType(IndexKind.Number)!.getText()).to.equal("number");
+      expect(typesByName["readonlyNumberArray"].getIndexTypeOfType(IndexKind.String)).to.be.undefined;
+      expect(typesByName["tupleType"].getIndexTypeOfType(IndexKind.Number)!.getText()).to.equal("string | number");
+      expect(typesByName["tupleType"].getIndexTypeOfType(IndexKind.String)).to.be.undefined;
+      expect(typesByName["stringType"].getIndexTypeOfType(IndexKind.Number)!.getText()).to.equal("string");
+      expect(typesByName["stringType"].getIndexTypeOfType(IndexKind.String)).to.be.undefined;
+    });
+
+    it("should return both string and number index types when a type defines both", () => {
+      expect(typesByName["bothIndexed"].getIndexTypeOfType(IndexKind.String)!.getText()).to.equal("object");
+      expect(typesByName["bothIndexed"].getIndexTypeOfType(IndexKind.Number)!.getText()).to.equal("Date");
+      expect(typesByName["multiIndexed"].getIndexTypeOfType(IndexKind.String)!.getText()).to.equal("object");
+      expect(typesByName["multiIndexed"].getIndexTypeOfType(IndexKind.Number)!.getText()).to.equal("Date");
+    });
+
+    it("should return index types for classes, derived classes, static index signatures, and inherited overrides", () => {
+      expect(typesByName["classInstance"].getIndexTypeOfType(IndexKind.String)!.getText()).to.equal("object");
+      expect(typesByName["classInstance"].getIndexTypeOfType(IndexKind.Number)!.getText()).to.equal("Date");
+      expect(typesByName["derivedClassInstance"].getIndexTypeOfType(IndexKind.String)!.getText()).to.equal("object");
+      expect(typesByName["derivedClassInstance"].getIndexTypeOfType(IndexKind.Number)!.getText()).to.equal("Date");
+      expect(typesByName["staticClassInstance"].getIndexTypeOfType(IndexKind.String)).to.be.undefined;
+      expect(typesByName["staticClassCtor"].getIndexTypeOfType(IndexKind.String)!.getText()).to.equal("number");
+      expect(typesByName["childOverride"].getIndexTypeOfType(IndexKind.String)!.getText()).to.equal("object");
+      expect(typesByName["childOverride"].getIndexTypeOfType(IndexKind.Number)!.getText()).to.equal("Date");
+    });
+
+    it("should return index types for unions, intersections, generics, and constrained type parameters", () => {
+      expect(typesByName["unionBothString"].getIndexTypeOfType(IndexKind.String)!.getText()).to.equal("string | number");
+      expect(typesByName["unionPartialString"].getIndexTypeOfType(IndexKind.String)).to.be.undefined;
+      expect(typesByName["unionUndefined"].getIndexTypeOfType(IndexKind.String)).to.be.undefined;
+      expect(typesByName["intersectionBoth"].getIndexTypeOfType(IndexKind.String)!.getText()).to.equal("{ a: string; } & { b: number; }");
+      expect(typesByName["intersectionOne"].getIndexTypeOfType(IndexKind.String)!.getText()).to.equal("Date");
+      expect(typesByName["instantiatedGenericDict"].getIndexTypeOfType(IndexKind.String)!.getText()).to.equal("Date");
+      expect(typesByName["constrainedParam"].getIndexTypeOfType(IndexKind.String)!.getText()).to.equal("Date");
+      const uninstantiatedValueType = typesByName["genericDictParam"].getIndexTypeOfType(IndexKind.String)!;
+      expect(uninstantiatedValueType.isTypeParameter()).to.be.true;
+      expect(uninstantiatedValueType.getText()).to.equal("U");
+    });
+
+    it("should return undefined when neither string nor number index signature exists", () => {
+      for (
+        const name of [
+          "emptyInterface",
+          "emptyObject",
+          "plainInterface",
+          "otherIndexOnly",
+          "numberType",
+          "booleanType",
+          "bigIntType",
+          "symbolType",
+          "nullType",
+          "undefinedType",
+          "voidType",
+          "unknownType",
+          "neverType",
+          "anyType",
+        ]
+      ) {
+        expect(typesByName[name].getIndexTypeOfType(IndexKind.String), `${name} string`).to.be.undefined;
+        expect(typesByName[name].getIndexTypeOfType(IndexKind.Number), `${name} number`).to.be.undefined;
+      }
+    });
+
+    it("should return the same cached Type wrappers as getStringIndexType, getNumberIndexType, and getIndexInfo", () => {
+      const both = typesByName["bothIndexed"];
+      const stringType = both.getIndexTypeOfType(IndexKind.String)!;
+      const numberType = both.getIndexTypeOfType(IndexKind.Number)!;
+
+      expect(stringType).to.equal(both.getStringIndexType());
+      expect(numberType).to.equal(both.getNumberIndexType());
+      expect(stringType).to.equal(both.getIndexInfo(IndexKind.String)!.getType());
+      expect(numberType).to.equal(both.getIndexInfo(IndexKind.Number)!.getType());
+      expect(both.getIndexTypeOfType(ts.IndexKind.String)).to.equal(stringType);
+      expect(both.getIndexTypeOfType(ts.IndexKind.Number)).to.equal(numberType);
+    });
+  });
 });

@@ -255,6 +255,58 @@ describe("TypeChecker", () => {
     });
   });
 
+  describe(nameof<TypeChecker>("getIndexTypeOfType"), () => {
+    it("should return undefined when no matching index signature exists", () => {
+      const { sourceFile, project } = getInfoFromText(
+        "interface Empty {} interface NonIndexed { a: string; } interface OtherIndexed { [k: symbol]: boolean; [k: `id_${number}`]: string; }",
+      );
+      const typeChecker = project.getTypeChecker();
+
+      for (const name of ["Empty", "NonIndexed", "OtherIndexed"]) {
+        const type = sourceFile.getInterfaceOrThrow(name).getType();
+        expect(typeChecker.getIndexTypeOfType(type, IndexKind.String)).to.be.undefined;
+        expect(typeChecker.getIndexTypeOfType(type, IndexKind.Number)).to.be.undefined;
+      }
+    });
+
+    it("should get only the string index type when only a string index signature exists", () => {
+      const { sourceFile, project } = getInfoFromText("interface StringOnly { readonly [k: string]: number; }");
+      const type = sourceFile.getInterfaceOrThrow("StringOnly").getType();
+      const typeChecker = project.getTypeChecker();
+
+      expect(typeChecker.getIndexTypeOfType(type, IndexKind.String)!.getText()).to.equal("number");
+      expect(typeChecker.getIndexTypeOfType(type, IndexKind.Number)).to.be.undefined;
+    });
+
+    it("should get only the number index type when only a number index signature exists", () => {
+      const { sourceFile, project } = getInfoFromText("interface NumberOnly { [k: number]: boolean; }");
+      const type = sourceFile.getInterfaceOrThrow("NumberOnly").getType();
+      const typeChecker = project.getTypeChecker();
+
+      expect(typeChecker.getIndexTypeOfType(type, IndexKind.Number)!.getText()).to.equal("boolean");
+      expect(typeChecker.getIndexTypeOfType(type, IndexKind.String)).to.be.undefined;
+    });
+
+    it("should get both string and number index types and return cached wrappers", () => {
+      const { sourceFile, project } = getInfoFromText("interface Indexed { readonly [k: string]: object; [k: number]: Date; }");
+      const type = sourceFile.getInterfaceOrThrow("Indexed").getType();
+      const typeChecker = project.getTypeChecker();
+
+      const stringIndexType = typeChecker.getIndexTypeOfType(type, IndexKind.String)!;
+      const numberIndexType = typeChecker.getIndexTypeOfType(type, IndexKind.Number)!;
+      expect(stringIndexType.getText()).to.equal("object");
+      expect(numberIndexType.getText()).to.equal("Date");
+      expect(stringIndexType).to.equal(type.getIndexTypeOfType(IndexKind.String));
+      expect(numberIndexType).to.equal(type.getIndexTypeOfType(IndexKind.Number));
+      expect(stringIndexType).to.equal(type.getStringIndexType());
+      expect(numberIndexType).to.equal(type.getNumberIndexType());
+      expect(stringIndexType).to.equal(typeChecker.getIndexInfoOfType(type, IndexKind.String)!.getType());
+      expect(numberIndexType).to.equal(typeChecker.getIndexInfoOfType(type, IndexKind.Number)!.getType());
+      expect(typeChecker.getIndexTypeOfType(type, ts.IndexKind.String)).to.equal(stringIndexType);
+      expect(typeChecker.getIndexTypeOfType(type, ts.IndexKind.Number)).to.equal(numberIndexType);
+    });
+  });
+
   describe(nameof<TypeChecker>("runWithCancellationToken"), () => {
     it("should pass the type checker to the callback and return its result", () => {
       const { sourceFile, project } = getInfoFromText("const x = 1;");
