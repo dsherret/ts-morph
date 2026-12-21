@@ -1,5 +1,5 @@
 import { errors, SyntaxKind, ts } from "@ts-morph/common";
-import { getNodesToReturn, insertIntoCommaSeparatedNodes, removeChildren, verifyAndGetIndex } from "../../../manipulation";
+import { FormattingKind, getNodesToReturn, insertIntoCommaSeparatedNodes, removeChildrenWithFormatting, verifyAndGetIndex } from "../../../manipulation";
 import { EnumDeclarationSpecificStructure, EnumDeclarationStructure, EnumMemberStructure, OptionalKind, StructureKind } from "../../../structures";
 import { WriterFunction } from "../../../types";
 import { getNotFoundErrorMessageForNameOrFindFunction } from "../../../utils";
@@ -238,19 +238,24 @@ function removeEnumMembersForSet(enumDec: EnumDeclaration) {
     return;
   }
 
-  const membersWithComments = ExtendedParser.getContainerArray(enumDec.compilerNode, enumDec._sourceFile.compilerNode);
+  const compilerSourceFile = enumDec._sourceFile.compilerNode;
+  const membersWithComments = ExtendedParser.getContainerArray(enumDec.compilerNode, compilerSourceFile);
   if (membersWithComments.length !== compilerMembers.length) {
     enumDec.getMembers().forEach(m => m.remove());
     return;
   }
 
+  const firstStart = compilerMembers[0].getStart(compilerSourceFile);
+  const lastEnd = compilerMembers[compilerMembers.length - 1].end;
+  const slashIdx = compilerSourceFile.text.indexOf("/", firstStart);
+  if (slashIdx !== -1 && slashIdx < lastEnd) {
+    enumDec.getMembers().forEach(m => m.remove());
+    return;
+  }
+
   const syntaxList = enumDec.getChildSyntaxListOrThrow();
-  const children = syntaxList.getChildren();
-  removeChildren({
-    children,
-    removePrecedingSpaces: children[0].isFirstNodeOnLine(),
-    removeFollowingSpaces: true,
-    removePrecedingNewLines: false,
-    removeFollowingNewLines: true,
+  removeChildrenWithFormatting({
+    children: syntaxList.getChildren(),
+    getSiblingFormatting: () => FormattingKind.Newline,
   });
 }

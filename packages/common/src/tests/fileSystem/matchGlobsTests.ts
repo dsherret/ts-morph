@@ -69,4 +69,15 @@ describe("matchGlobs", () => {
       expect(matchGlobs([target, other], `**/dir-${i}/*.ts`, "/workspace")).to.deep.equal([target]);
     }
   });
+
+  it("should match minimatch semantics for dot segments, leading-dot wildcards, and astral characters", () => {
+    expect(matchGlobs(["/a/./b.ts", "/a/x/../b.ts"], "/a/*.ts", "/")).to.deep.equal([]);
+    expect(matchGlobs(["/a/./b.ts"], "/a/b.ts", "/")).to.deep.equal([]);
+    expect(matchGlobs(["/a/./b.ts", "/a/b.ts"], "/a/./*.ts", "/")).to.deep.equal(["/a/./b.ts"]);
+    expect(matchGlobs(["/a/.", "/a/..", "/a/.env"], "/a/.*", "/")).to.deep.equal(["/a/.env"]);
+    expect(matchGlobs(["/a/.", "/a/..", "/a/.a"], "/a/.?", "/")).to.deep.equal(["/a/.a"]);
+    expect(matchGlobs(["/😀", "/a"], "/?", "/")).to.deep.equal(["/😀", "/a"]);
+    expect(matchGlobs(["/😀", "/ab"], "/??", "/")).to.deep.equal(["/ab"]);
+    expect(matchGlobs(["/a😀b", "/ab"], "/*?b", "/")).to.deep.equal(["/a😀b", "/ab"]);
+  });
 });

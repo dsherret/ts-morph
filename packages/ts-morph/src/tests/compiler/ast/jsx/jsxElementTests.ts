@@ -1171,6 +1171,10 @@ describe("JsxElement", () => {
       doTest(code, {}, code);
     });
 
+    it("should preserve inline comments between attributes when replacing attributes", () => {
+      doTest("const v = <div a={1} /* keep */ b={2}></div>;", { attributes: [{ name: "c", initializer: "{3}" }] }, "const v = <div c={3} /* keep */></div>;");
+    });
+
     it("should change when all set", () => {
       const structure: OptionalKindAndTrivia<MakeRequired<JsxElementStructure>> = {
         attributes: [{ name: "attr" }],

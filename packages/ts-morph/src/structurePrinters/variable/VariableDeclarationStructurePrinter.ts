@@ -32,7 +32,7 @@ export class VariableDeclarationStructurePrinter extends NodePrinter<OptionalKin
       if (type != null && !StringUtils.isNullOrWhitespace(type))
         text += `: ${type}`;
       if (initializer != null && !StringUtils.isNullOrWhitespace(initializer))
-        text += ` = ${initializer}`;
+        text += text.charCodeAt(text.length - 1) === 32 ? `= ${initializer}` : ` = ${initializer}`;
       writer.write(text);
       return;
     }

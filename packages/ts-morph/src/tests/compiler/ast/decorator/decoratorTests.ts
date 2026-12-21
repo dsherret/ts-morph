@@ -447,6 +447,11 @@ describe("Decorator", () => {
       doTest(code, {}, code);
     });
 
+    it("should match per-argument removal when comments appear with arguments", () => {
+      doTest("@dec(a, /* keep */ b)\nclass T {}", { arguments: ["c"] }, "@dec(c)\nclass T {}");
+      doTest("@dec(a, b /* keep */)\nclass T {}", { arguments: [] }, "@dec(/* keep */)\nclass T {}");
+    });
+
     it("should set the name without renaming the decorator", () => {
       const code = (name: string) => `function dec(target: Object) {} @${name} class Test {}`;
       doTest(code("dec"), { name: "newDec" }, code("newDec"));

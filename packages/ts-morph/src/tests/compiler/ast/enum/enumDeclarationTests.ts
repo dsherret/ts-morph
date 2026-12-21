@@ -432,6 +432,13 @@ describe("EnumDeclaration", () => {
       doTest("enum Identifier {\n    m\n}", structure, "const enum Identifier {\n    member\n}");
     });
 
+    it("should preserve formatting and comment semantics when clearing multiple members", () => {
+      doTest("enum E {\n    a,\n    b // trailing\n}", { members: [] }, "enum E {\n}");
+      doTest("enum E {\n\n    a,\n    b\n\n}", { members: [] }, "enum E {\n}");
+      doTest("enum E {\n    a,\n    /* keep */\n    b\n}", { members: [] }, "enum E {\n    /* keep */\n}");
+      doTest("enum E { a, /* c */ b }", { members: [] }, "enum E { }");
+    });
+
     it("should remove existing members when specifying an empty array", () => {
       const structure: OptionalKindAndTrivia<MakeRequired<EnumDeclarationSpecificStructure>> = {
         isConst: true,

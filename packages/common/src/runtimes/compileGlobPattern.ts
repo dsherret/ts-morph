@@ -76,7 +76,7 @@ export function compileSimpleGlobPattern(
       fallback ??= createFallback();
       return fallback(path);
     }
-    if (path.indexOf("\\") !== -1 || path.indexOf("//") !== -1) {
+    if (path.indexOf("\\") !== -1 || path.indexOf("//") !== -1 || hasDotPathSegment(path)) {
       fallback ??= createFallback();
       return fallback(path);
     }
@@ -271,6 +271,29 @@ function matchSegment(seg: PatternSegment, path: string, sStart: number, sEnd: n
   return matchWildcardSegment(seg.text, path, sStart, sEnd, seg.allowDot);
 }
 
+function hasDotPathSegment(path: string): boolean {
+  let idx = path.indexOf("/.");
+  while (idx !== -1) {
+    const after = idx + 2;
+    if (after === path.length || path.charCodeAt(after) === CharCodes.SLASH)
+      return true;
+    if (path.charCodeAt(after) === CharCodes.DOT && (after + 1 === path.length || path.charCodeAt(after + 1) === CharCodes.SLASH))
+      return true;
+    idx = path.indexOf("/.", after);
+  }
+  return false;
+}
+
+function isSurrogatePairAt(str: string, index: number, end: number): boolean {
+  if (index + 1 >= end)
+    return false;
+  const hi = str.charCodeAt(index);
+  if (hi < 0xD800 || hi > 0xDBFF)
+    return false;
+  const lo = str.charCodeAt(index + 1);
+  return lo >= 0xDC00 && lo <= 0xDFFF;
+}
+
 function matchWildcardSegment(pat: string, path: string, pStart: number, pEnd: number, allowDot: boolean): boolean {
   if (!allowDot && pStart < pEnd && path.charCodeAt(pStart) === CharCodes.DOT)
     return false;
@@ -280,7 +303,10 @@ function matchWildcardSegment(pat: string, path: string, pStart: number, pEnd: n
   let starSi = -1;
   const pLen = pat.length;
   while (si < pEnd) {
-    if (pi < pLen && (pat.charCodeAt(pi) === CHAR_QUESTION || pat.charCodeAt(pi) === path.charCodeAt(si))) {
+    if (pi < pLen && pat.charCodeAt(pi) === CHAR_QUESTION) {
+      pi++;
+      si += isSurrogatePairAt(path, si, pEnd) ? 2 : 1;
+    } else if (pi < pLen && pat.charCodeAt(pi) === path.charCodeAt(si)) {
       pi++;
       si++;
     } else if (pi < pLen && pat.charCodeAt(pi) === CharCodes.ASTERISK) {
@@ -288,7 +314,8 @@ function matchWildcardSegment(pat: string, path: string, pStart: number, pEnd: n
       starSi = si;
     } else if (starPi !== -1) {
       pi = starPi + 1;
-      si = ++starSi;
+      starSi += isSurrogatePairAt(path, starSi, pEnd) ? 2 : 1;
+      si = starSi;
     } else {
       return false;
     }

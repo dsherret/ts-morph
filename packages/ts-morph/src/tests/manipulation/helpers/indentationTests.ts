@@ -20,6 +20,10 @@ describe("indentation helpers", () => {
     "const {\n    a,\n} = obj;\nconst [\n    b,\n] = arr;",
     "switch (x) {\n    case 1:\n        break;\n    default:\n        break;\n}",
     "const x = 1;\r\nclass A {\r\n    foo() {}\r\n}\r\n",
+    "namespace N {\n    throw new Error();\n    const x = 1;\n}",
+    "namespace N {\n    return;\n    const x = 1;\n}",
+    "  \tnamespace N {\n    export { T };\n    class A {}\n}",
+    "\f\vclass A {\n    foo() {}\n}",
   ];
 
   it("should match Node#getIndentationLevel and Node#getChildIndentationLevel across syntax constructs and indentation settings", () => {

@@ -284,14 +284,23 @@ export class Decorator extends DecoratorBase<ts.Decorator> {
       if (args.length === 1)
         this.removeArgument(args[0]);
       else if (args.length > 1) {
-        const syntaxList = args[0].getParentSyntaxListOrThrow();
-        const children = syntaxList.getChildren();
-        removeChildren({
-          children,
-          removePrecedingSpaces: children[0].isFirstNodeOnLine(),
-          removeFollowingSpaces: true,
-          removeFollowingNewLines: true,
-        });
+        const compilerSourceFile = this._sourceFile.compilerNode;
+        const firstStart = args[0].getStart();
+        const lastEnd = args[args.length - 1].getEnd();
+        const slashIdx = compilerSourceFile.text.indexOf("/", firstStart);
+        if (slashIdx !== -1 && slashIdx < lastEnd) {
+          for (const arg of args)
+            this.removeArgument(arg);
+        } else {
+          const syntaxList = args[0].getParentSyntaxListOrThrow();
+          const children = syntaxList.getChildren();
+          removeChildren({
+            children,
+            removePrecedingSpaces: children[0].isFirstNodeOnLine(),
+            removeFollowingSpaces: true,
+            removeFollowingNewLines: true,
+          });
+        }
       }
       this.addArguments(structure.arguments);
     }

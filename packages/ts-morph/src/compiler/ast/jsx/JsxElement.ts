@@ -219,12 +219,22 @@ export class JsxElement extends JsxElementBase<ts.JsxElement> {
     if (structure.attributes != null) {
       const openingElement = this.getOpeningElement();
       const existingAttributes = openingElement.getAttributes();
-      if (existingAttributes.length > 0) {
-        removeChildren({
-          children: existingAttributes,
-          removePrecedingNewLines: true,
-          removePrecedingSpaces: true,
-        });
+      if (existingAttributes.length === 1)
+        existingAttributes[0].remove();
+      else if (existingAttributes.length > 1) {
+        const firstStart = existingAttributes[0].getStart();
+        const lastEnd = existingAttributes[existingAttributes.length - 1].getEnd();
+        const slashIdx = this._sourceFile.compilerNode.text.indexOf("/", firstStart);
+        if (slashIdx !== -1 && slashIdx < lastEnd) {
+          for (const attr of existingAttributes)
+            attr.remove();
+        } else {
+          removeChildren({
+            children: existingAttributes,
+            removePrecedingNewLines: true,
+            removePrecedingSpaces: true,
+          });
+        }
       }
       openingElement.addAttributes(structure.attributes);
     }

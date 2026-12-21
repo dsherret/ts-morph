@@ -131,6 +131,13 @@ function tryGetFastIndentationLevel(node: Node): number | undefined {
     if (outerModule == null || outerModule.parent !== compilerSourceFile)
       return undefined;
 
+    const moduleStatements = (parent as ts.ModuleBlock).statements;
+    const stmtIndex = findCompilerChildIndex(moduleStatements, compilerNode);
+    if (stmtIndex === -1)
+      return undefined;
+    if (stmtIndex > 0 && isControlFlowEndingStatementKind(moduleStatements[stmtIndex - 1].kind))
+      return undefined;
+
     const pos = compilerNode.getStart(compilerSourceFile);
     if (pos >= text.length)
       return undefined;
@@ -141,8 +148,11 @@ function tryGetFastIndentationLevel(node: Node): number | undefined {
     const blockStart = parent.getStart(compilerSourceFile);
     if (hasNewLineBetween(text, moduleStart, blockStart))
       return undefined;
+    const moduleIndentColumn = getLineIndentColumn(text, moduleStart, indentSize, /* rejectMixedSpaceTab */ true);
+    if (moduleIndentColumn == null)
+      return undefined;
     const delta = hasNewLineBetween(text, blockStart, pos) ? indentSize : 0;
-    return (getLineIndentColumn(text, moduleStart, indentSize) + delta) / indentSize;
+    return (moduleIndentColumn + delta) / indentSize;
   }
 
   return undefined;
@@ -183,7 +193,16 @@ function isCompletedTopLevelStatement(stmt: ts.Statement, text: string): boolean
   return false;
 }
 
-function getLineIndentColumn(text: string, pos: number, tabSize: number): number {
+function isControlFlowEndingStatementKind(kind: SyntaxKind): boolean {
+  return kind === SyntaxKind.ThrowStatement
+    || kind === SyntaxKind.ReturnStatement
+    || kind === SyntaxKind.BreakStatement
+    || kind === SyntaxKind.ContinueStatement;
+}
+
+function getLineIndentColumn(text: string, pos: number, tabSize: number, rejectMixedSpaceTab?: false): number;
+function getLineIndentColumn(text: string, pos: number, tabSize: number, rejectMixedSpaceTab: true): number | undefined;
+function getLineIndentColumn(text: string, pos: number, tabSize: number, rejectMixedSpaceTab = false): number | undefined {
   let lineStart = pos;
   while (lineStart > 0) {
     const ch = text.charCodeAt(lineStart - 1);
@@ -195,11 +214,13 @@ function getLineIndentColumn(text: string, pos: number, tabSize: number): number
   let column = 0;
   for (let i = lineStart; i < pos; i++) {
     const ch = text.charCodeAt(i);
-    if (ch === CharCodes.SPACE)
+    if (ch === CharCodes.SPACE || ch === 0x0B || ch === 0x0C)
       column++;
-    else if (ch === CharCodes.TAB)
+    else if (ch === CharCodes.TAB) {
+      if (rejectMixedSpaceTab && column % tabSize !== 0)
+        return undefined;
       column += tabSize + (column % tabSize);
-    else if (ch > 127 && StringUtils.isWhitespaceCharCode(ch))
+    } else if (ch > 127 && StringUtils.isWhitespaceCharCode(ch))
       column++;
     else
       break;
