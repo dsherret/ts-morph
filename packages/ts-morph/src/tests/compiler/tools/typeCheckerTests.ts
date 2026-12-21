@@ -387,6 +387,312 @@ export function assertDefined(x: unknown): asserts x { if (!x) throw new Error()
     it("should resolve signature in same file", () => {
       doTest("function foo(){}; foo();", "foo");
     });
+
+    it("should return undefined for untyped, never, and non-callable calls", () => {
+      const { sourceFile, project } = getInfoFromText(
+        `
+foo();
+const anyVal: any = 1;
+anyVal();
+declare const fnType: Function;
+fnType();
+declare const neverVal: never;
+neverVal();
+declare const unknownVal: unknown;
+unknownVal();
+const numVal = 1;
+(numVal as number)();
+declare const partialCallable: (() => void) | number;
+partialCallable();
+`,
+        { compilerOptions: { strict: true }, includeLibDts: true },
+      );
+      const typeChecker = project.getTypeChecker();
+      const calls = sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression);
+      expect(calls).to.have.lengthOf(7);
+      for (const call of calls)
+        expect(typeChecker.getResolvedSignature(call), call.getText()).to.be.undefined;
+    });
+
+    it("should resolve merged signatures for unions of callable types", () => {
+      const { sourceFile, project } = getInfoFromText(
+        `
+interface Box<T> { value: T; }
+declare const fn1: ((a: string) => number) | ((a: string) => boolean);
+fn1("x");
+declare const fn2: (<T>(a: T) => T[]) | (<U>(a: U) => Box<U>);
+fn2(1);
+declare const fn3: Function | (() => number);
+fn3();
+declare const fn4: (() => any) | (() => any);
+fn4();
+declare const fn5: (() => never) | (() => never);
+fn5();
+declare const fn6: Function | (() => any);
+fn6();
+declare const fn7: (Function | (() => number)) | undefined;
+fn7?.();
+declare const fn8: Function | undefined;
+fn8?.();
+`,
+        { compilerOptions: { strict: true }, includeLibDts: true },
+      );
+      const typeChecker = project.getTypeChecker();
+      const calls = sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression);
+
+      const sig1 = typeChecker.getResolvedSignature(calls[0])!;
+      expect(sig1).to.not.be.undefined;
+      expect(sig1.getReturnType().getText()).to.equal("number | boolean");
+      expect(sig1.getParameters().map(p => p.getName())).to.deep.equal(["a"]);
+      expect(sig1.getText()).to.equal("(a: string): number | boolean");
+
+      const sig2 = typeChecker.getResolvedSignature(calls[1])!;
+      expect(sig2).to.not.be.undefined;
+      expect(sig2.getReturnType().getText()).to.equal("Box<number> | number[]");
+      expect(sig2.getTypeArguments().map(t => t.getText())).to.deep.equal(["number"]);
+
+      const sig3 = typeChecker.getResolvedSignature(calls[2])!;
+      expect(sig3).to.not.be.undefined;
+      expect(sig3.getDeclarationIfExists()).to.be.undefined;
+      expect(sig3.getReturnType().getText()).to.equal("any");
+      expect(sig3.getText()).to.equal("(): any");
+
+      const sig4 = typeChecker.getResolvedSignature(calls[3])!;
+      expect(sig4).to.not.be.undefined;
+      expect(sig4.getReturnType().getText()).to.equal("any");
+      expect(sig4.getText()).to.equal("(): any");
+
+      const sig5 = typeChecker.getResolvedSignature(calls[4])!;
+      expect(sig5).to.not.be.undefined;
+      expect(sig5.getReturnType().getText()).to.equal("never");
+      expect(sig5.getText()).to.equal("(): never");
+
+      const sig6 = typeChecker.getResolvedSignature(calls[5])!;
+      expect(sig6).to.not.be.undefined;
+      expect(sig6.getDeclarationIfExists()).to.be.undefined;
+      expect(sig6.getReturnType().getText()).to.equal("any");
+
+      const sig7 = typeChecker.getResolvedSignature(calls[6])!;
+      expect(sig7).to.not.be.undefined;
+      expect(sig7.getDeclarationIfExists()).to.be.undefined;
+      expect(sig7.getReturnType().getText()).to.equal("any");
+
+      expect(typeChecker.getResolvedSignature(calls[7])).to.be.undefined;
+    });
+
+    it("should resolve synthesized default construct signatures and super calls without declarations", () => {
+      const { sourceFile, project } = getInfoFromText(
+        `
+class Plain { x = 1; }
+class GenericBox<T> { value?: T; }
+class Other { y = 2; }
+class Sub extends Plain { constructor() { super(); } }
+declare const MixinAny: typeof Plain & (new (...args: any[]) => any);
+declare const MixinNever: typeof Plain & (new (...args: any[]) => never);
+class SubAny extends MixinAny { constructor() { super(); } }
+class SubBaseAny extends (null as any) { constructor() { super(); } }
+class SubUndeclared extends UndeclaredBase { constructor() { super(); } }
+declare const UnionCtor: typeof Plain | typeof Other;
+declare const IntersectCtor: typeof Plain & typeof Other;
+const a = new Plain();
+const b = new GenericBox<string>();
+const c = new UnionCtor();
+const d = new IntersectCtor(123);
+const e = new MixinAny();
+const f = new MixinNever();
+`,
+        { compilerOptions: { strict: true }, includeLibDts: true },
+      );
+      const typeChecker = project.getTypeChecker();
+
+      const plainNew = sourceFile.getVariableDeclarationOrThrow("a").getInitializerIfKindOrThrow(SyntaxKind.NewExpression);
+      const plainSig = typeChecker.getResolvedSignature(plainNew)!;
+      expect(plainSig).to.not.be.undefined;
+      expect(plainSig.getDeclarationIfExists()).to.be.undefined;
+      expect(plainSig.getReturnType().getText()).to.equal("Plain");
+      expect(plainSig.getParameters()).to.have.lengthOf(0);
+      expect(plainSig.getText()).to.equal("(): Plain");
+
+      const genericNew = sourceFile.getVariableDeclarationOrThrow("b").getInitializerIfKindOrThrow(SyntaxKind.NewExpression);
+      const genericSig = typeChecker.getResolvedSignature(genericNew)!;
+      expect(genericSig).to.not.be.undefined;
+      expect(genericSig.getDeclarationIfExists()).to.be.undefined;
+      expect(genericSig.getReturnType().getText()).to.equal("GenericBox<string>");
+      expect(genericSig.getTypeArguments().map(t => t.getText())).to.deep.equal(["string"]);
+
+      const unionNew = sourceFile.getVariableDeclarationOrThrow("c").getInitializerIfKindOrThrow(SyntaxKind.NewExpression);
+      const unionSig = typeChecker.getResolvedSignature(unionNew)!;
+      expect(unionSig).to.not.be.undefined;
+      expect(unionSig.getDeclarationIfExists()).to.be.undefined;
+      expect(unionSig.getReturnType().getText()).to.equal("Plain | Other");
+
+      const superCall = sourceFile.getClassOrThrow("Sub").getFirstDescendantByKindOrThrow(SyntaxKind.CallExpression);
+      const superSig = typeChecker.getResolvedSignature(superCall)!;
+      expect(superSig).to.not.be.undefined;
+      expect(superSig.getDeclarationIfExists()).to.be.undefined;
+      expect(superSig.getReturnType().getText()).to.equal("Plain");
+
+      // synthesized mixin construct signatures collapsing to any/never still resolve
+      const mixinAnyNew = sourceFile.getVariableDeclarationOrThrow("e").getInitializerIfKindOrThrow(SyntaxKind.NewExpression);
+      const mixinAnySig = typeChecker.getResolvedSignature(mixinAnyNew)!;
+      expect(mixinAnySig).to.not.be.undefined;
+      expect(mixinAnySig.getDeclarationIfExists()).to.be.undefined;
+      expect(mixinAnySig.getReturnType().getText()).to.equal("any");
+
+      const mixinNeverNew = sourceFile.getVariableDeclarationOrThrow("f").getInitializerIfKindOrThrow(SyntaxKind.NewExpression);
+      const mixinNeverSig = typeChecker.getResolvedSignature(mixinNeverNew)!;
+      expect(mixinNeverSig).to.not.be.undefined;
+      expect(mixinNeverSig.getDeclarationIfExists()).to.be.undefined;
+      expect(mixinNeverSig.getReturnType().getText()).to.equal("never");
+
+      const subAnySuperCall = sourceFile.getClassOrThrow("SubAny").getFirstDescendantByKindOrThrow(SyntaxKind.CallExpression);
+      const subAnySuperSig = typeChecker.getResolvedSignature(subAnySuperCall)!;
+      expect(subAnySuperSig).to.not.be.undefined;
+      expect(subAnySuperSig.getDeclarationIfExists()).to.be.undefined;
+      expect(subAnySuperSig.getReturnType().getText()).to.equal("any");
+
+      const subBaseAnySuperCall = sourceFile.getClassOrThrow("SubBaseAny").getFirstDescendantByKindOrThrow(SyntaxKind.CallExpression);
+      expect(typeChecker.getResolvedSignature(subBaseAnySuperCall)).to.be.undefined;
+
+      const subUndeclaredSuperCall = sourceFile.getClassOrThrow("SubUndeclared").getFirstDescendantByKindOrThrow(SyntaxKind.CallExpression);
+      expect(typeChecker.getResolvedSignature(subUndeclaredSuperCall)).to.be.undefined;
+
+      // repeated calls on overload failure preserve the cached signature without side effects
+      const intersectNew = sourceFile.getVariableDeclarationOrThrow("d").getInitializerIfKindOrThrow(SyntaxKind.NewExpression);
+      const intersectSig1 = typeChecker.getResolvedSignature(intersectNew)!;
+      const intersectSig2 = typeChecker.getResolvedSignature(intersectNew)!;
+      expect(intersectSig1).to.not.be.undefined;
+      expect(intersectSig1.getDeclarationIfExists()).to.be.undefined;
+      expect(intersectSig1).to.equal(intersectSig2);
+    });
+
+    it("should handle new expressions, tagged templates, decorators, JSX elements, and instanceof expressions", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        compilerOptions: { strict: true, experimentalDecorators: true, jsx: ts.JsxEmit.React },
+      });
+      const sourceFile = project.createSourceFile(
+        "/test.tsx",
+        `
+declare namespace JSX {
+  interface IntrinsicElements { div: { id?: string }; }
+  interface Element {}
+}
+abstract class AbstractClass {}
+class PrivateCtor { private constructor() {} }
+class ExplicitCtor { constructor(x: string) {} }
+declare const anyVal: any;
+const n1 = new ExplicitCtor("a");
+const n2 = new UndeclaredClass();
+const n3 = new anyVal();
+const n4 = new AbstractClass();
+const n5 = new PrivateCtor();
+
+function tag<T>(strings: TemplateStringsArray, value: T): T { return value; }
+const t1 = tag\`hello \${123}\`;
+const t2 = undeclaredTag\`hello\`;
+const t3 = anyVal\`hello\`;
+
+function dec(target: any) {}
+@dec
+@undeclaredDec
+@anyVal
+class Decorated {}
+
+class MixinBase {}
+declare const MixinComp: typeof MixinBase & (new (...args: any[]) => any);
+function Comp<T>(props: { value: T }) { return null as any; }
+declare const AnyComp: any;
+declare const TagStr: string;
+const j1 = <Comp value={123} />;
+const j2 = <Comp value="hi"></Comp>;
+const j3 = <div id="a" />;
+const j4 = <UndeclaredComp />;
+const j5 = <AnyComp />;
+const j6 = <TagStr />;
+const j7 = <MixinComp />;
+
+const customInst = { [Symbol.hasInstance](x: unknown): x is string { return typeof x === "string"; } };
+const i1 = "a" instanceof customInst;
+const i2 = "a" instanceof anyVal;
+const i3 = "a" instanceof (123 as any as number);
+`,
+      );
+      const typeChecker = project.getTypeChecker();
+
+      const n1Sig = typeChecker.getResolvedSignature(
+        sourceFile.getVariableDeclarationOrThrow("n1").getInitializerIfKindOrThrow(SyntaxKind.NewExpression),
+      )!;
+      expect(n1Sig.getDeclaration()).to.equal(sourceFile.getClassOrThrow("ExplicitCtor").getConstructors()[0]);
+      expect(typeChecker.getResolvedSignature(sourceFile.getVariableDeclarationOrThrow("n2").getInitializerIfKindOrThrow(SyntaxKind.NewExpression))).to.be
+        .undefined;
+      expect(typeChecker.getResolvedSignature(sourceFile.getVariableDeclarationOrThrow("n3").getInitializerIfKindOrThrow(SyntaxKind.NewExpression))).to.be
+        .undefined;
+      expect(typeChecker.getResolvedSignature(sourceFile.getVariableDeclarationOrThrow("n4").getInitializerIfKindOrThrow(SyntaxKind.NewExpression))).to.be
+        .undefined;
+      expect(typeChecker.getResolvedSignature(sourceFile.getVariableDeclarationOrThrow("n5").getInitializerIfKindOrThrow(SyntaxKind.NewExpression))).to.be
+        .undefined;
+
+      const t1Sig = typeChecker.getResolvedSignature(
+        sourceFile.getVariableDeclarationOrThrow("t1").getInitializerIfKindOrThrow(SyntaxKind.TaggedTemplateExpression),
+      )!;
+      expect(t1Sig.getDeclaration()).to.equal(sourceFile.getFunctionOrThrow("tag"));
+      expect(t1Sig.getTypeArguments().map(t => t.getText())).to.deep.equal(["123"]);
+      expect(
+        typeChecker.getResolvedSignature(sourceFile.getVariableDeclarationOrThrow("t2").getInitializerIfKindOrThrow(SyntaxKind.TaggedTemplateExpression)),
+      ).to.be.undefined;
+      expect(
+        typeChecker.getResolvedSignature(sourceFile.getVariableDeclarationOrThrow("t3").getInitializerIfKindOrThrow(SyntaxKind.TaggedTemplateExpression)),
+      ).to.be.undefined;
+
+      const decorators = sourceFile.getClassOrThrow("Decorated").getDecorators();
+      expect(typeChecker.getResolvedSignature(decorators[0])!.getDeclaration()).to.equal(sourceFile.getFunctionOrThrow("dec"));
+      expect(typeChecker.getResolvedSignature(decorators[1])).to.be.undefined;
+      expect(typeChecker.getResolvedSignature(decorators[2])).to.be.undefined;
+
+      const j1Sig = typeChecker.getResolvedSignature(
+        sourceFile.getVariableDeclarationOrThrow("j1").getInitializerIfKindOrThrow(SyntaxKind.JsxSelfClosingElement),
+      )!;
+      expect(j1Sig.getDeclaration()).to.equal(sourceFile.getFunctionOrThrow("Comp"));
+      expect(j1Sig.getTypeArguments().map(t => t.getText())).to.deep.equal(["number"]);
+
+      const j2Opening = sourceFile.getVariableDeclarationOrThrow("j2").getInitializerIfKindOrThrow(SyntaxKind.JsxElement).getOpeningElement();
+      const j2Sig = typeChecker.getResolvedSignature(j2Opening)!;
+      expect(j2Sig.getDeclaration()).to.equal(sourceFile.getFunctionOrThrow("Comp"));
+      expect(j2Sig.getTypeArguments().map(t => t.getText())).to.deep.equal(["string"]);
+
+      const j3Sig = typeChecker.getResolvedSignature(
+        sourceFile.getVariableDeclarationOrThrow("j3").getInitializerIfKindOrThrow(SyntaxKind.JsxSelfClosingElement),
+      )!;
+      expect(j3Sig.getReturnType().getText()).to.equal("JSX.Element");
+      expect(j3Sig.getDeclarationIfExists()).to.be.undefined;
+      expect(() => j3Sig.getDeclaration()).to.throw(errors.InvalidOperationError, "Expected to find a declaration for the signature.");
+      expect(
+        typeChecker.getResolvedSignature(sourceFile.getVariableDeclarationOrThrow("j4").getInitializerIfKindOrThrow(SyntaxKind.JsxSelfClosingElement)),
+      ).to.be.undefined;
+      expect(
+        typeChecker.getResolvedSignature(sourceFile.getVariableDeclarationOrThrow("j5").getInitializerIfKindOrThrow(SyntaxKind.JsxSelfClosingElement)),
+      ).to.be.undefined;
+      expect(
+        typeChecker.getResolvedSignature(sourceFile.getVariableDeclarationOrThrow("j6").getInitializerIfKindOrThrow(SyntaxKind.JsxSelfClosingElement)),
+      ).to.be.undefined;
+      const j7Sig = typeChecker.getResolvedSignature(
+        sourceFile.getVariableDeclarationOrThrow("j7").getInitializerIfKindOrThrow(SyntaxKind.JsxSelfClosingElement),
+      )!;
+      expect(j7Sig).to.not.be.undefined;
+      expect(j7Sig.getDeclarationIfExists()).to.be.undefined;
+      expect(j7Sig.getReturnType().getText()).to.equal("any");
+
+      const i1Expr = sourceFile.getVariableDeclarationOrThrow("i1").getInitializerIfKindOrThrow(SyntaxKind.BinaryExpression);
+      const i1Sig = typeChecker.getResolvedSignature(i1Expr as any)!;
+      expect(i1Sig.getTypePredicate()?.getText()).to.equal("x is string");
+
+      const i2Expr = sourceFile.getVariableDeclarationOrThrow("i2").getInitializerIfKindOrThrow(SyntaxKind.BinaryExpression);
+      expect(typeChecker.getResolvedSignature(i2Expr as any)).to.be.undefined;
+
+      const i3Expr = sourceFile.getVariableDeclarationOrThrow("i3").getInitializerIfKindOrThrow(SyntaxKind.BinaryExpression);
+      expect(typeChecker.getResolvedSignature(i3Expr as any)).to.be.undefined;
+    });
   });
 
   describe(nameof<TypeChecker>("getResolvedSignatureOrThrow"), () => {
@@ -406,6 +712,109 @@ export function assertDefined(x: unknown): asserts x { if (!x) throw new Error()
 
     it("should resolve signature in same file", () => {
       doTest("function foo(){}; foo();", "foo");
+    });
+
+    it("should throw with custom message for unresolved calls and resolve synthesized signatures", () => {
+      const { sourceFile, project } = getInfoFromText("class A {}\nconst a = new A();\nconst x: any = 1;\nx();");
+      const typeChecker = project.getTypeChecker();
+
+      const newExpr = sourceFile.getVariableDeclarationOrThrow("a").getInitializerIfKindOrThrow(SyntaxKind.NewExpression);
+      expect(typeChecker.getResolvedSignatureOrThrow(newExpr).getReturnType().getText()).to.equal("A");
+
+      const anyCall = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.CallExpression);
+      expect(() => typeChecker.getResolvedSignatureOrThrow(anyCall, "Custom message.")).to.throw(
+        errors.InvalidOperationError,
+        "Custom message.",
+      );
+      expect(() => typeChecker.getResolvedSignatureOrThrow(anyCall, () => "Lazy message.")).to.throw(
+        errors.InvalidOperationError,
+        "Lazy message.",
+      );
+    });
+  });
+
+  describe(nameof<TypeChecker>("getTypeArgumentsForResolvedSignature"), () => {
+    it("should return an empty array for non-generic calls and uninstantiated signatures", () => {
+      const { sourceFile, project } = getInfoFromText(
+        `
+function regular(a: string): number { return a.length; }
+function generic<T>(x: T): T { return x; }
+class Box<T> { get(): T { return null!; } }
+declare const box: Box<string>;
+regular("hi");
+box.get();
+`,
+      );
+      const typeChecker = project.getTypeChecker();
+      const calls = sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression);
+
+      const regularTypeArgs = typeChecker.getTypeArgumentsForResolvedSignature(typeChecker.getResolvedSignatureOrThrow(calls[0]));
+      assert<IsExact<typeof regularTypeArgs, Type[]>>(true);
+      expect(regularTypeArgs).to.deep.equal([]);
+
+      const uninstantiatedSig = sourceFile.getFunctionOrThrow("generic").getSignature();
+      expect(typeChecker.getTypeArgumentsForResolvedSignature(uninstantiatedSig)).to.deep.equal([]);
+
+      const boxGetTypeArgs = typeChecker.getTypeArgumentsForResolvedSignature(typeChecker.getResolvedSignatureOrThrow(calls[1]));
+      expect(boxGetTypeArgs).to.deep.equal([]);
+    });
+
+    it("should get inferred, explicit, and defaulted type arguments and return cached types", () => {
+      const { sourceFile, project } = getInfoFromText(
+        `
+function id<T>(x: T): T { return x; }
+function pair<T, U = boolean>(a: T): [T, U] { return null!; }
+function two<A, B>(a: A, b: B): [A, B] { return [a, b]; }
+function overloaded<T>(a: T): T;
+function overloaded(a: string): number;
+function overloaded(a: any) { return a; }
+class Box<T> {
+  map<U>(fn: (value: T) => U): U { return null!; }
+}
+interface Item { count: number; }
+function forward<TOuter>(x: TOuter) { return id(x); }
+declare const box: Box<Item>;
+
+id(42);
+pair<string>("a");
+two("a", 1);
+overloaded(123);
+box.map(item => item.count);
+new Box<number>();
+`,
+        { compilerOptions: { strict: true } },
+      );
+      const typeChecker = project.getTypeChecker();
+      const calls = sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression);
+
+      // forward's call to id(x) is calls[0]
+      const forwardSig = typeChecker.getResolvedSignatureOrThrow(calls[0]);
+      const forwardTypeArgs = typeChecker.getTypeArgumentsForResolvedSignature(forwardSig);
+      expect(forwardTypeArgs).to.have.lengthOf(1);
+      expect(forwardTypeArgs[0]).to.be.instanceOf(TypeParameter);
+      expect(forwardTypeArgs[0]).to.equal(sourceFile.getFunctionOrThrow("forward").getTypeParameterOrThrow("TOuter").getType());
+
+      const idSig = typeChecker.getResolvedSignatureOrThrow(calls[1]);
+      const idTypeArgs = typeChecker.getTypeArgumentsForResolvedSignature(idSig);
+      expect(idTypeArgs.map(t => t.getText())).to.deep.equal(["42"]);
+      expect(idTypeArgs[0]).to.equal(idSig.getTypeArguments()[0]);
+
+      const pairSig = typeChecker.getResolvedSignatureOrThrow(calls[2]);
+      const pairTypeArgs = typeChecker.getTypeArgumentsForResolvedSignature(pairSig);
+      expect(pairTypeArgs.map(t => t.getText())).to.deep.equal(["string", "boolean"]);
+      expect(pairTypeArgs[0]).to.equal(typeChecker.getStringType());
+      expect(pairTypeArgs[1]).to.equal(typeChecker.getBooleanType());
+
+      expect(typeChecker.getTypeArgumentsForResolvedSignature(typeChecker.getResolvedSignatureOrThrow(calls[3])).map(t => t.getText()))
+        .to.deep.equal(["string", "number"]);
+      expect(typeChecker.getTypeArgumentsForResolvedSignature(typeChecker.getResolvedSignatureOrThrow(calls[4])).map(t => t.getText()))
+        .to.deep.equal(["123"]);
+      expect(typeChecker.getTypeArgumentsForResolvedSignature(typeChecker.getResolvedSignatureOrThrow(calls[5])).map(t => t.getText()))
+        .to.deep.equal(["number"]);
+
+      const newExpr = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.NewExpression);
+      expect(typeChecker.getTypeArgumentsForResolvedSignature(typeChecker.getResolvedSignatureOrThrow(newExpr)).map(t => t.getText()))
+        .to.deep.equal(["number"]);
     });
   });
 
