@@ -64,6 +64,8 @@ export {
   getLeadingCommentRanges,
   getShebang,
   getTrailingCommentRanges,
+  isIdentifierPart,
+  isIdentifierStart,
   isIdentifierText,
   skipTrivia,
   tokenToString,

@@ -252,7 +252,7 @@ export class LanguageService {
       return [];
 
     const checker = this.#context.compilerFactory.documentRegistry.checker;
-    const directRefs: ts.ReferenceEntry[] = [{
+    const directRefs: ts.ReferencedSymbolEntry[] = [{
       fileName: sourceFilePath,
       textSpan: { start: defaultKeyword.getStart(), length: defaultKeyword.getWidth() },
       isWriteAccess: true,

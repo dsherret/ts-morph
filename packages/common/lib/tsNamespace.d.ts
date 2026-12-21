@@ -47,7 +47,7 @@ export declare const NewLineKind: typeof TsgoNewLineKind & {
 export type NewLineKind = TsgoNewLineKind;
 export type * from "./tsgo/dist/ast/ast";
 export * from "./tsgo/dist/ast/is";
-export { createScanner, getLeadingCommentRanges, getShebang, getTrailingCommentRanges, isIdentifierText, skipTrivia, tokenToString, } from "./tsgo/dist/ast/scanner";
+export { createScanner, getLeadingCommentRanges, getShebang, getTrailingCommentRanges, isIdentifierPart, isIdentifierStart, isIdentifierText, skipTrivia, tokenToString, } from "./tsgo/dist/ast/scanner";
 export { escapeLeadingUnderscores, formatSyntaxKind, getNameOfDeclaration, getOriginalNode, isExternalModule, setOriginalNode, unescapeLeadingUnderscores, } from "./tsgo/dist/ast/utils";
 import type { EmitContext, SynthesizedComment } from "./tsgo/dist/api/sync/api";
 import type { Node } from "./tsgo/dist/ast/ast";

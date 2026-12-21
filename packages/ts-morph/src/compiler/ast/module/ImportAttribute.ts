@@ -1,12 +1,13 @@
 import { ts } from "@ts-morph/common";
 import { ImportAttributeStructure, ImportAttributeStructureSpecificStructure, StructureKind } from "../../../structures";
-import { ImportAttributeNamedNode } from "../base";
+import { ChildOrderableNode, ImportAttributeNamedNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
 import { Expression } from "../expression";
 
-export const ImportAttributeBase = ImportAttributeNamedNode(Node);
+const createBase = <T extends typeof Node>(ctor: T) => ChildOrderableNode(ImportAttributeNamedNode(ctor));
+export const ImportAttributeBase = createBase(Node);
 export class ImportAttribute extends ImportAttributeBase<ts.ImportAttribute> {
   /** Gets the value of the assert entry. */
   getValue(): Expression {

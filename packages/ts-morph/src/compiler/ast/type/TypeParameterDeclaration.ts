@@ -2,7 +2,7 @@ import { errors, nameof, StringUtils, SyntaxKind, ts } from "@ts-morph/common";
 import { insertIntoParentTextRange, removeChildren, removeCommaSeparatedChild } from "../../../manipulation";
 import { StructureKind, TypeParameterDeclarationSpecificStructure, TypeParameterDeclarationStructure } from "../../../structures";
 import { WriterFunction } from "../../../types";
-import { ModifierableNode, NamedNode } from "../base";
+import { ChildOrderableNode, ModifierableNode, NamedNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
@@ -20,7 +20,7 @@ export enum TypeParameterVariance {
   InOut = In | Out,
 }
 
-const createBase = <T extends typeof Node>(ctor: T) => ModifierableNode(NamedNode(ctor));
+const createBase = <T extends typeof Node>(ctor: T) => ChildOrderableNode(ModifierableNode(NamedNode(ctor)));
 export const TypeParameterDeclarationBase = createBase(Node);
 export class TypeParameterDeclaration extends TypeParameterDeclarationBase<ts.TypeParameterDeclaration> {
   /** Gets if this is a const type parameter. */

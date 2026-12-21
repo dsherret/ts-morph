@@ -1,10 +1,10 @@
 import { errors, ts } from "@ts-morph/common";
 import { removeCommaSeparatedChild } from "../../../manipulation";
 import { PropertyName } from "../aliases";
-import { BindingNamedNode, DotDotDotTokenableNode, InitializerExpressionableNode } from "../base";
+import { BindingNamedNode, ChildOrderableNode, DotDotDotTokenableNode, InitializerExpressionableNode } from "../base";
 import { Node } from "../common";
 
-const createBase = <T extends typeof Node>(ctor: T) => DotDotDotTokenableNode(InitializerExpressionableNode(BindingNamedNode(ctor)));
+const createBase = <T extends typeof Node>(ctor: T) => ChildOrderableNode(DotDotDotTokenableNode(InitializerExpressionableNode(BindingNamedNode(ctor))));
 export const BindingElementBase = createBase(Node);
 export class BindingElement extends BindingElementBase<ts.BindingElement> {
   /**

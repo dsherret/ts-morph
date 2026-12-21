@@ -744,4 +744,32 @@ describe("ObjectLiteralExpression", () => {
       );
     });
   });
+
+  describe("reordering properties", () => {
+    it("should sort properties in place using setOrder without forgetting nodes", () => {
+      const { sourceFile, objectLiteralExpression } = getObjectLiteralExpression([
+        "const t = {",
+        "    c: 3,",
+        "    a: 1,",
+        "    d,",
+        "    b() {},",
+        "};",
+      ].join("\n"));
+
+      const props = objectLiteralExpression.getProperties();
+      const sorted = [...props].sort((p1, p2) => p1.getText().localeCompare(p2.getText()));
+      sorted.forEach((prop, index) => prop.setOrder(index));
+
+      expect(sourceFile.getFullText()).to.equal([
+        "const t = {",
+        "    a: 1,",
+        "    b() {},",
+        "    c: 3,",
+        "    d,",
+        "};",
+      ].join("\n"));
+      expect(objectLiteralExpression.getProperties()).to.deep.equal(sorted);
+      expect(sorted.map(p => p.getOrder())).to.deep.equal([0, 1, 2, 3]);
+    });
+  });
 });
