@@ -1,4 +1,4 @@
-import { errors, IndexKind, nameof, SymbolFlags, SyntaxKind, ts, TypeFlags } from "@ts-morph/common";
+import { errors, IndexKind, nameof, SymbolFlags, SyntaxKind, ts, TypeFlags, TypeFormatFlags, TypePredicateKind } from "@ts-morph/common";
 import { expect } from "chai";
 import { assert, IsExact } from "conditional-type-checks";
 import { CallExpression, NamedNode, Node, Signature, SourceFile, Symbol, Type, TypeChecker, TypeParameter } from "../../../compiler";
@@ -224,6 +224,151 @@ describe("TypeChecker", () => {
     it("should not have any when they don't exist", () => {
       const { project } = getInfoFromText("");
       expect(project.getTypeChecker().getAmbientModules().length).to.equal(0);
+    });
+  });
+
+  describe(nameof<TypeChecker>("getTypePredicateOfSignature"), () => {
+    it("should return undefined when the signature has no type predicate", () => {
+      const { sourceFile, project } = getInfoFromText("function f(x: number): boolean { return x > 0; }");
+      const signature = sourceFile.getFunctionOrThrow("f").getSignature();
+      expect(project.getTypeChecker().getTypePredicateOfSignature(signature)).to.be.undefined;
+    });
+
+    it("should get type predicates for all kinds and return cached instances", () => {
+      const { sourceFile, project } = getInfoFromText(
+        `
+function isStr(x: unknown): x is string { return typeof x === "string"; }
+function assertDefined(x: unknown): asserts x { if (!x) throw new Error(); }
+function assertNum(x: unknown): asserts x is number { if (typeof x !== "number") throw new Error(); }
+class Base {
+  isSub(): this is Sub { return this instanceof Sub; }
+  assertValid(): asserts this {}
+  assertSub(): asserts this is Sub {}
+}
+class Sub extends Base {}
+`,
+      );
+      const typeChecker = project.getTypeChecker();
+
+      const isStrSig = sourceFile.getFunctionOrThrow("isStr").getSignature();
+      const isStrPred = typeChecker.getTypePredicateOfSignature(isStrSig)!;
+      expect(isStrPred.getKind()).to.equal(TypePredicateKind.Identifier);
+      expect(isStrPred.getParameterName()).to.equal("x");
+      expect(isStrPred.getParameterIndex()).to.equal(0);
+      expect(isStrPred.getTypeOrThrow().getText()).to.equal("string");
+      expect(typeChecker.getTypePredicateOfSignature(isStrSig)).to.equal(isStrPred);
+      expect(isStrSig.getTypePredicate()).to.equal(isStrPred);
+
+      const assertDefinedPred = typeChecker.getTypePredicateOfSignature(sourceFile.getFunctionOrThrow("assertDefined").getSignature())!;
+      expect(assertDefinedPred.getKind()).to.equal(TypePredicateKind.AssertsIdentifier);
+      expect(assertDefinedPred.getParameterName()).to.equal("x");
+      expect(assertDefinedPred.getType()).to.be.undefined;
+
+      const assertNumPred = typeChecker.getTypePredicateOfSignature(sourceFile.getFunctionOrThrow("assertNum").getSignature())!;
+      expect(assertNumPred.getKind()).to.equal(TypePredicateKind.AssertsIdentifier);
+      expect(assertNumPred.getParameterName()).to.equal("x");
+      expect(assertNumPred.getTypeOrThrow().getText()).to.equal("number");
+
+      const baseClass = sourceFile.getClassOrThrow("Base");
+      const isSubPred = typeChecker.getTypePredicateOfSignature(baseClass.getMethodOrThrow("isSub").getSignature())!;
+      expect(isSubPred.getKind()).to.equal(TypePredicateKind.This);
+      expect(isSubPred.getParameterName()).to.be.undefined;
+      expect(isSubPred.getTypeOrThrow().getText()).to.equal("Sub");
+
+      const assertValidPred = typeChecker.getTypePredicateOfSignature(baseClass.getMethodOrThrow("assertValid").getSignature())!;
+      expect(assertValidPred.getKind()).to.equal(TypePredicateKind.AssertsThis);
+      expect(assertValidPred.getType()).to.be.undefined;
+
+      const assertSubPred = typeChecker.getTypePredicateOfSignature(baseClass.getMethodOrThrow("assertSub").getSignature())!;
+      expect(assertSubPred.getKind()).to.equal(TypePredicateKind.AssertsThis);
+      expect(assertSubPred.getTypeOrThrow().getText()).to.equal("Sub");
+    });
+  });
+
+  describe(nameof<TypeChecker>("getTypePredicateOfSignatureOrThrow"), () => {
+    it("should get the type predicate when it exists", () => {
+      const { sourceFile, project } = getInfoFromText("function isStr(x: unknown): x is string { return typeof x === 'string'; }");
+      const signature = sourceFile.getFunctionOrThrow("isStr").getSignature();
+      const pred = project.getTypeChecker().getTypePredicateOfSignatureOrThrow(signature);
+      expect(pred.getText()).to.equal("x is string");
+    });
+
+    it("should throw when the signature has no type predicate", () => {
+      const { sourceFile, project } = getInfoFromText("function f(x: number): boolean { return x > 0; }");
+      const signature = sourceFile.getFunctionOrThrow("f").getSignature();
+      const typeChecker = project.getTypeChecker();
+      expect(() => typeChecker.getTypePredicateOfSignatureOrThrow(signature)).to.throw(
+        errors.InvalidOperationError,
+        "Expected to find a type predicate.",
+      );
+      expect(() => typeChecker.getTypePredicateOfSignatureOrThrow(signature, "Custom message.")).to.throw(
+        errors.InvalidOperationError,
+        "Custom message.",
+      );
+      expect(() => typeChecker.getTypePredicateOfSignatureOrThrow(signature, () => "Lazy message.")).to.throw(
+        errors.InvalidOperationError,
+        "Lazy message.",
+      );
+    });
+  });
+
+  describe(nameof<TypeChecker>("signatureToString"), () => {
+    it("should format signatures with optional enclosingNode and flags", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const repeated = "o".repeat(200);
+      project.createSourceFile("/other.ts", "export interface Bar { b: string; }");
+      const mainFile = project.createSourceFile(
+        "/main.ts",
+        `import { Bar } from "./other";
+export function fn(this: Bar, x: Bar): x is Bar { return true; }
+export declare function longFn(x: { a${repeated}: string; b${repeated}: number }): { c${repeated}: boolean };`,
+      );
+      const consumerFile = project.createSourceFile("/consumer.ts", "export const y = 1;");
+      const typeChecker = project.getTypeChecker();
+
+      const fnSig = mainFile.getFunctionOrThrow("fn").getSignature();
+      expect(typeChecker.signatureToString(fnSig)).to.equal("(this: Bar, x: Bar): x is Bar");
+      expect(typeChecker.signatureToString(fnSig, mainFile)).to.equal("(this: Bar, x: Bar): x is Bar");
+      expect(typeChecker.signatureToString(fnSig, consumerFile)).to.equal(
+        `(this: import("./other").Bar, x: import("./other").Bar): x is import("./other").Bar`,
+      );
+      expect(typeChecker.signatureToString(fnSig, undefined, TypeFormatFlags.WriteArrowStyleSignature)).to.equal(
+        "(this: Bar, x: Bar) => x is Bar",
+      );
+      expect(typeChecker.signatureToString(fnSig, undefined, TypeFormatFlags.OmitThisParameter)).to.equal("(x: Bar): x is Bar");
+
+      const longSig = mainFile.getFunctionOrThrow("longFn").getSignature();
+      expect(typeChecker.signatureToString(longSig)).to.include("...");
+      expect(typeChecker.signatureToString(longSig, undefined, TypeFormatFlags.NoTruncation)).to.not.include("...");
+    });
+  });
+
+  describe(nameof<TypeChecker>("typePredicateToString"), () => {
+    it("should format type predicates with optional enclosingNode and flags", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      project.createSourceFile("/other.ts", "export interface Bar { b: string; }");
+      const mainFile = project.createSourceFile(
+        "/main.ts",
+        `import { Bar } from "./other";
+export function isBar(x: unknown): x is Bar { return true; }
+export function isStrings(x: unknown): x is string[] { return true; }
+export function assertDefined(x: unknown): asserts x { if (!x) throw new Error(); }`,
+      );
+      const consumerFile = project.createSourceFile("/consumer.ts", "export const y = 1;");
+      const typeChecker = project.getTypeChecker();
+
+      const barPred = mainFile.getFunctionOrThrow("isBar").getSignature().getTypePredicateOrThrow();
+      expect(typeChecker.typePredicateToString(barPred)).to.equal("x is Bar");
+      expect(typeChecker.typePredicateToString(barPred, mainFile, TypeFormatFlags.None)).to.equal("x is Bar");
+      expect(typeChecker.typePredicateToString(barPred, consumerFile, TypeFormatFlags.None)).to.equal(`x is import("./other").Bar`);
+      expect(typeChecker.typePredicateToString(barPred, undefined, TypeFormatFlags.UseFullyQualifiedType)).to.equal(`x is import("/other").Bar`);
+
+      const stringsPred = mainFile.getFunctionOrThrow("isStrings").getSignature().getTypePredicateOrThrow();
+      expect(typeChecker.typePredicateToString(stringsPred)).to.equal("x is string[]");
+      expect(typeChecker.typePredicateToString(stringsPred, undefined, TypeFormatFlags.WriteArrayAsGenericType)).to.equal("x is Array<string>");
+
+      const assertPred = mainFile.getFunctionOrThrow("assertDefined").getSignature().getTypePredicateOrThrow();
+      expect(typeChecker.typePredicateToString(assertPred)).to.equal("asserts x");
     });
   });
 

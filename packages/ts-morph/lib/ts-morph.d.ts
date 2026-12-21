@@ -10124,8 +10124,28 @@ export declare class Signature {
   getTypeParameters(): TypeParameter[];
   /** Gets the parameters. */
   getParameters(): Symbol[];
+  /** Gets the `this` parameter if it exists. */
+  getThisParameter(): Symbol | undefined;
+  /**
+   * Gets the `this` parameter or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getThisParameterOrThrow(message?: string | (() => string)): Symbol;
   /** Gets the signature return type. */
   getReturnType(): Type;
+  /** Gets the type predicate of the signature if it exists. */
+  getTypePredicate(): TypePredicate | undefined;
+  /**
+   * Gets the type predicate of the signature or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getTypePredicateOrThrow(message?: string | (() => string)): TypePredicate;
+  /**
+   * Gets the text of the signature.
+   * @param enclosingNode - Enclosing node.
+   * @param flags - Format flags for the signature text.
+   */
+  getText(enclosingNode?: Node, flags?: TypeFormatFlags): string;
   /** Get the documentation comments. */
   getDocumentationComments(): SymbolDisplayPart[];
   /** Gets the JS doc tags. */
@@ -10996,6 +11016,31 @@ export declare class TypeChecker {
    */
   getReturnTypeOfSignature(signature: Signature): Type;
   /**
+   * Gets the type predicate of a signature if it exists.
+   * @param signature - Signature to get the type predicate of.
+   */
+  getTypePredicateOfSignature(signature: Signature): TypePredicate | undefined;
+  /**
+   * Gets the type predicate of a signature or throws if it does not exist.
+   * @param signature - Signature to get the type predicate of.
+   * @param message - Optional error message.
+   */
+  getTypePredicateOfSignatureOrThrow(signature: Signature, message?: string | (() => string)): TypePredicate;
+  /**
+   * Gets the text of a signature.
+   * @param signature - Signature to get the text of.
+   * @param enclosingNode - Enclosing node.
+   * @param flags - Format flags for the signature text.
+   */
+  signatureToString(signature: Signature, enclosingNode?: Node, flags?: TypeFormatFlags): string;
+  /**
+   * Gets the text of a type predicate.
+   * @param typePredicate - Type predicate to get the text of.
+   * @param enclosingNode - Enclosing node.
+   * @param flags - Format flags for the type predicate text.
+   */
+  typePredicateToString(typePredicate: TypePredicate, enclosingNode?: Node, flags?: TypeFormatFlags): string;
+  /**
    * Gets a signature from a node.
    * @param node - Node to get the signature from.
    */
@@ -11439,6 +11484,50 @@ export declare class TypeParameter extends Type<ts.TypeParameter> {
   getDefaultOrThrow(message?: string | (() => string)): Type;
   /** Gets the default type or undefined if it doesn't exist. */
   getDefault(): Type | undefined;
+}
+
+export declare class TypePredicate {
+  #private;
+  private constructor();
+  /** Gets the underlying compiler type predicate. */
+  get compilerObject(): ts.TypePredicate;
+  /** Gets the kind of the type predicate. */
+  getKind(): TypePredicateKind;
+  /** Gets the parameter name if this is an identifier type predicate. */
+  getParameterName(): string | undefined;
+  /**
+   * Gets the parameter name or throws if this is not an identifier type predicate.
+   * @param message - Optional error message.
+   */
+  getParameterNameOrThrow(message?: string | (() => string)): string;
+  /** Gets the parameter index if this is an identifier type predicate. */
+  getParameterIndex(): number | undefined;
+  /**
+   * Gets the parameter index or throws if this is not an identifier type predicate.
+   * @param message - Optional error message.
+   */
+  getParameterIndexOrThrow(message?: string | (() => string)): number;
+  /** Gets the narrowed type of the type predicate if it exists. */
+  getType(): Type | undefined;
+  /**
+   * Gets the narrowed type of the type predicate or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getTypeOrThrow(message?: string | (() => string)): Type;
+  /**
+   * Gets the text of the type predicate.
+   * @param enclosingNode - Enclosing node.
+   * @param flags - Format flags for the type predicate text.
+   */
+  getText(enclosingNode?: Node, flags?: TypeFormatFlags): string;
+  /** Gets whether this is a `this is T` type predicate. */
+  isThisTypePredicate(): boolean;
+  /** Gets whether this is an `x is T` identifier type predicate. */
+  isIdentifierTypePredicate(): boolean;
+  /** Gets whether this is an `asserts this` or `asserts this is T` type predicate. */
+  isAssertsThisTypePredicate(): boolean;
+  /** Gets whether this is an `asserts x` or `asserts x is T` type predicate. */
+  isAssertsIdentifierTypePredicate(): boolean;
 }
 
 /** Kinds of indentation */
@@ -12307,8 +12396,8 @@ export declare function forEachStructureChild<TStructure>(structures: ReadonlyAr
  * @param callback - Callback to do on each child of the provided structure. Returning a truthy value will return that value in the main function call.
  */
 export declare function forEachStructureChild<TStructure>(structure: Structures, callback: (child: Structures) => TStructure | void): TStructure | undefined;
-import { CompilerOptions, DiagnosticCategory, EditorSettings, ElementFlags, EmitHint, ImportPhaseModifierSyntaxKind, IndexKind, LanguageVariant, ModuleKind, ModuleResolutionKind, NewLineKind, NodeFlags, ObjectFlags, ScriptKind, ScriptTarget, SymbolFlags, SyntaxKind, TypeFlags, TypeFormatFlags } from "@ts-morph/common";
-export { ts, CompilerOptions, DiagnosticCategory, EditorSettings, ElementFlags, EmitHint, ImportPhaseModifierSyntaxKind, IndexKind, LanguageVariant, ModuleKind, ModuleResolutionKind, NewLineKind, NodeFlags, ObjectFlags, ScriptKind, ScriptTarget, SymbolFlags, SyntaxKind, TypeFlags, TypeFormatFlags };
+import { CompilerOptions, DiagnosticCategory, EditorSettings, ElementFlags, EmitHint, ImportPhaseModifierSyntaxKind, IndexKind, LanguageVariant, ModuleKind, ModuleResolutionKind, NewLineKind, NodeFlags, ObjectFlags, ScriptKind, ScriptTarget, SymbolFlags, SyntaxKind, TypeFlags, TypeFormatFlags, TypePredicateKind } from "@ts-morph/common";
+export { ts, CompilerOptions, DiagnosticCategory, EditorSettings, ElementFlags, EmitHint, ImportPhaseModifierSyntaxKind, IndexKind, LanguageVariant, ModuleKind, ModuleResolutionKind, NewLineKind, NodeFlags, ObjectFlags, ScriptKind, ScriptTarget, SymbolFlags, SyntaxKind, TypeFlags, TypeFormatFlags, TypePredicateKind };
 
 /** Code writer that assists with formatting and visualizing blocks of JavaScript or TypeScript code. */
 export declare class CodeBlockWriter {
