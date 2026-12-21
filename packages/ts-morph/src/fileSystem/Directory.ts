@@ -398,7 +398,7 @@ export class Directory {
    * Emits the files in the directory.
    * @param options - Options for emitting.
    */
-  async emit(options: { emitOnlyDtsFiles?: boolean; outDir?: string; declarationDir?: string } = {}) {
+  async emit(options: { emitOnlyDtsFiles?: boolean; forceDtsEmit?: boolean; outDir?: string; declarationDir?: string } = {}) {
     const { fileSystemWrapper } = this._context;
     const writeTasks: Promise<void>[] = [];
     const outputFilePaths: StandardizedFilePath[] = [];
@@ -423,7 +423,7 @@ export class Directory {
    * Remarks: This might be very slow compared to the asynchronous version if there are a lot of files.
    * @param options - Options for emitting.
    */
-  emitSync(options: { emitOnlyDtsFiles?: boolean; outDir?: string; declarationDir?: string } = {}) {
+  emitSync(options: { emitOnlyDtsFiles?: boolean; forceDtsEmit?: boolean; outDir?: string; declarationDir?: string } = {}) {
     const { fileSystemWrapper } = this._context;
     const outputFilePaths: StandardizedFilePath[] = [];
     const skippedFilePaths: StandardizedFilePath[] = [];
@@ -440,8 +440,8 @@ export class Directory {
     return new DirectoryEmitResult(skippedFilePaths, outputFilePaths);
   }
 
-  #emitInternal(options: { emitOnlyDtsFiles?: boolean; outDir?: string; declarationDir?: string } = {}) {
-    const { emitOnlyDtsFiles = false } = options;
+  #emitInternal(options: { emitOnlyDtsFiles?: boolean; forceDtsEmit?: boolean; outDir?: string; declarationDir?: string } = {}) {
+    const { emitOnlyDtsFiles = false, forceDtsEmit = false } = options;
     const compilerOptions = this._context.compilerOptions.get();
     const getStandardizedPath = (path: string | undefined) =>
       path == null
@@ -463,14 +463,17 @@ export class Directory {
       declarationDir?: StandardizedFilePath,
     ): IterableIterator<StandardizedFilePath | { filePath: StandardizedFilePath; fileText: string }> {
       for (const sourceFile of directory.getSourceFiles()) {
-        const output = sourceFile.getEmitOutput({ emitOnlyDtsFiles });
+        const output = sourceFile.getEmitOutput({ emitOnlyDtsFiles, forceDtsEmit });
+        const outputFiles = output.getOutputFiles();
 
+        // forceDtsEmit can still produce .d.ts output files even when emitSkipped is true (ex. with noEmit: true)
         if (output.getEmitSkipped()) {
           yield sourceFile.getFilePath();
-          continue;
+          if (!forceDtsEmit || outputFiles.length === 0)
+            continue;
         }
 
-        for (const outputFile of output.getOutputFiles()) {
+        for (const outputFile of outputFiles) {
           const originalFilePath = outputFile.getFilePath();
           let filePath = originalFilePath;
           let fileText = outputFile.getText();

@@ -438,21 +438,23 @@ export class LanguageService {
    * Gets the emit output of a source file.
    * @param sourceFile - Source file.
    * @param emitOnlyDtsFiles - Whether to only emit the d.ts files.
+   * @param forceDtsEmit - Whether to force emitting d.ts files even when disabled by compiler options.
    */
-  getEmitOutput(sourceFile: SourceFile, emitOnlyDtsFiles?: boolean): EmitOutput;
+  getEmitOutput(sourceFile: SourceFile, emitOnlyDtsFiles?: boolean, forceDtsEmit?: boolean): EmitOutput;
   /**
    * Gets the emit output of a source file.
    * @param filePath - File path.
    * @param emitOnlyDtsFiles - Whether to only emit the d.ts files.
+   * @param forceDtsEmit - Whether to force emitting d.ts files even when disabled by compiler options.
    */
-  getEmitOutput(filePath: string, emitOnlyDtsFiles?: boolean): EmitOutput;
+  getEmitOutput(filePath: string, emitOnlyDtsFiles?: boolean, forceDtsEmit?: boolean): EmitOutput;
   /** @internal */
-  getEmitOutput(filePathOrSourceFile: SourceFile | string, emitOnlyDtsFiles?: boolean): EmitOutput;
-  getEmitOutput(filePathOrSourceFile: SourceFile | string, emitOnlyDtsFiles?: boolean): EmitOutput {
+  getEmitOutput(filePathOrSourceFile: SourceFile | string, emitOnlyDtsFiles?: boolean, forceDtsEmit?: boolean): EmitOutput;
+  getEmitOutput(filePathOrSourceFile: SourceFile | string, emitOnlyDtsFiles?: boolean, forceDtsEmit?: boolean): EmitOutput {
     const filePath = this.#getFilePathFromFilePathOrSourceFile(filePathOrSourceFile);
     if (this.#program.compilerObject.getSourceFile(filePath) == null)
       return new EmitOutput(this.#context, { emitSkipped: true, outputFiles: new Map(), diagnostics: [] });
-    return new EmitOutput(this.#context, this.#program._getEmitOutputForFilePath(filePath, emitOnlyDtsFiles));
+    return new EmitOutput(this.#context, this.#program._getEmitOutputForFilePath(filePath, emitOnlyDtsFiles, forceDtsEmit));
   }
 
   /**

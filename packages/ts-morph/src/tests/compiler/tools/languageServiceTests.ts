@@ -50,6 +50,82 @@ describe("LanguageService", () => {
       });
     });
 
+    it("should force emitting the declaration file when declaration is false", () => {
+      function doTest(sourceFileOrFilePath: string | SourceFile) {
+        const languageService = sourceFile._context.languageService;
+        const jsFileName = "/" + sourceFile.getBaseName().replace(".ts", ".js");
+        const dtsFileName = "/" + sourceFile.getBaseName().replace(".ts", ".d.ts");
+
+        checkOutput(languageService.getEmitOutput(sourceFileOrFilePath, true), {
+          emitSkipped: true,
+          outputFiles: [],
+        });
+
+        checkOutput(languageService.getEmitOutput(sourceFileOrFilePath, true, false), {
+          emitSkipped: true,
+          outputFiles: [],
+        });
+
+        checkOutput(languageService.getEmitOutput(sourceFileOrFilePath, true, true), {
+          emitSkipped: false,
+          outputFiles: [{
+            fileName: dtsFileName,
+            text: "declare const t = 5;\n",
+            writeByteOrderMark: false,
+          }],
+        });
+
+        checkOutput(languageService.getEmitOutput(sourceFileOrFilePath, false, true), {
+          emitSkipped: false,
+          outputFiles: [{
+            fileName: jsFileName,
+            text: "\"use strict\";\nconst t = 5;\n",
+            writeByteOrderMark: false,
+          }, {
+            fileName: dtsFileName,
+            text: "declare const t = 5;\n",
+            writeByteOrderMark: false,
+          }],
+        });
+      }
+
+      const { sourceFile } = getInfoFromText("const t = 5;", { compilerOptions: { target: ScriptTarget.ES2015, declaration: false } });
+
+      doTest(sourceFile);
+      doTest(sourceFile.getFilePath());
+    });
+
+    it("should force emitting the declaration file when noEmit is true", () => {
+      function doTest(sourceFileOrFilePath: string | SourceFile) {
+        const languageService = sourceFile._context.languageService;
+        const dtsFileName = "/" + sourceFile.getBaseName().replace(".ts", ".d.ts");
+
+        checkOutput(languageService.getEmitOutput(sourceFileOrFilePath, true), {
+          emitSkipped: true,
+          outputFiles: [],
+        });
+
+        checkOutput(languageService.getEmitOutput(sourceFileOrFilePath, true, false), {
+          emitSkipped: true,
+          outputFiles: [],
+        });
+
+        checkOutput(languageService.getEmitOutput(sourceFileOrFilePath, true, true), {
+          emitSkipped: true,
+          outputFiles: [{
+            fileName: dtsFileName,
+            text: "declare const t = 5;\n",
+            writeByteOrderMark: false,
+          }],
+        });
+      }
+
+      const { sourceFile } = getInfoFromText("const t = 5;", { compilerOptions: { noEmit: true } });
+
+      doTest(sourceFile);
+      doTest(sourceFile.getFilePath());
+    });
+
     it("should throw when the specified file does not exist", () => {
       const { project } = getInfoFromText("");
       expect(() => project.getLanguageService().getEmitOutput("nonExistentFile.ts")).to.throw(errors.FileNotFoundError);

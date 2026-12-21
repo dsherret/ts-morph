@@ -210,13 +210,21 @@ export class Program {
    * for and merged whenever declarations are on.
    * @internal
    */
-  _getEmitOutputForFilePath(filePath: string, emitOnlyDtsFiles?: boolean): ts.EmitOutput {
+  _getEmitOutputForFilePath(filePath: string, emitOnlyDtsFiles?: boolean, forceDtsEmit?: boolean): ts.EmitOutput {
     const program = this.compilerObject;
     const compilerOptions = program.getCompilerOptions();
-    const emitsDeclarations = !!(compilerOptions.declaration || compilerOptions.composite);
+    const emitsDeclarations = !!(compilerOptions.declaration || compilerOptions.composite || forceDtsEmit);
     const notEmitted = this.#getNotEmittedOutput(filePath, compilerOptions);
-    if (notEmitted != null)
-      return notEmitted;
+    if (notEmitted != null) {
+      if (!forceDtsEmit)
+        return notEmitted;
+      const declarations = program.getDeclarationEmit([filePath]);
+      return withOrderedOutputFiles({
+        emitSkipped: true,
+        diagnostics: [...notEmitted.diagnostics, ...declarations.diagnostics],
+        outputFiles: declarations.outputFiles,
+      });
+    }
     // `emitDeclarationOnly` restricts the emit the same way the option does, and
     // leaves nothing to emit at all when no declarations are being produced.
     if (emitOnlyDtsFiles || compilerOptions.emitDeclarationOnly)
