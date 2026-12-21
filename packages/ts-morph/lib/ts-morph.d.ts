@@ -6851,13 +6851,13 @@ export interface JsxAttributedNode {
    */
   getAttributeOrThrow(findFunction: (attribute: JsxAttributeLike) => boolean): JsxAttributeLike;
   /** Adds an attribute into the element. */
-  addAttribute(attribute: OptionalKind<JsxAttributeStructure> | OptionalKind<JsxSpreadAttributeStructure>): JsxAttributeLike;
+  addAttribute(attribute: OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure): JsxAttributeLike;
   /** Adds attributes into the element. */
-  addAttributes(attributes: ReadonlyArray<OptionalKind<JsxAttributeStructure> | OptionalKind<JsxSpreadAttributeStructure>>): JsxAttributeLike[];
+  addAttributes(attributes: ReadonlyArray<OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure>): JsxAttributeLike[];
   /** Inserts an attribute into the element. */
-  insertAttribute(index: number, attribute: OptionalKind<JsxAttributeStructure> | OptionalKind<JsxSpreadAttributeStructure>): JsxAttributeLike;
+  insertAttribute(index: number, attribute: OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure): JsxAttributeLike;
   /** Inserts attributes into the element. */
-  insertAttributes(index: number, attributes: ReadonlyArray<OptionalKind<JsxAttributeStructure> | OptionalKind<JsxSpreadAttributeStructure>>): JsxAttributeLike[];
+  insertAttributes(index: number, attributes: ReadonlyArray<OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure>): JsxAttributeLike[];
 }
 
 type JsxAttributedNodeExtensionType = Node<ts.Node & {
@@ -6866,6 +6866,13 @@ type JsxAttributedNodeExtensionType = Node<ts.Node & {
 export declare function JsxTagNamedNode<T extends Constructor<JsxTagNamedNodeExtensionType>>(Base: T): Constructor<JsxTagNamedNode> & T;
 
 export interface JsxTagNamedNode {
+  /** Gets the tag name of the JSX element. */
+  getTagName(): string;
+  /**
+   * Sets the tag name of the JSX element.
+   * @param name - New tag name.
+   */
+  setTagName(name: string): this;
   /** Gets the tag name of the JSX closing element. */
   getTagNameNode(): JsxTagNameExpression;
 }
@@ -6876,10 +6883,14 @@ type JsxTagNamedNodeExtensionType = Node<ts.Node & {
 declare const JsxAttributeBase: typeof Node;
 
 export declare class JsxAttribute extends JsxAttributeBase<ts.JsxAttribute> {
+  /** Gets the name of the JSX attribute. */
+  getName(): string;
   /** Gets the name node of the JSX attribute. */
   getNameNode(): JsxAttributeName;
   /** Sets the name of the JSX attribute. */
   setName(name: string | JsxNamespacedNameStructure): this;
+  /** Gets if the JSX attribute has an initializer. */
+  hasInitializer(): boolean;
   /** Gets the JSX attribute's initializer or throws if it doesn't exist. */
   getInitializerOrThrow(message?: string | (() => string)): StringLiteral | JsxElement | JsxSelfClosingElement | JsxFragment | JsxExpression;
   /** Gets the JSX attribute's initializer or returns undefined if it doesn't exist. */
@@ -6926,6 +6937,13 @@ export declare class JsxClosingFragment extends Expression<ts.JsxClosingFragment
 declare const JsxElementBase: typeof PrimaryExpression;
 
 export declare class JsxElement extends JsxElementBase<ts.JsxElement> {
+  /** Gets the tag name of the JSX element. */
+  getTagName(): string;
+  /**
+   * Sets the tag name on both the opening and closing elements.
+   * @param name - New tag name.
+   */
+  setTagName(name: string): this;
   /**
    * Gets the children of the JSX element.
    * @param options - Options for getting the children.
@@ -6969,10 +6987,22 @@ export declare class JsxElement extends JsxElementBase<ts.JsxElement> {
   insertJsxChildren(index: number, children: ReadonlyArray<JsxChildStructure>, options?: {
         useNewLines?: boolean;
     }): JsxChild[];
+  /**
+   * Removes a JSX child at the specified index among non-trivia-whitespace children.
+   * @param index - Zero-based index among non-trivia-whitespace children (`getJsxChildren({ includeTriviaWhiteSpaces: false })`).
+   */
+  removeJsxChild(index: number): this;
+  /**
+   * Removes the specified JSX child from this element.
+   * @param child - Child node to remove.
+   */
+  removeJsxChild(child: JsxChild): this;
   /** Gets the opening element. */
   getOpeningElement(): JsxOpeningElement;
   /** Gets the closing element. */
   getClosingElement(): JsxClosingElement;
+  /** Gets the body text without leading whitespace, leading indentation, or trailing whitespace. */
+  getBodyText(): string;
   /**
    * Sets the body text.
    * @param textOrWriterFunction - Text or writer function to set as the body.
@@ -6989,6 +7019,12 @@ export declare class JsxElement extends JsxElementBase<ts.JsxElement> {
    * Note: The current node will be forgotten.
    */
   toJsxSelfClosingElement(): JsxSelfClosingElement;
+  /**
+   * Converts this JSX element to a JSX fragment, preserving its children and removing its tag name, type arguments, and attributes.
+   *
+   * Note: The current node will be forgotten.
+   */
+  toJsxFragment(): JsxFragment;
   /**
    * Removes this JSX element.
    * @throws InvalidOperationError when the parent does not allow removing this node.
@@ -7010,6 +7046,21 @@ export declare class JsxElement extends JsxElementBase<ts.JsxElement> {
 declare const JsxExpressionBase: Constructor<ExpressionableNode> & Constructor<DotDotDotTokenableNode> & typeof Expression;
 
 export declare class JsxExpression extends JsxExpressionBase<ts.JsxExpression> {
+  /** Gets if this JSX expression is a spread expression (e.g. `{...items}`). */
+  isSpread(): boolean;
+  /**
+   * Sets whether this JSX expression is a spread expression.
+   * @param value - True to make this a spread expression, false to remove the spread operator.
+   * @throws InvalidOperationError when setting to true and there is no expression or the parent is a JSX attribute.
+   */
+  setIsSpread(value: boolean): this;
+  /**
+   * Sets the expression.
+   * @param textOrWriterFunction - Text or writer function to set the expression with.
+   */
+  setExpression(textOrWriterFunction: string | WriterFunction): this;
+  /** Removes the expression, leaving empty braces while preserving any comments. */
+  removeExpression(): this;
   /**
    * Removes this JSX expression.
    * @throws InvalidOperationError when the parent does not allow removing this node.
@@ -7067,10 +7118,22 @@ export declare class JsxFragment extends JsxFragmentBase<ts.JsxFragment> {
   insertJsxChildren(index: number, children: ReadonlyArray<JsxChildStructure>, options?: {
         useNewLines?: boolean;
     }): JsxChild[];
+  /**
+   * Removes a JSX child at the specified index among non-trivia-whitespace children.
+   * @param index - Zero-based index among non-trivia-whitespace children (`getJsxChildren({ includeTriviaWhiteSpaces: false })`).
+   */
+  removeJsxChild(index: number): this;
+  /**
+   * Removes the specified JSX child from this fragment.
+   * @param child - Child node to remove.
+   */
+  removeJsxChild(child: JsxChild): this;
   /** Gets the opening fragment. */
   getOpeningFragment(): JsxOpeningFragment;
   /** Gets the closing fragment. */
   getClosingFragment(): JsxClosingFragment;
+  /** Gets the body text without leading whitespace, leading indentation, or trailing whitespace. */
+  getBodyText(): string;
   /**
    * Sets the body text.
    * @param textOrWriterFunction - Text or writer function to set as the body.
@@ -7081,6 +7144,13 @@ export declare class JsxFragment extends JsxFragmentBase<ts.JsxFragment> {
    * @param textOrWriterFunction - Text or writer function to set as the body.
    */
   setBodyTextInline(textOrWriterFunction: string | WriterFunction): this;
+  /**
+   * Converts this JSX fragment to a JSX element with the specified tag name, preserving its children.
+   *
+   * Note: The current node will be forgotten.
+   * @param tagName - Tag name for the new JSX element.
+   */
+  toJsxElement(tagName: string): JsxElement;
   /**
    * Removes this JSX fragment.
    * @throws InvalidOperationError when the parent does not allow removing this node.
@@ -7102,10 +7172,24 @@ export declare class JsxFragment extends JsxFragmentBase<ts.JsxFragment> {
 declare const JsxNamespacedNameBase: typeof Node;
 
 export declare class JsxNamespacedName extends JsxNamespacedNameBase<ts.JsxNamespacedName> {
+  /** Gets the namespace text. */
+  getNamespace(): string;
   /** Gets the namespace name node. */
   getNamespaceNode(): Identifier;
+  /**
+   * Sets the namespace text.
+   * @param namespace - New namespace name.
+   */
+  setNamespace(namespace: string): this;
+  /** Gets the name text. */
+  getName(): string;
   /** Gets the name node. */
   getNameNode(): Identifier;
+  /**
+   * Sets the name text.
+   * @param name - New name.
+   */
+  setName(name: string): this;
   set(structure: JsxNamespacedNameStructure): this;
   getStructure(): JsxNamespacedNameStructure;
   /** @inheritdoc **/
@@ -7180,6 +7264,12 @@ declare const JsxTextBase: Constructor<LiteralLikeNode> & typeof Node;
 export declare class JsxText extends JsxTextBase<ts.JsxText> {
   /** Gets if the JSX text contains only white spaces. */
   containsOnlyTriviaWhiteSpaces(): boolean;
+  /**
+   * Sets the literal value of the JSX text while preserving surrounding newline indentation trivia.
+   * @param value - Value to set. When empty, removes this JSX text node (forgetting it).
+   * @throws ArgumentError when the value contains unescaped '<', '>', '{', or '}' characters.
+   */
+  setLiteralValue(value: string): this;
   /**
    * Removes this JSX text node.
    * @throws InvalidOperationError when the parent does not allow removing this node.
@@ -12031,6 +12121,7 @@ export interface JsxElementStructure extends Structure, JsxElementSpecificStruct
 
 interface JsxElementSpecificStructure extends KindedStructure<StructureKind.JsxElement> {
   name: string;
+  typeArguments?: string[];
   attributes?: (OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure)[];
   children?: JsxChildStructure[];
   bodyText?: string | WriterFunction;
@@ -12053,6 +12144,7 @@ export interface JsxSelfClosingElementStructure extends Structure, JsxTagNamedNo
 }
 
 interface JsxSelfClosingElementSpecificStructure extends KindedStructure<StructureKind.JsxSelfClosingElement> {
+  typeArguments?: string[];
 }
 
 export interface JsxSpreadAttributeStructure extends Structure, JsxSpreadAttributeSpecificStructure {

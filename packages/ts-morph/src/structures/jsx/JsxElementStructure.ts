@@ -11,6 +11,7 @@ export interface JsxElementStructure extends Structure, JsxElementSpecificStruct
 
 export interface JsxElementSpecificStructure extends KindedStructure<StructureKind.JsxElement> {
   name: string;
+  typeArguments?: string[];
   attributes?: (OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure)[];
   children?: JsxChildStructure[];
   bodyText?: string | WriterFunction;

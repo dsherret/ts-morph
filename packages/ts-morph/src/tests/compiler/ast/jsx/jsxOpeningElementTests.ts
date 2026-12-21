@@ -1,4 +1,4 @@
-import { nameof, SyntaxKind } from "@ts-morph/common";
+import { errors, nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
 import { JsxOpeningElement, Node } from "../../../../compiler";
 import { StructureKind } from "../../../../structures";
@@ -9,6 +9,33 @@ function getInfo(text: string) {
 }
 
 describe("JsxOpeningElement", () => {
+  describe(nameof<JsxOpeningElement>("getTagName"), () => {
+    function doTest(text: string, expected: string) {
+      const { descendant } = getInfo(text);
+      expect(descendant.getTagName()).to.equal(expected);
+    }
+
+    it("should get the tag name", () => {
+      doTest(`var t = (<jsx></jsx>);`, "jsx");
+      doTest(`var t = (<Foo.Bar></Foo.Bar>);`, "Foo.Bar");
+    });
+  });
+
+  describe(nameof<JsxOpeningElement>("setTagName"), () => {
+    it("should set the tag name", () => {
+      const { descendant } = getInfo(`var t = (<jsx a={1}></jsx>);`);
+      expect(descendant.setTagName("div")).to.equal(descendant);
+      expect(descendant.getTagName()).to.equal("div");
+      expect(descendant.getText()).to.equal("<div a={1}>");
+    });
+
+    it("should throw for empty or whitespace tag name", () => {
+      const { descendant } = getInfo(`var t = (<jsx></jsx>);`);
+      expect(() => descendant.setTagName("")).to.throw(errors.ArgumentError);
+      expect(() => descendant.setTagName(" ")).to.throw(errors.ArgumentError);
+    });
+  });
+
   describe(nameof<JsxOpeningElement>("getTagNameNode"), () => {
     function doTest(text: string, expected: string) {
       const { descendant } = getInfo(text);

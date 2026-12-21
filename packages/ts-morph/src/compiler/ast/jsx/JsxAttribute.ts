@@ -16,6 +16,13 @@ import { JsxSelfClosingElement } from "./JsxSelfClosingElement";
 
 export const JsxAttributeBase = Node;
 export class JsxAttribute extends JsxAttributeBase<ts.JsxAttribute> {
+  /**
+   * Gets the name of the JSX attribute.
+   */
+  getName(): string {
+    return this.getNameNode().getText();
+  }
+
   /** Gets the name node of the JSX attribute. */
   getNameNode(): JsxAttributeName {
     return this._getNodeFromCompilerNode(this.compilerNode.name);
@@ -30,6 +37,13 @@ export class JsxAttribute extends JsxAttributeBase<ts.JsxAttribute> {
         writer.write(name);
     });
     return this;
+  }
+
+  /**
+   * Gets if the JSX attribute has an initializer.
+   */
+  hasInitializer(): boolean {
+    return this.compilerNode.initializer != null;
   }
 
   /**

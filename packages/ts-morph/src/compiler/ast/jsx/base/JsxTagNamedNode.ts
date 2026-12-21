@@ -1,4 +1,4 @@
-import { ts } from "@ts-morph/common";
+import { errors, ts } from "@ts-morph/common";
 import { JsxTagNamedNodeStructure } from "../../../../structures";
 import { Constructor } from "../../../../types";
 import { JsxTagNameExpression } from "../../aliases";
@@ -10,6 +10,15 @@ export type JsxTagNamedNodeExtensionType = Node<ts.Node & { tagName: ts.JsxTagNa
 
 export interface JsxTagNamedNode {
   /**
+   * Gets the tag name of the JSX element.
+   */
+  getTagName(): string;
+  /**
+   * Sets the tag name of the JSX element.
+   * @param name - New tag name.
+   */
+  setTagName(name: string): this;
+  /**
    * Gets the tag name of the JSX closing element.
    */
   getTagNameNode(): JsxTagNameExpression;
@@ -17,6 +26,18 @@ export interface JsxTagNamedNode {
 
 export function JsxTagNamedNode<T extends Constructor<JsxTagNamedNodeExtensionType>>(Base: T): Constructor<JsxTagNamedNode> & T {
   return class extends Base implements JsxTagNamedNode {
+    getTagName() {
+      return this.getTagNameNode().getText();
+    }
+
+    setTagName(name: string) {
+      errors.throwIfWhitespaceOrNotString(name, "name");
+      if (this.getTagName() === name)
+        return this;
+      this.getTagNameNode().replaceWithText(name);
+      return this;
+    }
+
     /**
      * Gets the tag name of the JSX element.
      */
@@ -28,14 +49,14 @@ export function JsxTagNamedNode<T extends Constructor<JsxTagNamedNodeExtensionTy
       callBaseSet(Base.prototype, this, structure);
 
       if (structure.name != null)
-        this.getTagNameNode().replaceWithText(structure.name);
+        this.setTagName(structure.name);
 
       return this;
     }
 
     getStructure(): JsxTagNamedNodeStructure {
       return callBaseGetStructure<JsxTagNamedNodeStructure>(Base.prototype, this, {
-        name: this.getTagNameNode().getText(),
+        name: this.getTagName(),
       });
     }
   };
