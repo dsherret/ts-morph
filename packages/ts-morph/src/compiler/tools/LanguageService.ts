@@ -7,7 +7,16 @@ import { disposeSymbol } from "../../utils/disposeSymbol";
 import { Node } from "../ast/common";
 import { BinaryExpression } from "../ast/expression";
 import { QuoteKind } from "../ast/literal";
-import { ExportDeclaration, ExportSpecifier, ImportDeclaration, ImportSpecifier, ModuleDeclaration, ModuleDeclarationKind, SourceFile } from "../ast/module";
+import {
+  ExportAssignment,
+  ExportDeclaration,
+  ExportSpecifier,
+  ImportDeclaration,
+  ImportSpecifier,
+  ModuleDeclaration,
+  ModuleDeclarationKind,
+  SourceFile,
+} from "../ast/module";
 import { FormatCodeSettings, RenameOptions } from "./inputs";
 import { Program } from "./Program";
 import {
@@ -161,18 +170,14 @@ export class LanguageService {
    * @param node - Node.
    */
   findReferencesAsNodes(node: Node) {
-    const location = getReferenceLocationAtPosition(node._sourceFile, node.getStart());
-    if (location == null)
-      return [];
-    const entries = this.compilerObject.getReferencedSymbolsForNode(location, node.getStart());
+    const referencedSymbols = this.#findReferencedSymbolsAtPosition(node._sourceFile, node.getStart());
     const originFilePath = node._sourceFile.getFilePath();
     const originStart = node.getStart();
     const results: Node[] = [];
     let lastFileName: string | undefined;
     let lastSourceFile: SourceFile | undefined;
 
-    for (const entry of entries) {
-      const referencedSymbol = this.#toReferencedSymbol(entry);
+    for (const referencedSymbol of referencedSymbols) {
       const isAlias = referencedSymbol.definition.kind === ts.ScriptElementKind.alias;
       const references = referencedSymbol.references;
       // this group is the one the search started from, so its leading definition
@@ -206,14 +211,129 @@ export class LanguageService {
    * @param pos - Position to find the reference at.
    */
   findReferencesAtPosition(sourceFile: SourceFile, pos: number) {
+    return this.#findReferencedSymbolsAtPosition(sourceFile, pos)
+      .map(referencedSymbol => this.#context.compilerFactory.getReferencedSymbol(referencedSymbol));
+  }
+
+  /** @internal */
+  #findReferencedSymbolsAtPosition(sourceFile: SourceFile, pos: number): ts.ReferencedSymbol[] {
     // tsgo resolves references from a node rather than from a bare position, so
     // the position is resolved to a node here on the terms the `typescript`
     // package used.
-    const location = getReferenceLocationAtPosition(sourceFile, pos);
+    const token = getTouchingPropertyName(sourceFile, pos);
+    if (token == null)
+      return [];
+    if (token.getKind() === SyntaxKind.DefaultKeyword) {
+      const parent = token.getParent();
+      if (Node.isExportAssignment(parent) && !parent.isExportEquals())
+        return this.#findReferencedSymbolsForExportDefault(parent, token);
+    }
+    const location = getReferenceLocationFromToken(token);
     if (location == null)
       return [];
     const entries = this.compilerObject.getReferencedSymbolsForNode(location, pos);
-    return entries.map(entry => this.#context.compilerFactory.getReferencedSymbol(this.#toReferencedSymbol(entry)));
+    return entries.map(entry => this.#toReferencedSymbol(entry));
+  }
+
+  /**
+   * Finds references to `export default <expr>` across the program.
+   *
+   * tsgo does not store the `default` keyword of an `ExportAssignment` as a
+   * remote AST node, so `getReferencedSymbolsForNode` cannot start from it.
+   * Instead, direct references to the module's `default` symbol and local
+   * import/re-export aliases pointing at this module are collected and expanded.
+   * @internal
+   */
+  #findReferencedSymbolsForExportDefault(exportAssignment: ExportAssignment, defaultKeyword: Node): ts.ReferencedSymbol[] {
+    const sourceFile = exportAssignment._sourceFile;
+    const sourceFilePath = sourceFile.getFilePath();
+    const defaultSymbol = sourceFile.getSymbol()?.getExport("default");
+    if (defaultSymbol == null)
+      return [];
+
+    const checker = this.#context.compilerFactory.documentRegistry.checker;
+    const directRefs: ts.ReferenceEntry[] = [{
+      fileName: sourceFilePath,
+      textSpan: { start: defaultKeyword.getStart(), length: defaultKeyword.getWidth() },
+      isWriteAccess: true,
+      isDefinition: true,
+    }];
+    const aliasSeeds: Node[] = [];
+
+    for (const refFile of this.#context.compilerFactory.getSourceFilesByDirectoryDepth()) {
+      if (refFile === sourceFile)
+        continue;
+
+      const refFilePath = refFile.getFilePath();
+      for (const handle of checker.getReferencesToSymbolInFile(refFilePath, defaultSymbol.compilerSymbol)) {
+        const refNode = handle.resolve();
+        if (refNode == null)
+          continue;
+        // an unaliased `export { default } from "./a"` forms its own alias group
+        if (refNode.parent != null && ts.isExportSpecifier(refNode.parent) && refNode.parent.propertyName == null && refNode.parent.name === refNode)
+          continue;
+        directRefs.push({
+          ...toNodeSpan(handle.path, refNode),
+          isWriteAccess: false,
+          isDefinition: false,
+        });
+      }
+
+      for (const importDecl of refFile.getImportDeclarations()) {
+        if (importDecl.getModuleSpecifierSourceFile() !== sourceFile)
+          continue;
+        const defaultImport = importDecl.getDefaultImport();
+        if (defaultImport != null)
+          aliasSeeds.push(defaultImport);
+        for (const namedImport of importDecl.getNamedImports()) {
+          if (namedImport.getNameNode().getText() === "default")
+            aliasSeeds.push(namedImport.getAliasNode() ?? namedImport.getNameNode());
+        }
+      }
+
+      for (const exportDecl of refFile.getExportDeclarations()) {
+        if (exportDecl.getModuleSpecifierSourceFile() !== sourceFile)
+          continue;
+        for (const namedExport of exportDecl.getNamedExports()) {
+          if (namedExport.getNameNode().getText() === "default")
+            aliasSeeds.push(namedExport.getAliasNode() ?? namedExport.getNameNode());
+        }
+      }
+    }
+
+    const results: ts.ReferencedSymbol[] = [{
+      definition: {
+        fileName: sourceFilePath,
+        textSpan: { start: defaultKeyword.getStart(), length: defaultKeyword.getWidth() },
+        kind: ts.ScriptElementKind.constElement,
+        name: "default",
+        displayParts: [{ text: "default", kind: "localName" }],
+        containerKind: ts.ScriptElementKind.unknown,
+        containerName: "",
+      },
+      references: directRefs,
+    }];
+
+    const seenGroups = new Set<string>();
+    const addGroupIfNew = (referencedSymbol: ts.ReferencedSymbol) => {
+      const def = referencedSymbol.definition;
+      const defPath = this.#context.fileSystemWrapper.getStandardizedAbsolutePath(def.fileName);
+      if (defPath === sourceFilePath)
+        return;
+      const key = `${defPath}:${def.textSpan.start}:${def.textSpan.length}`;
+      if (seenGroups.has(key))
+        return;
+      seenGroups.add(key);
+      results.push(referencedSymbol);
+    };
+
+    for (const seed of aliasSeeds) {
+      const entries = this.compilerObject.getReferencedSymbolsForNode(seed.compilerNode, seed.getStart());
+      for (const entry of entries)
+        addGroupIfNew(this.#toReferencedSymbol(entry));
+    }
+
+    return results;
   }
 
   /**
@@ -734,10 +854,7 @@ function toFileTextChanges(fileEdits: ts.FileTextEdits): ts.FileTextChanges {
  * nothing there is no symbol to find and the position simply has no references,
  * which is what the `typescript` package answered too.
  */
-function getReferenceLocationAtPosition(sourceFile: SourceFile, pos: number): ts.Node | undefined {
-  const token = getTouchingPropertyName(sourceFile, pos);
-  if (token == null)
-    return undefined;
+function getReferenceLocationFromToken(token: Node): ts.Node | undefined {
   if (!isReconstructedNode(token.compilerNode))
     return token.compilerNode;
   const adjusted = getAdjustedReferenceLocation(token);

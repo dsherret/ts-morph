@@ -4078,6 +4078,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       case SyntaxKind.Constructor:
       case SyntaxKind.EnumDeclaration:
       case SyntaxKind.EnumMember:
+      case SyntaxKind.ExportAssignment:
       case SyntaxKind.FunctionDeclaration:
       case SyntaxKind.FunctionExpression:
       case SyntaxKind.GetAccessor:
