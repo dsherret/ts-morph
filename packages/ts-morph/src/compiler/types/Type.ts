@@ -1,4 +1,4 @@
-import { errors, IndexKind, ObjectFlags, ts, TypeFlags, TypeFormatFlags } from "@ts-morph/common";
+import { ElementFlags, errors, IndexKind, ObjectFlags, ts, TypeFlags, TypeFormatFlags } from "@ts-morph/common";
 import { ProjectContext } from "../../ProjectContext";
 import { getNotFoundErrorMessageForNameOrFindFunction, getSymbolByNameOrFindFunction } from "../../utils";
 import { wrapStaleHandleErrors } from "../../utils/compiler/wrapStaleHandleErrors";
@@ -333,6 +333,16 @@ export class Type<TType extends ts.Type = ts.Type> {
   }
 
   /**
+   * Gets the flags for each element of the tuple (ex. required, optional, rest, or variadic).
+   *
+   * Returns an empty array if this is not a tuple type.
+   */
+  getTupleElementFlags(): ElementFlags[] {
+    const tupleTarget = this.#getTupleTargetType();
+    return tupleTarget == null ? [] : [...tupleTarget.elementFlags];
+  }
+
+  /**
    * Gets the tuple element labels, with `undefined` for unlabeled elements.
    *
    * Returns an empty array if this is not a tuple type.
@@ -657,6 +667,22 @@ export class Type<TType extends ts.Type = ts.Type> {
    */
   isTuple(): this is Type<ts.TupleType> {
     return this.#getTupleTargetType() != null;
+  }
+
+  /**
+   * Gets if this is a readonly tuple type.
+   */
+  isReadonlyTuple(): boolean {
+    const tupleTarget = this.#getTupleTargetType();
+    return tupleTarget != null && tupleTarget.readonly;
+  }
+
+  /**
+   * Gets if this is a tuple type with any rest (`...T[]`) or variadic (`...T`) elements.
+   */
+  hasTupleRestElement(): boolean {
+    const tupleTarget = this.#getTupleTargetType();
+    return tupleTarget != null && tupleTarget.elementFlags.some(f => (f & ElementFlags.Variable) !== 0);
   }
 
   /**

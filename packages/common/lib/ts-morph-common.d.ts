@@ -1317,6 +1317,7 @@ export { defaultInitialHeapSize } from "./tsgo/dist/wasm/wasi";
 export import CompilerOptions = ts.CompilerOptions;
 export import DiagnosticCategory = ts.DiagnosticCategory;
 export import EditorSettings = ts.EditorSettings;
+export import ElementFlags = ts.ElementFlags;
 export import EmitHint = ts.EmitHint;
 export type FreshableType = ts.FreshableType;
 export type ImportPhaseModifierSyntaxKind = ts.ImportPhaseModifierSyntaxKind;

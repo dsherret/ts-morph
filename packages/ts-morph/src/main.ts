@@ -5,6 +5,7 @@ export {
   CompilerOptionsContainer,
   DiagnosticCategory,
   type EditorSettings,
+  ElementFlags,
   EmitHint,
   type FileSystemHost,
   type ImportPhaseModifierSyntaxKind,
