@@ -5,6 +5,7 @@ import {
   AbstractableNodeStructure,
   BindingElementStructure,
   ClassDeclarationStructure,
+  ImportEqualsDeclarationStructure,
   JsxFragmentStructure,
   Structure,
   StructureKind,
@@ -72,6 +73,17 @@ describe("Structure", () => {
         assert<IsExact<typeof structure, JsxFragmentStructure>>(true);
       expect(Structure.isJsxFragment(structure)).to.be.true;
       expect(Structure.isJsxElement(structure)).to.be.false;
+    });
+
+    it("should identify ImportEqualsDeclaration structures", () => {
+      const structure: Structure & { kind: StructureKind } = { kind: StructureKind.ImportEquals };
+      if (Structure.isImportEquals(structure))
+        assert<IsExact<typeof structure, ImportEqualsDeclarationStructure>>(true);
+      expect(Structure.isImportEquals(structure)).to.be.true;
+      expect(Structure.isImportDeclaration(structure)).to.be.false;
+      expect(Structure.isExportable(structure)).to.be.true;
+      expect(Structure.isJSDocable(structure)).to.be.true;
+      expect(Structure.isNamed(structure)).to.be.true;
     });
   });
 });

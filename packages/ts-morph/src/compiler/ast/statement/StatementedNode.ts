@@ -1009,6 +1009,8 @@ export function StatementedNode<T extends Constructor<StatementedNodeExtensionTy
     }
 
     _insertChildren<TNode extends Node>(opts: InsertChildrenOptions) {
+      if (opts.structures.length === 0)
+        return [];
       if (isConciseArrowFunction(this))
         return insertChildrenIntoConciseArrowFunction<TNode>(this, opts);
 

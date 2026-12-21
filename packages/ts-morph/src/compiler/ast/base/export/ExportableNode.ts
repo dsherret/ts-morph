@@ -64,8 +64,12 @@ function apply<T extends Constructor<ExportableNodeExtensionType & ExportGetable
       return this;
 
       function shouldWriteAsSeparateStatement(this: Node) {
-        if (Node.isEnumDeclaration(this) || Node.isModuleDeclaration(this) || Node.isTypeAliasDeclaration(this))
+        if (
+          Node.isEnumDeclaration(this) || Node.isModuleDeclaration(this) || Node.isTypeAliasDeclaration(this)
+          || Node.isImportEqualsDeclaration(this)
+        ) {
           return true;
+        }
         if (Node.isAmbientable(this) && this.isAmbient())
           return true;
         return false;

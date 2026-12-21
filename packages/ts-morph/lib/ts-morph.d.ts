@@ -1596,6 +1596,52 @@ export interface ModuledNode {
   /** Get the module's import declarations. */
   getImportDeclarations(): ImportDeclaration[];
   /**
+   * Adds an import equals declaration.
+   * @param structure - Structure that represents the import equals declaration.
+   */
+  addImportEqualsDeclaration(structure: OptionalKind<ImportEqualsDeclarationStructure>): ImportEqualsDeclaration;
+  /**
+   * Adds import equals declarations.
+   * @param structures - Structures that represent the import equals declarations.
+   */
+  addImportEqualsDeclarations(structures: ReadonlyArray<OptionalKind<ImportEqualsDeclarationStructure>>): ImportEqualsDeclaration[];
+  /**
+   * Inserts an import equals declaration.
+   * @param index - Child index to insert at.
+   * @param structure - Structure that represents the import equals declaration.
+   */
+  insertImportEqualsDeclaration(index: number, structure: OptionalKind<ImportEqualsDeclarationStructure>): ImportEqualsDeclaration;
+  /**
+   * Inserts import equals declarations.
+   * @param index - Child index to insert at.
+   * @param structures - Structures that represent the import equals declarations to insert.
+   */
+  insertImportEqualsDeclarations(index: number, structures: ReadonlyArray<OptionalKind<ImportEqualsDeclarationStructure>>): ImportEqualsDeclaration[];
+  /**
+   * Gets the first import equals declaration that matches a name, or undefined if it doesn't exist.
+   * @param name - Name of the import equals declaration.
+   */
+  getImportEqualsDeclaration(name: string): ImportEqualsDeclaration | undefined;
+  /**
+   * Gets the first import equals declaration that matches a condition, or undefined if it doesn't exist.
+   * @param condition - Condition to get the import equals declaration by.
+   */
+  getImportEqualsDeclaration(condition: (declaration: ImportEqualsDeclaration) => boolean): ImportEqualsDeclaration | undefined;
+  /**
+   * Gets the first import equals declaration that matches a name, or throws if it doesn't exist.
+   * @param name - Name of the import equals declaration.
+   * @param message - Optional error message.
+   */
+  getImportEqualsDeclarationOrThrow(name: string, message?: string | (() => string)): ImportEqualsDeclaration;
+  /**
+   * Gets the first import equals declaration that matches a condition, or throws if it doesn't exist.
+   * @param condition - Condition to get the import equals declaration by.
+   * @param message - Optional error message.
+   */
+  getImportEqualsDeclarationOrThrow(condition: (declaration: ImportEqualsDeclaration) => boolean, message?: string | (() => string)): ImportEqualsDeclaration;
+  /** Gets the module's import equals declarations. */
+  getImportEqualsDeclarations(): ImportEqualsDeclaration[];
+  /**
    * Add export declarations.
    * @param structure - Structure that represents the export.
    */
@@ -8328,6 +8374,11 @@ export declare class ImportEqualsDeclaration extends ImportEqualsDeclarationBase
   setIsTypeOnly(value: boolean): this;
   /** Gets the module reference of the import equals declaration. */
   getModuleReference(): ModuleReference;
+  /**
+   * Sets the module reference.
+   * @param textOrWriterFunction - Text or writer function to set the module reference with.
+   */
+  setModuleReference(textOrWriterFunction: string | WriterFunction): this;
   /** Gets if the external module reference is relative. */
   isExternalModuleReferenceRelative(): boolean;
   /**
@@ -8344,6 +8395,13 @@ export declare class ImportEqualsDeclaration extends ImportEqualsDeclarationBase
   getExternalModuleReferenceSourceFileOrThrow(message?: string | (() => string)): SourceFile;
   /** Gets the source file referenced in the external module reference or returns undefined if it doesn't exist. */
   getExternalModuleReferenceSourceFile(): SourceFile | undefined;
+  /**
+   * Sets the node from a structure.
+   * @param structure - Structure to set the node with.
+   */
+  set(structure: Partial<ImportEqualsDeclarationStructure>): this;
+  /** Gets the structure equivalent to this node. */
+  getStructure(): ImportEqualsDeclarationStructure;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.ImportEqualsDeclaration>;
   /** @inheritdoc **/
@@ -12469,7 +12527,7 @@ export declare class ManipulationSettingsContainer extends SettingsContainer<Man
   set(settings: Partial<ManipulationSettings>): void;
 }
 
-export type StatementStructures = ClassDeclarationStructure | EnumDeclarationStructure | FunctionDeclarationStructure | InterfaceDeclarationStructure | ModuleDeclarationStructure | TypeAliasDeclarationStructure | ImportDeclarationStructure | ExportDeclarationStructure | ExportAssignmentStructure | VariableStatementStructure;
+export type StatementStructures = ClassDeclarationStructure | EnumDeclarationStructure | FunctionDeclarationStructure | InterfaceDeclarationStructure | ModuleDeclarationStructure | TypeAliasDeclarationStructure | ImportDeclarationStructure | ImportEqualsDeclarationStructure | ExportDeclarationStructure | ExportAssignmentStructure | VariableStatementStructure;
 export type ClassMemberStructures = ConstructorDeclarationStructure | GetAccessorDeclarationStructure | SetAccessorDeclarationStructure | MethodDeclarationStructure | PropertyDeclarationStructure | ClassStaticBlockDeclarationStructure | IndexSignatureDeclarationStructure;
 export type TypeElementMemberStructures = CallSignatureDeclarationStructure | ConstructSignatureDeclarationStructure | IndexSignatureDeclarationStructure | MethodSignatureStructure | PropertySignatureStructure;
 export type InterfaceMemberStructures = TypeElementMemberStructures;
@@ -12938,6 +12996,14 @@ interface ImportDeclarationSpecificStructure extends KindedStructure<StructureKi
   attributes?: OptionalKind<ImportAttributeStructure>[] | undefined;
 }
 
+export interface ImportEqualsDeclarationStructure extends Structure, ImportEqualsDeclarationSpecificStructure, NamedNodeStructure, JSDocableNodeStructure, ExportableNodeStructure {
+}
+
+interface ImportEqualsDeclarationSpecificStructure extends KindedStructure<StructureKind.ImportEquals> {
+  isTypeOnly?: boolean;
+  moduleReference: string | WriterFunction;
+}
+
 export interface ImportSpecifierStructure extends Structure, ImportSpecifierSpecificStructure {
 }
 
@@ -13101,6 +13167,8 @@ export declare const Structure: {
       readonly isImportAttributeNamed: <T>(structure: T) => structure is T & ImportAttributeNamedNodeStructure;
       /** Gets if the provided structure is a ImportDeclarationStructure. */
       readonly isImportDeclaration: (structure: unknown) => structure is ImportDeclarationStructure;
+      /** Gets if the provided structure is a ImportEqualsDeclarationStructure. */
+      readonly isImportEquals: (structure: unknown) => structure is ImportEqualsDeclarationStructure;
       /** Gets if the provided structure is a ImportSpecifierStructure. */
       readonly isImportSpecifier: (structure: unknown) => structure is ImportSpecifierStructure;
       /** Gets if the provided structure is a IndexSignatureDeclarationStructure. */
@@ -13225,7 +13293,8 @@ export declare enum StructureKind {
   BindingElement = 42,
   CaseClause = 43,
   DefaultClause = 44,
-  JsxFragment = 45
+  JsxFragment = 45,
+  ImportEquals = 46
 }
 
 export interface TypeAliasDeclarationStructure extends Structure, TypeAliasDeclarationSpecificStructure, NamedNodeStructure, TypedNodeStructure, TypeParameteredNodeStructure, JSDocableNodeStructure, AmbientableNodeStructure, ExportableNodeStructure {

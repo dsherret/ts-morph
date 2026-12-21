@@ -82,6 +82,9 @@ function printStructureByKind(writer: CodeBlockWriter, factory: StructurePrinter
     case StructureKind.ImportDeclaration:
       factory.forImportDeclaration().printText(writer, structure);
       break;
+    case StructureKind.ImportEquals:
+      factory.forImportEqualsDeclaration().printText(writer, structure);
+      break;
     case StructureKind.ExportDeclaration:
       factory.forExportDeclaration().printText(writer, structure);
       break;

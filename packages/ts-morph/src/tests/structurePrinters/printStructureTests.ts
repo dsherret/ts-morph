@@ -68,6 +68,38 @@ describe("printStructure", () => {
     expect(result).to.equal(`import { Bar, Baz } from "./foo";`);
   });
 
+  it("should print an import equals declaration", () => {
+    expect(printStructure({
+      kind: StructureKind.ImportEquals,
+      name: "foo",
+      moduleReference: `require("./foo")`,
+    })).to.equal(`import foo = require("./foo");`);
+
+    expect(printStructure({
+      kind: StructureKind.ImportEquals,
+      docs: [{ description: "Doc" }],
+      isExported: true,
+      isTypeOnly: true,
+      name: "Bar",
+      moduleReference: "Namespace.Bar",
+    })).to.equal("/** Doc */\nexport import type Bar = Namespace.Bar;");
+
+    expect(printStructure({
+      kind: StructureKind.ImportEquals,
+      name: "foo",
+      moduleReference: writer => writer.write("require(").quote("./foo").write(")"),
+    }, { useSingleQuote: true })).to.equal(`import foo = require('./foo');`);
+
+    expect(() =>
+      printStructure({
+        kind: StructureKind.ImportEquals,
+        name: "foo",
+        moduleReference: "A.B",
+        isDefaultExport: true,
+      })
+    ).to.throw(errors.InvalidOperationError, "An import equals declaration cannot have a default export modifier.");
+  });
+
   it("should print a deferred import declaration", () => {
     const result = printStructure({
       kind: StructureKind.ImportDeclaration,
@@ -152,10 +184,11 @@ describe("printStructure", () => {
       kind: StructureKind.SourceFile,
       statements: [
         { kind: StructureKind.ImportDeclaration, moduleSpecifier: "./foo", defaultImport: "Foo" },
+        { kind: StructureKind.ImportEquals, name: "bar", moduleReference: `require("./bar")` },
         { kind: StructureKind.Class, name: "MyClass" },
       ],
     });
-    expect(result).to.equal(`import Foo from "./foo";\n\nclass MyClass {\n}\n`);
+    expect(result).to.equal(`import Foo from "./foo";\nimport bar = require("./bar");\n\nclass MyClass {\n}\n`);
   });
 
   it("should print a decorator", () => {

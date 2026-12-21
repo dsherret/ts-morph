@@ -372,6 +372,10 @@ describe("Node", () => {
         .filter(n => Node.hasStructure(n) && n.getStructure().kind == null)
         .map(n => n.getKindName());
       expect(kindNames).to.deep.equal([]);
+
+      const importEquals = sourceFile.getImportEqualsDeclarationOrThrow("x");
+      expect(Node.hasStructure(importEquals)).to.be.true;
+      expect(importEquals.getStructure().kind).to.equal(StructureKind.ImportEquals);
     });
   });
 

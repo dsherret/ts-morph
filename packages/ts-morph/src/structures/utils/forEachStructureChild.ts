@@ -12,7 +12,7 @@ import { FunctionDeclarationStructure, FunctionLikeDeclarationStructure, Functio
 import { InterfaceDeclarationStructure, CallSignatureDeclarationStructure, ConstructSignatureDeclarationStructure, MethodSignatureStructure,
     IndexSignatureDeclarationStructure, PropertySignatureStructure } from "../interface";
 import { JsxElementStructure, JsxSelfClosingElementStructure, JsxAttributedNodeStructure, JsxFragmentStructure } from "../jsx";
-import { ExportAssignmentStructure, ExportDeclarationStructure, ExportSpecifierStructure, ImportDeclarationStructure, ModuleDeclarationStructure, SourceFileStructure } from "../module";
+import { ExportAssignmentStructure, ExportDeclarationStructure, ExportSpecifierStructure, ImportDeclarationStructure, ImportEqualsDeclarationStructure, ModuleDeclarationStructure, SourceFileStructure } from "../module";
 import { VariableStatementStructure, StatementedNodeStructure, VariableDeclarationStructure, CaseClauseStructure, DefaultClauseStructure } from "../statement";
 import { TypeAliasDeclarationStructure } from "../type";
 import { OptionalKind } from "../types";
@@ -77,6 +77,8 @@ export function forEachStructureChild<TStructure>(structure: Structures | Readon
       return forGetAccessorDeclaration(structure, callback);
     case StructureKind.ImportDeclaration:
       return forImportDeclaration(structure, callback);
+    case StructureKind.ImportEquals:
+      return forImportEqualsDeclaration(structure, callback);
     case StructureKind.IndexSignature:
       return forIndexSignatureDeclaration(structure, callback);
     case StructureKind.Interface:
@@ -277,6 +279,11 @@ function forImportDeclaration<TStructure>(structure: ImportDeclarationStructure,
   return forJSDocableNode(structure, callback)
     || forAllIfStructure(structure.namedImports, callback, StructureKind.ImportSpecifier)
     || forAll(structure.attributes, callback, StructureKind.ImportAttribute);
+}
+
+/** @generated */
+function forImportEqualsDeclaration<TStructure>(structure: ImportEqualsDeclarationStructure, callback: (structure: Structures) => TStructure | void): TStructure | undefined {
+  return forJSDocableNode(structure, callback);
 }
 
 /** @generated */

@@ -1,6 +1,6 @@
 import { errors, nameof } from "@ts-morph/common";
 import { expect } from "chai";
-import { ClassDeclaration, ExportableNode, FunctionDeclaration, ModuleDeclaration } from "../../../../../compiler";
+import { ClassDeclaration, ExportableNode, FunctionDeclaration, ImportEqualsDeclaration, ModuleDeclaration } from "../../../../../compiler";
 import { ExportableNodeStructure } from "../../../../../structures";
 import { getInfoFromText } from "../../../testHelpers";
 
@@ -41,6 +41,16 @@ describe("ExportableNode", () => {
         doTest("type Identifier = string;", true, "type Identifier = string;\n\nexport default Identifier;");
       });
 
+      it("should set import equals declarations on a new line", () => {
+        const { sourceFile, firstChild } = getInfoFromText<ImportEqualsDeclaration>("import Identifier = Namespace.Test;");
+        firstChild.setIsDefaultExport(true);
+        expect(sourceFile.getText()).to.equal("import Identifier = Namespace.Test;\n\nexport default Identifier;");
+        expect(firstChild.isDefaultExport()).to.equal(true);
+        // setting again should be idempotent
+        firstChild.setIsDefaultExport(true);
+        expect(sourceFile.getText()).to.equal("import Identifier = Namespace.Test;\n\nexport default Identifier;");
+      });
+
       it("should throw an error if setting as a default export within a namespace", () => {
         const { firstChild } = getInfoFromText<ModuleDeclaration>("namespace Identifier { class Identifier {} }");
         const innerChild = firstChild.getClasses()[0];
@@ -61,6 +71,14 @@ describe("ExportableNode", () => {
 
       it("should do nothing if already not the default export", () => {
         doTest("export class Identifier {}\nexport default class Identifier2 {}", false, "export class Identifier {}\nexport default class Identifier2 {}");
+      });
+
+      it("should remove the separate default export for an import equals declaration", () => {
+        const { sourceFile, firstChild } = getInfoFromText<ImportEqualsDeclaration>("import Identifier = Namespace.Test;\n\nexport default Identifier;");
+        expect(firstChild.isDefaultExport()).to.equal(true);
+        firstChild.setIsDefaultExport(false);
+        expect(sourceFile.getText()).to.equal("import Identifier = Namespace.Test;");
+        expect(firstChild.isDefaultExport()).to.equal(false);
       });
     });
   });
