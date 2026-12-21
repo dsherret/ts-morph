@@ -1,6 +1,8 @@
-import { ts } from "@ts-morph/common";
+import { errors, ts } from "@ts-morph/common";
 import { replaceNodeText } from "../../../manipulation";
 import { LiteralExpression } from "../expression";
+
+const SLASH_CHAR_CODE = 47;
 
 export const RegularExpressionLiteralBase = LiteralExpression;
 export class RegularExpressionLiteral extends RegularExpressionLiteralBase<ts.RegularExpressionLiteral> {
@@ -8,10 +10,11 @@ export class RegularExpressionLiteral extends RegularExpressionLiteralBase<ts.Re
    * Gets the literal value.
    */
   getLiteralValue(): RegExp {
-    const pattern = /^\/(.*)\/([^\/]*)$/;
     const text = this.compilerNode.text;
-    const matches = pattern.exec(text)!;
-    return new RegExp(matches[1], matches[2]);
+    const lastSlashIndex = text.lastIndexOf("/");
+    if (lastSlashIndex <= 0 || text.charCodeAt(0) !== SLASH_CHAR_CODE)
+      throw new errors.InvalidOperationError(`Invalid regular expression literal text: ${text}`);
+    return new RegExp(text.substring(1, lastSlashIndex), text.substring(lastSlashIndex + 1));
   }
 
   /**

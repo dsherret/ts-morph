@@ -6,6 +6,7 @@ import { ChildOrderableNode, ModifierableNode, NamedNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
+import { isWhitespaceCharCode } from "../general/helpers/whitespaceHelpers";
 import { TypeNode } from "./TypeNode";
 
 /** Variance of the type parameter. */
@@ -218,6 +219,8 @@ export class TypeParameterDeclaration extends TypeParameterDeclarationBase<ts.Ty
   }
 }
 
+const SLASH_CHAR_CODE = 47;
+
 function removeConstraintOrDefault(nodeToRemove: Node | undefined, siblingKind: SyntaxKind) {
   if (nodeToRemove == null)
     return;
@@ -246,13 +249,19 @@ function removeKeepingTrailingComma(toRemove: TypeParameterDeclaration, remainin
       });
     }
     const comma = toRemove.getNextSiblingIfKindOrThrow(SyntaxKind.CommaToken);
-    const textAfterComma = toRemove._sourceFile.getFullText().substring(comma.getEnd()).trimStart();
+    const fullText = toRemove._sourceFile.getFullText();
+    let pos = comma.getEnd();
+    while (pos < fullText.length && isWhitespaceCharCode(fullText.charCodeAt(pos)))
+      pos++;
+    const startsWithLineComment = pos + 1 < fullText.length
+      && fullText.charCodeAt(pos) === SLASH_CHAR_CODE
+      && fullText.charCodeAt(pos + 1) === SLASH_CHAR_CODE;
     removeChildren({
       children: [toRemove, comma],
       removeFollowingSpaces: true,
       removeFollowingNewLines: true,
       // `<//` scans as a jsx closing tag
-      replaceTrivia: textAfterComma.startsWith("//") ? " " : "",
+      replaceTrivia: startsWithLineComment ? " " : "",
     });
     return;
   }

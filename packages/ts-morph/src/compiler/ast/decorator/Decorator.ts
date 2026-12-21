@@ -6,6 +6,7 @@ import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common/Node";
 import { CallExpression, Expression, LeftHandSideExpressionedNode } from "../expression";
+import { getCompilerNodeText } from "../name/helpers/compilerNodeNameHelpers";
 import { TypeNode } from "../type";
 
 export const DecoratorBase = LeftHandSideExpressionedNode(Node);
@@ -14,53 +15,51 @@ export class Decorator extends DecoratorBase<ts.Decorator> {
    * Gets the decorator name.
    */
   getName() {
-    return this.getNameNode().getText();
+    const innerExpr = this.#getInnerCompilerExpression();
+    const targetExpr = ts.isCallExpression(innerExpr) ? innerExpr.expression : innerExpr;
+    const nameExpr = ts.isPropertyAccessExpression(targetExpr) ? targetExpr.name : targetExpr;
+    if (!ts.isIdentifier(nameExpr)) {
+      throw new errors.NotImplementedError(
+        `Expected the decorator expression '${getCompilerNodeText(nameExpr, this._sourceFile.compilerNode)}' to be an identifier. `
+          + `Please deal directly with 'getExpression()' on the decorator to handle more complex scenarios.`,
+      );
+    }
+    return nameExpr.text;
   }
 
   /**
    * Gets the name node of the decorator.
    */
   getNameNode() {
-    const callExpression = this.getCallExpression();
-    if (callExpression)
-      return getIdentifierFromName(callExpression.getExpression());
-    else
-      return getIdentifierFromName(this._getInnerExpression());
-
-    function getIdentifierFromName(expression: Expression) {
-      const identifier = getNameFromExpression(expression);
-      if (!Node.isIdentifier(identifier)) {
-        throw new errors.NotImplementedError(
-          `Expected the decorator expression '${identifier.getText()}' to be an identifier. `
-            + `Please deal directly with 'getExpression()' on the decorator to handle more complex scenarios.`,
-        );
-      }
-      return identifier;
+    const innerExpr = this.#getInnerCompilerExpression();
+    const targetExpr = ts.isCallExpression(innerExpr) ? innerExpr.expression : innerExpr;
+    const nameExpr = ts.isPropertyAccessExpression(targetExpr) ? targetExpr.name : targetExpr;
+    if (!ts.isIdentifier(nameExpr)) {
+      throw new errors.NotImplementedError(
+        `Expected the decorator expression '${getCompilerNodeText(nameExpr, this._sourceFile.compilerNode)}' to be an identifier. `
+          + `Please deal directly with 'getExpression()' on the decorator to handle more complex scenarios.`,
+      );
     }
-
-    function getNameFromExpression(expression: Expression): Node {
-      if (Node.isPropertyAccessExpression(expression))
-        return expression.getNameNode();
-      return expression;
-    }
+    return this._getNodeFromCompilerNode(nameExpr);
   }
 
   /**
    * Gets the full decorator name.
    */
   getFullName() {
-    const sourceFile = this.getSourceFile();
-    if (this.isDecoratorFactory())
-      return this.getCallExpression()!.getExpression().getText();
+    const sourceFile = this._sourceFile.compilerNode;
+    const innerExpr = this.#getInnerCompilerExpression();
+    if (ts.isCallExpression(innerExpr))
+      return getCompilerNodeText(innerExpr.expression, sourceFile);
 
-    return this.compilerNode.expression.getText(sourceFile.compilerNode);
+    return this.compilerNode.expression.getText(sourceFile);
   }
 
   /**
    * Gets if the decorator is a decorator factory.
    */
   isDecoratorFactory() {
-    return Node.isCallExpression(this._getInnerExpression());
+    return ts.isCallExpression(this.#getInnerCompilerExpression());
   }
 
   /**
@@ -119,22 +118,26 @@ export class Decorator extends DecoratorBase<ts.Decorator> {
    * Gets the call expression if a decorator factory.
    */
   getCallExpression(): CallExpression | undefined {
-    const expression = this._getInnerExpression();
-    return Node.isCallExpression(expression) ? expression : undefined;
+    const expression = this.#getInnerCompilerExpression();
+    return ts.isCallExpression(expression) ? this._getNodeFromCompilerNode(expression) : undefined;
   }
 
   /**
    * Gets the decorator's arguments from its call expression.
    */
   getArguments(): Node[] {
-    return this.getCallExpression()?.getArguments() ?? [];
+    const expression = this.#getInnerCompilerExpression();
+    return ts.isCallExpression(expression) ? expression.arguments.map(a => this._getNodeFromCompilerNode(a)) : [];
   }
 
   /**
    * Gets the decorator's type arguments from its call expression.
    */
   getTypeArguments(): TypeNode[] {
-    return this.getCallExpression()?.getTypeArguments() ?? [];
+    const expression = this.#getInnerCompilerExpression();
+    return ts.isCallExpression(expression) && expression.typeArguments != null
+      ? expression.typeArguments.map(a => this._getNodeFromCompilerNode(a))
+      : [];
   }
 
   /**
@@ -203,7 +206,9 @@ export class Decorator extends DecoratorBase<ts.Decorator> {
    * @param argumentTexts - Argument texts.
    */
   addArguments(argumentTexts: ReadonlyArray<string | WriterFunction> | WriterFunction) {
-    return this.insertArguments(this.getArguments().length, argumentTexts);
+    const innerExpr = this.#getInnerCompilerExpression();
+    const count = ts.isCallExpression(innerExpr) ? innerExpr.arguments.length : 0;
+    return this.insertArguments(count, argumentTexts);
   }
 
   /**
@@ -264,13 +269,6 @@ export class Decorator extends DecoratorBase<ts.Decorator> {
     }
   }
 
-  private _getInnerExpression() {
-    let expr: Expression = this.getExpression();
-    while (Node.isParenthesizedExpression(expr))
-      expr = expr.getExpression();
-    return expr;
-  }
-
   /**
    * Sets the node from a structure.
    * @param structure - Structure to set the node with.
@@ -282,12 +280,14 @@ export class Decorator extends DecoratorBase<ts.Decorator> {
       this.getNameNode().replaceWithText(structure.name);
     if (structure.arguments != null) {
       this.setIsDecoratorFactory(true);
-      this.getArguments().map(a => this.removeArgument(a));
+      for (const a of this.getArguments())
+        this.removeArgument(a);
       this.addArguments(structure.arguments);
     }
     if (structure.typeArguments != null && structure.typeArguments.length > 0) {
       this.setIsDecoratorFactory(true);
-      this.getTypeArguments().map(a => this.removeTypeArgument(a));
+      for (const a of this.getTypeArguments())
+        this.removeTypeArgument(a);
       this.addTypeArguments(structure.typeArguments);
     }
 
@@ -298,12 +298,25 @@ export class Decorator extends DecoratorBase<ts.Decorator> {
    * Gets the structure equivalent to this node.
    */
   getStructure(): DecoratorStructure {
-    const isDecoratorFactory = this.isDecoratorFactory();
+    const innerExpr = this.#getInnerCompilerExpression();
+    const isDecoratorFactory = ts.isCallExpression(innerExpr);
+    const sourceFile = this._sourceFile.compilerNode;
     return callBaseGetStructure<DecoratorSpecificStructure>(DecoratorBase.prototype, this, {
       kind: StructureKind.Decorator,
       name: this.getName(),
-      arguments: isDecoratorFactory ? this.getArguments().map(arg => arg.getText()) : undefined,
-      typeArguments: isDecoratorFactory ? this.getTypeArguments().map(arg => arg.getText()) : undefined,
+      arguments: isDecoratorFactory ? innerExpr.arguments.map(arg => getCompilerNodeText(arg, sourceFile)) : undefined,
+      typeArguments: isDecoratorFactory ? (innerExpr.typeArguments?.map(arg => getCompilerNodeText(arg, sourceFile)) ?? []) : undefined,
     }) as DecoratorStructure;
+  }
+
+  #getInnerCompilerExpression() {
+    let expr: ts.Expression = this.compilerNode.expression;
+    while (ts.isParenthesizedExpression(expr))
+      expr = expr.expression;
+    return expr;
+  }
+
+  private _getInnerExpression(): Expression {
+    return this._getNodeFromCompilerNode(this.#getInnerCompilerExpression());
   }
 }

@@ -9,6 +9,7 @@ import { Node } from "../../common";
 import { CompilerNodeToWrappedType } from "../../CompilerNodeToWrappedType";
 import { StringLiteral } from "../../literal";
 import { Identifier } from "../../name";
+import { getCompilerNodeText } from "../../name/helpers/compilerNodeNameHelpers";
 
 export type ImportOrExportSpecifierBaseExtensionType<TAliasCompilerNode extends ts.ModuleExportName = ts.ModuleExportName> = Node<
   ts.Node & {
@@ -97,11 +98,7 @@ export function ImportOrExportSpecifierBase<
     }
 
     getName() {
-      const nameNode = this.getNameNode();
-      if (nameNode.getKind() === SyntaxKind.StringLiteral)
-        return (nameNode as StringLiteral).getLiteralText();
-      else
-        return nameNode.getText();
+      return (this.compilerNode.propertyName ?? this.compilerNode.name).text;
     }
 
     getNameNode() {
@@ -176,13 +173,9 @@ export function ImportOrExportSpecifierBase<
     }
 
     getAlias() {
-      const aliasNode = this.getAliasNode();
-      if (aliasNode == null)
+      if (this.compilerNode.propertyName == null)
         return undefined;
-      if (aliasNode.getKind() === SyntaxKind.StringLiteral)
-        return (aliasNode as StringLiteral).getLiteralText();
-      else
-        return aliasNode.getText();
+      return this.compilerNode.name.text;
     }
 
     getAliasOrThrow(message?: string | (() => string)) {
@@ -246,9 +239,11 @@ export function ImportOrExportSpecifierBase<
     }
 
     getStructure() {
-      const alias = this.getAliasNode();
+      const alias = this.compilerNode.propertyName != null
+        ? getCompilerNodeText(this.compilerNode.name, this._sourceFile.compilerNode)
+        : undefined;
       return callBaseGetStructure<Pick<ImportOrExportSpecifierCommonStructure, "alias" | "isTypeOnly">>(Base.prototype, this, {
-        alias: alias ? alias.getText() : undefined,
+        alias,
         isTypeOnly: this.isTypeOnly(),
       });
     }

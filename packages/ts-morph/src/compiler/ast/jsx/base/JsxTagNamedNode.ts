@@ -5,6 +5,7 @@ import { JsxTagNameExpression } from "../../aliases";
 import { callBaseGetStructure } from "../../callBaseGetStructure";
 import { callBaseSet } from "../../callBaseSet";
 import { Node } from "../../common";
+import { getCompilerNodeText } from "../../name/helpers/compilerNodeNameHelpers";
 
 export type JsxTagNamedNodeExtensionType = Node<ts.Node & { tagName: ts.JsxTagNameExpression }>;
 
@@ -27,7 +28,7 @@ export interface JsxTagNamedNode {
 export function JsxTagNamedNode<T extends Constructor<JsxTagNamedNodeExtensionType>>(Base: T): Constructor<JsxTagNamedNode> & T {
   return class extends Base implements JsxTagNamedNode {
     getTagName() {
-      return this.getTagNameNode().getText();
+      return getCompilerNodeText(this.compilerNode.tagName, this._sourceFile.compilerNode);
     }
 
     setTagName(name: string) {

@@ -22,8 +22,10 @@ export class SwitchStatement extends SwitchStatementBase<ts.SwitchStatement> {
    * Gets the switch statement's case block's clauses.
    */
   getClauses(): CaseOrDefaultClause[] {
-    // convenience method
-    return this.getCaseBlock().getClauses();
+    const clauses = this.compilerNode.caseBlock.clauses;
+    if (clauses == null || clauses.length === 0)
+      return [];
+    return clauses.map(s => this._getNodeFromCompilerNode(s));
   }
 
   /**

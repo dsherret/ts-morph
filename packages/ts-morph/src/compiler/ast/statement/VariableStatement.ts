@@ -24,14 +24,24 @@ export class VariableStatement extends VariableStatementBase<ts.VariableStatemen
    * Get the variable declarations.
    */
   getDeclarations(): VariableDeclaration[] {
-    return this.getDeclarationList().getDeclarations();
+    return this.compilerNode.declarationList.declarations.map(d => this._getNodeFromCompilerNode(d));
   }
 
   /**
    * Gets the variable declaration kind.
    */
   getDeclarationKind(): VariableDeclarationKind {
-    return this.getDeclarationList().getDeclarationKind();
+    const nodeFlags = this.compilerNode.declarationList.flags;
+    if (nodeFlags & ts.NodeFlags.Let)
+      return VariableDeclarationKind.Let;
+    else if ((nodeFlags & ts.NodeFlags.AwaitUsing) === ts.NodeFlags.AwaitUsing)
+      return VariableDeclarationKind.AwaitUsing;
+    else if ((nodeFlags & ts.NodeFlags.Using) === ts.NodeFlags.Using)
+      return VariableDeclarationKind.Using;
+    else if (nodeFlags & ts.NodeFlags.Const)
+      return VariableDeclarationKind.Const;
+    else
+      return VariableDeclarationKind.Var;
   }
 
   /**

@@ -18,7 +18,7 @@ export class JSDocTag<NodeType extends ts.JSDocTag = ts.JSDocTag> extends JSDocT
    * Gets the tag's name as a string (ex. returns `"param"` for `&#64;param`).
    */
   getTagName() {
-    return this.getTagNameNode().getText();
+    return this.compilerNode.tagName.text;
   }
 
   /**
@@ -60,11 +60,11 @@ export class JSDocTag<NodeType extends ts.JSDocTag = ts.JSDocTag> extends JSDocT
   remove() {
     const enclosingJsDoc = getEnclosingJsDoc(this);
     const jsDocBodyStart = enclosingJsDoc.getStart() + 3; // +3 for slash star star
-    const nextJsDocTag = getNextJsDocTag(this);
+    const nextJsDocTag = getNextCompilerJsDocTag(this.compilerNode);
     const isLastJsDoc = nextJsDocTag == null;
     const removalStart = Math.max(jsDocBodyStart, getPreviousNonWhiteSpacePos(this, this.getStart()));
     const removalEnd = nextJsDocTag != null
-      ? nextJsDocTag.getStart()
+      ? nextJsDocTag.getStart(this._sourceFile.compilerNode)
       : enclosingJsDoc.getEnd() - 2; // -2 for star slash
 
     insertIntoParentTextRange({
@@ -152,11 +152,11 @@ export class JSDocTag<NodeType extends ts.JSDocTag = ts.JSDocTag> extends JSDocT
 }
 
 function getText(jsDocTag: JSDocTag) {
-  const text = jsDocTag.getSourceFile().getFullText();
-  const nameEnd = jsDocTag.getTagNameNode().getEnd();
+  const text = jsDocTag._sourceFile.getFullText();
+  const nameEnd = jsDocTag.compilerNode.tagName.end;
   const tagEnd = getTagEnd(jsDocTag);
   const startPos = Math.min(text.charCodeAt(nameEnd) === CharCodes.SPACE ? nameEnd + 1 : nameEnd, tagEnd);
-  return getTextWithoutStars(text.substring(startPos, tagEnd));
+  return getTextWithoutStars(text, startPos, tagEnd);
 }
 
 function getTagEnd(jsDocTag: JSDocTag) {
@@ -165,47 +165,85 @@ function getTagEnd(jsDocTag: JSDocTag) {
 
 function getNextTagStartOrDocEnd(jsDocTag: JSDocTag) {
   // JSDocTag#getEnd() is inconsistent (TS issue #35455)
-  const nextJsDocTag = getNextJsDocTag(jsDocTag);
+  const nextJsDocTag = getNextCompilerJsDocTag(jsDocTag.compilerNode);
 
-  return nextJsDocTag != null
-    ? nextJsDocTag.getStart()
-    : getEnclosingJsDoc(jsDocTag).getEnd() - 2; // -2 for star slash
+  if (nextJsDocTag != null)
+    return nextJsDocTag.getStart(jsDocTag._sourceFile.compilerNode);
+
+  const enclosingJsDoc = getEnclosingCompilerJsDoc(jsDocTag);
+  return enclosingJsDoc.end - 2; // -2 for star slash
 }
 
-function getNextJsDocTag(jsDocTag: JSDocTag): JSDocTag | undefined {
-  let current: Node = jsDocTag;
+function getNextCompilerJsDocTag(jsDocTag: ts.JSDocTag): ts.JSDocTag | undefined {
+  let current: ts.Node = jsDocTag;
   while (true) {
-    const parent = current.getParent();
+    const parent = current.parent;
     if (parent == null)
       return undefined;
 
-    const siblingTags = getDirectChildJsDocTags(parent);
-    if (siblingTags != null) {
-      const thisIndex = siblingTags.indexOf(current as JSDocTag);
-      if (thisIndex !== -1 && thisIndex + 1 < siblingTags.length)
-        return siblingTags[thisIndex + 1];
-    }
+    const nextTag = getNextDirectChildCompilerJsDocTag(parent, current);
+    if (nextTag != null)
+      return nextTag;
 
-    if (Node.isJSDoc(parent))
+    if (ts.isJSDoc(parent))
       return undefined;
 
     current = parent;
   }
 }
 
-function getDirectChildJsDocTags(node: Node): JSDocTag[] | undefined {
-  if (Node.isJSDoc(node))
-    return node.getTags();
-  if (Node.isJSDocTypeLiteral(node))
-    return node.getPropertyTags();
-  if (Node.isJSDocSignature(node)) {
-    const returnTag = node.getReturnTag();
-    const tags: JSDocTag[] = [...node.getTypeParameters(), ...node.getParameters()];
-    if (returnTag != null)
-      tags.push(returnTag);
-    return tags;
+function getNextDirectChildCompilerJsDocTag(parent: ts.Node, current: ts.Node): ts.JSDocTag | undefined {
+  if (ts.isJSDoc(parent)) {
+    const tags = parent.tags;
+    if (tags != null) {
+      const idx = tags.indexOf(current as ts.JSDocTag);
+      if (idx !== -1 && idx + 1 < tags.length)
+        return tags[idx + 1];
+    }
+    return undefined;
+  }
+  if (ts.isJSDocTypeLiteral(parent)) {
+    const tags = parent.jsDocPropertyTags;
+    if (tags != null) {
+      const idx = tags.indexOf(current as ts.JSDocPropertyLikeTag);
+      if (idx !== -1 && idx + 1 < tags.length)
+        return tags[idx + 1];
+    }
+    return undefined;
+  }
+  if (ts.isJSDocSignature(parent)) {
+    const typeParams = parent.typeParameters;
+    const params = parent.parameters;
+    const returnTag = parent.type;
+    if (typeParams != null) {
+      const idx = typeParams.indexOf(current as ts.JSDocTemplateTag);
+      if (idx !== -1) {
+        if (idx + 1 < typeParams.length)
+          return typeParams[idx + 1];
+        if (params.length > 0)
+          return params[0];
+        return returnTag;
+      }
+    }
+    const paramIdx = params.indexOf(current as ts.JSDocParameterTag);
+    if (paramIdx !== -1) {
+      if (paramIdx + 1 < params.length)
+        return params[paramIdx + 1];
+      return returnTag;
+    }
+    return undefined;
   }
   return undefined;
+}
+
+function getEnclosingCompilerJsDoc(jsDocTag: JSDocTag): ts.JSDoc {
+  let current: ts.Node | undefined = jsDocTag.compilerNode.parent;
+  while (current != null) {
+    if (ts.isJSDoc(current))
+      return current;
+    current = current.parent;
+  }
+  return jsDocTag.getFirstAncestorByKindOrThrow(SyntaxKind.JSDoc).compilerNode;
 }
 
 function getEnclosingJsDoc(jsDocTag: JSDocTag) {
@@ -213,14 +251,15 @@ function getEnclosingJsDoc(jsDocTag: JSDocTag) {
 }
 
 function getAncestorsUpToJsDoc(jsDocTag: JSDocTag, enclosingJsDoc: Node): ReadonlySet<ts.Node> | undefined {
-  let ancestor = jsDocTag.getParent();
-  if (ancestor == null || ancestor === enclosingJsDoc)
+  const enclosingCompilerNode = enclosingJsDoc.compilerNode;
+  let ancestor: ts.Node | undefined = jsDocTag.compilerNode.parent;
+  if (ancestor == null || ancestor === enclosingCompilerNode)
     return undefined;
 
   const ancestors = new Set<ts.Node>();
-  while (ancestor != null && ancestor !== enclosingJsDoc) {
-    ancestors.add(ancestor.compilerNode);
-    ancestor = ancestor.getParent();
+  while (ancestor != null && ancestor !== enclosingCompilerNode) {
+    ancestors.add(ancestor);
+    ancestor = ancestor.parent;
   }
   return ancestors;
 }

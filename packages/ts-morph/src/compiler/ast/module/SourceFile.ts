@@ -12,6 +12,7 @@ import {
   ScriptTarget,
   StandardizedFilePath,
   StringUtils,
+  SyntaxKind,
   ts,
 } from "@ts-morph/common";
 import { Directory } from "../../../fileSystem";
@@ -77,8 +78,9 @@ export const SourceFileBase: Constructor<ModuledNode> & Constructor<StatementedN
 export class SourceFile extends SourceFileBase<ts.SourceFile> {
   #isSaved = false;
   #isFromExternalLibrary: boolean | undefined;
-  readonly #modifiedEventContainer = new EventContainer<SourceFile>();
-  readonly #preModifiedEventContainer = new EventContainer<SourceFile>();
+  #hasMemoizedIsFromExternalLibrary = false;
+  #modifiedEventContainer: EventContainer<SourceFile> | undefined;
+  #preModifiedEventContainer: EventContainer<SourceFile> | undefined;
   // weak reference lets the cache be collected once no unresolved DocumentSpan or DefinitionInfo holds it
   #preModificationSpanCache: WeakRef<PreModificationSpanCache> | undefined;
   /** @internal */
@@ -103,13 +105,6 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
     super(context, node, undefined);
     // typescript doesn't allow calling `super` with `this`, so set this after
     this.__sourceFile = this;
-
-    // store this before a modification happens to the file
-    const onPreModified = () => {
-      this.isFromExternalLibrary(); // memoize
-      this.#preModifiedEventContainer.unsubscribe(onPreModified);
-    };
-    this.#preModifiedEventContainer.subscribe(onPreModified);
   }
 
   /**
@@ -121,7 +116,7 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
     super._replaceCompilerNodeFromFactory(compilerNode);
     this._context.resetProgram(); // make sure the program has the latest source file
     this.#isSaved = false;
-    this.#modifiedEventContainer.fire(this);
+    this.#modifiedEventContainer?.fire(this);
   }
 
   /** @internal */
@@ -136,24 +131,20 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
   _dispose() {
     super._dispose();
     this._referenceContainer.dispose();
-    this.#modifiedEventContainer.clear();
-    this.#preModifiedEventContainer.clear();
+    this.#modifiedEventContainer?.clear();
+    this.#preModifiedEventContainer?.clear();
     this.#preModificationSpanCache = undefined;
   }
 
   /** @internal */
   protected _clearInternals() {
     super._clearInternals();
-    clearTextRanges(this.#referencedFiles);
-    clearTextRanges(this.#typeReferenceDirectives);
-    clearTextRanges(this.#libReferenceDirectives);
+    forgetTextRanges(this.#referencedFiles);
+    forgetTextRanges(this.#typeReferenceDirectives);
+    forgetTextRanges(this.#libReferenceDirectives);
     this.#referencedFiles = undefined;
     this.#typeReferenceDirectives = undefined;
     this.#libReferenceDirectives = undefined;
-
-    function clearTextRanges(textRanges: ReadonlyArray<TextRange> | undefined) {
-      textRanges?.forEach(r => r._forget());
-    }
   }
 
   /**
@@ -489,13 +480,18 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
           pathsUpdater = null;
           return null;
         }
-        const movedFileOldInfos = new Map(
-          entries.map(e => [e.sourceFile, {
+        const movedFileOldInfos = new Map<SourceFile, {
+          oldFilePath: StandardizedFilePath;
+          oldImpliedNodeFormat: ts.ResolutionMode;
+          oldPackageJsonScope?: unknown;
+        }>();
+        for (const e of entries) {
+          movedFileOldInfos.set(e.sourceFile, {
             oldFilePath: e.oldFilePath,
             oldImpliedNodeFormat: e.oldImpliedNodeFormat,
             oldPackageJsonScope: e.oldPackageJsonScope,
-          }]),
-        );
+          });
+        }
         const updater = new PathsModuleSpecifierUpdater(context, movedFileOldInfos);
         pathsUpdater = updater.hasEntries() ? updater : null;
       }
@@ -665,8 +661,8 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    */
   getPathReferenceDirectives() {
     if (this.#referencedFiles == null) {
-      this.#referencedFiles = (this.compilerNode.referencedFiles || [])
-        .map(f => new FileReference(f, this));
+      const files = this.compilerNode.referencedFiles;
+      this.#referencedFiles = files != null && files.length > 0 ? files.map(f => new FileReference(f, this)) : [];
     }
     return this.#referencedFiles;
   }
@@ -676,8 +672,8 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    */
   getTypeReferenceDirectives() {
     if (this.#typeReferenceDirectives == null) {
-      this.#typeReferenceDirectives = (this.compilerNode.typeReferenceDirectives || [])
-        .map(f => new FileReference(f, this));
+      const files = this.compilerNode.typeReferenceDirectives;
+      this.#typeReferenceDirectives = files != null && files.length > 0 ? files.map(f => new FileReference(f, this)) : [];
     }
     return this.#typeReferenceDirectives;
   }
@@ -687,8 +683,8 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    */
   getLibReferenceDirectives() {
     if (this.#libReferenceDirectives == null) {
-      this.#libReferenceDirectives = (this.compilerNode.libReferenceDirectives || [])
-        .map(f => new FileReference(f, this));
+      const files = this.compilerNode.libReferenceDirectives;
+      this.#libReferenceDirectives = files != null && files.length > 0 ? files.map(f => new FileReference(f, this)) : [];
     }
     return this.#libReferenceDirectives;
   }
@@ -704,13 +700,10 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    * Gets the import and exports in other source files that reference this source file.
    */
   getReferencingNodesInOtherSourceFiles() {
-    const literals = this.getReferencingLiteralsInOtherSourceFiles();
-    return Array.from(getNodes());
-
-    function* getNodes(): Iterable<SourceFileReferencingNodes> {
-      for (const literal of literals)
-        yield getReferencingNodeFromStringLiteral(literal);
-    }
+    const result: SourceFileReferencingNodes[] = [];
+    for (const literal of this._referenceContainer.getReferencingLiteralsInOtherSourceFiles())
+      result.push(getReferencingNodeFromStringLiteral(literal));
+    return result;
   }
 
   /**
@@ -724,26 +717,20 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    * Gets the source files this source file references in string literals.
    */
   getReferencedSourceFiles() {
-    const entries = this._referenceContainer.getLiteralsReferencingOtherSourceFilesEntries();
-    return Array.from(new Set<SourceFile>(getSourceFilesFromEntries()).values());
-
-    function* getSourceFilesFromEntries(): Iterable<SourceFile> {
-      for (const [, sourceFile] of entries)
-        yield sourceFile;
-    }
+    const result = new Set<SourceFile>();
+    for (const [, sourceFile] of this._referenceContainer.getLiteralsReferencingOtherSourceFilesEntries())
+      result.add(sourceFile);
+    return Array.from(result);
   }
 
   /**
    * Gets the nodes that reference other source files in string literals.
    */
   getNodesReferencingOtherSourceFiles() {
-    const entries = this._referenceContainer.getLiteralsReferencingOtherSourceFilesEntries();
-    return Array.from(getNodes());
-
-    function* getNodes(): Iterable<SourceFileReferencingNodes> {
-      for (const [literal] of entries)
-        yield getReferencingNodeFromStringLiteral(literal);
-    }
+    const result: SourceFileReferencingNodes[] = [];
+    for (const [literal] of this._referenceContainer.getLiteralsReferencingOtherSourceFilesEntries())
+      result.push(getReferencingNodeFromStringLiteral(literal));
+    return result;
   }
 
   /**
@@ -753,13 +740,10 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    * or have not been able to be resolved.
    */
   getLiteralsReferencingOtherSourceFiles() {
-    const entries = this._referenceContainer.getLiteralsReferencingOtherSourceFilesEntries();
-    return Array.from(getLiteralsFromEntries());
-
-    function* getLiteralsFromEntries(): Iterable<StringLiteral> {
-      for (const [literal] of entries)
-        yield literal;
-    }
+    const result: StringLiteral[] = [];
+    for (const [literal] of this._referenceContainer.getLiteralsReferencingOtherSourceFilesEntries())
+      result.push(literal);
+    return result;
   }
 
   /**
@@ -767,9 +751,17 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    */
   getImportStringLiterals() {
     this._ensureBound();
-    const literals = ((this.compilerNode as any).imports || []) as ts.StringLiteral[];
-    // exclude import helpers
-    return literals.filter(l => l.pos !== -1).map(l => this._getNodeFromCompilerNode(l));
+    const literals = (this.compilerNode as any).imports as ts.StringLiteral[] | undefined;
+    if (literals == null || literals.length === 0)
+      return [];
+    const result: StringLiteral[] = [];
+    for (let i = 0; i < literals.length; i++) {
+      const literal = literals[i];
+      // exclude import helpers
+      if (literal.pos !== -1)
+        result.push(this._getNodeFromCompilerNode(literal));
+    }
+    return result;
   }
 
   /**
@@ -1139,10 +1131,12 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    * @param subscribe - Optional and defaults to true. Use an explicit false to unsubscribe.
    */
   onModified(subscription: (sender: SourceFile) => void, subscribe = true) {
-    if (subscribe)
+    if (subscribe) {
+      this.#modifiedEventContainer ??= new EventContainer<SourceFile>();
       this.#modifiedEventContainer.subscribe(subscription);
-    else
-      this.#modifiedEventContainer.unsubscribe(subscription);
+    } else {
+      this.#modifiedEventContainer?.unsubscribe(subscription);
+    }
     return this;
   }
 
@@ -1152,11 +1146,12 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    * @internal
    */
   _doActionPreNextModification(action: () => void) {
+    const container = this.#preModifiedEventContainer ??= new EventContainer<SourceFile>();
     const wrappedSubscription = () => {
       action();
-      this.#preModifiedEventContainer.unsubscribe(wrappedSubscription);
+      container.unsubscribe(wrappedSubscription);
     };
-    this.#preModifiedEventContainer.subscribe(wrappedSubscription);
+    container.subscribe(wrappedSubscription);
     return this;
   }
 
@@ -1175,7 +1170,12 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
     const cache = this.#preModificationSpanCache?.deref();
     this.#preModificationSpanCache = undefined;
     cache?.resolve(this);
-    this.#preModifiedEventContainer.fire(this);
+    // memoize before the first modification while the compiler program still knows the original source file
+    if (!this.#hasMemoizedIsFromExternalLibrary) {
+      this.#hasMemoizedIsFromExternalLibrary = true;
+      this.isFromExternalLibrary();
+    }
+    this.#preModifiedEventContainer?.fire(this);
   }
 
   /**
@@ -1230,7 +1230,7 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
       // so remove them except for the last change
       for (let i = 0; i < changes.length - 1; i++) { // skip last change
         const { compilerObject } = changes[i];
-        compilerObject.newText = compilerObject.newText.replace(/(\r?)\n\r?\n$/, "$1\n");
+        compilerObject.newText = compilerObject.newText.replace(TRAILING_DOUBLE_NEWLINE_REGEX, "$1\n");
       }
     }
 
@@ -1246,7 +1246,9 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
       for (const group of groups) {
         // these should all be import declarations so it should be safe
         const insertPos = group[0].getSpan().getStart() + addedLength;
-        const newText = group.map(item => item.getNewText()).join("");
+        let newText = "";
+        for (let i = 0; i < group.length; i++)
+          newText += group[i].getNewText();
 
         insertIntoTextRange({
           sourceFile,
@@ -1394,6 +1396,9 @@ function updateStringLiteralReferences(
   nodeReferences: ReadonlyArray<StringLiteralReferenceUpdate>,
   options?: { suppressMoveDirty?: boolean },
 ) {
+  if (nodeReferences.length === 0)
+    return [];
+
   const seenLiterals = new Set<StringLiteral>();
   const editsBySourceFile = new Map<SourceFile, { literal: StringLiteral; start: number; end: number; newText: string }[]>();
 
@@ -1411,7 +1416,7 @@ function updateStringLiteralReferences(
     const newEscapedText = StringUtils.escapeForWithinString(updatedSpecifier, stringLiteral.getQuoteKind());
     const start = stringLiteral.getStart() + 1;
     const end = start + stringLiteral.getWidth() - 2;
-    if (importer.getFullText().slice(start, end) === newEscapedText)
+    if (end - start === newEscapedText.length && importer.getFullText().startsWith(newEscapedText, start))
       continue;
 
     let edits = editsBySourceFile.get(importer);
@@ -1460,11 +1465,36 @@ function updateStringLiteralReferences(
   return forgottenUpdatedImporters;
 }
 
+const TRAILING_DOUBLE_NEWLINE_REGEX = /(\r?)\n\r?\n$/;
+const MODULE_SPECIFIER_EXTENSION_REGEX = /\.([cm]?[jt]sx?|json)$/i;
+const TS_SPECIFIER_EXTENSION_REGEX = /\.[cm]?tsx?$/i;
+const DECLARATION_FILE_EXTENSION_REGEX = /\.d\.[cm]?ts$/i;
+const DIRECTORY_INDEX_FILE_NAMES = [
+  "index.ts",
+  "index.tsx",
+  "index.d.ts",
+  "index.mts",
+  "index.d.mts",
+  "index.cts",
+  "index.d.cts",
+  "index.js",
+  "index.jsx",
+  "index.mjs",
+  "index.cjs",
+] as const;
+
+function forgetTextRanges(textRanges: ReadonlyArray<TextRange> | undefined) {
+  if (textRanges == null)
+    return;
+  for (let i = 0; i < textRanges.length; i++)
+    textRanges[i]._forget();
+}
+
 function getUpdatedModuleSpecifier(importer: SourceFile, target: SourceFile, literalText: string) {
   // use the directory because the existing specifier decides whether to have an extension
   const directory = importer.getDirectory();
   const moduleSpecifier = directory.getRelativePathAsModuleSpecifierTo(target);
-  const literalExtension = /\.([cm]?[jt]sx?|json)$/i.exec(literalText)?.[0];
+  const literalExtension = MODULE_SPECIFIER_EXTENSION_REGEX.exec(literalText)?.[0];
   if (literalExtension == null || isExtensionPartOfFileName(target, literalText, literalExtension))
     return moduleSpecifier;
   // the specifier won't match the relative path when node10 resolution collapses an index file
@@ -1475,8 +1505,8 @@ function getUpdatedModuleSpecifier(importer: SourceFile, target: SourceFile, lit
   if (outputExtension == null)
     return moduleSpecifier;
   // a specifier with a typescript extension (allowImportingTsExtensions) refers to the target's actual extension
-  const isTsSpecifier = /\.[cm]?tsx?$/i.test(literalExtension);
-  const isDeclarationFile = /\.d\.[cm]?ts$/i.test(targetPath);
+  const isTsSpecifier = TS_SPECIFIER_EXTENSION_REGEX.test(literalExtension);
+  const isDeclarationFile = DECLARATION_FILE_EXTENSION_REGEX.test(targetPath);
   return moduleSpecifier + (isTsSpecifier && !isDeclarationFile ? targetPath.substring(ModuleUtils.removeFileExtension(targetPath).length) : outputExtension);
 }
 
@@ -1489,9 +1519,12 @@ function isExtensionPartOfFileName(target: SourceFile, literalText: string, lite
 }
 
 function getDirectoryIndexFilePath(directory: Directory) {
-  const extensions = ["ts", "tsx", "d.ts", "mts", "d.mts", "cts", "d.cts", "js", "jsx", "mjs", "cjs"];
-  const indexFileName = extensions.map(extension => `index.${extension}`).find(fileName => directory.getSourceFile(fileName) != null);
-  return indexFileName ?? "index.ts";
+  for (let i = 0; i < DIRECTORY_INDEX_FILE_NAMES.length; i++) {
+    const fileName = DIRECTORY_INDEX_FILE_NAMES[i];
+    if (directory.getSourceFile(fileName) != null)
+      return fileName;
+  }
+  return "index.ts";
 }
 
 function isModuleSpecifierExtensionRequired(sourceFile: SourceFile) {
@@ -1509,10 +1542,11 @@ function isModuleSpecifierExtensionRequired(sourceFile: SourceFile) {
 }
 
 function getReferencingNodeFromStringLiteral(literal: StringLiteral) {
-  const parent = literal.getParentOrThrow();
-  const grandParent = parent.getParent();
-  if (grandParent != null && Node.isImportEqualsDeclaration(grandParent))
-    return grandParent;
-  else
-    return parent as SourceFileReferencingNodes;
+  const compilerParent = literal.compilerNode.parent;
+  if (compilerParent == null)
+    return literal.getParentOrThrow() as SourceFileReferencingNodes;
+  const compilerGrandParent = compilerParent.parent;
+  if (compilerGrandParent != null && compilerGrandParent.kind === SyntaxKind.ImportEqualsDeclaration)
+    return literal._getNodeFromCompilerNode(compilerGrandParent) as SourceFileReferencingNodes;
+  return literal._getNodeFromCompilerNode(compilerParent) as SourceFileReferencingNodes;
 }

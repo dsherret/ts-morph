@@ -12,6 +12,7 @@ import {
 } from "../../../manipulation";
 import { CaseClauseStructure, CaseOrDefaultClauseStructures, DefaultClauseStructure, OptionalKind } from "../../../structures";
 import { WriterFunction } from "../../../types";
+import { CharCodes } from "../../../utils";
 import { CaseOrDefaultClause } from "../aliases";
 import { TextInsertableNode } from "../base";
 import { Node } from "../common";
@@ -24,7 +25,9 @@ export class CaseBlock extends CaseBlockBase<ts.CaseBlock> {
    * Gets the clauses.
    */
   getClauses(): CaseOrDefaultClause[] {
-    const clauses: ts.NodeArray<ts.CaseOrDefaultClause> = this.compilerNode.clauses || [];
+    const clauses = this.compilerNode.clauses;
+    if (clauses == null || clauses.length === 0)
+      return [];
     return clauses.map(s => this._getNodeFromCompilerNode(s));
   }
 
@@ -33,7 +36,7 @@ export class CaseBlock extends CaseBlockBase<ts.CaseBlock> {
    * @param structure - Structure, text, or writer function of the clause to add.
    */
   addClause(structure: string | WriterFunction | CaseOrDefaultClauseStructures): CaseOrDefaultClause {
-    return this.insertClause(this.getClauses().length, structure);
+    return this.insertClause(this.compilerNode.clauses?.length ?? 0, structure);
   }
 
   /**
@@ -43,7 +46,7 @@ export class CaseBlock extends CaseBlockBase<ts.CaseBlock> {
   addClauses(
     structures: string | WriterFunction | ReadonlyArray<string | WriterFunction | CaseOrDefaultClauseStructures>,
   ): CaseOrDefaultClause[] {
-    return this.insertClauses(this.getClauses().length, structures);
+    return this.insertClauses(this.compilerNode.clauses?.length ?? 0, structures);
   }
 
   /**
@@ -92,7 +95,7 @@ export class CaseBlock extends CaseBlockBase<ts.CaseBlock> {
    * @param structures - Structures of the case clauses to add.
    */
   addCaseClauses(structures: ReadonlyArray<OptionalKind<CaseClauseStructure>>): CaseClause[] {
-    return this.insertCaseClauses(this.getClauses().length, structures);
+    return this.insertCaseClauses(this.compilerNode.clauses?.length ?? 0, structures);
   }
 
   /**
@@ -129,7 +132,7 @@ export class CaseBlock extends CaseBlockBase<ts.CaseBlock> {
    * @param structure - Structure of the default clause to add.
    */
   addDefaultClause(structure: OptionalKind<DefaultClauseStructure> = {}): DefaultClause {
-    return this.insertDefaultClause(this.getClauses().length, structure);
+    return this.insertDefaultClause(this.compilerNode.clauses?.length ?? 0, structure);
   }
 
   /**
@@ -154,7 +157,7 @@ export class CaseBlock extends CaseBlockBase<ts.CaseBlock> {
    * @param index - Index.
    */
   removeClause(index: number) {
-    index = verifyAndGetIndex(index, this.getClauses().length - 1);
+    index = verifyAndGetIndex(index, (this.compilerNode.clauses?.length ?? 0) - 1);
     return this.removeClauses([index, index]);
   }
 
@@ -163,10 +166,16 @@ export class CaseBlock extends CaseBlockBase<ts.CaseBlock> {
    * @param indexRange - Index range.
    */
   removeClauses(indexRange: [number, number]) {
-    const clauses = this.getClauses();
-    errors.throwIfRangeOutOfRange(indexRange, [0, clauses.length], "indexRange");
+    const compilerClauses = this.compilerNode.clauses;
+    const length = compilerClauses?.length ?? 0;
+    errors.throwIfRangeOutOfRange(indexRange, [0, length], "indexRange");
 
-    removeClausedNodeChildren(clauses.slice(indexRange[0], indexRange[1] + 1));
+    const endIndex = Math.min(indexRange[1], length - 1);
+    const clausesToRemove: CaseOrDefaultClause[] = [];
+    for (let i = indexRange[0]; i <= endIndex; i++)
+      clausesToRemove.push(this._getNodeFromCompilerNode(compilerClauses[i]));
+
+    removeClausedNodeChildren(clausesToRemove);
 
     return this;
   }
@@ -180,7 +189,11 @@ export class CaseBlock extends CaseBlockBase<ts.CaseBlock> {
   }
 
   #insertClauseText(index: number, clauses: ReadonlyArray<CaseOrDefaultClause>, writer: CodeBlockWriter) {
-    const clausesText = writer.toString().replace(/\r?\n$/, "");
+    let clausesText = writer.toString();
+    if (clausesText.length > 0 && clausesText.charCodeAt(clausesText.length - 1) === CharCodes.NEWLINE) {
+      const stripLen = clausesText.length > 1 && clausesText.charCodeAt(clausesText.length - 2) === CharCodes.CARRIAGE_RETURN ? 2 : 1;
+      clausesText = clausesText.slice(0, -stripLen);
+    }
     if (StringUtils.isNullOrWhitespace(clausesText))
       return false;
 

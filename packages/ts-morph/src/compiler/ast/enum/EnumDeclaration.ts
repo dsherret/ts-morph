@@ -2,12 +2,13 @@ import { errors, SyntaxKind, ts } from "@ts-morph/common";
 import { getNodesToReturn, insertIntoCommaSeparatedNodes, verifyAndGetIndex } from "../../../manipulation";
 import { EnumDeclarationSpecificStructure, EnumDeclarationStructure, EnumMemberStructure, OptionalKind, StructureKind } from "../../../structures";
 import { WriterFunction } from "../../../types";
-import { getNodeByNameOrFindFunction, getNotFoundErrorMessageForNameOrFindFunction } from "../../../utils";
+import { getNotFoundErrorMessageForNameOrFindFunction } from "../../../utils";
 import { AmbientableNode, ExportableNode, JSDocableNode, ModifierableNode, NamedNode, TextInsertableNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
 import { ModuleChildableNode } from "../module";
+import { compilerNodeTextEquals } from "../name/helpers/compilerNodeNameHelpers";
 import { Statement } from "../statement";
 import { ExtendedParser } from "../utils";
 import { CommentEnumMember } from "./CommentEnumMember";
@@ -63,7 +64,7 @@ export class EnumDeclaration extends EnumDeclarationBase<ts.EnumDeclaration> {
     structures: ReadonlyArray<OptionalKind<EnumMemberStructure> | WriterFunction | string> | string | WriterFunction,
   ): (EnumMember | CommentEnumMember)[];
   addMembers(structures: ReadonlyArray<OptionalKind<EnumMemberStructure> | WriterFunction>) {
-    return this.insertMembers(this.getMembersWithComments().length, structures);
+    return this.insertMembers(ExtendedParser.getContainerArray(this.compilerNode, this._sourceFile.compilerNode).length, structures);
   }
 
   /**
@@ -144,7 +145,22 @@ export class EnumDeclaration extends EnumDeclarationBase<ts.EnumDeclaration> {
   /** @internal */
   getMember(nameOrFindFunction: string | ((declaration: EnumMember) => boolean)): EnumMember | undefined;
   getMember(nameOrFindFunction: string | ((declaration: EnumMember) => boolean)): EnumMember | undefined {
-    return getNodeByNameOrFindFunction(this.getMembers(), nameOrFindFunction);
+    const members = this.compilerNode.members;
+    if (typeof nameOrFindFunction === "string") {
+      const sourceFile = this._sourceFile.compilerNode;
+      for (let i = 0; i < members.length; i++) {
+        if (compilerNodeTextEquals(members[i].name, nameOrFindFunction, sourceFile))
+          return this._getNodeFromCompilerNode(members[i]);
+      }
+      return undefined;
+    }
+
+    for (let i = 0; i < members.length; i++) {
+      const node = this._getNodeFromCompilerNode(members[i]);
+      if (nameOrFindFunction(node))
+        return node;
+    }
+    return undefined;
   }
 
   /**
@@ -191,7 +207,7 @@ export class EnumDeclaration extends EnumDeclarationBase<ts.EnumDeclaration> {
    * Gets if it's a const enum.
    */
   isConstEnum() {
-    return this.getConstKeyword() != null;
+    return this.hasModifier(SyntaxKind.ConstKeyword);
   }
 
   /**

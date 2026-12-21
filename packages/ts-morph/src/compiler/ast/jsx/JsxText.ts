@@ -4,6 +4,8 @@ import { LiteralLikeNode } from "../base";
 import { Node } from "../common";
 import { getJsxTextReplaceRange } from "./helpers/jsxChildHelpers";
 
+const INVALID_JSX_TEXT_CHARS_REGEX = /[<>{}]/;
+
 export const JsxTextBase = LiteralLikeNode(Node);
 export class JsxText extends JsxTextBase<ts.JsxText> {
   /**
@@ -24,7 +26,7 @@ export class JsxText extends JsxTextBase<ts.JsxText> {
    * @throws ArgumentError when the value contains unescaped '<', '>', '{', or '}' characters.
    */
   setLiteralValue(value: string): this {
-    if (/[<>{}]/.test(value))
+    if (INVALID_JSX_TEXT_CHARS_REGEX.test(value))
       throw new errors.ArgumentError("value", "JSX text cannot contain unescaped '<', '>', '{', or '}'.");
 
     const fullText = this._sourceFile.getFullText();
@@ -50,7 +52,7 @@ export class JsxText extends JsxTextBase<ts.JsxText> {
       return this;
     }
 
-    if (fullText.slice(replaceStart, replaceEnd) === value)
+    if (replaceEnd - replaceStart === value.length && fullText.startsWith(value, replaceStart))
       return this;
 
     insertIntoParentTextRange({

@@ -2,7 +2,6 @@ import { SyntaxKind, ts } from "@ts-morph/common";
 import { removeOverloadableStatementedNodeChild } from "../../../manipulation";
 import * as getStructureFuncs from "../../../manipulation/helpers/getStructureFunctions";
 import {
-  FunctionDeclarationOverloadSpecificStructure,
   FunctionDeclarationOverloadStructure,
   FunctionDeclarationSpecificStructure,
   FunctionDeclarationStructure,
@@ -124,30 +123,19 @@ export class FunctionDeclaration extends FunctionDeclarationBase<ts.FunctionDecl
    */
   getStructure(): FunctionDeclarationStructure | FunctionDeclarationOverloadStructure {
     const isOverload = this.isOverload();
-    const hasImplementation = this.getImplementation();
-    const basePrototype = isOverload && hasImplementation ? FunctionDeclarationOverloadBase.prototype : FunctionDeclarationBase.prototype;
-
-    return callBaseGetStructure<any>(basePrototype, this, getStructure(this));
-
-    function getStructure(thisNode: FunctionDeclaration) {
-      if (hasImplementation && isOverload)
-        return getOverloadSpecificStructure();
-      return getSpecificStructure();
-
-      function getOverloadSpecificStructure(): FunctionDeclarationOverloadSpecificStructure {
-        return { kind: StructureKind.FunctionOverload };
-      }
-
-      function getSpecificStructure(): FunctionDeclarationSpecificStructure {
-        if (!hasImplementation)
-          return { kind: StructureKind.Function };
-        else {
-          return {
-            kind: StructureKind.Function,
-            overloads: thisNode.getOverloads().map(o => o.getStructure() as FunctionDeclarationOverloadStructure),
-          };
-        }
-      }
+    const hasImplementation = this.getImplementation() != null;
+    if (hasImplementation && isOverload) {
+      return callBaseGetStructure<any>(FunctionDeclarationOverloadBase.prototype, this, {
+        kind: StructureKind.FunctionOverload,
+      }) as FunctionDeclarationOverloadStructure;
     }
+
+    const specificStructure: FunctionDeclarationSpecificStructure = hasImplementation
+      ? {
+        kind: StructureKind.Function,
+        overloads: this.getOverloads().map(o => o.getStructure() as FunctionDeclarationOverloadStructure),
+      }
+      : { kind: StructureKind.Function };
+    return callBaseGetStructure<any>(FunctionDeclarationBase.prototype, this, specificStructure) as FunctionDeclarationStructure;
   }
 }

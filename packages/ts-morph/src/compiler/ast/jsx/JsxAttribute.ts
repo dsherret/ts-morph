@@ -8,7 +8,7 @@ import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
 import { StringLiteral } from "../literal";
-import { Identifier } from "../name";
+import { getCompilerNodeText } from "../name/helpers/compilerNodeNameHelpers";
 import { JsxElement } from "./JsxElement";
 import { JsxExpression } from "./JsxExpression";
 import { JsxFragment } from "./JsxFragment";
@@ -20,7 +20,7 @@ export class JsxAttribute extends JsxAttributeBase<ts.JsxAttribute> {
    * Gets the name of the JSX attribute.
    */
   getName(): string {
-    return this.getNameNode().getText();
+    return getCompilerNodeText(this.compilerNode.name, this._sourceFile.compilerNode);
   }
 
   /** Gets the name node of the JSX attribute. */
@@ -52,7 +52,7 @@ export class JsxAttribute extends JsxAttributeBase<ts.JsxAttribute> {
   getInitializerOrThrow(message?: string | (() => string)) {
     return errors.throwIfNullOrUndefined(
       this.getInitializer(),
-      message ?? `Expected to find an initializer for the JSX attribute '${this.getNameNode().getText()}'`,
+      message ?? (() => `Expected to find an initializer for the JSX attribute '${this.getName()}'`),
       this,
     );
   }
@@ -142,12 +142,14 @@ export class JsxAttribute extends JsxAttributeBase<ts.JsxAttribute> {
    * Gets the structure equivalent to this node.
    */
   getStructure(): JsxAttributeStructure {
-    const initializer = this.getInitializer();
-    const nameNode = this.getNameNode();
+    const compilerName = this.compilerNode.name;
+    const compilerInit = this.compilerNode.initializer;
     return callBaseGetStructure<JsxAttributeSpecificStructure>(JsxAttributeBase.prototype, this, {
-      name: nameNode instanceof Identifier ? nameNode.getText() : nameNode.getStructure(),
+      name: ts.isIdentifier(compilerName)
+        ? compilerName.text
+        : { namespace: compilerName.namespace.text, name: compilerName.name.text },
       kind: StructureKind.JsxAttribute,
-      initializer: initializer?.getText(),
+      initializer: compilerInit != null ? getCompilerNodeText(compilerInit, this._sourceFile.compilerNode) : undefined,
     });
   }
 }

@@ -7,6 +7,7 @@ import { ChildOrderableNode, JSDocableNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
+import { getCompilerNodeText } from "../name/helpers/compilerNodeNameHelpers";
 import { ImportOrExportSpecifierBase } from "./base";
 
 const createBase = <T extends typeof Node>(ctor: T) => {
@@ -48,9 +49,11 @@ export class ExportSpecifier extends ExportSpecifierBase<ts.ExportSpecifier> {
    */
   remove() {
     const exportDeclaration = this.getExportDeclaration();
-    const namedExports = exportDeclaration.getNamedExports();
+    const exportClause = exportDeclaration.compilerNode.exportClause;
+    const namedExportsCount = exportClause != null && ts.isNamedExports(exportClause) ? exportClause.elements.length : 0;
+    const hasNamespaceExport = exportClause != null && ts.isNamespaceExport(exportClause);
 
-    if (namedExports.length > 1 || exportDeclaration.getNamespaceExport() == null)
+    if (namedExportsCount > 1 || !hasNamespaceExport)
       removeCommaSeparatedChild(this);
     else
       exportDeclaration.toNamespaceExport();
@@ -71,7 +74,7 @@ export class ExportSpecifier extends ExportSpecifierBase<ts.ExportSpecifier> {
   getStructure(): ExportSpecifierStructure {
     return callBaseGetStructure<Pick<ExportSpecifierSpecificStructure, "kind" | "name">>(ExportSpecifierBase.prototype, this, {
       kind: StructureKind.ExportSpecifier,
-      name: this.getNameNode().getText(),
+      name: getCompilerNodeText(this.compilerNode.propertyName ?? this.compilerNode.name, this._sourceFile.compilerNode),
     }) as ExportSpecifierStructure;
   }
 }

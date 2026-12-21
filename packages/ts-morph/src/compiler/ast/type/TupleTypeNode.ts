@@ -88,15 +88,15 @@ export class TupleTypeNode extends TypeNode<ts.TupleTypeNode> {
   /** @internal */
   removeElement(elementOrIndex: TypeNode | number): this;
   removeElement(elementOrIndex: TypeNode | number): this {
-    const elements = this.getElements();
-    if (elements.length === 0)
+    const compilerElements = this.compilerNode.elements;
+    if (compilerElements.length === 0)
       throw new errors.InvalidOperationError("Cannot remove an element when none exist.");
 
     let elementToRemove: TypeNode;
     if (typeof elementOrIndex === "number")
-      elementToRemove = elements[verifyAndGetRemovalIndex(elementOrIndex, elements.length)];
+      elementToRemove = this._getNodeFromCompilerNode(compilerElements[verifyAndGetRemovalIndex(elementOrIndex, compilerElements.length)]);
     else {
-      if (elementOrIndex.wasForgotten() || !elements.includes(elementOrIndex))
+      if (elementOrIndex.wasForgotten() || !compilerElements.includes(elementOrIndex.compilerNode))
         throw new errors.InvalidOperationError("The specified element is not part of this tuple type.");
       elementToRemove = elementOrIndex;
     }
@@ -122,14 +122,21 @@ function printTupleElements(
     return writer.toString();
   }
 
-  const printedItems = textsOrWriterFunction.map(item => {
-    const itemWriter = node._getWriter();
-    printTextFromStringOrWriter(itemWriter, item);
-    const text = itemWriter.toString();
+  const printedItems: string[] = new Array(textsOrWriterFunction.length);
+  for (let i = 0; i < textsOrWriterFunction.length; i++) {
+    const item = textsOrWriterFunction[i];
+    let text: string;
+    if (typeof item === "string")
+      text = item;
+    else {
+      const itemWriter = node._getWriter();
+      printTextFromStringOrWriter(itemWriter, item);
+      text = itemWriter.toString();
+    }
     if (StringUtils.isNullOrWhitespace(text))
       throw new errors.InvalidOperationError("Cannot insert an empty or whitespace tuple element.");
-    return text;
-  });
+    printedItems[i] = text;
+  }
 
   structurePrinter.printText(writer, printedItems);
   return writer.toString();
