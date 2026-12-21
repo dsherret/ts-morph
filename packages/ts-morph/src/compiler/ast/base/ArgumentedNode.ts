@@ -58,7 +58,13 @@ export interface ArgumentedNode {
 export function ArgumentedNode<T extends Constructor<ArgumentedNodeExtensionType>>(Base: T): Constructor<ArgumentedNode> & T {
   return class extends Base implements ArgumentedNode {
     getArguments() {
-      return this.compilerNode.arguments?.map(a => this._getNodeFromCompilerNode(a)) ?? [];
+      const args = this.compilerNode.arguments;
+      if (args == null || args.length === 0)
+        return [];
+      const result = new Array<Node>(args.length);
+      for (let i = 0; i < args.length; i++)
+        result[i] = this._getNodeFromCompilerNode(args[i]);
+      return result;
     }
 
     addArgument(argumentText: string | WriterFunction) {
@@ -66,7 +72,7 @@ export function ArgumentedNode<T extends Constructor<ArgumentedNodeExtensionType
     }
 
     addArguments(argumentTexts: ReadonlyArray<string | WriterFunction> | WriterFunction) {
-      return this.insertArguments(this.getArguments().length, argumentTexts);
+      return this.insertArguments(this.compilerNode.arguments?.length ?? 0, argumentTexts);
     }
 
     insertArgument(index: number, argumentText: string | WriterFunction) {
@@ -105,25 +111,23 @@ export function ArgumentedNode<T extends Constructor<ArgumentedNodeExtensionType
     removeArgument(arg: Node): this;
     removeArgument(index: number): this;
     removeArgument(argOrIndex: Node | number): this {
-      const args = this.getArguments();
-      if (args.length === 0)
+      const compilerArgs = this.compilerNode.arguments;
+      if (compilerArgs == null || compilerArgs.length === 0)
         throw new errors.InvalidOperationError("Cannot remove an argument when none exist.");
-      const argToRemove = typeof argOrIndex === "number" ? getArgFromIndex(argOrIndex) : argOrIndex;
+      const argToRemove = typeof argOrIndex === "number"
+        ? this._getNodeFromCompilerNode(compilerArgs[verifyAndGetIndex(argOrIndex, compilerArgs.length - 1)])
+        : argOrIndex;
 
       removeCommaSeparatedChild(argToRemove);
 
       return this;
-
-      function getArgFromIndex(index: number) {
-        return args[verifyAndGetIndex(index, args.length - 1)];
-      }
     }
 
     private _addParensIfNecessary() {
-      const fullText = this.getFullText();
-      if (fullText[fullText.length - 1] !== ")") {
+      const end = this.getEnd();
+      if (end <= this.getPos() || this._sourceFile.getFullText().charCodeAt(end - 1) !== CLOSE_PAREN) {
         insertIntoParentTextRange({
-          insertPos: this.getEnd(),
+          insertPos: end,
           newText: "()",
           parent: this,
         });
@@ -131,3 +135,5 @@ export function ArgumentedNode<T extends Constructor<ArgumentedNodeExtensionType
     }
   };
 }
+
+const CLOSE_PAREN = ")".charCodeAt(0);

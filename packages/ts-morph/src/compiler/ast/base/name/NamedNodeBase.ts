@@ -28,7 +28,10 @@ export function NamedNodeBase<TCompilerNode extends ts.Node, U extends Construct
     }
 
     getName() {
-      return this.getNameNode().getText();
+      const name = this.compilerNode.name;
+      return ts.isIdentifier(name) || ts.isPrivateIdentifier(name)
+        ? name.text
+        : name.getText(this._sourceFile.compilerNode);
     }
 
     set(structure: Partial<NamedNodeStructure>) {
@@ -36,11 +39,11 @@ export function NamedNodeBase<TCompilerNode extends ts.Node, U extends Construct
 
       // do not rename here—don't use language service
       if (structure.name != null) {
-        const nameNode = this.getNameNode();
-        if (nameNode.getText() !== structure.name) {
+        const currentName = this.getName();
+        if (currentName !== structure.name) {
           const formattedName = formatName != null ? formatName(this, structure.name) : structure.name;
-          if (nameNode.getText() !== formattedName)
-            nameNode.replaceWithText(formattedName);
+          if (currentName !== formattedName)
+            this.getNameNode().replaceWithText(formattedName);
         }
       }
 

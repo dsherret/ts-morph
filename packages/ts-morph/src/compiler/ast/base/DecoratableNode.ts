@@ -1,8 +1,8 @@
 import { ArrayUtils, errors, SyntaxKind, ts } from "@ts-morph/common";
-import { FormattingKind, getEndIndexFromArray, getNewInsertCode, getNodesToReturn, insertIntoParentTextRange, verifyAndGetIndex } from "../../../manipulation";
+import { FormattingKind, getNewInsertCode, getNodesToReturn, insertIntoParentTextRange, verifyAndGetIndex } from "../../../manipulation";
 import { DecoratableNodeStructure, DecoratorStructure, OptionalKind } from "../../../structures";
 import { Constructor } from "../../../types";
-import { getNodeByNameOrFindFunction, getNotFoundErrorMessageForNameOrFindFunction } from "../../../utils";
+import { getNotFoundErrorMessageForNameOrFindFunction } from "../../../utils";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
@@ -63,27 +63,53 @@ export interface DecoratableNode {
 export function DecoratableNode<T extends Constructor<DecoratableNodeExtensionType>>(Base: T): Constructor<DecoratableNode> & T {
   return class extends Base implements DecoratableNode {
     getDecorator(nameOrFindFunction: string | ((declaration: Decorator) => boolean)): Decorator | undefined {
-      return getNodeByNameOrFindFunction(this.getDecorators(), nameOrFindFunction);
+      const decorators = getCompilerNodeDecorators(this.compilerNode);
+      if (decorators == null || decorators.length === 0)
+        return undefined;
+
+      if (typeof nameOrFindFunction === "string") {
+        const sourceFile = this._sourceFile.compilerNode;
+        for (let i = 0; i < decorators.length; i++) {
+          if (getDecoratorName(decorators[i], sourceFile) === nameOrFindFunction)
+            return this._getNodeFromCompilerNode(decorators[i]);
+        }
+        return undefined;
+      }
+
+      for (let i = 0; i < decorators.length; i++) {
+        const decorator = this._getNodeFromCompilerNode(decorators[i]);
+        if (nameOrFindFunction(decorator))
+          return decorator;
+      }
+      return undefined;
     }
 
     getDecoratorOrThrow(nameOrFindFunction: string | ((declaration: Decorator) => boolean), message?: string | (() => string)): Decorator {
-      return errors.throwIfNullOrUndefined(
-        this.getDecorator(nameOrFindFunction),
-        message ?? (() => getNotFoundErrorMessageForNameOrFindFunction("decorator", nameOrFindFunction)),
+      const decorator = this.getDecorator(nameOrFindFunction);
+      if (decorator != null)
+        return decorator;
+      throw new errors.InvalidOperationError(
+        typeof message === "function" ? message() : (message ?? getNotFoundErrorMessageForNameOrFindFunction("decorator", nameOrFindFunction)),
         this,
       );
     }
 
     getDecorators(): Decorator[] {
-      return getCompilerNodeDecorators(this.compilerNode).map(d => this._getNodeFromCompilerNode(d));
+      const decorators = getCompilerNodeDecorators(this.compilerNode);
+      if (decorators == null || decorators.length === 0)
+        return [];
+      const result = new Array<Decorator>(decorators.length);
+      for (let i = 0; i < decorators.length; i++)
+        result[i] = this._getNodeFromCompilerNode(decorators[i]);
+      return result;
     }
 
     addDecorator(structure: OptionalKind<DecoratorStructure>) {
-      return this.insertDecorator(getEndIndexFromArray(getCompilerNodeDecorators(this.compilerNode)), structure);
+      return this.insertDecorator(getCompilerNodeDecorators(this.compilerNode)?.length ?? 0, structure);
     }
 
     addDecorators(structures: ReadonlyArray<OptionalKind<DecoratorStructure>>) {
-      return this.insertDecorators(getEndIndexFromArray(getCompilerNodeDecorators(this.compilerNode)), structures);
+      return this.insertDecorators(getCompilerNodeDecorators(this.compilerNode)?.length ?? 0, structures);
     }
 
     insertDecorator(index: number, structure: OptionalKind<DecoratorStructure>) {
@@ -122,7 +148,9 @@ export function DecoratableNode<T extends Constructor<DecoratableNodeExtensionTy
       callBaseSet(Base.prototype, this, structure);
 
       if (structure.decorators != null) {
-        this.getDecorators().forEach(d => d.remove());
+        const existingDecorators = this.getDecorators();
+        for (let i = 0; i < existingDecorators.length; i++)
+          existingDecorators[i].remove();
         this.addDecorators(structure.decorators);
       }
 
@@ -130,15 +158,40 @@ export function DecoratableNode<T extends Constructor<DecoratableNodeExtensionTy
     }
 
     getStructure() {
+      const compilerDecorators = getCompilerNodeDecorators(this.compilerNode);
+      const decorators: DecoratorStructure[] = compilerDecorators == null || compilerDecorators.length === 0
+        ? []
+        : new Array(compilerDecorators.length);
+      if (compilerDecorators != null) {
+        for (let i = 0; i < compilerDecorators.length; i++)
+          decorators[i] = this._getNodeFromCompilerNode(compilerDecorators[i]).getStructure();
+      }
       return callBaseGetStructure<DecoratableNodeStructure>(Base.prototype, this, {
-        decorators: this.getDecorators().map(d => d.getStructure()),
+        decorators,
       });
     }
   };
 }
 
-function getCompilerNodeDecorators(node: ts.Node): readonly ts.Decorator[] {
-  return ts.canHaveDecorators(node) ? ts.getDecorators(node) ?? [] : [];
+function getCompilerNodeDecorators(node: ts.Node): readonly ts.Decorator[] | undefined {
+  return ts.canHaveDecorators(node) ? ts.getDecorators(node) : undefined;
+}
+
+function getDecoratorName(decorator: ts.Decorator, sourceFile: ts.SourceFile) {
+  let expr: ts.Expression = decorator.expression;
+  while (ts.isParenthesizedExpression(expr))
+    expr = expr.expression;
+  if (ts.isCallExpression(expr))
+    expr = expr.expression;
+  const identifier: ts.Node = ts.isPropertyAccessExpression(expr) ? expr.name : expr;
+  if (!ts.isIdentifier(identifier)) {
+    const text = ts.isPrivateIdentifier(identifier) ? identifier.text : identifier.getText(sourceFile);
+    throw new errors.NotImplementedError(
+      `Expected the decorator expression '${text}' to be an identifier. `
+        + `Please deal directly with 'getExpression()' on the decorator to handle more complex scenarios.`,
+    );
+  }
+  return identifier.text;
 }
 
 function getDecoratorLines(node: Node, structures: ReadonlyArray<OptionalKind<DecoratorStructure>>) {

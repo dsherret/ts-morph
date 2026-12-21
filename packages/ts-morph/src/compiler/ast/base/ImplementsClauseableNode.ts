@@ -1,4 +1,4 @@
-import { errors, SyntaxKind } from "@ts-morph/common";
+import { errors, SyntaxKind, ts } from "@ts-morph/common";
 import { getNodesToReturn, insertIntoCommaSeparatedNodes, insertIntoParentTextRange, verifyAndGetIndex } from "../../../manipulation";
 import { CommaSeparatedStructuresPrinter, StringStructurePrinter } from "../../../structurePrinters";
 import { ImplementsClauseableNodeStructure } from "../../../structures";
@@ -51,14 +51,19 @@ export interface ImplementsClauseableNode {
 export function ImplementsClauseableNode<T extends Constructor<ImplementsClauseableNodeExtensionType>>(Base: T): Constructor<ImplementsClauseableNode> & T {
   return class extends Base implements ImplementsClauseableNode {
     getImplements(): ExpressionWithTypeArguments[] {
-      const implementsClause = this.getHeritageClauseByKind(SyntaxKind.ImplementsKeyword);
-      return implementsClause?.getTypeNodes() ?? [];
+      const types = getImplementsCompilerTypes(this.compilerNode);
+      if (types == null || types.length === 0)
+        return [];
+      const result = new Array<ExpressionWithTypeArguments>(types.length);
+      for (let i = 0; i < types.length; i++)
+        result[i] = this._getNodeFromCompilerNode(types[i]);
+      return result;
     }
 
     addImplements(text: ReadonlyArray<string | WriterFunction> | WriterFunction): ExpressionWithTypeArguments[];
     addImplements(text: string): ExpressionWithTypeArguments;
     addImplements(text: string | ReadonlyArray<string | WriterFunction> | WriterFunction): ExpressionWithTypeArguments | ExpressionWithTypeArguments[] {
-      return this.insertImplements(this.getImplements().length, text as any);
+      return this.insertImplements(getImplementsCompilerTypes(this.compilerNode)?.length ?? 0, text as any);
     }
 
     insertImplements(index: number, text: ReadonlyArray<string | WriterFunction> | WriterFunction): ExpressionWithTypeArguments[];
@@ -137,9 +142,27 @@ export function ImplementsClauseableNode<T extends Constructor<ImplementsClausea
     }
 
     getStructure() {
+      const types = getImplementsCompilerTypes(this.compilerNode);
+      const sourceFile = this._sourceFile.compilerNode;
+      const implementsTexts: string[] = types == null || types.length === 0 ? [] : new Array(types.length);
+      if (types != null) {
+        for (let i = 0; i < types.length; i++)
+          implementsTexts[i] = types[i].getText(sourceFile);
+      }
       return callBaseGetStructure<ImplementsClauseableNodeStructure>(Base.prototype, this, {
-        implements: this.getImplements().map(node => node.getText()),
+        implements: implementsTexts,
       });
     }
   };
+}
+
+function getImplementsCompilerTypes(node: ts.Node) {
+  const heritageClauses = (node as ts.Node & { heritageClauses?: ts.NodeArray<ts.HeritageClause> }).heritageClauses;
+  if (heritageClauses != null) {
+    for (let i = 0; i < heritageClauses.length; i++) {
+      if (heritageClauses[i].token === SyntaxKind.ImplementsKeyword)
+        return heritageClauses[i].types;
+    }
+  }
+  return undefined;
 }

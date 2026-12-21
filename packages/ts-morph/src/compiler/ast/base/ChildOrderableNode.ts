@@ -1,7 +1,9 @@
 import { errors, SyntaxKind, ts } from "@ts-morph/common";
 import { changeChildOrder, changeCommaSeparatedChildOrder, getGeneralFormatting } from "../../../manipulation";
 import { Constructor } from "../../../types";
-import { Node, SyntaxList } from "../common";
+import { getParentSyntaxList } from "../../../utils";
+import { Node } from "../common";
+import { CommentNodeParser, ExtendedParser, isComment } from "../utils";
 
 export type ChildOrderableNodeExtensionType = Node;
 
@@ -25,18 +27,23 @@ export interface ChildOrderableNode {
 export function ChildOrderableNode<T extends Constructor<ChildOrderableNodeExtensionType>>(Base: T): Constructor<ChildOrderableNode> & T {
   return class extends Base implements ChildOrderableNode {
     getOrder() {
-      const parent = this.getParentSyntaxListOrThrow();
-      const children = parent._getCompilerChildren();
-      if (!isCommaSeparated(this, parent, children)) {
-        const index = children.indexOf(this.compilerNode);
+      const compilerNode = this.compilerNode;
+      const sourceFile = this._sourceFile.compilerNode;
+      const parent = isComment(compilerNode)
+        ? this.getParentSyntaxListOrThrow().compilerNode
+        : getParentSyntaxList(compilerNode, sourceFile) ?? this.getParentSyntaxListOrThrow().compilerNode;
+      const children = ExtendedParser.getCompilerChildren(parent, sourceFile);
+      if (!isCommaSeparated(compilerNode, parent, children)) {
+        const index = children.indexOf(compilerNode);
         if (index === -1)
           throw new errors.NotImplementedError("For some reason the child's parent did not contain the child.");
         return index;
       }
 
       let order = 0;
-      for (const child of children) {
-        if (child === this.compilerNode)
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i];
+        if (child === compilerNode)
           return order;
         if (child.kind !== SyntaxKind.CommaToken)
           order++;
@@ -48,7 +55,7 @@ export function ChildOrderableNode<T extends Constructor<ChildOrderableNodeExten
     setOrder(order: number) {
       const parent = this.getParentSyntaxListOrThrow();
       const children = parent._getCompilerChildren();
-      if (isCommaSeparated(this, parent, children)) {
+      if (isCommaSeparated(this.compilerNode, parent.compilerNode, children)) {
         let oldIndex = -1;
         let count = 0;
         for (const child of children) {
@@ -94,17 +101,17 @@ export function ChildOrderableNode<T extends Constructor<ChildOrderableNodeExten
   };
 }
 
-function isCommaSeparated(node: Node, parentSyntaxList: SyntaxList, children: readonly ts.Node[]) {
-  for (const child of children) {
-    if (child.kind === SyntaxKind.CommaToken)
+function isCommaSeparated(node: ts.Node, parentSyntaxList: ts.SyntaxList, children: readonly ts.Node[]) {
+  for (let i = 0; i < children.length; i++) {
+    if (children[i].kind === SyntaxKind.CommaToken)
       return true;
   }
 
-  const grandParent = parentSyntaxList.getParent();
+  const grandParent = parentSyntaxList.parent;
   if (grandParent == null)
     return false;
 
-  switch (grandParent.getKind()) {
+  switch (grandParent.kind) {
     case SyntaxKind.ObjectLiteralExpression:
     case SyntaxKind.ArrayLiteralExpression:
     case SyntaxKind.NamedImports:
@@ -116,8 +123,8 @@ function isCommaSeparated(node: Node, parentSyntaxList: SyntaxList, children: re
     case SyntaxKind.ImportAttributes:
       return true;
     case SyntaxKind.EnumDeclaration:
-      return node.getKind() === SyntaxKind.EnumMember || Node.isCommentEnumMember(node);
+      return node.kind === SyntaxKind.EnumMember || CommentNodeParser.isCommentEnumMember(node);
     default:
-      return node.getKind() === SyntaxKind.Parameter || node.getKind() === SyntaxKind.TypeParameter;
+      return node.kind === SyntaxKind.Parameter || node.kind === SyntaxKind.TypeParameter;
   }
 }

@@ -31,7 +31,7 @@ export interface ReadonlyableNode {
 export function ReadonlyableNode<T extends Constructor<ReadonlyableNodeExtensionType>>(Base: T): Constructor<ReadonlyableNode> & T {
   return class extends Base implements ReadonlyableNode {
     isReadonly() {
-      return this.getReadonlyKeyword() != null;
+      return this.hasModifier(SyntaxKind.ReadonlyKeyword);
     }
 
     getReadonlyKeyword() {

@@ -1,7 +1,9 @@
 import { SyntaxKind, ts } from "@ts-morph/common";
+import { CompilerCommentNode } from "../comment/CompilerComments";
 import { CommentNodeParser, ContainerNodes } from "./CommentNodeParser";
 
-const forEachChildSaver = new WeakMap<ts.Node, ts.Node[]>();
+const emptyArray: readonly ts.Node[] = [];
+const forEachChildSaver = new WeakMap<ts.Node, readonly ts.Node[]>();
 const forEachChildWithJsDocSaver = new WeakMap<ts.Node, readonly ts.Node[]>();
 const getChildrenSaver = new WeakMap<ts.Node, readonly ts.Node[]>();
 
@@ -10,8 +12,9 @@ const getChildrenSaver = new WeakMap<ts.Node, readonly ts.Node[]>();
  */
 export class ExtendedParser {
   /** Gets the `#statements`, `#members`, or `#properties` array with comment nodes. */
-  static getContainerArray(container: ContainerNodes, sourceFile: ts.SourceFile) {
-    return CommentNodeParser.getOrParseChildren(container, sourceFile);
+  static getContainerArray(container: ContainerNodes, sourceFile: ts.SourceFile): (ts.Node | CompilerCommentNode)[] {
+    // external callers expect a non-readonly array type
+    return CommentNodeParser.getOrParseChildren(container, sourceFile) as (ts.Node | CompilerCommentNode)[];
   }
 
   static hasParsedTokens(node: ts.Node) {
@@ -30,6 +33,9 @@ export class ExtendedParser {
     const jsDocs = (node as ts.Node & { jsDoc?: ts.NodeArray<ts.JSDoc> }).jsDoc;
     if (jsDocs == null || jsDocs.length === 0)
       return ExtendedParser.getCompilerForEachChildren(node, sourceFile);
+
+    if (node.kind < SyntaxKind.FirstNode)
+      return jsDocs;
 
     if (CommentNodeParser.shouldParseChildren(node)) {
       let result = forEachChildWithJsDocSaver.get(node);
@@ -55,70 +61,92 @@ export class ExtendedParser {
     return children;
   }
 
-  static getCompilerForEachChildren(node: ts.Node, sourceFile: ts.SourceFile) {
+  static getCompilerForEachChildren(node: ts.Node, sourceFile: ts.SourceFile): readonly ts.Node[] {
+    if (node.kind < SyntaxKind.FirstNode)
+      return emptyArray;
+
     if (CommentNodeParser.shouldParseChildren(node)) {
       let result = forEachChildSaver.get(node);
       if (result == null) {
-        result = getForEachChildren();
-        mergeInComments(result, CommentNodeParser.getOrParseChildren(node, sourceFile));
+        const forEachChildren = getForEachChildren(node);
+        const containerChildren = CommentNodeParser.getOrParseChildren(node, sourceFile);
+        const commentCount = containerChildren.length - CommentNodeParser.getContainerChildren(node).length;
+        result = commentCount > 0
+          ? mergeWithComments(forEachChildren, containerChildren, commentCount)
+          : forEachChildren;
         forEachChildSaver.set(node, result);
       }
       return result;
     }
 
-    return getForEachChildren();
-
-    function getForEachChildren() {
-      const children: ts.Node[] = [];
-      node.forEachChild(child => {
-        children.push(child);
-      });
-      return children;
-    }
+    return getForEachChildren(node);
   }
 
   static getCompilerChildren(node: ts.Node, sourceFile: ts.SourceFile): readonly ts.Node[] {
+    // non-eof tokens never have child nodes in TypeScript's getChildren()
+    if (node.kind < SyntaxKind.FirstNode && node.kind !== SyntaxKind.EndOfFileToken)
+      return emptyArray;
+
     let result = getChildrenSaver.get(node);
     if (result == null) {
-      if (isStatementMemberOrPropertyHoldingSyntaxList()) {
+      if (isStatementMemberOrPropertyHoldingSyntaxList(node, sourceFile)) {
         // @code-fence-allow(getChildren): This merges in comment nodes.
-        const newArray = [...node.getChildren(sourceFile)]; // make a copy; do not modify the compiler api's array
-        mergeInComments(newArray, CommentNodeParser.getOrParseChildren(node as ts.SyntaxList, sourceFile));
-        result = newArray;
+        const compilerChildren = node.getChildren(sourceFile);
+        const parent = node.parent as ContainerNodes;
+        const containerChildren = CommentNodeParser.getOrParseChildren(parent, sourceFile);
+        const commentCount = containerChildren.length - CommentNodeParser.getContainerChildren(parent).length;
+        result = commentCount > 0
+          ? mergeWithComments(compilerChildren, containerChildren, commentCount)
+          : compilerChildren;
       } else {
         // @code-fence-allow(getChildren): No need to merge in comment nodes.
         result = node.getChildren(sourceFile);
       }
-      getChildrenSaver.set(node, result);
+      if (result.length > 0 || node.kind === SyntaxKind.SyntaxList)
+        getChildrenSaver.set(node, result);
     }
     return result;
-
-    function isStatementMemberOrPropertyHoldingSyntaxList() {
-      if (node.kind !== ts.SyntaxKind.SyntaxList)
-        return false;
-      const parent = node.parent;
-      if (!CommentNodeParser.shouldParseChildren(parent))
-        return false;
-
-      // is this the correct syntax list?
-      return CommentNodeParser.getContainerBodyPos(parent, sourceFile) === node.pos;
-    }
   }
 }
 
-function mergeInComments(nodes: ts.Node[], otherNodes: ts.Node[]) {
-  // insert all the comments in the correct place (be as fast as possible here as this is used a lot)
-  let currentIndex = 0;
-  // assumes the arrays are sorted
-  for (const child of otherNodes) {
-    // do not use .filter to prevent needless allocations
+function getForEachChildren(node: ts.Node) {
+  const children: ts.Node[] = [];
+  node.forEachChild(child => {
+    children.push(child);
+  });
+  return children;
+}
+
+function isStatementMemberOrPropertyHoldingSyntaxList(node: ts.Node, sourceFile: ts.SourceFile) {
+  if (node.kind !== ts.SyntaxKind.SyntaxList)
+    return false;
+  const parent = node.parent;
+  if (!CommentNodeParser.shouldParseChildren(parent))
+    return false;
+
+  // is this the correct syntax list?
+  return CommentNodeParser.getContainerBodyPos(parent, sourceFile) === node.pos;
+}
+
+function mergeWithComments(nodes: readonly ts.Node[], otherNodes: readonly ts.Node[], commentCount: number): ts.Node[] {
+  // assumes both arrays are sorted by end position
+  const merged = new Array<ts.Node>(nodes.length + commentCount);
+  let nodeIndex = 0;
+  let mergedIndex = 0;
+
+  for (let i = 0; i < otherNodes.length; i++) {
+    const child = otherNodes[i];
     if (child.kind !== SyntaxKind.SingleLineCommentTrivia && child.kind !== SyntaxKind.MultiLineCommentTrivia)
       continue;
 
-    while (currentIndex < nodes.length && nodes[currentIndex].end < child.end)
-      currentIndex++;
+    while (nodeIndex < nodes.length && nodes[nodeIndex].end < child.end)
+      merged[mergedIndex++] = nodes[nodeIndex++];
 
-    nodes.splice(currentIndex, 0, child);
-    currentIndex++;
+    merged[mergedIndex++] = child;
   }
+
+  while (nodeIndex < nodes.length)
+    merged[mergedIndex++] = nodes[nodeIndex++];
+
+  return merged;
 }

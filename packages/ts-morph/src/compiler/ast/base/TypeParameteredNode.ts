@@ -2,7 +2,7 @@ import { ArrayUtils, errors, SyntaxKind, ts } from "@ts-morph/common";
 import { getEndIndexFromArray, getNodesToReturn, insertIntoCommaSeparatedNodes, insertIntoParentTextRange, verifyAndGetIndex } from "../../../manipulation";
 import { OptionalKind, TypeParameterDeclarationStructure, TypeParameteredNodeStructure } from "../../../structures";
 import { Constructor } from "../../../types";
-import { getNodeByNameOrFindFunction, getNotFoundErrorMessageForNameOrFindFunction } from "../../../utils";
+import { getNotFoundErrorMessageForNameOrFindFunction } from "../../../utils";
 import { NamedNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
@@ -64,21 +64,41 @@ export interface TypeParameteredNode {
 export function TypeParameteredNode<T extends Constructor<TypeParameteredNodeExtensionType>>(Base: T): Constructor<TypeParameteredNode> & T {
   return class extends Base implements TypeParameteredNode {
     getTypeParameter(nameOrFindFunction: string | ((declaration: TypeParameterDeclaration) => boolean)): TypeParameterDeclaration | undefined {
-      return getNodeByNameOrFindFunction(this.getTypeParameters(), nameOrFindFunction);
+      const typeParameters = this.compilerNode.typeParameters;
+      if (typeParameters == null || typeParameters.length === 0)
+        return undefined;
+
+      if (typeof nameOrFindFunction === "string") {
+        for (let i = 0; i < typeParameters.length; i++) {
+          if (typeParameters[i].name.text === nameOrFindFunction)
+            return this._getNodeFromCompilerNode(typeParameters[i]);
+        }
+        return undefined;
+      }
+
+      for (let i = 0; i < typeParameters.length; i++) {
+        const param = this._getNodeFromCompilerNode(typeParameters[i]);
+        if (nameOrFindFunction(param))
+          return param;
+      }
+      return undefined;
     }
 
     getTypeParameterOrThrow(nameOrFindFunction: string | ((declaration: TypeParameterDeclaration) => boolean)): TypeParameterDeclaration {
-      return errors.throwIfNullOrUndefined(
-        this.getTypeParameter(nameOrFindFunction),
-        () => getNotFoundErrorMessageForNameOrFindFunction("type parameter", nameOrFindFunction),
-      );
+      const typeParam = this.getTypeParameter(nameOrFindFunction);
+      if (typeParam != null)
+        return typeParam;
+      throw new errors.InvalidOperationError(getNotFoundErrorMessageForNameOrFindFunction("type parameter", nameOrFindFunction));
     }
 
     getTypeParameters() {
       const typeParameters = this.compilerNode.typeParameters;
-      if (typeParameters == null)
+      if (typeParameters == null || typeParameters.length === 0)
         return [];
-      return typeParameters.map(t => this._getNodeFromCompilerNode(t));
+      const result = new Array<TypeParameterDeclaration>(typeParameters.length);
+      for (let i = 0; i < typeParameters.length; i++)
+        result[i] = this._getNodeFromCompilerNode(typeParameters[i]);
+      return result;
     }
 
     addTypeParameter(structure: OptionalKind<TypeParameterDeclarationStructure> | string) {
@@ -140,8 +160,16 @@ export function TypeParameteredNode<T extends Constructor<TypeParameteredNodeExt
     }
 
     getStructure() {
+      const compilerTypeParams = this.compilerNode.typeParameters;
+      const typeParameters: TypeParameterDeclarationStructure[] = compilerTypeParams == null || compilerTypeParams.length === 0
+        ? []
+        : new Array(compilerTypeParams.length);
+      if (compilerTypeParams != null) {
+        for (let i = 0; i < compilerTypeParams.length; i++)
+          typeParameters[i] = this._getNodeFromCompilerNode(compilerTypeParams[i]).getStructure();
+      }
       return callBaseGetStructure<TypeParameteredNodeStructure>(Base.prototype, this, {
-        typeParameters: this.getTypeParameters().map(p => p.getStructure()),
+        typeParameters,
       });
     }
   };

@@ -23,7 +23,8 @@ interface ArrowFunctionBlockReplacementInfo {
  * @internal
  */
 export function isConciseArrowFunction(node: Node): node is ArrowFunction {
-  return Node.isArrowFunction(node) && !Node.isBlock(node.getBody());
+  return node.compilerNode.kind === SyntaxKind.ArrowFunction
+    && (node.compilerNode as ts.ArrowFunction).body.kind !== SyntaxKind.Block;
 }
 
 /**
