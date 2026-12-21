@@ -1555,6 +1555,11 @@ class MyClass {
     it("should print the node with different newlines", () => {
       expect(firstChild.print({ newLineKind: NewLineKind.CarriageReturnLineFeed })).to.equal(nodeText.replace(/\n/g, "\r\n"));
     });
+
+    it("should not mutate the provided options object", () => {
+      const options = Object.freeze({ removeComments: true });
+      expect(firstChild.print(options)).to.equal("class MyClass {\n    prop: string;\n}");
+    });
   });
 
   describe(nameof<Node>("formatText"), () => {
