@@ -1908,4 +1908,189 @@ function f({ x }: { x: number }) {}
       });
     });
   });
+
+  describe(nameof<Type>("getSymbolIndexType"), () => {
+    const text = `
+type SymbolTypeLiteral = { [index: symbol]: Date; };
+interface SymbolInterface { [index: symbol]: Date; }
+interface ReadonlySymbolInterface { readonly [index: symbol]: Date; }
+type MultiIndexed = { [index: string]: object; [index: number]: number; [index: symbol]: Date; [index: \`data-\${string}\`]: boolean; };
+class SymbolClass { [index: symbol]: Date; }
+class DerivedSymbolClass extends SymbolClass { a = 1; }
+class StaticSymbolClass { static [index: symbol]: Date; }
+interface BaseSymbol { [index: symbol]: Date; }
+interface ChildSymbol extends BaseSymbol { a: string; }
+interface BaseUnknownSymbol { [index: symbol]: unknown; }
+interface ChildOverrideSymbol extends BaseUnknownSymbol { [index: symbol]: Date; }
+type IntersectionBoth = { [index: symbol]: { a: string; }; } & { [index: symbol]: { b: number; }; };
+type IntersectionOne = { [index: symbol]: Date; } & { a: number; };
+type UnionBoth = { [index: symbol]: string; } | { [index: symbol]: number; };
+type UnionPartial = { [index: symbol]: Date; } | { a: number; };
+type UnionUndefined = { [index: symbol]: Date; } | undefined;
+interface MergedSymbolInterface { a: string; }
+interface MergedSymbolInterface { [index: symbol]: Date; }
+const uniqueSym = Symbol();
+declare const declaredUniqueSym: unique symbol;
+type UniqueSymPropType = { [uniqueSym]: number; };
+interface UniqueSymPropInterface { [declaredUniqueSym]: number; }
+type UnionWithUniqueSym = { [index: symbol]: Date; } | { [uniqueSym]: Date; };
+const uniqueSymObj = { [uniqueSym]: new Date() };
+declare const genericSym: symbol;
+const computedSymObj = { [genericSym]: new Date() };
+type RecordSymbol = Record<symbol, Date>;
+type MappedSymbol = { [K in symbol]: Date; };
+type PartialSymbol = Partial<{ [index: symbol]: Date; }>;
+type OmitSymbol = Omit<{ a: string; [index: symbol]: Date; }, "a">;
+type PickSymbol = Pick<{ a: string; [index: symbol]: Date; }, symbol>;
+type UnionKeySignature = { [index: string | symbol]: Date; };
+type SymAlias = symbol;
+type AliasedSymKey = { [index: SymAlias]: Date; };
+interface GenericSymbolDict<T> { [index: symbol]: T; }
+function constrainedSymbolFn<T extends { [index: symbol]: Date; }>(value: T) {}
+type BrandedSymbol = symbol & { __brand: true; };
+type BrandedSymbolIndexed = { [index: BrandedSymbol]: Date; };
+type BrandedAndPlainSymbolIndexed = { [index: BrandedSymbol]: string; [index: symbol]: Date; };
+type BrandedStringIndexed = { [index: string & { __brand: true; }]: Date; };
+type TemplateLiteralOnly = { [index: \`data-\${string}\`]: number; };
+type StringAndNumberOnly = { [index: string]: object; [index: number]: Date; };
+
+let typeLiteral: SymbolTypeLiteral;
+let interfaceType: SymbolInterface;
+let readonlyInterfaceType: ReadonlySymbolInterface;
+let mergedInterfaceType: MergedSymbolInterface;
+let multiIndexed: MultiIndexed;
+let classInstance: SymbolClass;
+let derivedClassInstance: DerivedSymbolClass;
+let staticClassInstance: StaticSymbolClass;
+let staticClassCtor: typeof StaticSymbolClass;
+let childInterface: ChildSymbol;
+let childOverrideInterface: ChildOverrideSymbol;
+let intersectionBoth: IntersectionBoth;
+let intersectionOne: IntersectionOne;
+let unionBoth: UnionBoth;
+let unionPartial: UnionPartial;
+let unionUndefined: UnionUndefined;
+let unionWithUniqueSym: UnionWithUniqueSym;
+let uniqueSymPropType: UniqueSymPropType;
+let uniqueSymPropInterface: UniqueSymPropInterface;
+let recordSymbol: RecordSymbol;
+let mappedSymbol: MappedSymbol;
+let partialSymbol: PartialSymbol;
+let omitSymbol: OmitSymbol;
+let pickSymbol: PickSymbol;
+let unionKeySignature: UnionKeySignature;
+let aliasedSymKey: AliasedSymKey;
+let genericSymbolDict: GenericSymbolDict<Date>;
+let brandedSymbolIndexed: BrandedSymbolIndexed;
+let brandedAndPlainSymbolIndexed: BrandedAndPlainSymbolIndexed;
+let brandedStringIndexed: BrandedStringIndexed;
+let templateLiteralOnly: TemplateLiteralOnly;
+let stringAndNumberOnly: StringAndNumberOnly;
+let emptyObject: {};
+let stringType: string;
+let numberType: number;
+let symbolType: symbol;
+let booleanType: boolean;
+let bigIntType: bigint;
+let nullType: null;
+let undefinedType: undefined;
+let voidType: void;
+let anyType: any;
+let unknownType: unknown;
+let neverType: never;
+let stringArray: string[];
+let mapType: Map<string, number>;
+`;
+    const { sourceFile } = getInfoFromTextWithTypeChecking(text);
+    const typesByName: { [name: string]: Type } = {};
+    for (const dec of sourceFile.getVariableDeclarations())
+      typesByName[dec.getName()] = dec.getType();
+    typesByName["constrainedSymbolParam"] = sourceFile.getFunctionOrThrow("constrainedSymbolFn").getParameters()[0].getType();
+
+    it("should return the symbol index type for type literals and interfaces", () => {
+      expect(typesByName["typeLiteral"].getSymbolIndexType()!.getText()).to.equal("Date");
+      expect(typesByName["interfaceType"].getSymbolIndexType()!.getText()).to.equal("Date");
+      expect(typesByName["readonlyInterfaceType"].getSymbolIndexType()!.getText()).to.equal("Date");
+      expect(typesByName["mergedInterfaceType"].getSymbolIndexType()!.getText()).to.equal("Date");
+      expect(typesByName["aliasedSymKey"].getSymbolIndexType()!.getText()).to.equal("Date");
+      expect(typesByName["brandedAndPlainSymbolIndexed"].getSymbolIndexType()!.getText()).to.equal("Date");
+    });
+
+    it("should return the symbol index type alongside string, number, and template literal index signatures", () => {
+      const multi = typesByName["multiIndexed"];
+      expect(multi.getStringIndexType()!.getText()).to.equal("object");
+      expect(multi.getNumberIndexType()!.getText()).to.equal("number");
+      expect(multi.getSymbolIndexType()!.getText()).to.equal("Date");
+    });
+
+    it("should return the symbol index type for classes and static index signatures", () => {
+      expect(typesByName["classInstance"].getSymbolIndexType()!.getText()).to.equal("Date");
+      expect(typesByName["derivedClassInstance"].getSymbolIndexType()!.getText()).to.equal("Date");
+      expect(typesByName["staticClassInstance"].getSymbolIndexType()).to.be.undefined;
+      expect(typesByName["staticClassCtor"].getSymbolIndexType()!.getText()).to.equal("Date");
+    });
+
+    it("should return inherited and overridden symbol index types", () => {
+      expect(typesByName["childInterface"].getSymbolIndexType()!.getText()).to.equal("Date");
+      expect(typesByName["childOverrideInterface"].getSymbolIndexType()!.getText()).to.equal("Date");
+    });
+
+    it("should return the symbol index type for intersections", () => {
+      expect(typesByName["intersectionBoth"].getSymbolIndexType()!.getText()).to.equal("{ a: string; } & { b: number; }");
+      expect(typesByName["intersectionOne"].getSymbolIndexType()!.getText()).to.equal("Date");
+    });
+
+    it("should return the unioned symbol index type only when all union constituents have a symbol index signature", () => {
+      expect(typesByName["unionBoth"].getSymbolIndexType()!.getText()).to.equal("string | number");
+      expect(typesByName["unionPartial"].getSymbolIndexType()).to.be.undefined;
+      expect(typesByName["unionUndefined"].getSymbolIndexType()).to.be.undefined;
+      expect(typesByName["unionWithUniqueSym"].getSymbolIndexType()).to.be.undefined;
+    });
+
+    it("should return undefined for computed unique symbol properties and return the index type for non-unique symbol computed properties", () => {
+      expect(typesByName["uniqueSymPropType"].getSymbolIndexType()).to.be.undefined;
+      expect(typesByName["uniqueSymPropInterface"].getSymbolIndexType()).to.be.undefined;
+      expect(typesByName["uniqueSymObj"].getSymbolIndexType()).to.be.undefined;
+      expect(typesByName["computedSymObj"].getSymbolIndexType()!.getText()).to.equal("Date");
+    });
+
+    it("should return the symbol index type for Record<symbol, T>, mapped types, union keys, generics, and constrained type parameters", () => {
+      expect(typesByName["recordSymbol"].getSymbolIndexType()!.getText()).to.equal("Date");
+      expect(typesByName["mappedSymbol"].getSymbolIndexType()!.getText()).to.equal("Date");
+      expect(typesByName["partialSymbol"].getSymbolIndexType()!.getText()).to.equal("Date | undefined");
+      expect(typesByName["omitSymbol"].getSymbolIndexType()!.getText()).to.equal("Date");
+      expect(typesByName["pickSymbol"].getSymbolIndexType()!.getText()).to.equal("Date");
+      expect(typesByName["unionKeySignature"].getSymbolIndexType()!.getText()).to.equal("Date");
+      expect(typesByName["unionKeySignature"].getStringIndexType()!.getText()).to.equal("Date");
+      expect(typesByName["genericSymbolDict"].getSymbolIndexType()!.getText()).to.equal("Date");
+      expect(typesByName["constrainedSymbolParam"].getSymbolIndexType()!.getText()).to.equal("Date");
+    });
+
+    it("should return undefined when there is no symbol index signature", () => {
+      expect(typesByName["emptyObject"].getSymbolIndexType()).to.be.undefined;
+      expect(typesByName["stringAndNumberOnly"].getSymbolIndexType()).to.be.undefined;
+      expect(typesByName["templateLiteralOnly"].getSymbolIndexType()).to.be.undefined;
+      expect(typesByName["brandedSymbolIndexed"].getSymbolIndexType()).to.be.undefined;
+      expect(typesByName["brandedStringIndexed"].getStringIndexType()).to.be.undefined;
+      expect(typesByName["stringType"].getSymbolIndexType()).to.be.undefined;
+      expect(typesByName["numberType"].getSymbolIndexType()).to.be.undefined;
+      expect(typesByName["symbolType"].getSymbolIndexType()).to.be.undefined;
+      expect(typesByName["booleanType"].getSymbolIndexType()).to.be.undefined;
+      expect(typesByName["bigIntType"].getSymbolIndexType()).to.be.undefined;
+      expect(typesByName["nullType"].getSymbolIndexType()).to.be.undefined;
+      expect(typesByName["undefinedType"].getSymbolIndexType()).to.be.undefined;
+      expect(typesByName["voidType"].getSymbolIndexType()).to.be.undefined;
+      expect(typesByName["anyType"].getSymbolIndexType()).to.be.undefined;
+      expect(typesByName["unknownType"].getSymbolIndexType()).to.be.undefined;
+      expect(typesByName["neverType"].getSymbolIndexType()).to.be.undefined;
+      expect(typesByName["stringArray"].getSymbolIndexType()).to.be.undefined;
+      expect(typesByName["mapType"].getSymbolIndexType()).to.be.undefined;
+    });
+
+    it("should return the same cached Type wrapper as getIndexInfos", () => {
+      const symbolIndexType = typesByName["typeLiteral"].getSymbolIndexType();
+      const indexInfo = typesByName["typeLiteral"].getIndexInfos()[0];
+      expect(symbolIndexType).to.equal(indexInfo.getType());
+    });
+  });
 });
