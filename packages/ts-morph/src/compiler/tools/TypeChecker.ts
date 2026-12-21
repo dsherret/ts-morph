@@ -38,6 +38,36 @@ export class TypeChecker {
   }
 
   /**
+   * Gets a wrapped type from a compiler type.
+   * @param compilerType - Compiler type to wrap.
+   */
+  getTypeFromCompilerType<TType extends ts.Type = ts.Type>(compilerType: TType): Type<TType> {
+    if (compilerType == null)
+      throw new errors.InvalidOperationError("The provided compiler type cannot be null or undefined.");
+    return this.#context.compilerFactory.getType(compilerType);
+  }
+
+  /**
+   * Gets a wrapped symbol from a compiler symbol.
+   * @param compilerSymbol - Compiler symbol to wrap.
+   */
+  getSymbolFromCompilerSymbol(compilerSymbol: ts.Symbol): Symbol {
+    if (compilerSymbol == null)
+      throw new errors.InvalidOperationError("The provided compiler symbol cannot be null or undefined.");
+    return this.#context.compilerFactory.getSymbol(compilerSymbol);
+  }
+
+  /**
+   * Gets a wrapped signature from a compiler signature.
+   * @param compilerSignature - Compiler signature to wrap.
+   */
+  getSignatureFromCompilerSignature(compilerSignature: ts.Signature): Signature {
+    if (compilerSignature == null)
+      throw new errors.InvalidOperationError("The provided compiler signature cannot be null or undefined.");
+    return this.#context.compilerFactory.getSignature(compilerSignature);
+  }
+
+  /**
    * Gets the ambient module symbols (ex. modules in the @types folder or node_modules).
    */
   getAmbientModules() {
