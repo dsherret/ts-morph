@@ -1,6 +1,7 @@
-import { errors, nameof, ScriptTarget, ts } from "@ts-morph/common";
+import { errors, nameof, ScriptTarget, SyntaxKind, ts } from "@ts-morph/common";
 import { expect } from "chai";
-import { EmitOutput, FileTextChanges, LanguageService, SourceFile, TextChange, TextSpan } from "../../../compiler";
+import { EmitOutput, FileTextChanges, LanguageService, QuoteKind, SourceFile, TextChange, TextSpan } from "../../../compiler";
+import { Project } from "../../../Project";
 import { getInfoFromText } from "../testHelpers";
 
 describe("LanguageService", () => {
@@ -174,6 +175,119 @@ describe("LanguageService", () => {
           span: { start: 74, length: 49 },
         }],
       });
+    });
+  });
+
+  describe(nameof<LanguageService>("getApplicableRefactors"), () => {
+    it("should get applicable refactors for a node and work with getEditsForRefactor", () => {
+      const { sourceFile, project } = getInfoFromText("export class A {}\nfunction f() { return new A(); }", { filePath: "/file.ts" });
+      const nameNode = sourceFile.getClassOrThrow("A").getNameNodeOrThrow();
+      const languageService = project.getLanguageService();
+
+      const refactors = languageService.getApplicableRefactors(nameNode, { allowTextChangesInNewFiles: true });
+      const moveRefactor = refactors.find(r => r.getName() === "Move to a new file");
+      expect(moveRefactor).to.not.be.undefined;
+      expect(moveRefactor!.getDescription()).to.equal("Move to a new file");
+      expect(moveRefactor!.isInlineable()).to.be.true;
+      expect(moveRefactor!.getActions().map(a => a.getName())).to.include("Move to a new file");
+
+      const action = moveRefactor!.getActions().find(a => a.getName() === "Move to a new file")!;
+      expect(action.getDescription()).to.equal("Move to a new file");
+      expect(action.getKind()).to.equal("refactor.move.newFile");
+      expect(action.isInteractive()).to.be.false;
+
+      const edits = languageService.getEditsForRefactor(sourceFile, {}, nameNode, moveRefactor!.getName(), action.getName(), {});
+      expect(edits).to.not.be.undefined;
+      expect(edits!.getEdits()).to.have.lengthOf(2);
+    });
+
+    it("should support sourceFile or filePath with position, Node, TextSpan, or ts.TextRange", () => {
+      const { sourceFile, project } = getInfoFromText("const s = \"hello \" + \"world\";", { filePath: "/file.ts" });
+      const binExpr = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.BinaryExpression);
+      const languageService = project.getLanguageService();
+      const textSpan = new TextSpan({ start: binExpr.getStart(), length: binExpr.getWidth() });
+      const textRange: ts.TextRange = { pos: binExpr.getStart(), end: binExpr.getEnd() };
+      const posRange = { getPos: () => binExpr.getStart(), getEnd: () => binExpr.getEnd() };
+
+      for (
+        const refactors of [
+          languageService.getApplicableRefactors(binExpr),
+          languageService.getApplicableRefactors(sourceFile, binExpr),
+          languageService.getApplicableRefactors(sourceFile.getFilePath(), binExpr),
+          languageService.getApplicableRefactors(sourceFile, textSpan),
+          languageService.getApplicableRefactors(sourceFile.getFilePath(), textRange),
+          languageService.getApplicableRefactors(sourceFile, posRange),
+          languageService.getApplicableRefactors(sourceFile, binExpr.getStart()),
+        ]
+      ) {
+        expect(refactors.map(r => r.getName())).to.include("Convert to template string");
+      }
+    });
+
+    it("should use node.getStart() rather than node.getPos() when nodes have leading whitespace or comments", () => {
+      const { sourceFile, project } = getInfoFromText(
+        "const f = (a: number) /* comment */ => { return a + 1; };",
+        { filePath: "/file.ts" },
+      );
+      const eqGt = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.EqualsGreaterThanToken);
+      const languageService = project.getLanguageService();
+
+      for (
+        const refactors of [
+          languageService.getApplicableRefactors(eqGt),
+          languageService.getApplicableRefactors(sourceFile, eqGt),
+          languageService.getApplicableRefactors(sourceFile.getFilePath(), eqGt),
+        ]
+      ) {
+        const names = refactors.map(r => r.getName());
+        expect(names).to.include("Convert parameters to destructured object");
+        expect(names).to.not.include("Infer function return type");
+      }
+    });
+
+    it("should filter refactors by kind and accept triggerReason and includeInteractiveActions", () => {
+      const { sourceFile, project } = getInfoFromText("const s = \"hello \" + \"world\";", { filePath: "/file.ts" });
+      const binExpr = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.BinaryExpression);
+      const languageService = project.getLanguageService();
+
+      const filtered = languageService.getApplicableRefactors(
+        binExpr,
+        {},
+        "invoked",
+        "refactor.rewrite.string",
+        false,
+      );
+      expect(filtered.map(r => r.getName())).to.deep.equal(["Convert to template string"]);
+
+      const filteredByPath = languageService.getApplicableRefactors(
+        sourceFile.getFilePath(),
+        binExpr,
+        {},
+        "invoked",
+        "refactor.nonexistent",
+        false,
+      );
+      expect(filteredByPath).to.deep.equal([]);
+    });
+
+    it("should return an empty array when no refactors apply", () => {
+      const { sourceFile, project } = getInfoFromText("const x = 1;", { filePath: "/file.ts" });
+      expect(project.getLanguageService().getApplicableRefactors(sourceFile, 0)).to.deep.equal([]);
+    });
+
+    it("should throw for a missing file, forgotten node, or disposed language service", () => {
+      const { sourceFile, project } = getInfoFromText("const x = 1;", { filePath: "/file.ts" });
+      const languageService = project.getLanguageService();
+
+      expect(() => languageService.getApplicableRefactors("/nonExistent.ts", 0)).to.throw(errors.FileNotFoundError);
+
+      const decl = sourceFile.getVariableDeclarationOrThrow("x");
+      decl.forget();
+      expect(() => languageService.getApplicableRefactors(decl)).to.throw(errors.InvalidOperationError, /was removed or forgotten/);
+
+      languageService.dispose();
+      expect(() => languageService.getApplicableRefactors(sourceFile, 0))
+        .to.throw(errors.InvalidOperationError, "Cannot perform this operation on a disposed LanguageService.");
     });
   });
 
@@ -393,6 +507,518 @@ describe("LanguageService", () => {
         "consumer.ts:41",
         "def.ts:13",
       ]);
+    });
+  });
+
+  describe(nameof<LanguageService>("getQuickInfo"), () => {
+    it("should get quick info for a node including display parts, documentation, and tags", () => {
+      const code =
+        `/**\n * Adds two numbers.\n * @param a First number\n * @returns Sum\n */\nexport function add(a: number, b: number): number { return a + b; }\nconst total = add(1, 2);\n`;
+      const { sourceFile, project } = getInfoFromText(code, { filePath: "/file.ts" });
+      const languageService = project.getLanguageService();
+      const callIdent = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.CallExpression).getExpression();
+
+      const info = languageService.getQuickInfo(callIdent);
+      expect(info).to.not.be.undefined;
+      expect(info!.getKind()).to.equal(ts.ScriptElementKind.functionElement);
+      expect(info!.getKindModifiers()).to.equal("export");
+      expect(info!.getTextSpan().getStart()).to.equal(callIdent.getStart());
+      expect(info!.getTextSpan().getLength()).to.equal(3);
+      expect(info!.getDisplayParts().map(p => p.getText()).join("")).to.equal("function add(a: number, b: number): number");
+      expect(info!.getDocumentation().map(p => p.getText()).join("")).to.equal("Adds two numbers.");
+      expect(info!.getTags().map(t => t.getName())).to.deep.equal(["param", "returns"]);
+
+      const bySourceFile = languageService.getQuickInfoAtPosition(sourceFile, callIdent.getStart());
+      expect(bySourceFile!.getDisplayParts().map(p => p.getText()).join("")).to.equal("function add(a: number, b: number): number");
+
+      const byFilePath = languageService.getQuickInfoAtPosition(sourceFile.getFilePath(), callIdent.getStart());
+      expect(byFilePath!.getDisplayParts().map(p => p.getText()).join("")).to.equal("function add(a: number, b: number): number");
+    });
+
+    it("should respect maximumLength when getting quick info", () => {
+      const code =
+        `type LongType = { alpha: string; beta: number; gamma: boolean; delta: string; epsilon: number; zeta: boolean };\ndeclare const value: LongType;\n`;
+      const { sourceFile, project } = getInfoFromText(code, { filePath: "/file.ts" });
+      const valueName = sourceFile.getVariableDeclarationOrThrow("value").getNameNode();
+      const languageService = project.getLanguageService();
+
+      const full = languageService.getQuickInfoOrThrow(valueName);
+      const truncated = languageService.getQuickInfoOrThrow(valueName, 20);
+      const truncatedAtPos = languageService.getQuickInfoAtPositionOrThrow(sourceFile, valueName.getStart(), 20);
+      expect(full.getDisplayParts().map(p => p.getText()).join("")).to.include("LongType");
+      expect(truncated.getDisplayParts().map(p => p.getText()).join("").length).to.be.lessThanOrEqual(
+        full.getDisplayParts().map(p => p.getText()).join("").length,
+      );
+      expect(truncatedAtPos.getKind()).to.equal(ts.ScriptElementKind.constElement);
+    });
+
+    it("should return undefined when no quick info exists and throw from OrThrow overloads", () => {
+      const { sourceFile, project } = getInfoFromText("// comment\nconst x = 1;", { filePath: "/file.ts" });
+      const languageService = project.getLanguageService();
+
+      expect(languageService.getQuickInfoAtPosition(sourceFile, 2)).to.be.undefined;
+      expect(languageService.getQuickInfo(sourceFile)).to.be.undefined;
+
+      expect(() => languageService.getQuickInfoOrThrow(sourceFile)).to.throw(errors.InvalidOperationError);
+      expect(() => languageService.getQuickInfoOrThrow(sourceFile, "custom node msg")).to.throw(errors.InvalidOperationError, "custom node msg");
+      expect(() => languageService.getQuickInfoOrThrow(sourceFile, () => "fn node msg")).to.throw(errors.InvalidOperationError, "fn node msg");
+      expect(() => languageService.getQuickInfoOrThrow(sourceFile, 50, "maxLen node msg")).to.throw(errors.InvalidOperationError, "maxLen node msg");
+
+      expect(() => languageService.getQuickInfoAtPositionOrThrow(sourceFile, 2)).to.throw(errors.InvalidOperationError);
+      expect(() => languageService.getQuickInfoAtPositionOrThrow(sourceFile.getFilePath(), 2, "custom pos msg"))
+        .to.throw(errors.InvalidOperationError, "custom pos msg");
+      expect(() => languageService.getQuickInfoAtPositionOrThrow(sourceFile, 2, () => "fn pos msg"))
+        .to.throw(errors.InvalidOperationError, "fn pos msg");
+      expect(() => languageService.getQuickInfoAtPositionOrThrow(sourceFile, 2, 50, "maxLen pos msg"))
+        .to.throw(errors.InvalidOperationError, "maxLen pos msg");
+    });
+
+    it("should throw for a missing file, forgotten node, or disposed language service", () => {
+      const { sourceFile, project } = getInfoFromText("const x = 1;", { filePath: "/file.ts" });
+      const languageService = project.getLanguageService();
+
+      expect(() => languageService.getQuickInfoAtPosition("/nonExistent.ts", 0)).to.throw(errors.FileNotFoundError);
+
+      const ident = sourceFile.getVariableDeclarationOrThrow("x").getNameNode();
+      ident.forget();
+      expect(() => languageService.getQuickInfo(ident)).to.throw(errors.InvalidOperationError, /was removed or forgotten/);
+
+      languageService.dispose();
+      expect(() => languageService.getQuickInfoAtPosition(sourceFile, 6))
+        .to.throw(errors.InvalidOperationError, "Cannot perform this operation on a disposed LanguageService.");
+    });
+  });
+
+  describe(nameof<LanguageService>("getTypeDefinitions"), () => {
+    it("should get type definitions across files via Node, SourceFile, and file path", () => {
+      const { project } = getInfoFromText("export interface Widget { id: number; }", { filePath: "/types.ts" });
+      const mainFile = project.createSourceFile("/main.ts", "import { Widget } from './types';\ndeclare const w: Widget;\nw;\n");
+      const languageService = project.getLanguageService();
+      const exprIdent = mainFile.getStatements()[2].getFirstDescendantByKindOrThrow(SyntaxKind.Identifier);
+
+      for (
+        const defs of [
+          languageService.getTypeDefinitions(exprIdent),
+          languageService.getTypeDefinitionsAtPosition(mainFile, exprIdent.getStart()),
+          languageService.getTypeDefinitionsAtPosition(mainFile.getFilePath(), exprIdent.getStart()),
+        ]
+      ) {
+        expect(defs).to.have.lengthOf(1);
+        expect(defs[0].getName()).to.equal("Widget");
+        expect(defs[0].getKind()).to.equal(ts.ScriptElementKind.interfaceElement);
+        expect(defs[0].getSourceFile().getFilePath()).to.equal("/types.ts");
+        expect(defs[0].getDeclarationNode()?.getText()).to.equal("export interface Widget { id: number; }");
+      }
+    });
+
+    it("should return an empty array for primitive types or non-type positions", () => {
+      const { sourceFile, project } = getInfoFromText("const x = 1;", { filePath: "/file.ts" });
+      const languageService = project.getLanguageService();
+      const xName = sourceFile.getVariableDeclarationOrThrow("x").getNameNode();
+
+      expect(languageService.getTypeDefinitions(xName)).to.deep.equal([]);
+      expect(languageService.getTypeDefinitionsAtPosition(sourceFile, 0)).to.deep.equal([]);
+    });
+
+    it("should throw for a missing file, forgotten node, or disposed language service", () => {
+      const { sourceFile, project } = getInfoFromText("const x = 1;", { filePath: "/file.ts" });
+      const languageService = project.getLanguageService();
+
+      expect(() => languageService.getTypeDefinitionsAtPosition("/nonExistent.ts", 0)).to.throw(errors.FileNotFoundError);
+
+      const xName = sourceFile.getVariableDeclarationOrThrow("x").getNameNode();
+      xName.forget();
+      expect(() => languageService.getTypeDefinitions(xName)).to.throw(errors.InvalidOperationError, /was removed or forgotten/);
+
+      languageService.dispose();
+      expect(() => languageService.getTypeDefinitionsAtPosition(sourceFile, 6))
+        .to.throw(errors.InvalidOperationError, "Cannot perform this operation on a disposed LanguageService.");
+    });
+  });
+
+  describe(nameof<LanguageService>("getFileReferences"), () => {
+    it("should get all references to a source file across multiple files", () => {
+      const { sourceFile: targetFile, project } = getInfoFromText("export const value = 1;", { filePath: "/target.ts" });
+      const importer = project.createSourceFile("/importer.ts", "import { value } from './target';\nexport const a = value;\n");
+      const reexporter = project.createSourceFile("/reexporter.ts", "export { value } from './target';\nconst dyn = import('./target');\n");
+      const languageService = project.getLanguageService();
+
+      for (
+        const refs of [
+          languageService.getFileReferences(targetFile),
+          languageService.getFileReferences(targetFile.getFilePath()),
+        ]
+      ) {
+        expect(refs).to.have.lengthOf(3);
+        expect(refs.map(r => r.getSourceFile())).to.deep.equal([importer, reexporter, reexporter]);
+        expect(refs.every(r => r.isWriteAccess() === false)).to.be.true;
+        expect(refs.every(r => r.isInString() === undefined)).to.be.true;
+        expect(refs.map(r => r.getSourceFile().getFullText().slice(r.getTextSpan().getStart(), r.getTextSpan().getEnd()))).to.deep.equal([
+          "./target",
+          "./target",
+          "./target",
+        ]);
+        expect(refs.map(r => r.getNode().getText())).to.deep.equal(["'./target'", "'./target'", "'./target'"]);
+      }
+    });
+
+    it("should return an empty array when no files reference the source file", () => {
+      const { sourceFile, project } = getInfoFromText("export const standalone = 1;", { filePath: "/standalone.ts" });
+      expect(project.getLanguageService().getFileReferences(sourceFile)).to.deep.equal([]);
+    });
+
+    it("should throw for a missing file or disposed language service", () => {
+      const { sourceFile, project } = getInfoFromText("export const x = 1;", { filePath: "/file.ts" });
+      const languageService = project.getLanguageService();
+
+      expect(() => languageService.getFileReferences("/nonExistent.ts")).to.throw(errors.FileNotFoundError);
+
+      languageService.dispose();
+      expect(() => languageService.getFileReferences(sourceFile))
+        .to.throw(errors.InvalidOperationError, "Cannot perform this operation on a disposed LanguageService.");
+    });
+  });
+
+  describe(nameof<LanguageService>("getCompletionsAtPosition"), () => {
+    it("should get member completions with symbols via SourceFile and file path", () => {
+      const code = "const obj = { alpha: 1, beta: 'hi' };\nobj.;\n";
+      const { sourceFile, project } = getInfoFromText(code, { filePath: "/file.ts" });
+      const languageService = project.getLanguageService();
+      const pos = code.indexOf("obj.") + 4;
+
+      const info = languageService.getCompletionsAtPosition(
+        sourceFile,
+        pos,
+        {
+          includeSymbol: true,
+          triggerCharacter: ".",
+          triggerKind: ts.CompletionTriggerKind.TriggerCharacter,
+        },
+        {},
+      );
+      expect(info).to.not.be.undefined;
+      expect(info!.isMemberCompletion()).to.be.true;
+      expect(info!.isGlobalCompletion()).to.be.false;
+      expect(info!.isNewIdentifierLocation()).to.be.false;
+      expect(info!.isIncomplete()).to.be.false;
+
+      const entries = info!.getEntries();
+      expect(entries.map(e => e.getName())).to.deep.equal(["alpha", "beta"]);
+      expect(entries[0].getKind()).to.equal(ts.ScriptElementKind.memberVariableElement);
+      expect(entries[0].getSymbolOrThrow().getName()).to.equal("alpha");
+
+      const byPath = languageService.getCompletionsAtPositionOrThrow(sourceFile.getFilePath(), pos);
+      expect(byPath.getEntries().map(e => e.getName())).to.deep.equal(["alpha", "beta"]);
+    });
+
+    it("should get auto-import completions and resolve completion entry details with code actions", () => {
+      const { project } = getInfoFromText(
+        "/** Computes a greeting.\n * @param name Person name\n */\nexport function greetUser(name: string) { return `hi ${name}`; }\n",
+        { filePath: "/greet.ts" },
+      );
+      const mainFile = project.createSourceFile("/main.ts", "greet\n");
+      const languageService = project.getLanguageService();
+      const pos = 5;
+
+      const completions = languageService.getCompletionsAtPositionOrThrow(
+        mainFile,
+        pos,
+        { includeCompletionsForModuleExports: true, includeCompletionsWithInsertText: true },
+        {},
+      );
+      expect(completions.isGlobalCompletion()).to.be.true;
+      const entry = completions.getEntries().find(e => e.getName() === "greetUser");
+      expect(entry).to.not.be.undefined;
+      expect(entry!.hasAction()).to.be.true;
+      expect(entry!.getSourceOrThrow()).to.equal("./greet");
+      expect(entry!.getSourceDisplay().map(p => p.getText()).join("")).to.equal("./greet");
+      expect(entry!.getData()).to.not.be.undefined;
+
+      const details = languageService.getCompletionEntryDetailsOrThrow(
+        mainFile,
+        pos,
+        entry!.getName(),
+        {},
+        entry!.getSource(),
+        { includeCompletionsForModuleExports: true },
+        entry!.getData(),
+      );
+      expect(details.getName()).to.equal("greetUser");
+      expect(details.getKind()).to.equal(ts.ScriptElementKind.functionElement);
+      expect(details.getKindModifiers()).to.equal("export");
+      expect(details.getDisplayParts().map(p => p.getText()).join("")).to.equal("function greetUser(name: string): string");
+      expect(details.getDocumentation().map(p => p.getText()).join("")).to.equal("Computes a greeting.");
+      expect(details.getTags().map(t => t.getName())).to.deep.equal(["param"]);
+      expect(details.getSourceDisplay().map(p => p.getText()).join("")).to.equal("./greet");
+
+      const codeActions = details.getCodeActions();
+      expect(codeActions).to.have.lengthOf(1);
+      expect(codeActions[0].getDescription()).to.include("./greet");
+      codeActions[0].getChanges().forEach(c => c.applyChanges());
+      expect(mainFile.getFullText()).to.include(`import { greetUser } from "./greet";`);
+    });
+
+    it("should inherit manipulationSettings and allow per-call preferences override in getCompletionEntryDetails", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        skipLoadingLibFiles: true,
+        manipulationSettings: { quoteKind: QuoteKind.Single },
+      });
+      project.createSourceFile("/greet.ts", "export function greetUser() { return 1; }\n");
+      const mainFile = project.createSourceFile("/main.ts", "greet\n");
+      const languageService = project.getLanguageService();
+      const pos = 5;
+
+      const completions = languageService.getCompletionsAtPositionOrThrow(mainFile, pos, {
+        includeCompletionsForModuleExports: true,
+      });
+      const entry = completions.getEntries().find(e => e.getName() === "greetUser")!;
+
+      const inheritedDetails = languageService.getCompletionEntryDetailsOrThrow(
+        mainFile,
+        pos,
+        entry.getName(),
+        undefined,
+        entry.getSource(),
+        { includeCompletionsForModuleExports: true },
+        entry.getData(),
+      );
+      const inheritedImportText = inheritedDetails.getCodeActions()[0].getChanges()[0].getTextChanges()[0].getNewText();
+      expect(inheritedImportText).to.include(`import { greetUser } from './greet';`);
+
+      const overriddenDetails = languageService.getCompletionEntryDetailsOrThrow(
+        mainFile,
+        pos,
+        entry.getName(),
+        undefined,
+        entry.getSource(),
+        { includeCompletionsForModuleExports: true, quotePreference: "double" },
+        entry.getData(),
+      );
+      const overriddenImportText = overriddenDetails.getCodeActions()[0].getChanges()[0].getTextChanges()[0].getNewText();
+      expect(overriddenImportText).to.include(`import { greetUser } from "./greet";`);
+    });
+
+    it("should return undefined when no completions or entry details exist and throw from OrThrow overloads", () => {
+      const code = "/* inside comment */\nconst x = 1;";
+      const { sourceFile, project } = getInfoFromText(code, { filePath: "/file.ts" });
+      const languageService = project.getLanguageService();
+      const commentPos = 5;
+
+      expect(languageService.getCompletionsAtPosition(sourceFile, commentPos)).to.be.undefined;
+      expect(() => languageService.getCompletionsAtPositionOrThrow(sourceFile, commentPos)).to.throw(errors.InvalidOperationError);
+      expect(() => languageService.getCompletionsAtPositionOrThrow(sourceFile, commentPos, "custom msg"))
+        .to.throw(errors.InvalidOperationError, "custom msg");
+      expect(() => languageService.getCompletionsAtPositionOrThrow(sourceFile, commentPos, () => "fn msg"))
+        .to.throw(errors.InvalidOperationError, "fn msg");
+      expect(() => languageService.getCompletionsAtPositionOrThrow(sourceFile, commentPos, {}, "opts msg"))
+        .to.throw(errors.InvalidOperationError, "opts msg");
+      expect(() => languageService.getCompletionsAtPositionOrThrow(sourceFile, commentPos, {}, {}, "fmt msg"))
+        .to.throw(errors.InvalidOperationError, "fmt msg");
+
+      const endPos = code.length;
+      expect(languageService.getCompletionEntryDetails(sourceFile, endPos, "doesNotExist")).to.be.undefined;
+      expect(() => languageService.getCompletionEntryDetailsOrThrow(sourceFile, endPos, "doesNotExist")).to.throw(errors.InvalidOperationError);
+      expect(() => languageService.getCompletionEntryDetailsOrThrow(sourceFile.getFilePath(), endPos, "doesNotExist", "custom details msg"))
+        .to.throw(errors.InvalidOperationError, "custom details msg");
+      expect(() => languageService.getCompletionEntryDetailsOrThrow(sourceFile, endPos, "doesNotExist", () => "fn details msg"))
+        .to.throw(errors.InvalidOperationError, "fn details msg");
+      expect(() => languageService.getCompletionEntryDetailsOrThrow(sourceFile, endPos, "doesNotExist", {}, undefined, {}, undefined, "full details msg")).to
+        .throw(errors.InvalidOperationError, "full details msg");
+    });
+
+    it("should throw for a missing file or disposed language service", () => {
+      const { sourceFile, project } = getInfoFromText("const x = 1;", { filePath: "/file.ts" });
+      const languageService = project.getLanguageService();
+
+      expect(() => languageService.getCompletionsAtPosition("/nonExistent.ts", 0)).to.throw(errors.FileNotFoundError);
+      expect(() => languageService.getCompletionEntryDetails("/nonExistent.ts", 0, "x")).to.throw(errors.FileNotFoundError);
+
+      languageService.dispose();
+      expect(() => languageService.getCompletionsAtPosition(sourceFile, 6))
+        .to.throw(errors.InvalidOperationError, "Cannot perform this operation on a disposed LanguageService.");
+      expect(() => languageService.getCompletionEntryDetails(sourceFile, 6, "x"))
+        .to.throw(errors.InvalidOperationError, "Cannot perform this operation on a disposed LanguageService.");
+    });
+  });
+
+  describe(nameof<LanguageService>("prepareCallHierarchy"), () => {
+    it("should prepare call hierarchy for functions and class methods via Node, SourceFile, and file path", () => {
+      const code = `export function leaf() { return 1; }\nclass Worker {\n  run() { return leaf(); }\n}\n`;
+      const { sourceFile, project } = getInfoFromText(code, { filePath: "/worker.ts" });
+      const languageService = project.getLanguageService();
+      const methodName = sourceFile.getClassOrThrow("Worker").getMethodOrThrow("run").getNameNode();
+
+      for (
+        const items of [
+          languageService.prepareCallHierarchy(methodName),
+          languageService.prepareCallHierarchyAtPosition(sourceFile, methodName.getStart()),
+          languageService.prepareCallHierarchyAtPosition(sourceFile.getFilePath(), methodName.getStart()),
+        ]
+      ) {
+        expect(items).to.have.lengthOf(1);
+        expect(items[0].getName()).to.equal("run");
+        expect(items[0].getKind()).to.equal(ts.ScriptElementKind.memberFunctionElement);
+        expect(items[0].getKindModifiers()).to.equal("");
+        expect(items[0].getContainerName()).to.equal("Worker");
+        expect(items[0].getContainerNameOrThrow()).to.equal("Worker");
+        expect(items[0].getSourceFile()).to.equal(sourceFile);
+        expect(items[0].getFilePath()).to.equal("/worker.ts");
+        expect(items[0].getSelectionSpan().getStart()).to.equal(methodName.getStart());
+        expect(items[0].getSelectionSpan().getLength()).to.equal(3);
+        expect(items[0].getSpan().getLength()).to.be.greaterThan(3);
+      }
+    });
+
+    it("should normalize multiple call hierarchy items into an array", () => {
+      const { project } = getInfoFromText("declare function overloaded(a: number): void;\n", { filePath: "/a.ts" });
+      const fileB = project.createSourceFile("/b.ts", "declare function overloaded(a: string): void;\noverloaded(1);\n");
+      const callIdent = fileB.getFirstDescendantByKindOrThrow(SyntaxKind.CallExpression).getExpression();
+
+      const items = project.getLanguageService().prepareCallHierarchy(callIdent);
+      expect(items).to.have.lengthOf(2);
+      expect(items.map(i => i.getFilePath())).to.deep.equal(["/a.ts", "/b.ts"]);
+      expect(items.every(i => i.getName() === "overloaded")).to.be.true;
+    });
+
+    it("should return an empty array when call hierarchy cannot be prepared", () => {
+      const { sourceFile, project } = getInfoFromText("const x = 42;", { filePath: "/file.ts" });
+      const literal = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.NumericLiteral);
+      expect(project.getLanguageService().prepareCallHierarchy(literal)).to.deep.equal([]);
+    });
+
+    it("should provide incoming and outgoing calls across files and support Node, SourceFile, and file path overloads", () => {
+      const { sourceFile: fileA, project } = getInfoFromText(
+        `export function leaf() { return 1; }\nexport function middle() { return leaf() + leaf(); }\nexport function top() { return middle(); }\n`,
+        { filePath: "/a.ts" },
+      );
+      const fileB = project.createSourceFile("/b.ts", `import { middle } from "./a";\nexport function externalCaller() { return middle(); }\n`);
+      const languageService = project.getLanguageService();
+      const middleName = fileA.getFunctionOrThrow("middle").getNameNodeOrThrow();
+
+      for (
+        const incoming of [
+          languageService.provideCallHierarchyIncomingCalls(middleName),
+          languageService.provideCallHierarchyIncomingCalls(fileA, middleName.getStart()),
+          languageService.provideCallHierarchyIncomingCalls(fileA.getFilePath(), middleName.getStart()),
+        ]
+      ) {
+        expect(incoming.map(c => `${c.getFrom().getFilePath()}:${c.getFrom().getName()}`)).to.deep.equal([
+          "/a.ts:top",
+          "/b.ts:externalCaller",
+        ]);
+        expect(incoming[0].getFrom().getSourceFile()).to.equal(fileA);
+        expect(incoming[1].getFrom().getSourceFile()).to.equal(fileB);
+        expect(incoming[0].getFromSpans()).to.have.lengthOf(1);
+        expect(incoming[1].getFromSpans()).to.have.lengthOf(1);
+      }
+
+      for (
+        const outgoing of [
+          languageService.provideCallHierarchyOutgoingCalls(middleName),
+          languageService.provideCallHierarchyOutgoingCalls(fileA, middleName.getStart()),
+          languageService.provideCallHierarchyOutgoingCalls(fileA.getFilePath(), middleName.getStart()),
+        ]
+      ) {
+        expect(outgoing).to.have.lengthOf(1);
+        expect(outgoing[0].getTo().getName()).to.equal("leaf");
+        expect(outgoing[0].getTo().getSourceFile()).to.equal(fileA);
+        expect(outgoing[0].getFromSpans()).to.have.lengthOf(2);
+      }
+
+      // traverse recursively from a prepared item
+      const topItem = languageService.prepareCallHierarchy(fileA.getFunctionOrThrow("top").getNameNodeOrThrow())[0];
+      const topOutgoing = languageService.provideCallHierarchyOutgoingCalls(topItem.getSourceFile(), topItem.getSelectionSpan().getStart());
+      expect(topOutgoing.map(c => c.getTo().getName())).to.deep.equal(["middle"]);
+
+      const leafName = fileA.getFunctionOrThrow("leaf").getNameNodeOrThrow();
+      expect(languageService.provideCallHierarchyOutgoingCalls(leafName)).to.deep.equal([]);
+    });
+
+    it("should resolve non-SourceFile nodes at offset 0 and SourceFile nodes with leading comments", () => {
+      // 1-char identifier at offset 0
+      {
+        const { sourceFile, project } = getInfoFromText("a();\nfunction a() { b(); }\nfunction b() {}\n", { filePath: "/a.ts" });
+        const callIdent = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.CallExpression).getExpression();
+        expect(callIdent.getStart()).to.equal(0);
+        expect(callIdent.getEnd()).to.equal(1);
+        const languageService = project.getLanguageService();
+
+        const items = languageService.prepareCallHierarchy(callIdent);
+        expect(items.map(i => i.getName())).to.deep.equal(["a"]);
+        expect(languageService.provideCallHierarchyIncomingCalls(callIdent).map(c => c.getFrom().getName())).to.deep.equal(["/a.ts"]);
+        expect(languageService.provideCallHierarchyOutgoingCalls(callIdent).map(c => c.getTo().getName())).to.deep.equal(["b"]);
+      }
+
+      // function declaration starting at offset 0
+      {
+        const { sourceFile, project } = getInfoFromText("function a() { b(); }\nfunction b() {}\na();\n", { filePath: "/a.ts" });
+        const fnDecl = sourceFile.getFunctionOrThrow("a");
+        expect(fnDecl.getStart()).to.equal(0);
+        const languageService = project.getLanguageService();
+
+        const items = languageService.prepareCallHierarchy(fnDecl);
+        expect(items.map(i => i.getName())).to.deep.equal(["a"]);
+        expect(languageService.provideCallHierarchyIncomingCalls(fnDecl).map(c => c.getFrom().getName())).to.deep.equal(["/a.ts"]);
+        expect(languageService.provideCallHierarchyOutgoingCalls(fnDecl).map(c => c.getTo().getName())).to.deep.equal(["b"]);
+      }
+
+      // SourceFile with leading comments
+      {
+        const { sourceFile, project } = getInfoFromText("// leading comment\nfunction b() {}\nb();\n", { filePath: "/a.ts" });
+        expect(sourceFile.getStart()).to.be.greaterThan(0);
+        const languageService = project.getLanguageService();
+
+        const items = languageService.prepareCallHierarchy(sourceFile);
+        expect(items).to.have.lengthOf(1);
+        expect(items[0].getKind()).to.equal(ts.ScriptElementKind.scriptElement);
+        expect(items[0].getName()).to.equal("/a.ts");
+        expect(languageService.provideCallHierarchyIncomingCalls(sourceFile)).to.deep.equal([]);
+        expect(languageService.provideCallHierarchyOutgoingCalls(sourceFile).map(c => c.getTo().getName())).to.deep.equal(["b"]);
+      }
+    });
+
+    it("should not mark unadded external files as in-project when resolving CallHierarchyItem source files", () => {
+      const project = new Project({ useInMemoryFileSystem: true, skipLoadingLibFiles: true });
+      project.getFileSystem().writeFileSync("/external.ts", "export function externalHelper() { return 1; }\n");
+      const mainFile = project.createSourceFile(
+        "/main.ts",
+        "import { externalHelper } from './external';\nexport function run() { return externalHelper(); }\n",
+      );
+      const languageService = project.getLanguageService();
+      const runName = mainFile.getFunctionOrThrow("run").getNameNodeOrThrow();
+
+      expect(project.getSourceFile("/external.ts")).to.be.undefined;
+      const outgoing = languageService.provideCallHierarchyOutgoingCalls(runName);
+      expect(outgoing).to.have.lengthOf(1);
+      const targetItem = outgoing[0].getTo();
+      expect(targetItem.getName()).to.equal("externalHelper");
+      expect(targetItem.getFilePath()).to.equal("/external.ts");
+      expect(targetItem.getSourceFile()._isInProject()).to.be.false;
+      expect(project.getSourceFiles().map(f => f.getFilePath())).to.deep.equal(["/main.ts"]);
+    });
+
+    it("should throw for a missing file, forgotten node, or disposed language service", () => {
+      const { sourceFile, project } = getInfoFromText("function f() {}", { filePath: "/file.ts" });
+      const languageService = project.getLanguageService();
+
+      expect(() => languageService.prepareCallHierarchyAtPosition("/nonExistent.ts", 0)).to.throw(errors.FileNotFoundError);
+      expect(() => languageService.provideCallHierarchyIncomingCalls("/nonExistent.ts", 0)).to.throw(errors.FileNotFoundError);
+      expect(() => languageService.provideCallHierarchyOutgoingCalls("/nonExistent.ts", 0)).to.throw(errors.FileNotFoundError);
+
+      const fnName = sourceFile.getFunctionOrThrow("f").getNameNodeOrThrow();
+      fnName.forget();
+      expect(() => languageService.prepareCallHierarchy(fnName)).to.throw(errors.InvalidOperationError, /was removed or forgotten/);
+      expect(() => languageService.provideCallHierarchyIncomingCalls(fnName)).to.throw(errors.InvalidOperationError, /was removed or forgotten/);
+      expect(() => languageService.provideCallHierarchyOutgoingCalls(fnName)).to.throw(errors.InvalidOperationError, /was removed or forgotten/);
+
+      languageService.dispose();
+      expect(() => languageService.prepareCallHierarchyAtPosition(sourceFile, 9))
+        .to.throw(errors.InvalidOperationError, "Cannot perform this operation on a disposed LanguageService.");
+      expect(() => languageService.provideCallHierarchyIncomingCalls(sourceFile, 9))
+        .to.throw(errors.InvalidOperationError, "Cannot perform this operation on a disposed LanguageService.");
+      expect(() => languageService.provideCallHierarchyOutgoingCalls(sourceFile, 9))
+        .to.throw(errors.InvalidOperationError, "Cannot perform this operation on a disposed LanguageService.");
     });
   });
 

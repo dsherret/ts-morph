@@ -10422,6 +10422,10 @@ export interface FormatCodeSettings extends ts.FormatCodeSettings {
   ensureNewLineAtEndOfFile?: boolean;
 }
 
+/** Options for getting completions at a position. */
+export interface GetCompletionsAtPositionOptions extends ts.GetCompletionsAtPositionOptions {
+}
+
 /** Options for renaming a node. */
 export interface RenameOptions {
   /**
@@ -10465,6 +10469,17 @@ export declare class LanguageService {
    */
   getDefinitionsAtPosition(sourceFile: SourceFile, pos: number): DefinitionInfo[];
   /**
+   * Gets the type definitions for the specified node.
+   * @param node - Node.
+   */
+  getTypeDefinitions(node: Node): DefinitionInfo[];
+  /**
+   * Gets the type definitions at the specified position.
+   * @param filePathOrSourceFile - File path or source file.
+   * @param position - Position.
+   */
+  getTypeDefinitionsAtPosition(filePathOrSourceFile: string | SourceFile, position: number): DefinitionInfo[];
+  /**
    * Gets the implementations for the specified node.
    * @param node - Node.
    */
@@ -10491,6 +10506,148 @@ export declare class LanguageService {
    * @param pos - Position to find the reference at.
    */
   findReferencesAtPosition(sourceFile: SourceFile, pos: number): ReferencedSymbol[];
+  /**
+   * Gets all references to the specified source file.
+   * @param filePathOrSourceFile - File path or source file.
+   */
+  getFileReferences(filePathOrSourceFile: string | SourceFile): ReferenceEntry[];
+  /**
+   * Gets quick info for the specified node.
+   * @param node - Node.
+   * @param maximumLength - Maximum length of quick info text before truncation.
+   */
+  getQuickInfo(node: Node, maximumLength?: number): QuickInfo | undefined;
+  /**
+   * Gets quick info for the specified node or throws if it does not exist.
+   * @param node - Node.
+   * @param message - Optional error message.
+   */
+  getQuickInfoOrThrow(node: Node, message?: string | (() => string)): QuickInfo;
+  /**
+   * Gets quick info for the specified node or throws if it does not exist.
+   * @param node - Node.
+   * @param maximumLength - Maximum length of quick info text before truncation.
+   * @param message - Optional error message.
+   */
+  getQuickInfoOrThrow(node: Node, maximumLength: number | undefined, message?: string | (() => string)): QuickInfo;
+  /**
+   * Gets quick info at the specified position.
+   * @param filePathOrSourceFile - File path or source file.
+   * @param position - Position.
+   * @param maximumLength - Maximum length of quick info text before truncation.
+   */
+  getQuickInfoAtPosition(filePathOrSourceFile: string | SourceFile, position: number, maximumLength?: number): QuickInfo | undefined;
+  /**
+   * Gets quick info at the specified position or throws if it does not exist.
+   * @param filePathOrSourceFile - File path or source file.
+   * @param position - Position.
+   * @param message - Optional error message.
+   */
+  getQuickInfoAtPositionOrThrow(filePathOrSourceFile: string | SourceFile, position: number, message?: string | (() => string)): QuickInfo;
+  /**
+   * Gets quick info at the specified position or throws if it does not exist.
+   * @param filePathOrSourceFile - File path or source file.
+   * @param position - Position.
+   * @param maximumLength - Maximum length of quick info text before truncation.
+   * @param message - Optional error message.
+   */
+  getQuickInfoAtPositionOrThrow(filePathOrSourceFile: string | SourceFile, position: number, maximumLength: number | undefined, message?: string | (() => string)): QuickInfo;
+  /**
+   * Gets completion entries at the specified position in a source file.
+   * @param filePathOrSourceFile - File path or source file.
+   * @param position - Position in the source file.
+   * @param options - Options for getting completions.
+   * @param formattingSettings - Format code settings.
+   */
+  getCompletionsAtPosition(filePathOrSourceFile: string | SourceFile, position: number, options?: GetCompletionsAtPositionOptions, formattingSettings?: FormatCodeSettings): CompletionInfo | undefined;
+  /**
+   * Gets completion entries at the specified position in a source file or throws if none exist.
+   * @param filePathOrSourceFile - File path or source file.
+   * @param position - Position in the source file.
+   * @param message - Optional error message.
+   */
+  getCompletionsAtPositionOrThrow(filePathOrSourceFile: string | SourceFile, position: number, message?: string | (() => string)): CompletionInfo;
+  /**
+   * Gets completion entries at the specified position in a source file or throws if none exist.
+   * @param filePathOrSourceFile - File path or source file.
+   * @param position - Position in the source file.
+   * @param options - Options for getting completions.
+   * @param message - Optional error message.
+   */
+  getCompletionsAtPositionOrThrow(filePathOrSourceFile: string | SourceFile, position: number, options: GetCompletionsAtPositionOptions | undefined, message?: string | (() => string)): CompletionInfo;
+  /**
+   * Gets completion entries at the specified position in a source file or throws if none exist.
+   * @param filePathOrSourceFile - File path or source file.
+   * @param position - Position in the source file.
+   * @param options - Options for getting completions.
+   * @param formattingSettings - Format code settings.
+   * @param message - Optional error message.
+   */
+  getCompletionsAtPositionOrThrow(filePathOrSourceFile: string | SourceFile, position: number, options: GetCompletionsAtPositionOptions | undefined, formattingSettings: FormatCodeSettings | undefined, message?: string | (() => string)): CompletionInfo;
+  /**
+   * Gets the extended details for a completion entry retrieved from `getCompletionsAtPosition`.
+   * @param filePathOrSourceFile - File path or source file.
+   * @param position - Position in the source file.
+   * @param entryName - Completion entry name.
+   * @param formatOptions - Format code settings.
+   * @param source - `source` property from the completion entry.
+   * @param preferences - User preferences.
+   * @param data - `data` property from the completion entry.
+   */
+  getCompletionEntryDetails(filePathOrSourceFile: string | SourceFile, position: number, entryName: string, formatOptions?: FormatCodeSettings, source?: string, preferences?: UserPreferences, data?: ts.CompletionEntryData): CompletionEntryDetails | undefined;
+  /**
+   * Gets the extended details for a completion entry or throws if they do not exist.
+   * @param filePathOrSourceFile - File path or source file.
+   * @param position - Position in the source file.
+   * @param entryName - Completion entry name.
+   * @param message - Optional error message.
+   */
+  getCompletionEntryDetailsOrThrow(filePathOrSourceFile: string | SourceFile, position: number, entryName: string, message?: string | (() => string)): CompletionEntryDetails;
+  /**
+   * Gets the extended details for a completion entry or throws if they do not exist.
+   * @param filePathOrSourceFile - File path or source file.
+   * @param position - Position in the source file.
+   * @param entryName - Completion entry name.
+   * @param formatOptions - Format code settings.
+   * @param source - `source` property from the completion entry.
+   * @param preferences - User preferences.
+   * @param data - `data` property from the completion entry.
+   * @param message - Optional error message.
+   */
+  getCompletionEntryDetailsOrThrow(filePathOrSourceFile: string | SourceFile, position: number, entryName: string, formatOptions: FormatCodeSettings | undefined, source?: string, preferences?: UserPreferences, data?: ts.CompletionEntryData, message?: string | (() => string)): CompletionEntryDetails;
+  /**
+   * Prepares a call hierarchy for the specified node.
+   * @param node - Node.
+   */
+  prepareCallHierarchy(node: Node): CallHierarchyItem[];
+  /**
+   * Prepares a call hierarchy at the specified position.
+   * @param filePathOrSourceFile - File path or source file.
+   * @param position - Position.
+   */
+  prepareCallHierarchyAtPosition(filePathOrSourceFile: string | SourceFile, position: number): CallHierarchyItem[];
+  /**
+   * Gets the incoming calls for the specified node.
+   * @param node - Node.
+   */
+  provideCallHierarchyIncomingCalls(node: Node): CallHierarchyIncomingCall[];
+  /**
+   * Gets the incoming calls at the specified position.
+   * @param filePathOrSourceFile - File path or source file.
+   * @param position - Position.
+   */
+  provideCallHierarchyIncomingCalls(filePathOrSourceFile: string | SourceFile, position: number): CallHierarchyIncomingCall[];
+  /**
+   * Gets the outgoing calls for the specified node.
+   * @param node - Node.
+   */
+  provideCallHierarchyOutgoingCalls(node: Node): CallHierarchyOutgoingCall[];
+  /**
+   * Gets the outgoing calls at the specified position.
+   * @param filePathOrSourceFile - File path or source file.
+   * @param position - Position.
+   */
+  provideCallHierarchyOutgoingCalls(filePathOrSourceFile: string | SourceFile, position: number): CallHierarchyOutgoingCall[];
   /**
    * Find the rename locations for the specified node.
    * @param node - Node to get the rename locations for.
@@ -10565,6 +10722,31 @@ export declare class LanguageService {
    * @param userPreferences - User preferences for refactoring.
    */
   organizeImports(filePath: string, formatSettings?: FormatCodeSettings, userPreferences?: UserPreferences): FileTextChanges[];
+  /**
+   * Gets the applicable refactors for the specified node.
+   * @param node - Node to get applicable refactors for.
+   * @param preferences - User preferences for refactoring.
+   * @param triggerReason - Trigger reason.
+   * @param kind - Refactor kind filter.
+   * @param includeInteractiveActions - Whether to include interactive refactor actions.
+   */
+  getApplicableRefactors(node: Node, preferences?: UserPreferences, triggerReason?: ts.RefactorTriggerReason, kind?: string, includeInteractiveActions?: boolean): ApplicableRefactorInfo[];
+  /**
+   * Gets the applicable refactors at the provided position or range in a source file.
+   * @param filePathOrSourceFile - File path or source file to get applicable refactors for.
+   * @param positionOrRange - Position or range in the source file.
+   * @param preferences - User preferences for refactoring.
+   * @param triggerReason - Trigger reason.
+   * @param kind - Refactor kind filter.
+   * @param includeInteractiveActions - Whether to include interactive refactor actions.
+   */
+  getApplicableRefactors(filePathOrSourceFile: string | SourceFile, positionOrRange: number | {
+        getPos(): number;
+        getEnd(): number;
+    } | {
+        getStart(): number;
+        getEnd(): number;
+    } | ts.TextRange, preferences?: UserPreferences, triggerReason?: ts.RefactorTriggerReason, kind?: string, includeInteractiveActions?: boolean): ApplicableRefactorInfo[];
   /**
    * Gets the edit information for applying a refactor at a the provided position in a source file.
    * @param filePathOrSourceFile - File path or source file to get the edits for.
@@ -10705,6 +10887,75 @@ export declare class Program {
   isSourceFileDefaultLibrary(sourceFile: SourceFile): boolean;
 }
 
+/** Set of one or more available refactoring actions, grouped under a parent refactoring. */
+export declare class ApplicableRefactorInfo {
+  #private;
+  private constructor();
+  /** Gets the compiler applicable refactor info. */
+  get compilerObject(): ts.ApplicableRefactorInfo;
+  /** Gets the programmatic name of the refactoring. */
+  getName(): string;
+  /** Gets the description of the refactoring category. */
+  getDescription(): string;
+  /** Gets whether the refactoring actions can be hoisted to the top level of a context menu. */
+  isInlineable(): boolean;
+  /** Gets the refactoring actions. */
+  getActions(): RefactorActionInfo[];
+}
+
+/** Represents an incoming call in a call hierarchy. */
+export declare class CallHierarchyIncomingCall {
+  #private;
+  private constructor();
+  /** Gets the compiler call hierarchy incoming call. */
+  get compilerObject(): ts.CallHierarchyIncomingCall;
+  /** Gets the item that makes the call. */
+  getFrom(): CallHierarchyItem;
+  /** Gets the text spans where the calls appear within the caller. */
+  getFromSpans(): TextSpan[];
+}
+
+/** Represents an item in a call hierarchy. */
+export declare class CallHierarchyItem {
+  #private;
+  private constructor();
+  /** Gets the compiler call hierarchy item. */
+  get compilerObject(): ts.CallHierarchyItem;
+  /** Gets the source file containing this call hierarchy item. */
+  getSourceFile(): SourceFile;
+  /** Gets the standardized file path containing this call hierarchy item. */
+  getFilePath(): StandardizedFilePath;
+  /** Gets the name of this call hierarchy item. */
+  getName(): string;
+  /** Gets the script element kind. */
+  getKind(): ts.ScriptElementKind;
+  /** Gets the comma-separated kind modifiers (ex. `"export,declare"`). */
+  getKindModifiers(): string;
+  /** Gets the name of the containing symbol, if present. */
+  getContainerName(): string | undefined;
+  /**
+   * Gets the name of the containing symbol or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getContainerNameOrThrow(message?: string | (() => string)): string;
+  /** Gets the span enclosing this call hierarchy item. */
+  getSpan(): TextSpan;
+  /** Gets the selection span of this call hierarchy item (ex. the declaration name). */
+  getSelectionSpan(): TextSpan;
+}
+
+/** Represents an outgoing call in a call hierarchy. */
+export declare class CallHierarchyOutgoingCall {
+  #private;
+  private constructor();
+  /** Gets the compiler call hierarchy outgoing call. */
+  get compilerObject(): ts.CallHierarchyOutgoingCall;
+  /** Gets the item that is called. */
+  getTo(): CallHierarchyItem;
+  /** Gets the text spans where the calls appear within the caller. */
+  getFromSpans(): TextSpan[];
+}
+
 /** Represents a code action. */
 export declare class CodeAction<TCompilerObject extends ts.CodeAction = ts.CodeAction> {
   #private;
@@ -10749,6 +11000,150 @@ export declare class CombinedCodeActions {
    * @options - Options used when applying the changes.
    */
   applyChanges(options?: ApplyFileTextChangesOptions): this;
+}
+
+/** Represents a single completion entry. */
+export declare class CompletionEntry {
+  #private;
+  private constructor();
+  /** Gets the compiler completion entry. */
+  get compilerObject(): ts.CompletionEntry;
+  /** Gets the completion entry name. */
+  getName(): string;
+  /** Gets the script element kind. */
+  getKind(): ts.ScriptElementKind;
+  /** Gets the comma-separated kind modifiers (ex. `"export,declare"`). */
+  getKindModifiers(): string;
+  /** Gets the string used for sorting completion items. */
+  getSortText(): string;
+  /** Gets the text to insert instead of the name, if present. */
+  getInsertText(): string | undefined;
+  /**
+   * Gets the text to insert instead of the name or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getInsertTextOrThrow(message?: string | (() => string)): string;
+  /** Gets the string used when filtering completion items, if present. */
+  getFilterText(): string | undefined;
+  /**
+   * Gets the string used when filtering completion items or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getFilterTextOrThrow(message?: string | (() => string)): string;
+  /** Gets whether the insert text should be interpreted as a snippet. */
+  isSnippet(): boolean;
+  /** Gets the optional replacement span for this completion entry, if present. */
+  getReplacementSpan(): TextSpan | undefined;
+  /**
+   * Gets the replacement span for this completion entry or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getReplacementSpanOrThrow(message?: string | (() => string)): TextSpan;
+  /** Gets whether committing this completion entry requires additional code actions. */
+  hasAction(): boolean;
+  /** Gets the identifier indicating where this completion came from, if present. */
+  getSource(): string | undefined;
+  /**
+   * Gets the identifier indicating where this completion came from or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getSourceOrThrow(message?: string | (() => string)): string;
+  /** Gets the human-readable description of the source. */
+  getSourceDisplay(): SymbolDisplayPart[];
+  /** Gets additional details for the label, if present. */
+  getLabelDetails(): ts.CompletionEntryLabelDetails | undefined;
+  /**
+   * Gets additional details for the label or throws if they do not exist.
+   * @param message - Optional error message.
+   */
+  getLabelDetailsOrThrow(message?: string | (() => string)): ts.CompletionEntryLabelDetails;
+  /** Gets whether this completion should be highlighted as recommended. */
+  isRecommended(): boolean;
+  /** Gets whether this completion was generated from traversing the name table of an unchecked JS file. */
+  isFromUncheckedFile(): boolean;
+  /** Gets whether this completion is an auto-import from a package.json dependency. */
+  isPackageJsonImport(): boolean;
+  /** Gets whether this completion is an import statement completion. */
+  isImportStatementCompletion(): boolean;
+  /** Gets the symbol for this completion entry when `includeSymbol: true` was specified. */
+  getSymbol(): Symbol | undefined;
+  /**
+   * Gets the symbol for this completion entry or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getSymbolOrThrow(message?: string | (() => string)): Symbol;
+  /** Gets the opaque completion entry data to pass back to `getCompletionEntryDetails`, if present. */
+  getData(): ts.CompletionEntryData | undefined;
+  /**
+   * Gets the completion entry data or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getDataOrThrow(message?: string | (() => string)): ts.CompletionEntryData;
+  /** Gets the commit characters for this completion entry, if present. */
+  getCommitCharacters(): string[] | undefined;
+  /**
+   * Gets the commit characters for this completion entry or throws if they do not exist.
+   * @param message - Optional error message.
+   */
+  getCommitCharactersOrThrow(message?: string | (() => string)): string[];
+}
+
+/** Extended details for a completion entry. */
+export declare class CompletionEntryDetails {
+  #private;
+  private constructor();
+  /** Gets the compiler completion entry details. */
+  get compilerObject(): ts.CompletionEntryDetails;
+  /** Gets the entry name. */
+  getName(): string;
+  /** Gets the script element kind. */
+  getKind(): ts.ScriptElementKind;
+  /** Gets the comma-separated kind modifiers (ex. `"export,declare"`). */
+  getKindModifiers(): string;
+  /** Gets the display parts. */
+  getDisplayParts(): SymbolDisplayPart[];
+  /** Gets the documentation display parts. */
+  getDocumentation(): SymbolDisplayPart[];
+  /** Gets the JSDoc tags. */
+  getTags(): JSDocTagInfo[];
+  /** Gets the code actions to apply when committing this completion entry. */
+  getCodeActions(): CodeAction[];
+  /** Gets the source display parts. */
+  getSourceDisplay(): SymbolDisplayPart[];
+}
+
+/** Completion info returned for a position in a source file. */
+export declare class CompletionInfo {
+  #private;
+  private constructor();
+  /** Gets the compiler completion info. */
+  get compilerObject(): ts.WithMetadata<ts.CompletionInfo>;
+  /** Gets the completion info flags. */
+  getFlags(): ts.CompletionInfoFlags;
+  /** Gets whether this is a global completion. */
+  isGlobalCompletion(): boolean;
+  /** Gets whether this is a member completion. */
+  isMemberCompletion(): boolean;
+  /** Gets whether the current location also allows for a new identifier. */
+  isNewIdentifierLocation(): boolean;
+  /** Gets whether the completion list is incomplete. */
+  isIncomplete(): boolean;
+  /** Gets the optional replacement span, if present. */
+  getOptionalReplacementSpan(): TextSpan | undefined;
+  /**
+   * Gets the optional replacement span or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getOptionalReplacementSpanOrThrow(message?: string | (() => string)): TextSpan;
+  /** Gets the completion entries. */
+  getEntries(): CompletionEntry[];
+  /** Gets the default commit characters for the completion entries, if present. */
+  getDefaultCommitCharacters(): string[] | undefined;
+  /**
+   * Gets the default commit characters for the completion entries or throws if they do not exist.
+   * @param message - Optional error message.
+   */
+  getDefaultCommitCharactersOrThrow(message?: string | (() => string)): string[];
 }
 
 /** Definition info. */
@@ -10935,6 +11330,63 @@ export declare class OutputFile {
   getWriteByteOrderMark(): boolean;
   /** Gets the file text. */
   getText(): string;
+}
+
+/** Quick info for a symbol at a position. */
+export declare class QuickInfo {
+  #private;
+  private constructor();
+  /** Gets the compiler quick info. */
+  get compilerObject(): ts.QuickInfo;
+  /** Gets the script element kind. */
+  getKind(): ts.ScriptElementKind;
+  /** Gets the comma-separated kind modifiers (ex. `"export,declare"`). */
+  getKindModifiers(): string;
+  /** Gets the text span. */
+  getTextSpan(): TextSpan;
+  /** Gets the display parts. */
+  getDisplayParts(): SymbolDisplayPart[];
+  /** Gets the documentation display parts. */
+  getDocumentation(): SymbolDisplayPart[];
+  /** Gets the JSDoc tags. */
+  getTags(): JSDocTagInfo[];
+  /** Gets whether quick info verbosity can be increased. */
+  canIncreaseVerbosityLevel(): boolean;
+}
+
+/** Represents a single refactoring action. */
+export declare class RefactorActionInfo {
+  #private;
+  private constructor();
+  /** Gets the compiler refactor action info. */
+  get compilerObject(): ts.RefactorActionInfo;
+  /** Gets the programmatic name of the refactoring action. */
+  getName(): string;
+  /** Gets the description of the refactoring action. */
+  getDescription(): string;
+  /** Gets the hierarchical dotted name of the refactor action, if present. */
+  getKind(): string | undefined;
+  /**
+   * Gets the hierarchical dotted name of the refactor action or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getKindOrThrow(message?: string | (() => string)): string;
+  /** Gets a message explaining why the refactoring cannot be applied in the current context, if present. */
+  getNotApplicableReason(): string | undefined;
+  /**
+   * Gets the not-applicable reason or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getNotApplicableReasonOrThrow(message?: string | (() => string)): string;
+  /** Gets whether the action requires additional arguments when calling `getEditsForRefactor`. */
+  isInteractive(): boolean;
+  /** Gets the range of code the refactoring will be applied to, if present. */
+  getRange(): ts.RefactorActionInfo["range"];
+  /**
+   * Gets the range of code the refactoring will be applied to or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getRangeOrThrow(message?: string | (() => string)): NonNullable<ts.RefactorActionInfo["range"]>;
 }
 
 /** Set of edits to make in response to a refactor action, plus an optional location where renaming should be invoked from. */
