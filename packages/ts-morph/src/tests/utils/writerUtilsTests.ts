@@ -409,6 +409,251 @@ describe("WriterUtils", () => {
     });
   });
 
+  describe(nameof(WriterUtils, "writeModuleExportName"), () => {
+    function doTest(text: string, expected: string, options?: { useSingleQuote?: boolean }) {
+      const writer = new CodeBlockWriter({ useSingleQuote: options?.useSingleQuote });
+      WriterUtils.writeModuleExportName(writer, text);
+      expect(writer.toString()).to.equal(expected);
+    }
+
+    it("should not quote valid identifiers", () => {
+      for (const name of ["foo", "_foo", "$foo", "Foo123", "café", "π", "𐐀", "a𐐀", "a\u200Cb", "\\u0061", "\\u{61}", "\\u{10400}", "\\u0064o"])
+        doTest(name, name);
+    });
+
+    it("should not quote keywords", () => {
+      for (const name of ["default", "delete", "class", "return", "for", "in", "if", "true", "false", "null", "type", "async", "await", "get", "set"])
+        doTest(name, name);
+    });
+
+    it("should not quote already-quoted valid string literals", () => {
+      for (const name of [`"foo"`, `'foo'`, `""`, `''`, `"a\\"b"`, `"a\\\\"`, `"a-b"`, `'a-b'`, `"\\x41"`, `"\\u0041"`, `"\\u{10FFFF}"`])
+        doTest(name, name);
+    });
+
+    it("should quote numeric literals, private identifiers, and computed property names", () => {
+      doTest("0", `"0"`);
+      doTest("123", `"123"`);
+      doTest("1.5", `"1.5"`);
+      doTest("0x10", `"0x10"`);
+      doTest("1n", `"1n"`);
+      doTest("#foo", `"#foo"`);
+      doTest("#café", `"#café"`);
+      doTest("[x]", `"[x]"`);
+      doTest("[Symbol.iterator]", `"[Symbol.iterator]"`);
+      doTest(`["foo"]`, `"[\\"foo\\"]"`);
+    });
+
+    it("should quote invalid or malformed names", () => {
+      doTest("a-b", `"a-b"`);
+      doTest("foo bar", `"foo bar"`);
+      doTest("a.b", `"a.b"`);
+      doTest("", `""`);
+      doTest(" ", `" "`);
+      doTest(" foo", `" foo"`);
+      doTest("foo ", `"foo "`);
+      doTest("foo\u2028", `"foo\u2028"`);
+      doTest("\u0085foo", `"\u0085foo"`);
+      doTest("\u200Ca", `"\u200Ca"`);
+      doTest("\\uD801\\uDC00", `"\\\\uD801\\\\uDC00"`);
+      doTest("\\u{110000}", `"\\\\u{110000}"`);
+      doTest("\\u{10000000000000000}", `"\\\\u{10000000000000000}"`);
+      doTest(`"`, `"\\""`);
+      doTest(`'a' + 'b'`, `"'a' + 'b'"`);
+      doTest(`"a""b"`, `"\\"a\\"\\"b\\""`);
+      doTest(`"\\x4"`, `"\\"\\\\x4\\""`);
+      doTest(`"\\u004"`, `"\\"\\\\u004\\""`);
+      doTest(`"\\u{110000}"`, `"\\"\\\\u{110000}\\""`);
+      doTest(`"\\01"`, `"\\"\\\\01\\""`);
+      doTest(`"\\8"`, `"\\"\\\\8\\""`);
+      doTest("`foo`", "\"`foo`\"");
+      doTest(`"a" /* c */`, `"\\"a\\" /* c */"`);
+      doTest("foo // bar", `"foo // bar"`);
+      doTest("foo /* c */", `"foo /* c */"`);
+      doTest(`"a"\n`, `"\\"a\\"\\n\\\n"`);
+      doTest(`a" + "b`, `"a\\" + \\"b"`);
+      doTest(`a\\nb`, `"a\\\\nb"`);
+      doTest("foo\nbar", `"foo\\n\\\nbar"`);
+    });
+
+    it("should respect single quote writer setting", () => {
+      doTest("a-b", `'a-b'`, { useSingleQuote: true });
+      doTest("123", `'123'`, { useSingleQuote: true });
+      doTest("#foo", `'#foo'`, { useSingleQuote: true });
+      doTest("[x]", `'[x]'`, { useSingleQuote: true });
+      doTest("a'b", `'a\\'b'`, { useSingleQuote: true });
+      doTest("", `''`, { useSingleQuote: true });
+    });
+  });
+
+  describe(nameof(WriterUtils, "writeEnumMemberName"), () => {
+    function doTest(text: string, expected: string, options?: { useSingleQuote?: boolean }) {
+      const writer = new CodeBlockWriter({ useSingleQuote: options?.useSingleQuote });
+      WriterUtils.writeEnumMemberName(writer, text);
+      expect(writer.toString()).to.equal(expected);
+    }
+
+    it("should not quote valid identifiers and contextual keywords", () => {
+      for (
+        const name of [
+          "foo",
+          "_foo",
+          "_1",
+          "$foo",
+          "Foo123",
+          "café",
+          "π",
+          "𐐀",
+          "a𐐀",
+          "a\u200Cb",
+          "\\u0061",
+          "\\u{61}",
+          "\\u{10400}",
+          "\\u0074ype",
+          "\\u0064o1",
+          "d\\u006f_",
+          "abstract",
+          "accessor",
+          "any",
+          "as",
+          "assert",
+          "asserts",
+          "async",
+          "await",
+          "bigint",
+          "boolean",
+          "constructor",
+          "declare",
+          "defer",
+          "from",
+          "get",
+          "global",
+          "infer",
+          "intrinsic",
+          "is",
+          "keyof",
+          "module",
+          "namespace",
+          "never",
+          "number",
+          "object",
+          "of",
+          "out",
+          "override",
+          "readonly",
+          "require",
+          "satisfies",
+          "set",
+          "string",
+          "symbol",
+          "type",
+          "undefined",
+          "unique",
+          "unknown",
+          "using",
+        ]
+      ) {
+        doTest(name, name);
+      }
+    });
+
+    it("should not quote already-quoted valid string literals", () => {
+      for (const name of [`"foo"`, `'foo'`, `"a-b"`, `'a-b'`, `"a\\"b"`, `"\\x41"`, `"\\u0041"`, `"\\u{10FFFF}"`])
+        doTest(name, name);
+    });
+
+    it("should quote all reserved and future reserved words including unicode-escaped forms", () => {
+      for (
+        const name of [
+          "break",
+          "case",
+          "catch",
+          "class",
+          "const",
+          "continue",
+          "debugger",
+          "default",
+          "delete",
+          "do",
+          "else",
+          "enum",
+          "export",
+          "extends",
+          "false",
+          "finally",
+          "for",
+          "function",
+          "if",
+          "import",
+          "in",
+          "instanceof",
+          "new",
+          "null",
+          "return",
+          "super",
+          "switch",
+          "this",
+          "throw",
+          "true",
+          "try",
+          "typeof",
+          "var",
+          "void",
+          "while",
+          "with",
+          "implements",
+          "interface",
+          "let",
+          "package",
+          "private",
+          "protected",
+          "public",
+          "static",
+          "yield",
+        ]
+      ) {
+        doTest(name, `"${name}"`);
+      }
+
+      doTest("\\u0064o", `"\\\\u0064o"`);
+      doTest("d\\u006f", `"d\\\\u006f"`);
+      doTest("\\u{64}o", `"\\\\u{64}o"`);
+      doTest("\\u{00000064}o", `"\\\\u{00000064}o"`);
+      doTest("\\u0065num", `"\\\\u0065num"`);
+      doTest("\\u0063lass", `"\\\\u0063lass"`);
+      doTest("\\u006cet", `"\\\\u006cet"`);
+      doTest("\\u0079ield", `"\\\\u0079ield"`);
+    });
+
+    it("should quote numeric literals, private identifiers, bracketed names, and invalid names", () => {
+      doTest("0", `"0"`);
+      doTest("123", `"123"`);
+      doTest("1abc", `"1abc"`);
+      doTest("#foo", `"#foo"`);
+      doTest("[foo]", `"[foo]"`);
+      doTest("a-b", `"a-b"`);
+      doTest("", `""`);
+      doTest(`'a' + 'b'`, `"'a' + 'b'"`);
+      doTest(`"\\x4"`, `"\\"\\\\x4\\""`);
+      doTest(`"\\u{110000}"`, `"\\"\\\\u{110000}\\""`);
+      doTest(`"\\01"`, `"\\"\\\\01\\""`);
+      doTest(`"\\8"`, `"\\"\\\\8\\""`);
+      doTest(`"a" /* c */`, `"\\"a\\" /* c */"`);
+      doTest("foo // bar", `"foo // bar"`);
+      doTest("foo /* c */", `"foo /* c */"`);
+      doTest(`"a"\n`, `"\\"a\\"\\n\\\n"`);
+      doTest(`a" + "b`, `"a\\" + \\"b"`);
+      doTest(`a\\nb`, `"a\\\\nb"`);
+      doTest("foo\nbar", `"foo\\n\\\nbar"`);
+    });
+
+    it("should respect single quote writer setting", () => {
+      doTest("a-b", `'a-b'`, { useSingleQuote: true });
+      doTest("123", `'123'`, { useSingleQuote: true });
+      doTest("do", `'do'`, { useSingleQuote: true });
+    });
+  });
+
   describe(nameof(WriterUtils, "isValidStringLiteral"), () => {
     it("should return true for valid quoted string literals", () => {
       for (

@@ -1,8 +1,8 @@
-import { nameof, StringUtils, SyntaxKind, ts } from "@ts-morph/common";
+import { errors, nameof, StringUtils, SyntaxKind, ts } from "@ts-morph/common";
 import { insertIntoParentTextRange, removeChildren } from "../../../../manipulation";
 import { ImportSpecifierSpecificStructure } from "../../../../structures";
 import { Constructor } from "../../../../types";
-import { isValidVariableName } from "../../../../utils";
+import { WriterUtils } from "../../../../utils";
 import { callBaseGetStructure } from "../../callBaseGetStructure";
 import { callBaseSet } from "../../callBaseSet";
 import { Node } from "../../common";
@@ -52,9 +52,21 @@ export interface ImportOrExportSpecifierBase<TAliasNode extends Node = Identifie
    */
   removeAliasWithRename(): this;
   /**
+   * Gets the alias, if it exists.
+   */
+  getAlias(): string | undefined;
+  /**
+   * Gets the alias, or throws if it doesn't exist.
+   */
+  getAliasOrThrow(message?: string | (() => string)): string;
+  /**
    * Gets the alias node, if it exists.
    */
   getAliasNode(): TAliasNode | undefined;
+  /**
+   * Gets the alias node, or throws if it doesn't exist.
+   */
+  getAliasNodeOrThrow(message?: string | (() => string)): TAliasNode;
   /**
    * Gets if this is a type-only specifier.
    */
@@ -78,7 +90,9 @@ export function ImportOrExportSpecifierBase<
       if (this.getName() === name)
         return this;
 
-      nameNode.replaceWithText(formatModuleExportName(name));
+      const formattedName = formatModuleExportName(this, name);
+      if (nameNode.getText() !== formattedName)
+        nameNode.replaceWithText(formattedName);
       return this;
     }
 
@@ -117,18 +131,19 @@ export function ImportOrExportSpecifierBase<
         return this;
       }
 
+      // export specifiers allow string literal aliases, whereas import specifiers require an identifier
+      const formattedAlias = this.getKind() === SyntaxKind.ExportSpecifier
+        ? formatModuleExportName(this, alias)
+        : alias;
       const aliasNode = this.getAliasNode();
       if (aliasNode == null) {
         insertIntoParentTextRange({
           insertPos: this.getNameNode().getEnd(),
           parent: this,
-          newText: ` as ${alias}`,
+          newText: ` as ${formattedAlias}`,
         });
-      } else if (this.getKind() === SyntaxKind.ExportSpecifier) {
-        // export specifiers allow string literal aliases, whereas import specifiers require an identifier
-        aliasNode.replaceWithText(formatModuleExportName(alias));
-      } else {
-        aliasNode.replaceWithText(alias);
+      } else if (this.getAlias() !== alias && aliasNode.getText() !== formattedAlias) {
+        aliasNode.replaceWithText(formattedAlias);
       }
 
       return this;
@@ -160,10 +175,28 @@ export function ImportOrExportSpecifierBase<
       return this;
     }
 
+    getAlias() {
+      const aliasNode = this.getAliasNode();
+      if (aliasNode == null)
+        return undefined;
+      if (aliasNode.getKind() === SyntaxKind.StringLiteral)
+        return (aliasNode as StringLiteral).getLiteralText();
+      else
+        return aliasNode.getText();
+    }
+
+    getAliasOrThrow(message?: string | (() => string)) {
+      return errors.throwIfNullOrUndefined(this.getAlias(), message ?? "Expected to find an alias.", this);
+    }
+
     getAliasNode() {
       if (this.compilerNode.propertyName == null)
         return undefined;
       return this._getNodeFromCompilerNode(this.compilerNode.name);
+    }
+
+    getAliasNodeOrThrow(message?: string | (() => string)) {
+      return errors.throwIfNullOrUndefined(this.getAliasNode(), message ?? "Expected to find an alias node.", this);
     }
 
     isTypeOnly() {
@@ -194,12 +227,19 @@ export function ImportOrExportSpecifierBase<
       if (structure.isTypeOnly != null)
         this.setIsTypeOnly(structure.isTypeOnly);
 
+      const settingAlias = structure.alias != null && !StringUtils.isNullOrWhitespace(structure.alias);
+      const removingAlias = (structure.alias != null && StringUtils.isNullOrWhitespace(structure.alias))
+        || (structure.alias == null && structure.hasOwnProperty(nameof(structure, "alias")));
+
+      // set alias before changing name so setting a string literal or keyword name on an import specifier stays valid
+      if (settingAlias)
+        this.setAlias(structure.alias!);
+
       if (structure.name != null)
         this.setName(structure.name);
 
-      if (structure.alias != null)
-        this.setAlias(structure.alias);
-      else if (structure.hasOwnProperty(nameof(structure, "alias")))
+      // remove alias after changing name so switching from a string literal or keyword name to an identifier stays valid
+      if (removingAlias)
         this.removeAlias();
 
       return this;
@@ -215,6 +255,8 @@ export function ImportOrExportSpecifierBase<
   };
 }
 
-function formatModuleExportName(name: string) {
-  return isValidVariableName(name) ? name : `"${name.replaceAll("\"", "\\\"")}"`;
+function formatModuleExportName(node: Node, name: string) {
+  const writer = node._getWriter();
+  WriterUtils.writeModuleExportName(writer, name);
+  return writer.toString();
 }

@@ -1,5 +1,5 @@
 import { ts } from "@ts-morph/common";
-import { isValidVariableName } from "../../../utils";
+import { WriterUtils } from "../../../utils";
 import { RenameableNode } from "../base";
 import { Node } from "../common";
 import { StringLiteral } from "../literal";
@@ -14,10 +14,11 @@ export class NamespaceExport extends NamespaceExportBase<ts.NamespaceExport> {
     if (this.getName() === name)
       return this;
 
-    if (isValidVariableName(name))
-      nameNode.replaceWithText(name);
-    else
-      nameNode.replaceWithText(`"${name.replaceAll("\"", "\\\"")}"`);
+    const writer = this._getWriter();
+    WriterUtils.writeModuleExportName(writer, name);
+    const formattedName = writer.toString();
+    if (nameNode.getText() !== formattedName)
+      nameNode.replaceWithText(formattedName);
     return this;
   }
 

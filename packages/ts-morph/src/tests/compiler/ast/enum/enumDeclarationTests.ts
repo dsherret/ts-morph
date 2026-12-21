@@ -1,7 +1,7 @@
 import { nameof } from "@ts-morph/common";
 import { expect } from "chai";
 import { assert, IsExact } from "conditional-type-checks";
-import { CommentEnumMember, EnumDeclaration, EnumMember } from "../../../../compiler";
+import { CommentEnumMember, EnumDeclaration, EnumMember, QuoteKind } from "../../../../compiler";
 import { EnumDeclarationSpecificStructure, EnumDeclarationStructure, EnumMemberStructure, OptionalKind, StructureKind } from "../../../../structures";
 import { WriterFunction } from "../../../../types";
 import { MakeRequired } from "../../../../typings";
@@ -297,6 +297,26 @@ describe("EnumDeclaration", () => {
         [{ name: "member2" }, { name: "member3" }],
         "enum MyEnum {\n    member1,\n    member2,\n    member3\n}\n",
       );
+    });
+
+    it("should auto-quote invalid enum member names using TypeScript scanner rules and respect quoteKind", () => {
+      doTest(
+        "enum MyEnum {\n}\n",
+        [
+          { name: "𐐀" },
+          { name: "\\u0061" },
+          { name: "type" },
+          { name: "default" },
+          { name: "1" },
+          { name: "foo-bar" },
+        ],
+        `enum MyEnum {\n    𐐀,\n    \\u0061,\n    type,\n    "default",\n    "1",\n    "foo-bar"\n}\n`,
+      );
+
+      const { firstChild, sourceFile, project } = getInfoFromText<EnumDeclaration>("enum MyEnum {\n}\n");
+      project.manipulationSettings.set({ quoteKind: QuoteKind.Single });
+      firstChild.addMembers([{ name: "foo-bar" }, { name: "1" }]);
+      expect(sourceFile.getFullText()).to.equal(`enum MyEnum {\n    'foo-bar',\n    '1'\n}\n`);
     });
 
     for (const { description, startCode, expectedCode } of appendWithCommentsTestCases) {

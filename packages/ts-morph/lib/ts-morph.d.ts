@@ -1738,7 +1738,7 @@ export interface NamedNode extends NamedNodeSpecific, ReferenceFindableNode, Ren
 
 type NamedNodeExtensionType = NamedNodeBaseExtensionType<ts.Identifier>;
 export type NamedNodeSpecific = NamedNodeSpecificBase<Identifier>;
-export declare function NamedNodeBase<TCompilerNode extends ts.Node, U extends Constructor<NamedNodeBaseExtensionType<TCompilerNode>>>(Base: U): Constructor<NamedNodeSpecificBase<CompilerNodeToWrappedType<TCompilerNode>>> & U;
+export declare function NamedNodeBase<TCompilerNode extends ts.Node, U extends Constructor<NamedNodeBaseExtensionType<TCompilerNode>>>(Base: U, formatName?: (node: Node, name: string) => string): Constructor<NamedNodeSpecificBase<CompilerNodeToWrappedType<TCompilerNode>>> & U;
 
 export interface NamedNodeSpecificBase<TNode extends Node> {
   /** Gets the name node. */
@@ -7828,8 +7828,14 @@ interface ImportOrExportSpecifierBase<TAliasNode extends Node = Identifier | Str
   removeAlias(): this;
   /** Removes the alias and renames any usages to the name of the specifier. */
   removeAliasWithRename(): this;
+  /** Gets the alias, if it exists. */
+  getAlias(): string | undefined;
+  /** Gets the alias, or throws if it doesn't exist. */
+  getAliasOrThrow(message?: string | (() => string)): string;
   /** Gets the alias node, if it exists. */
   getAliasNode(): TAliasNode | undefined;
+  /** Gets the alias node, or throws if it doesn't exist. */
+  getAliasNodeOrThrow(message?: string | (() => string)): TAliasNode;
   /** Gets if this is a type-only specifier. */
   isTypeOnly(): boolean;
   /**

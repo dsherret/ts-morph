@@ -1,12 +1,19 @@
 import { errors } from "@ts-morph/common";
 import { expect } from "chai";
+import { CodeBlockWriter } from "../../../codeBlockWriter";
 import { FormatCodeSettings } from "../../../compiler";
 import { ImportDeclarationStructure, OptionalKind } from "../../../structures";
 import { getStructureFactoryAndWriter } from "../../testHelpers";
 
 describe("ImportDeclarationStructurePrinter", () => {
-  function doTest(structure: OptionalKind<ImportDeclarationStructure>, expectedOutput: string, formatCodeSettings?: FormatCodeSettings) {
-    const { writer, factory } = getStructureFactoryAndWriter(formatCodeSettings);
+  function doTest(
+    structure: OptionalKind<ImportDeclarationStructure>,
+    expectedOutput: string,
+    formatCodeSettings?: FormatCodeSettings,
+    options?: { useSingleQuote?: boolean },
+  ) {
+    const { writer: defaultWriter, factory } = getStructureFactoryAndWriter(formatCodeSettings);
+    const writer = options?.useSingleQuote ? new CodeBlockWriter({ useSingleQuote: true }) : defaultWriter;
     factory.forImportDeclaration().printText(writer, structure);
     expect(writer.toString()).to.equal(expectedOutput);
   }
@@ -144,6 +151,27 @@ describe("ImportDeclarationStructurePrinter", () => {
       doTest(
         { namedImports: ["test"], attributes: [{ name: "type", value: "'test'" }], moduleSpecifier: "test" },
         "import { test } from \"test\" with {\n    type: 'test'\n};",
+      );
+    });
+
+    it("should auto-quote invalid attribute names and named import names", () => {
+      doTest(
+        {
+          namedImports: [{ name: "a-b", alias: "ab" }, { name: "default", alias: "def" }],
+          attributes: [{ name: "my-attr", value: `"val"` }, { name: `"already"`, value: `"ok"` }],
+          moduleSpecifier: "test",
+        },
+        `import { "a-b" as ab, default as def } from "test" with {\n    "my-attr": "val",\n    "already": "ok"\n};`,
+      );
+      doTest(
+        {
+          namedImports: [{ name: "a-b", alias: "ab" }],
+          attributes: [{ name: "my-attr", value: `'val'` }],
+          moduleSpecifier: "test",
+        },
+        `import { 'a-b' as ab } from 'test' with {\n    'my-attr': 'val'\n};`,
+        undefined,
+        { useSingleQuote: true },
       );
     });
   });

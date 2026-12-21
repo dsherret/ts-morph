@@ -20,6 +20,7 @@ export interface NamedNodeSpecificBase<TNode extends Node> {
 export type NamedNodeBaseExtensionType<TCompilerNode extends ts.Node> = Node<ts.Node & { name: TCompilerNode }>;
 export function NamedNodeBase<TCompilerNode extends ts.Node, U extends Constructor<NamedNodeBaseExtensionType<TCompilerNode>>>(
   Base: U,
+  formatName?: (node: Node, name: string) => string,
 ): Constructor<NamedNodeSpecificBase<CompilerNodeToWrappedType<TCompilerNode>>> & U {
   return class extends Base implements NamedNodeSpecificBase<CompilerNodeToWrappedType<TCompilerNode>> {
     getNameNode() {
@@ -34,8 +35,14 @@ export function NamedNodeBase<TCompilerNode extends ts.Node, U extends Construct
       callBaseSet(Base.prototype, this, structure);
 
       // do not rename here—don't use language service
-      if (structure.name != null)
-        this.getNameNode().replaceWithText(structure.name);
+      if (structure.name != null) {
+        const nameNode = this.getNameNode();
+        if (nameNode.getText() !== structure.name) {
+          const formattedName = formatName != null ? formatName(this, structure.name) : structure.name;
+          if (nameNode.getText() !== formattedName)
+            nameNode.replaceWithText(formattedName);
+        }
+      }
 
       return this;
     }

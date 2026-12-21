@@ -2,7 +2,7 @@ import { errors, nameof, StringUtils, SyntaxKind, ts } from "@ts-morph/common";
 import { insertIntoParentTextRange, removeChildren, removeCommaSeparatedChild } from "../../../manipulation";
 import { BindingElementSpecificStructure, BindingElementStructure, StructureKind } from "../../../structures";
 import { WriterFunction } from "../../../types";
-import { getTextFromStringOrWriter } from "../../../utils";
+import { getTextFromStringOrWriter, WriterUtils } from "../../../utils";
 import { PropertyName } from "../aliases";
 import { BindingNamedNode, ChildOrderableNode, DotDotDotTokenableNode, InitializerExpressionableNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
@@ -44,15 +44,19 @@ export class BindingElement extends BindingElementBase<ts.BindingElement> {
     if (Node.isArrayBindingPattern(this.getParent()))
       throw new errors.InvalidOperationError("Cannot set a property name on a binding element in an array binding pattern.");
 
+    const writer = this._getWriter();
+    WriterUtils.writePropertyName(writer, propertyName);
+    const formattedPropertyName = writer.toString();
+
     const propertyNameNode = this.getPropertyNameNode();
     if (propertyNameNode == null) {
       insertIntoParentTextRange({
         insertPos: this.getNameNode().getStart(),
         parent: this,
-        newText: `${propertyName}: `,
+        newText: `${formattedPropertyName}: `,
       });
-    } else if (propertyNameNode.getText() !== propertyName) {
-      propertyNameNode.replaceWithText(propertyName);
+    } else if (propertyNameNode.getText() !== formattedPropertyName) {
+      propertyNameNode.replaceWithText(formattedPropertyName);
     }
 
     return this;

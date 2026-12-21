@@ -1,7 +1,25 @@
-import { nameof } from "@ts-morph/common";
+import { nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
-import { ComputedPropertyName, Identifier, InterfaceDeclaration, NumericLiteral, PropertyNamedNode, StringLiteral } from "../../../../../compiler";
-import { getInfoFromText } from "../../../testHelpers";
+import {
+  ClassDeclaration,
+  ClassExpression,
+  ComputedPropertyName,
+  EnumDeclaration,
+  GetAccessorDeclaration,
+  Identifier,
+  InterfaceDeclaration,
+  MethodDeclaration,
+  NumericLiteral,
+  ObjectLiteralExpression,
+  PropertyAssignment,
+  PropertyNamedNode,
+  QuoteKind,
+  SetAccessorDeclaration,
+  StringLiteral,
+  TypeAliasDeclaration,
+} from "../../../../../compiler";
+import { MethodDeclarationStructure } from "../../../../../structures";
+import { getInfoFromText, getInfoFromTextWithDescendant } from "../../../testHelpers";
 
 function getInfoFromTextWithFirstInterfaceProperty(text: string) {
   const obj = getInfoFromText<InterfaceDeclaration>(text);
@@ -106,6 +124,153 @@ describe("PropertyNamedNode", () => {
       const nameNode = firstProp.getNameNode();
       expect(nameNode.getText()).to.equal("[5]");
       expect(nameNode).to.be.instanceOf(ComputedPropertyName);
+    });
+  });
+
+  describe("set", () => {
+    it("should auto-quote invalid property names on class members while allowing private identifiers", () => {
+      const { firstChild, sourceFile, project } = getInfoFromText<ClassDeclaration>(
+        "class C {\n    prop: string;\n    method() {}\n    get acc() { return 1; }\n    set acc(v: number) {}\n}",
+      );
+      const prop = firstChild.getProperties()[0];
+      const method = firstChild.getMethods()[0];
+      const getAcc = firstChild.getGetAccessors()[0];
+      const setAcc = firstChild.getSetAccessors()[0];
+
+      prop.set({ name: "a-b" });
+      method.set({ name: "#privMethod" });
+      getAcc.set({ name: "#privAcc" });
+      setAcc.set({ name: "#privAcc" });
+      expect(sourceFile.getFullText()).to.equal(
+        `class C {\n    "a-b": string;\n    #privMethod() {}\n    get #privAcc() { return 1; }\n    set #privAcc(v: number) {}\n}`,
+      );
+
+      prop.set({ name: "#privProp" });
+      method.set({ name: "method-1" });
+      getAcc.set({ name: "default" });
+      setAcc.set({ name: "[key]" });
+      expect(sourceFile.getFullText()).to.equal(
+        `class C {\n    #privProp: string;\n    "method-1"() {}\n    get default() { return 1; }\n    set [key](v: number) {}\n}`,
+      );
+
+      project.manipulationSettings.set({ quoteKind: QuoteKind.Single });
+      prop.set({ name: "single-prop" });
+      expect(prop.getName()).to.equal(`'single-prop'`);
+
+      // round-trip without double-quoting
+      prop.set(prop.getStructure());
+      method.set(method.getStructure() as MethodDeclarationStructure);
+      expect(prop.getName()).to.equal(`'single-prop'`);
+      expect(method.getName()).to.equal(`"method-1"`);
+    });
+
+    it("should allow private identifiers on class expression members", () => {
+      const { descendant, sourceFile } = getInfoFromTextWithDescendant<ClassExpression>(
+        "const C = class { m() {} get g() { return 1; } set s(v) {} };",
+        SyntaxKind.ClassExpression,
+      );
+      descendant.getMethods()[0].set({ name: "#m" });
+      descendant.getGetAccessors()[0].set({ name: "#g" });
+      descendant.getSetAccessors()[0].set({ name: "#s" });
+      expect(sourceFile.getFullText()).to.equal(
+        "const C = class { #m() {} get #g() { return 1; } set #s(v) {} };",
+      );
+    });
+
+    it("should quote private identifiers on interface, type literal, and object literal members", () => {
+      {
+        const { firstChild, sourceFile } = getInfoFromText<InterfaceDeclaration>(
+          "interface I {\n    prop: string;\n    method(): void;\n    get acc(): number;\n    set acc(v: number);\n}",
+        );
+        firstChild.getProperties()[0].set({ name: "#prop" });
+        firstChild.getMethods()[0].set({ name: "#method" });
+        firstChild.getGetAccessors()[0].set({ name: "#acc" });
+        firstChild.getSetAccessors()[0].set({ name: "#acc" });
+        expect(sourceFile.getFullText()).to.equal(
+          `interface I {\n    "#prop": string;\n    "#method"(): void;\n    get "#acc"(): number;\n    set "#acc"(v: number);\n}`,
+        );
+      }
+      {
+        const { firstChild, sourceFile } = getInfoFromText<TypeAliasDeclaration>(
+          "type T = { get acc(): number; set acc(v: number); };",
+        );
+        const typeLiteral = firstChild.getTypeNodeOrThrow().asKindOrThrow(SyntaxKind.TypeLiteral);
+        typeLiteral.getGetAccessors()[0].set({ name: "#acc" });
+        typeLiteral.getSetAccessors()[0].set({ name: "#acc" });
+        expect(sourceFile.getFullText()).to.equal(
+          `type T = { get "#acc"(): number; set "#acc"(v: number); };`,
+        );
+      }
+      {
+        const { descendant, sourceFile, project } = getInfoFromTextWithDescendant<ObjectLiteralExpression>(
+          "const obj = { a: 1, m() {}, get g() { return 1; }, set s(v) {} };",
+          SyntaxKind.ObjectLiteralExpression,
+        );
+        const props = descendant.getProperties();
+        (props[0] as PropertyAssignment).set({ name: "#a" });
+        (props[1] as MethodDeclaration).set({ name: "#m" });
+        (props[2] as GetAccessorDeclaration).set({ name: "#g" });
+        (props[3] as SetAccessorDeclaration).set({ name: "#s" });
+        expect(sourceFile.getFullText()).to.equal(
+          `const obj = { "#a": 1, "#m"() {}, get "#g"() { return 1; }, set "#s"(v) {} };`,
+        );
+
+        project.manipulationSettings.set({ quoteKind: QuoteKind.Single });
+        (props[0] as PropertyAssignment).set({ name: "a-b" });
+        (props[1] as MethodDeclaration).set({ name: "123" });
+        expect(sourceFile.getFullText()).to.equal(
+          `const obj = { 'a-b': 1, 123() {}, get "#g"() { return 1; }, set "#s"(v) {} };`,
+        );
+      }
+    });
+
+    it("should preserve valid property names and quote invalid names on interface signatures", () => {
+      const { firstProp, sourceFile, project } = getInfoFromTextWithFirstInterfaceProperty("interface I { prop: string; }");
+      firstProp.set({ name: "a-b" });
+      expect(sourceFile.getFullText()).to.equal(`interface I { "a-b": string; }`);
+      firstProp.set({ name: "default" });
+      expect(sourceFile.getFullText()).to.equal(`interface I { default: string; }`);
+      firstProp.set({ name: "123" });
+      expect(sourceFile.getFullText()).to.equal(`interface I { 123: string; }`);
+      firstProp.set({ name: "[Symbol.iterator]" });
+      expect(sourceFile.getFullText()).to.equal(`interface I { [Symbol.iterator]: string; }`);
+      firstProp.set({ name: `"a-b"` });
+      expect(sourceFile.getFullText()).to.equal(`interface I { "a-b": string; }`);
+
+      project.manipulationSettings.set({ quoteKind: QuoteKind.Single });
+      firstProp.set({ name: "c-d" });
+      expect(sourceFile.getFullText()).to.equal(`interface I { 'c-d': string; }`);
+    });
+
+    it("should quote invalid enum member names including numeric literals and private identifiers", () => {
+      const { firstChild, sourceFile, project } = getInfoFromText<EnumDeclaration>("enum E { A = 1 }");
+      const member = firstChild.getMembers()[0];
+      member.set({ name: "a-b" });
+      expect(sourceFile.getFullText()).to.equal(`enum E { "a-b" = 1 }`);
+      member.set({ name: "123" });
+      expect(sourceFile.getFullText()).to.equal(`enum E { "123" = 1 }`);
+      member.set({ name: "#foo" });
+      expect(sourceFile.getFullText()).to.equal(`enum E { "#foo" = 1 }`);
+      member.set({ name: "[foo]" });
+      expect(sourceFile.getFullText()).to.equal(`enum E { "[foo]" = 1 }`);
+      member.set({ name: "do" });
+      expect(sourceFile.getFullText()).to.equal(`enum E { "do" = 1 }`);
+      member.set({ name: "type" });
+      expect(sourceFile.getFullText()).to.equal(`enum E { type = 1 }`);
+      member.set({ name: "𐐀" });
+      expect(sourceFile.getFullText()).to.equal(`enum E { 𐐀 = 1 }`);
+
+      project.manipulationSettings.set({ quoteKind: QuoteKind.Single });
+      member.set({ name: "c-d" });
+      expect(sourceFile.getFullText()).to.equal(`enum E { 'c-d' = 1 }`);
+      member.set(member.getStructure());
+      expect(sourceFile.getFullText()).to.equal(`enum E { 'c-d' = 1 }`);
+    });
+
+    it("should not auto-quote NamedNode declarations such as classes", () => {
+      const { firstChild, sourceFile } = getInfoFromText<ClassDeclaration>("class Foo {}");
+      firstChild.set({ name: "Bar" });
+      expect(sourceFile.getFullText()).to.equal("class Bar {}");
     });
   });
 });

@@ -1,6 +1,6 @@
 import { errors, nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
-import { ArrayBindingPattern, BindingElement, Node, ObjectBindingPattern } from "../../../../compiler";
+import { ArrayBindingPattern, BindingElement, Node, ObjectBindingPattern, QuoteKind } from "../../../../compiler";
 import { BindingElementStructure, StructureKind } from "../../../../structures";
 import { getInfoFromTextWithDescendant } from "../../testHelpers";
 
@@ -341,6 +341,23 @@ describe("BindingElement", () => {
       doTest("const { a } = obj;", "\"foo-bar\"", "const { \"foo-bar\": a } = obj;");
     });
 
+    it("should auto-quote invalid property names and respect quoteKind", () => {
+      doTest("const { a } = obj;", "foo-bar", `const { "foo-bar": a } = obj;`);
+      doTest("const { a } = obj;", "#foo", `const { "#foo": a } = obj;`);
+      doTest("const { a } = obj;", "default", "const { default: a } = obj;");
+      doTest("const { a } = obj;", "0", "const { 0: a } = obj;");
+      doTest("const { a: b } = obj;", "foo-bar", `const { "foo-bar": b } = obj;`);
+      doTest("const { a: b } = obj;", "#foo", `const { "#foo": b } = obj;`);
+      doTest(`const { "foo-bar": b } = obj;`, "foo-bar", `const { "foo-bar": b } = obj;`);
+
+      const { sourceFile, bindingElement, project } = getInfoFromTextWithBindingElement("const { a } = obj;");
+      project.manipulationSettings.set({ quoteKind: QuoteKind.Single });
+      bindingElement.setPropertyName("foo-bar");
+      expect(sourceFile.getFullText()).to.equal(`const { 'foo-bar': a } = obj;`);
+      bindingElement.setPropertyName("baz-qux");
+      expect(sourceFile.getFullText()).to.equal(`const { 'baz-qux': a } = obj;`);
+    });
+
     it("should replace an existing property name", () => {
       doTest("const { a: b } = obj;", "c", "const { c: b } = obj;");
       doTest("const { a: b } = obj;", "[key]", "const { [key]: b } = obj;");
@@ -525,6 +542,14 @@ describe("BindingElement", () => {
     it("should round-trip from getStructure", () => {
       const { bindingElement: sourceEl } = getInfoFromTextWithBindingElement("const { [k]: v = 1 } = obj;");
       doTest("const { ...rest } = obj;", sourceEl.getStructure(), "const { [k]: v = 1 } = obj;");
+
+      const { bindingElement: quotedEl } = getInfoFromTextWithBindingElement(`const { "foo-bar": v = 1 } = obj;`);
+      doTest("const { ...rest } = obj;", quotedEl.getStructure(), `const { "foo-bar": v = 1 } = obj;`);
+    });
+
+    it("should auto-quote invalid propertyName in set", () => {
+      doTest("const { a } = obj;", { propertyName: "foo-bar" }, `const { "foo-bar": a } = obj;`);
+      doTest("const { a } = obj;", { propertyName: "#foo" }, `const { "#foo": a } = obj;`);
     });
 
     it("should allow clearing already-absent propertyName and initializer on a rest element", () => {
