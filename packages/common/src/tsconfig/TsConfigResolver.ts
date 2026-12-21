@@ -11,6 +11,7 @@ export class TsConfigResolver {
   readonly #tsConfigFilePath: StandardizedFilePath;
   readonly #tsConfigDirPath: StandardizedFilePath;
   #includedDirectories: string[] | undefined;
+  #parsedConfig: { parsedCommandLine: ts.ParsedCommandLine; walkedDirectories: string[] } | undefined;
 
   constructor(fileSystem: TransactionalFileSystem, tsConfigFilePath: StandardizedFilePath, encoding: string) {
     this.#tsConfigFilePath = fileSystem.getStandardizedAbsolutePath(tsConfigFilePath);
@@ -19,18 +20,25 @@ export class TsConfigResolver {
     this.#encoding = encoding;
   }
 
+  /**
+   * Gets the parsed command line from the tsconfig.json file.
+   */
+  getParsedCommandLine(): ts.ParsedCommandLine {
+    return this.#parseJsonConfigFileContent().parsedCommandLine;
+  }
+
   getCompilerOptions() {
-    return this._parseJsonConfigFileContent().options;
+    return this.getParsedCommandLine().options;
   }
 
   /** Gets the diagnostics from parsing the tsconfig. */
   getErrors(): ts.Diagnostic[] {
-    return this._parseJsonConfigFileContent().errors;
+    return this.getParsedCommandLine().errors;
   }
 
   @Memoize
   getProjectReferences(): ReadonlyArray<ts.ProjectReference> | undefined {
-    const projectReferences = this._parseJsonConfigFileContent().projectReferences;
+    const projectReferences = this.getParsedCommandLine().projectReferences;
     if (projectReferences == null || projectReferences.length === 0)
       return undefined;
     return projectReferences.map(ref => ({
@@ -53,7 +61,7 @@ export class TsConfigResolver {
         directories.add(dirPath);
     }
 
-    for (const fileName of this._parseJsonConfigFileContent().fileNames) {
+    for (const fileName of this.getParsedCommandLine().fileNames) {
       const filePath = fileSystem.getStandardizedAbsolutePath(fileName);
       const parentDirPath = FileUtils.getDirPath(filePath);
       if (fileSystem.fileExistsSync(filePath)) {
@@ -72,23 +80,29 @@ export class TsConfigResolver {
    * Parses the tsconfig through tsgo, which reads the project's files through the
    * adapted file system so it sees the same state ts-morph does.
    */
-  @Memoize
-  private _parseJsonConfigFileContent() {
-    const walkedDirectories: string[] = [];
-    const result = this.#withApi(api => api.parseConfigFile(this.#tsConfigFilePath), { walkedDirectories });
-    // the config's own syntax used to be checked by a separate JSON parse that
-    // threw; tsgo folds those errors in with the rest, so they are raised here
-    const syntaxError = result.errors?.find(error => error.code >= 1000 && error.code < 2000);
-    if (syntaxError != null)
-      throw new Error(syntaxError.text);
-    const errors = (result.errors ?? []) as ts.Diagnostic[];
-    return {
-      options: withRejectedValuesAsUndefined(result.options as ts.CompilerOptions, errors),
-      fileNames: result.fileNames,
-      projectReferences: result.projectReferences,
-      errors,
-      walkedDirectories,
-    };
+  #parseJsonConfigFileContent() {
+    if (this.#parsedConfig == null) {
+      const walkedDirectories: string[] = [];
+      const result = this.#withApi(api => api.parseConfigFile(this.#tsConfigFilePath), { walkedDirectories });
+      // the config's own syntax used to be checked by a separate JSON parse that
+      // threw; tsgo folds those errors in with the rest, so they are raised here
+      const syntaxError = result.errors?.find(error => error.code >= 1000 && error.code < 2000);
+      if (syntaxError != null)
+        throw new Error(syntaxError.text);
+      const errors = (result.errors ?? []) as ts.Diagnostic[];
+      const parsedCommandLine: ts.ParsedCommandLine = {
+        options: withRejectedValuesAsUndefined(result.options as ts.CompilerOptions, errors),
+        fileNames: result.fileNames,
+        errors,
+        ...(result.buildOptions !== undefined ? { buildOptions: result.buildOptions } : {}),
+        ...(result.projectReferences !== undefined ? { projectReferences: result.projectReferences } : {}),
+        ...(result.typeAcquisition !== undefined ? { typeAcquisition: result.typeAcquisition } : {}),
+        ...(result.compileOnSave !== undefined ? { compileOnSave: result.compileOnSave } : {}),
+        ...(result.raw !== undefined ? { raw: result.raw } : {}),
+      };
+      this.#parsedConfig = { parsedCommandLine, walkedDirectories };
+    }
+    return this.#parsedConfig;
   }
 
   /**
@@ -105,7 +119,7 @@ export class TsConfigResolver {
     if (this.#includedDirectories != null)
       return this.#includedDirectories;
 
-    const walkedDirectories = this._parseJsonConfigFileContent().walkedDirectories;
+    const walkedDirectories = this.#parseJsonConfigFileContent().walkedDirectories;
     if (walkedDirectories.length === 0)
       return this.#includedDirectories = []; // no include globs were expanded, so there is nothing to recover
 

@@ -272,11 +272,29 @@ function toNameNode(value: unknown) {
 }
 
 import type { CompilerOptions as TsgoCompilerOptions } from "../../../../submodules/typescript-go/packages/typescript/dist/api/compilerOptions.generated.js";
-import type { ProjectReference as TsgoProjectReference } from "../../../../submodules/typescript-go/packages/typescript/dist/api/proto.js";
+import type {
+  BuildOptions,
+  ProjectReference as TsgoProjectReference,
+  TypeAcquisition,
+} from "../../../../submodules/typescript-go/packages/typescript/dist/api/proto.js";
 import type { RootedDirectoryPath, RootedFilePath, RootedPath } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/index.js";
 
 /** A project reference entry from a tsconfig.json `references` array. */
 export type ProjectReference = Omit<TsgoProjectReference, "path"> & { path: string };
+
+/** The parsed result of a tsconfig.json file. */
+export interface ParsedCommandLine {
+  options: CompilerOptions;
+  buildOptions?: BuildOptions;
+  fileNames: string[];
+  projectReferences?: readonly ProjectReference[];
+  typeAcquisition?: TypeAcquisition;
+  compileOnSave?: boolean;
+  raw?: unknown;
+  errors: TsgoDiagnostic[];
+}
+
+export type { BuildOptions, TypeAcquisition };
 
 type UnbrandPath<T> = T extends RootedPath | RootedFilePath | RootedDirectoryPath ? string
   : T extends (infer U)[] ? UnbrandPath<U>[]

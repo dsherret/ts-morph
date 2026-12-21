@@ -7,6 +7,7 @@ type SourceFile = ts.SourceFile;
 import printNode = ts.printNode;
 import resolveModuleName = ts.resolveModuleName;
 import ProjectReference = ts.ProjectReference;
+import ParsedCommandLine = ts.ParsedCommandLine;
 type Diagnostic = ts.Diagnostic;
 import ModuleResolutionHost = ts.ModuleResolutionHost;
 type Program = ts.Program;
@@ -34,6 +35,10 @@ export declare function getCompilerOptionsFromTsConfig(filePath: string, options
 export declare class TsConfigResolver {
     #private;
     constructor(fileSystem: TransactionalFileSystem, tsConfigFilePath: StandardizedFilePath, encoding: string);
+    /**
+     * Gets the parsed command line from the tsconfig.json file.
+     */
+    getParsedCommandLine(): ts.ParsedCommandLine;
     getCompilerOptions(): ts.CompilerOptions;
     /** Gets the diagnostics from parsing the tsconfig. */
     getErrors(): ts.Diagnostic[];
@@ -42,11 +47,6 @@ export declare class TsConfigResolver {
         filePaths: StandardizedFilePath[];
         directoryPaths: StandardizedFilePath[];
     };
-    /**
-     * Parses the tsconfig through tsgo, which reads the project's files through the
-     * adapted file system so it sees the same state ts-morph does.
-     */
-    private _parseJsonConfigFileContent;
 }
 
 /**

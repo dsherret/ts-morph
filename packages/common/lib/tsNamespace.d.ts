@@ -94,12 +94,24 @@ export type NodeFactory = {
 /** The factory a transform hands to its visitor. */
 export declare const factory: NodeFactory;
 import type { CompilerOptions as TsgoCompilerOptions } from "./tsgo/dist/api/compilerOptions.generated";
-import type { ProjectReference as TsgoProjectReference } from "./tsgo/dist/api/proto";
+import type { BuildOptions, ProjectReference as TsgoProjectReference, TypeAcquisition } from "./tsgo/dist/api/proto";
 import type { RootedDirectoryPath, RootedFilePath, RootedPath } from "./tsgo/dist/ast/index";
 /** A project reference entry from a tsconfig.json `references` array. */
 export type ProjectReference = Omit<TsgoProjectReference, "path"> & {
     path: string;
 };
+/** The parsed result of a tsconfig.json file. */
+export interface ParsedCommandLine {
+    options: CompilerOptions;
+    buildOptions?: BuildOptions;
+    fileNames: string[];
+    projectReferences?: readonly ProjectReference[];
+    typeAcquisition?: TypeAcquisition;
+    compileOnSave?: boolean;
+    raw?: unknown;
+    errors: TsgoDiagnostic[];
+}
+export type { BuildOptions, TypeAcquisition };
 type UnbrandPath<T> = T extends RootedPath | RootedFilePath | RootedDirectoryPath ? string : T extends (infer U)[] ? UnbrandPath<U>[] : T;
 type UnbrandedCompilerOptions = {
     [K in keyof TsgoCompilerOptions]: UnbrandPath<TsgoCompilerOptions[K]>;
