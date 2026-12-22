@@ -1,4 +1,5 @@
 import { errors, ts } from "@ts-morph/common";
+declare const DisposableBase: new () => (SymbolConstructor extends { readonly dispose: infer S extends symbol } ? { [K in S]: () => void } : {});
 
 /** Holds the compiler options. */
 export declare class CompilerOptionsContainer extends SettingsContainer<ts.CompilerOptions> {
@@ -533,7 +534,7 @@ export declare class ManipulationError extends errors.InvalidOperationError {
 }
 
 /** Project that holds source files. */
-export declare class Project {
+export declare class Project extends DisposableBase {
   #private;
   /**
    * Initializes a new instance.
@@ -794,8 +795,6 @@ export declare class Project {
    * Safe to call multiple times.
    */
   dispose(): void;
-  /** Disposes the project, releasing the language service, program, cached nodes, and other compiler resources. */
-  [globalThis.Symbol.dispose](): void;
 }
 
 /** Options for creating a project. */
@@ -10994,7 +10993,7 @@ export interface RenameOptions {
 export interface UserPreferences extends ts.UserPreferences {
 }
 
-export declare class LanguageService {
+export declare class LanguageService extends DisposableBase {
   #private;
   private constructor();
   /** Gets the compiler language service. */
@@ -11327,8 +11326,6 @@ export declare class LanguageService {
    * Safe to call multiple times.
    */
   dispose(): void;
-  /** Disposes the language service, releasing the underlying compiler language service and program resources. */
-  [globalThis.Symbol.dispose](): void;
 }
 
 /** Options for emitting from a Program. */

@@ -6,8 +6,9 @@ const declarationProject = createDeclarationProject({
 const emitMainFile = declarationProject.getSourceFileOrThrow("./dist/index.d.ts");
 const writeProject = new tsMorph.Project({
   compilerOptions: {
-    target: tsMorph.ts.ScriptTarget.ESNext,
+    target: tsMorph.ts.ScriptTarget.ES2023,
     moduleResolution: tsMorph.ts.ModuleResolutionKind.Bundler,
+    types: [],
   },
   manipulationSettings: {
     indentationText: tsMorph.IndentationText.TwoSpaces,
@@ -45,11 +46,23 @@ writer.writeLine(`export { ts };`);
 // todo: format using dprint
 declarationFile.replaceWithText(writer.toString());
 makeConstructorsPrivate(declarationFile);
+// expose [Symbol.dispose] conditionally so consumers without esnext.disposable type-check cleanly without triple-slash directives
+let hasDisposableClass = false;
 for (const classDec of declarationFile.getClasses()) {
-  for (const method of classDec.getMethods()) {
-    if (method.getName() === "[disposeSymbol]")
-      method.getNameNode().replaceWithText("[Symbol.dispose]");
+  const disposeMethod = classDec.getMethods().find(m => m.getName() === "[disposeSymbol]");
+  if (disposeMethod != null) {
+    if (classDec.getExtends() != null)
+      throw new Error(`Expected disposable class ${classDec.getName()} not to extend another class.`);
+    disposeMethod.remove();
+    classDec.setExtends("DisposableBase");
+    hasDisposableClass = true;
   }
+}
+if (hasDisposableClass) {
+  declarationFile.insertStatements(
+    1,
+    `declare const DisposableBase: new () => (SymbolConstructor extends { readonly dispose: infer S extends symbol } ? { [K in S]: () => void } : {});`,
+  );
 }
 declarationFile.saveSync();
 
