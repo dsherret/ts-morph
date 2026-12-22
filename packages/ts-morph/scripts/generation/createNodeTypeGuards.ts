@@ -329,6 +329,7 @@ function isAllowedName(name: string) {
 
   switch (name) {
     case "CommonIdentifierBase":
+    case "ImportOrExportSpecifierBase":
       return false;
     default:
       return true;
