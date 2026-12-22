@@ -1,5 +1,17 @@
-import { errors, getEmitModuleResolutionKind, ModuleResolutionKind, nameof, StringUtils, ts } from "@ts-morph/common";
+import {
+  errors,
+  FileUtils,
+  getEmitModuleResolutionKind,
+  ModuleResolutionKind,
+  nameof,
+  ResolutionMode,
+  StandardizedFilePath,
+  StringUtils,
+  ts,
+  TsConfigResolver,
+} from "@ts-morph/common";
 import { ProjectContext } from "../../ProjectContext";
+import { StringLiteralLike } from "../ast/aliases";
 import { SourceFile } from "../ast/module";
 import { Diagnostic, EmitResult, MemoryEmitResult, MemoryEmitResultFile } from "./results";
 import { TypeChecker } from "./TypeChecker";
@@ -118,6 +130,76 @@ export class Program {
    */
   getTypeChecker() {
     return this.#typeChecker;
+  }
+
+  /**
+   * Gets all the source files in the program (including external and default library files).
+   */
+  getSourceFiles(): SourceFile[] {
+    const compilerProgram = this.compilerObject;
+    const files: SourceFile[] = [];
+    for (const fileName of compilerProgram.getSourceFileNames()) {
+      const existing = this.#context.compilerFactory.getSourceFileFromCacheFromFilePath(fileName as string as StandardizedFilePath);
+      if (existing != null) {
+        files.push(existing);
+      } else {
+        const sf = compilerProgram.getSourceFile(fileName);
+        if (sf != null)
+          files.push(this.#context.compilerFactory.getSourceFile(sf, { markInProject: false }));
+      }
+    }
+    return files;
+  }
+
+  /**
+   * Gets the project references for the program, if any.
+   */
+  getProjectReferences(): ReadonlyArray<ts.ProjectReference> | undefined {
+    return this.compilerObject.getProjectReferences();
+  }
+
+  /**
+   * Gets the resolved project references for the program, if any.
+   */
+  getResolvedProjectReferences(): ReadonlyArray<ts.ResolvedProjectReference | undefined> | undefined {
+    const refs = this.compilerObject.getProjectReferences();
+    if (refs == null)
+      return undefined;
+    const visited = new Map<StandardizedFilePath, ts.ResolvedProjectReference>();
+    return refs.map(ref => this.#resolveProjectReference(ref, visited));
+  }
+
+  #resolveProjectReference(
+    ref: ts.ProjectReference,
+    visited: Map<StandardizedFilePath, ts.ResolvedProjectReference>,
+  ): ts.ResolvedProjectReference | undefined {
+    const { fileSystemWrapper } = this.#context;
+    const refPath = fileSystemWrapper.getStandardizedAbsolutePath(ref.path);
+    let configFilePath: StandardizedFilePath;
+    if (fileSystemWrapper.fileExistsSync(refPath)) {
+      configFilePath = refPath;
+    } else if (fileSystemWrapper.directoryExistsSync(refPath)) {
+      const candidate = FileUtils.pathJoin(refPath, "tsconfig.json");
+      if (!fileSystemWrapper.fileExistsSync(candidate))
+        return undefined;
+      configFilePath = candidate;
+    } else {
+      return undefined;
+    }
+
+    const existing = visited.get(configFilePath);
+    if (existing != null)
+      return existing;
+
+    const encoding = this.#context.getEncoding();
+    const text = fileSystemWrapper.readFileSync(configFilePath, encoding);
+    const sourceFile = this.#context.compilerFactory.documentRegistry.parseDetachedSourceFile(configFilePath, text, ts.ScriptKind.JSON);
+    const commandLine = new TsConfigResolver(fileSystemWrapper, configFilePath, encoding).getParsedCommandLine();
+    const resolved: ts.ResolvedProjectReference = { sourceFile, commandLine };
+    visited.set(configFilePath, resolved);
+    if (commandLine.projectReferences != null && commandLine.projectReferences.length > 0)
+      resolved.references = commandLine.projectReferences.map(child => this.#resolveProjectReference(child, visited));
+    return resolved;
   }
 
   /**
@@ -362,6 +444,16 @@ export class Program {
     if (this.#isDisposed)
       throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Program.");
     return getEmitModuleResolutionKind(this.#context.compilerOptions.get());
+  }
+
+  /**
+   * Gets the resolution mode for a module reference node in the given source file.
+   * @param file - Source file containing the usage.
+   * @param usage - Module specifier string literal or no-substitution template literal.
+   */
+  getModeForUsageLocation(file: SourceFile, usage: StringLiteralLike): ResolutionMode {
+    const mode = this.compilerObject.getModeForUsageLocation(file.compilerNode.fileName, usage.compilerNode);
+    return mode === ts.ModuleKind.ESNext || mode === ts.ModuleKind.CommonJS ? mode : undefined;
   }
 
   /**

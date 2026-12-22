@@ -156,6 +156,12 @@ import type { RootedDirectoryPath, RootedFilePath, RootedPath } from "./tsgo/dis
 export type ProjectReference = Omit<TsgoProjectReference, "path"> & {
     path: string;
 };
+/** A resolved tsconfig.json project reference. */
+export interface ResolvedProjectReference {
+    sourceFile: TsgoSourceFile;
+    commandLine: ParsedCommandLine;
+    references?: readonly (ResolvedProjectReference | undefined)[];
+}
 /** The parsed result of a tsconfig.json file. */
 export interface ParsedCommandLine {
     options: CompilerOptions;

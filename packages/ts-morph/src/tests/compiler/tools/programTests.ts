@@ -1,9 +1,20 @@
-import { errors, InMemoryFileSystemHost, ModuleKind, ModuleResolutionKind, nameof, ScriptTarget, ts } from "@ts-morph/common";
+import {
+  errors,
+  InMemoryFileSystemHost,
+  ModuleKind,
+  ModuleResolutionKind,
+  nameof,
+  ScriptTarget,
+  SyntaxKind,
+  ts,
+} from "@ts-morph/common";
 import { expect } from "chai";
+import { assert, IsExact } from "conditional-type-checks";
 import { readdirSync, readFileSync } from "fs";
 import * as path from "path";
 import { fileURLToPath } from "url";
 import { Program } from "../../../compiler";
+import type { ResolutionMode } from "../../../main";
 import { Project } from "../../../Project";
 import { getFileSystemHostWithFiles } from "../../testHelpers";
 import { getInfoFromText } from "../testHelpers";
@@ -417,6 +428,432 @@ describe("Program", () => {
       const program = project.getProgram();
       project.dispose();
       expect(() => program.getEmitModuleResolutionKind()).to.throw(errors.InvalidOperationError);
+    });
+  });
+
+  describe(nameof<Program>("getSourceFiles"), () => {
+    it("should get all source files in the program including default library files without marking them as in-project", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const sourceFile = project.createSourceFile("/index.ts", "export const x: string = 'hello';");
+      const program = project.getProgram();
+
+      expect(project.getSourceFiles()).to.deep.equal([sourceFile]);
+
+      const programFiles = program.getSourceFiles();
+      expect(programFiles.length).to.equal(program.compilerObject.getSourceFileNames().length);
+      expect(programFiles).to.include(sourceFile);
+
+      const libEs5 = programFiles.find(f => f.getFilePath() === "bundled:///libs/lib.es5.d.ts");
+      expect(libEs5).to.not.be.undefined;
+      expect(program.isSourceFileDefaultLibrary(libEs5!)).to.be.true;
+      expect(libEs5!._isInProject()).to.be.false;
+      expect(sourceFile._isInProject()).to.be.true;
+
+      for (const file of programFiles) {
+        if (file !== sourceFile)
+          expect(file._isInProject()).to.be.false;
+      }
+
+      // calling program.getSourceFiles() must not add lib files to project.getSourceFiles()
+      expect(project.getSourceFiles()).to.deep.equal([sourceFile]);
+    });
+
+    it("should include external library and unadded referenced files while preserving inProjectCoordinator state", () => {
+      const fileSystem = getFileSystemHostWithFiles([
+        { filePath: "package.json", text: `{ "name": "testing", "version": "0.0.1" }` },
+        {
+          filePath: "node_modules/library/package.json",
+          text: `{ "name": "library", "version": "0.0.1", "main": "index.js", "typings": "index.d.ts" }`,
+        },
+        { filePath: "node_modules/library/index.js", text: "export class Test {}" },
+        { filePath: "node_modules/library/index.d.ts", text: "export class Test {}" },
+        { filePath: "helper.ts", text: "export const helper = 1;" },
+      ], ["node_modules", "node_modules/library"]);
+      const { project, sourceFile } = getInfoFromText("import { Test } from 'library';\nimport { helper } from './helper';\nexport { Test, helper };", {
+        host: fileSystem,
+        includeLibDts: true,
+      });
+      const program = project.getProgram();
+
+      const programFiles = program.getSourceFiles();
+      const libraryFile = programFiles.find(f => f.getFilePath() === "/node_modules/library/index.d.ts");
+      const helperFile = programFiles.find(f => f.getFilePath() === "/helper.ts");
+
+      expect(libraryFile).to.not.be.undefined;
+      expect(helperFile).to.not.be.undefined;
+      expect(program.isSourceFileFromExternalLibrary(libraryFile!)).to.be.true;
+      expect(libraryFile!._isInProject()).to.be.false;
+      expect(helperFile!._isInProject()).to.be.false;
+      expect(project.getSourceFiles()).to.deep.equal([sourceFile]);
+
+      // inProjectCoordinator still tracks non-external referenced files for later resolution
+      project.resolveSourceFileDependencies();
+      expect(project.getSourceFiles().map(f => f.getFilePath()).sort()).to.deep.equal([
+        sourceFile.getFilePath(),
+        "/helper.ts",
+      ].sort());
+      expect(libraryFile!._isInProject()).to.be.false;
+    });
+
+    it("should only return source files included in the compiler program", () => {
+      const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { noLib: true, allowJs: false, allowNonTsExtensions: false } });
+      const tsFile = project.createSourceFile("/index.ts", "export const x = 1;");
+      const jsFile = project.createSourceFile("/ignored.js", "export const y = 2;");
+
+      expect(project.getSourceFiles()).to.deep.equal([jsFile, tsFile]);
+      expect(project.getProgram().getSourceFiles()).to.deep.equal([tsFile]);
+    });
+
+    it("should include declaration files from referenced projects without marking them as in-project", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync(
+        "/lib/tsconfig.json",
+        JSON.stringify({ compilerOptions: { composite: true, declaration: true, outDir: "dist" } }),
+      );
+      fileSystem.writeFileSync("/lib/index.ts", "export const value = 42;\n");
+      fileSystem.writeFileSync("/lib/dist/index.d.ts", "export declare const value: number;\n");
+      fileSystem.writeFileSync(
+        "/app/tsconfig.json",
+        JSON.stringify({ compilerOptions: { strict: true, outDir: "dist" }, references: [{ path: "../lib" }] }),
+      );
+      fileSystem.writeFileSync("/app/index.ts", `import { value } from "../lib";\nexport const doubled = value * 2;\n`);
+
+      const project = new Project({ fileSystem, tsConfigFilePath: "/app/tsconfig.json", skipFileDependencyResolution: true });
+      const appFile = project.getSourceFileOrThrow("/app/index.ts");
+      const programFiles = project.getProgram().getSourceFiles();
+      const libDts = programFiles.find(f => f.getFilePath() === "/lib/dist/index.d.ts");
+
+      expect(libDts).to.not.be.undefined;
+      expect(libDts!._isInProject()).to.be.false;
+      expect(project.getSourceFiles()).to.deep.equal([appFile]);
+    });
+
+    it("should update returned source files after program resets and preserve wrapper identity", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync("/extra.ts", "export const extra = 1;");
+      const project = new Project({ fileSystem, compilerOptions: { noLib: true } });
+      const indexFile = project.createSourceFile("/index.ts", "export const x = 1;");
+      const program = project.getProgram();
+
+      expect(program.getSourceFiles()).to.deep.equal([indexFile]);
+      expect(program.getSourceFiles()[0]).to.equal(indexFile);
+
+      indexFile.addImportDeclaration({ moduleSpecifier: "./extra", namedImports: ["extra"] });
+      const filesAfterAdd = program.getSourceFiles();
+      expect(filesAfterAdd.map(f => f.getFilePath())).to.deep.equal(["/extra.ts", "/index.ts"]);
+      expect(filesAfterAdd[0]._isInProject()).to.be.false;
+      expect(filesAfterAdd[1]).to.equal(indexFile);
+      expect(project.getSourceFiles()).to.deep.equal([indexFile]);
+
+      indexFile.getImportDeclarations()[0].remove();
+      expect(program.getSourceFiles()).to.deep.equal([indexFile]);
+    });
+
+    it("should throw after the program is disposed", () => {
+      const { project } = getInfoFromText("const x = 1;");
+      const program = project.getProgram();
+      project.dispose();
+      expect(() => program.getSourceFiles()).to.throw(errors.InvalidOperationError);
+    });
+  });
+
+  describe(nameof<Program>("getProjectReferences"), () => {
+    it("should return undefined when there are no project references", () => {
+      const { project } = getInfoFromText("export const x = 1;");
+      expect(project.getProgram().getProjectReferences()).to.be.undefined;
+
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync("/tsconfig.json", JSON.stringify({ compilerOptions: { strict: true } }));
+      fileSystem.writeFileSync("/index.ts", "export const x = 1;");
+      const tsConfigProject = new Project({ fileSystem, tsConfigFilePath: "/tsconfig.json" });
+      expect(tsConfigProject.getProgram().getProjectReferences()).to.be.undefined;
+    });
+
+    it("should return the project references configured in tsconfig.json", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync(
+        "/packages/lib/tsconfig.json",
+        JSON.stringify({ compilerOptions: { composite: true, declaration: true, outDir: "dist" } }),
+      );
+      fileSystem.writeFileSync("/packages/lib/index.ts", "export const a = 1;");
+      fileSystem.writeFileSync(
+        "/packages/shared/tsconfig.shared.json",
+        JSON.stringify({ compilerOptions: { composite: true, declaration: true, outDir: "dist" } }),
+      );
+      fileSystem.writeFileSync("/packages/shared/index.ts", "export const b = 2;");
+      fileSystem.writeFileSync(
+        "/packages/app/tsconfig.json",
+        JSON.stringify({
+          compilerOptions: { strict: true, outDir: "dist" },
+          references: [
+            { path: "../lib" },
+            { path: "../shared/tsconfig.shared.json" },
+          ],
+        }),
+      );
+      fileSystem.writeFileSync("/packages/app/index.ts", "export const c = 3;");
+
+      const project = new Project({ fileSystem, tsConfigFilePath: "/packages/app/tsconfig.json" });
+      const refs = project.getProgram().getProjectReferences();
+      assert<IsExact<typeof refs, ReadonlyArray<ts.ProjectReference> | undefined>>(true);
+      expect(refs).to.deep.equal([
+        { path: "/packages/lib", originalPath: "../lib", circular: false },
+        { path: "/packages/shared/tsconfig.shared.json", originalPath: "../shared/tsconfig.shared.json", circular: false },
+      ]);
+    });
+
+    it("should throw after the program is disposed", () => {
+      const { project } = getInfoFromText("export const x = 1;");
+      const program = project.getProgram();
+      project.dispose();
+      expect(() => program.getProjectReferences()).to.throw(errors.InvalidOperationError);
+    });
+  });
+
+  describe(nameof<Program>("getResolvedProjectReferences"), () => {
+    it("should return undefined when there are no project references", () => {
+      const { project } = getInfoFromText("export const x = 1;");
+      expect(project.getProgram().getResolvedProjectReferences()).to.be.undefined;
+    });
+
+    it("should return resolved composite and transitive project references", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync(
+        "/lib/tsconfig.json",
+        JSON.stringify({ compilerOptions: { composite: true, declaration: true, outDir: "dist" } }),
+      );
+      fileSystem.writeFileSync("/lib/index.ts", "export const x = 1;");
+      fileSystem.writeFileSync("/lib/dist/index.d.ts", "export declare const x: number;\n");
+      fileSystem.writeFileSync(
+        "/mid/tsconfig.json",
+        JSON.stringify({
+          compilerOptions: { composite: true, declaration: true, outDir: "dist" },
+          references: [{ path: "../lib" }],
+        }),
+      );
+      fileSystem.writeFileSync("/mid/index.ts", `import { x } from "../lib";\nexport const y = x + 1;\n`);
+      fileSystem.writeFileSync("/mid/dist/index.d.ts", "export declare const y: number;\n");
+      fileSystem.writeFileSync(
+        "/app/tsconfig.json",
+        JSON.stringify({
+          compilerOptions: { strict: true, outDir: "dist" },
+          references: [{ path: "../mid" }],
+        }),
+      );
+      fileSystem.writeFileSync("/app/index.ts", `import { y } from "../mid";\nexport const z = y + 1;\n`);
+
+      const project = new Project({ fileSystem, tsConfigFilePath: "/app/tsconfig.json" });
+      const resolvedRefs = project.getProgram().getResolvedProjectReferences();
+      assert<IsExact<typeof resolvedRefs, ReadonlyArray<ts.ResolvedProjectReference | undefined> | undefined>>(true);
+      expect(resolvedRefs).to.not.be.undefined;
+      expect(resolvedRefs!.length).to.equal(1);
+      expect(resolvedRefs![0]?.sourceFile.fileName).to.equal("/mid/tsconfig.json");
+      expect(resolvedRefs![0]?.commandLine.options.composite).to.be.true;
+      expect(resolvedRefs![0]?.references?.map(r => r?.sourceFile.fileName)).to.deep.equal(["/lib/tsconfig.json"]);
+    });
+
+    it("should include undefined entries for missing project references", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync(
+        "/lib/tsconfig.json",
+        JSON.stringify({ compilerOptions: { composite: true, declaration: true, outDir: "dist" } }),
+      );
+      fileSystem.writeFileSync("/lib/index.ts", "export const x = 1;");
+      fileSystem.writeFileSync(
+        "/app/tsconfig.json",
+        JSON.stringify({
+          compilerOptions: { strict: true, outDir: "dist" },
+          references: [{ path: "../missing" }, { path: "../lib" }],
+        }),
+      );
+      fileSystem.writeFileSync("/app/index.ts", "export const a = 1;");
+
+      const project = new Project({ fileSystem, tsConfigFilePath: "/app/tsconfig.json" });
+      const resolvedRefs = project.getProgram().getResolvedProjectReferences();
+      expect(resolvedRefs?.map(r => r?.sourceFile.fileName)).to.deep.equal([undefined, "/lib/tsconfig.json"]);
+    });
+
+    it("should throw after the program is disposed", () => {
+      const { project } = getInfoFromText("export const x = 1;");
+      const program = project.getProgram();
+      project.dispose();
+      expect(() => program.getResolvedProjectReferences()).to.throw(errors.InvalidOperationError);
+    });
+  });
+
+  describe(nameof<Program>("getModeForUsageLocation"), () => {
+    it("should return ESNext for ESM files and CommonJS for CJS files under NodeNext", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        compilerOptions: {
+          module: ModuleKind.NodeNext,
+          moduleResolution: ModuleResolutionKind.NodeNext,
+        },
+      });
+      const esmFile = project.createSourceFile("/esm.mts", `import {} from "mod";`);
+      const cjsFile = project.createSourceFile("/cjs.cts", `import {} from "mod";`);
+      const program = project.getProgram();
+
+      const esmMode = program.getModeForUsageLocation(esmFile, esmFile.getImportDeclarations()[0].getModuleSpecifier());
+      assert<IsExact<typeof esmMode, ResolutionMode>>(true);
+      expect(esmMode).to.equal(ModuleKind.ESNext);
+      expect(program.getModeForUsageLocation(cjsFile, cjsFile.getImportDeclarations()[0].getModuleSpecifier())).to.equal(ModuleKind.CommonJS);
+    });
+
+    it("should respect package.json type for .ts files under NodeNext", () => {
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync("/esm-pkg/package.json", JSON.stringify({ type: "module" }));
+      fileSystem.writeFileSync("/cjs-pkg/package.json", JSON.stringify({ type: "commonjs" }));
+      const project = new Project({
+        fileSystem,
+        compilerOptions: {
+          module: ModuleKind.NodeNext,
+          moduleResolution: ModuleResolutionKind.NodeNext,
+        },
+      });
+      const esmFile = project.createSourceFile("/esm-pkg/index.ts", `import {} from "mod";`);
+      const cjsFile = project.createSourceFile("/cjs-pkg/index.ts", `import {} from "mod";`);
+      const program = project.getProgram();
+
+      expect(program.getModeForUsageLocation(esmFile, esmFile.getImportDeclarations()[0].getModuleSpecifier())).to.equal(ModuleKind.ESNext);
+      expect(program.getModeForUsageLocation(cjsFile, cjsFile.getImportDeclarations()[0].getModuleSpecifier())).to.equal(ModuleKind.CommonJS);
+    });
+
+    it("should handle dynamic imports (including no-substitution template literals), require calls, and import-equals under NodeNext", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        compilerOptions: {
+          module: ModuleKind.NodeNext,
+          moduleResolution: ModuleResolutionKind.NodeNext,
+        },
+      });
+      const cjsFile = project.createSourceFile(
+        "/cjs.cts",
+        [
+          `import eq = require("mod-eq");`,
+          `const req = require("mod-req");`,
+          `const dyn = import("mod-dyn");`,
+          "const tmpl = import(`mod-tmpl`);",
+        ].join("\n"),
+      );
+      const program = project.getProgram();
+
+      const stringLiterals = cjsFile.getDescendantsOfKind(SyntaxKind.StringLiteral);
+      const eqLiteral = stringLiterals.find(l => l.getLiteralValue() === "mod-eq")!;
+      const reqLiteral = stringLiterals.find(l => l.getLiteralValue() === "mod-req")!;
+      const dynLiteral = stringLiterals.find(l => l.getLiteralValue() === "mod-dyn")!;
+      const tmplLiteral = cjsFile.getFirstDescendantByKindOrThrow(SyntaxKind.NoSubstitutionTemplateLiteral);
+
+      expect(program.getModeForUsageLocation(cjsFile, eqLiteral)).to.equal(ModuleKind.CommonJS);
+      expect(program.getModeForUsageLocation(cjsFile, reqLiteral)).to.equal(ModuleKind.CommonJS);
+      expect(program.getModeForUsageLocation(cjsFile, dynLiteral)).to.equal(ModuleKind.ESNext);
+      expect(program.getModeForUsageLocation(cjsFile, tmplLiteral)).to.equal(ModuleKind.ESNext);
+    });
+
+    it("should respect resolution-mode import attributes and return undefined when moduleResolution does not vary by syntax", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        compilerOptions: {
+          module: ModuleKind.CommonJS,
+          moduleResolution: ModuleResolutionKind.Bundler,
+          resolvePackageJsonExports: false,
+          resolvePackageJsonImports: false,
+        },
+      });
+      const sourceFile = project.createSourceFile(
+        "/file.ts",
+        [
+          `import {} from "plain";`,
+          `import type {} from "attr-import" with { "resolution-mode": "import" };`,
+          `import type {} from "attr-require" with { "resolution-mode": "require" };`,
+          `type T = import("type-import", { with: { "resolution-mode": "import" } });`,
+        ].join("\n"),
+      );
+      const program = project.getProgram();
+      const imports = sourceFile.getImportDeclarations();
+      const importTypeLiteral = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ImportType)
+        .getFirstDescendantByKindOrThrow(SyntaxKind.StringLiteral);
+
+      expect(program.getModeForUsageLocation(sourceFile, imports[0].getModuleSpecifier())).to.be.undefined;
+      expect(program.getModeForUsageLocation(sourceFile, imports[1].getModuleSpecifier())).to.equal(ModuleKind.ESNext);
+      expect(program.getModeForUsageLocation(sourceFile, imports[2].getModuleSpecifier())).to.equal(ModuleKind.CommonJS);
+      expect(program.getModeForUsageLocation(sourceFile, importTypeLiteral)).to.equal(ModuleKind.ESNext);
+    });
+
+    it("should return ESNext for module Preserve with Bundler moduleResolution", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        compilerOptions: {
+          module: ModuleKind.Preserve,
+          moduleResolution: ModuleResolutionKind.Bundler,
+        },
+      });
+      const sourceFile = project.createSourceFile("/file.ts", `import {} from "mod";`);
+      expect(project.getProgram().getModeForUsageLocation(sourceFile, sourceFile.getImportDeclarations()[0].getModuleSpecifier()))
+        .to.equal(ModuleKind.ESNext);
+    });
+
+    it("should support JS files when allowJs is enabled and use referenced project compiler options", () => {
+      const enabledProject = new Project({
+        useInMemoryFileSystem: true,
+        compilerOptions: {
+          allowJs: true,
+          module: ModuleKind.NodeNext,
+          moduleResolution: ModuleResolutionKind.NodeNext,
+        },
+      });
+      const mjsFile = enabledProject.createSourceFile("/foo.mjs", `import {} from "mod";`);
+      const cjsFile = enabledProject.createSourceFile("/bar.cjs", `import {} from "mod";`);
+      const enabledProgram = enabledProject.getProgram();
+      expect(enabledProgram.getModeForUsageLocation(mjsFile, mjsFile.getImportDeclarations()[0].getModuleSpecifier())).to.equal(ModuleKind.ESNext);
+      expect(enabledProgram.getModeForUsageLocation(cjsFile, cjsFile.getImportDeclarations()[0].getModuleSpecifier())).to.equal(ModuleKind.CommonJS);
+
+      // referenced project with NodeNext options queried from a referencing project using CommonJS/Node10
+      const fileSystem = new InMemoryFileSystemHost();
+      fileSystem.writeFileSync(
+        "/lib/tsconfig.json",
+        JSON.stringify({
+          compilerOptions: {
+            composite: true,
+            declaration: true,
+            outDir: "dist",
+            module: "nodenext",
+            moduleResolution: "nodenext",
+          },
+        }),
+      );
+      fileSystem.writeFileSync("/lib/index.mts", `export const value = 1;\n`);
+      fileSystem.writeFileSync("/lib/dist/index.d.mts", `import {} from "dep";\nexport declare const value: number;\n`);
+      fileSystem.writeFileSync(
+        "/app/tsconfig.json",
+        JSON.stringify({
+          compilerOptions: {
+            module: "commonjs",
+            moduleResolution: "bundler",
+            resolvePackageJsonExports: false,
+            resolvePackageJsonImports: false,
+            outDir: "dist",
+          },
+          references: [{ path: "../lib" }],
+        }),
+      );
+      fileSystem.writeFileSync("/app/index.ts", `import type { value } from "../lib/dist/index.mjs";\nexport type V = typeof value;\n`);
+
+      const refProject = new Project({ fileSystem, tsConfigFilePath: "/app/tsconfig.json" });
+      const refProgram = refProject.getProgram();
+      const appFile = refProject.getSourceFileOrThrow("/app/index.ts");
+      const libDts = refProgram.getSourceFiles().find(f => f.getFilePath() === "/lib/dist/index.d.mts")!;
+      expect(libDts).to.not.be.undefined;
+      expect(refProgram.getModeForUsageLocation(appFile, appFile.getImportDeclarations()[0].getModuleSpecifier())).to.be.undefined;
+      expect(refProgram.getModeForUsageLocation(libDts, libDts.getImportDeclarations()[0].getModuleSpecifier())).to.equal(ModuleKind.ESNext);
+    });
+
+    it("should throw after the program is disposed", () => {
+      const { project, sourceFile } = getInfoFromText(`import {} from "mod";`);
+      const literal = sourceFile.getImportDeclarations()[0].getModuleSpecifier();
+      const program = project.getProgram();
+      project.dispose();
+      expect(() => program.getModeForUsageLocation(sourceFile, literal)).to.throw(errors.InvalidOperationError);
     });
   });
 });
