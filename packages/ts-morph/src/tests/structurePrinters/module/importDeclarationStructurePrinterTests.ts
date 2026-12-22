@@ -1,3 +1,4 @@
+import { errors } from "@ts-morph/common";
 import { expect } from "chai";
 import { FormatCodeSettings } from "../../../compiler";
 import { ImportDeclarationStructure, OptionalKind } from "../../../structures";
@@ -12,7 +13,7 @@ describe("ImportDeclarationStructurePrinter", () => {
 
   function doThrowTest(structure: OptionalKind<ImportDeclarationStructure>, expectedMessage: string, formatCodeSettings?: FormatCodeSettings) {
     const { writer, factory } = getStructureFactoryAndWriter(formatCodeSettings);
-    expect(() => factory.forImportDeclaration().printText(writer, structure)).to.throw(expectedMessage);
+    expect(() => factory.forImportDeclaration().printText(writer, structure)).to.throw(errors.InvalidOperationError, expectedMessage);
   }
 
   // todo: more tests in the future
@@ -20,6 +21,91 @@ describe("ImportDeclarationStructurePrinter", () => {
   describe("type only imports", () => {
     it("should write a type only import", () => {
       doTest({ isTypeOnly: true, namedImports: ["test"], moduleSpecifier: "test" }, `import type { test } from "test";`);
+    });
+  });
+
+  describe("deferred imports", () => {
+    it("should write a deferred namespace import", () => {
+      doTest({ isDeferred: true, namespaceImport: "ns", moduleSpecifier: "./mod" }, `import defer * as ns from "./mod";`);
+      doTest({ isDeferred: true, isTypeOnly: false, namespaceImport: "ns", namedImports: [], moduleSpecifier: "./mod" }, `import defer * as ns from "./mod";`);
+      doTest({ isDeferred: false, namespaceImport: "ns", moduleSpecifier: "./mod" }, `import * as ns from "./mod";`);
+    });
+
+    it("should write a deferred import with docs and attributes", () => {
+      doTest(
+        {
+          docs: [{ description: "Lazy" }],
+          isDeferred: true,
+          namespaceImport: "ns",
+          moduleSpecifier: "./mod",
+          attributes: [{ name: "type", value: `"json"` }],
+        },
+        `/** Lazy */\nimport defer * as ns from "./mod" with {\n    type: "json"\n};`,
+      );
+    });
+
+    it("should throw when both isTypeOnly and isDeferred are true", () => {
+      doThrowTest(
+        { isTypeOnly: true, isDeferred: true, namespaceImport: "ns", moduleSpecifier: "./mod" },
+        "An import declaration cannot be both type-only and deferred.",
+      );
+      doThrowTest(
+        { isTypeOnly: true, isDeferred: true, moduleSpecifier: "./mod" },
+        "An import declaration cannot be both type-only and deferred.",
+      );
+    });
+
+    it("should throw when isDeferred is true without a namespace import", () => {
+      doThrowTest(
+        { isDeferred: true, moduleSpecifier: "./mod" },
+        "A deferred import declaration must have a namespace import.",
+      );
+      doThrowTest(
+        { isDeferred: true, namespaceImport: "  ", moduleSpecifier: "./mod" },
+        "A deferred import declaration must have a namespace import.",
+      );
+      doThrowTest(
+        { isDeferred: true, defaultImport: "foo", moduleSpecifier: "./mod" },
+        "A deferred import declaration must have a namespace import.",
+      );
+      doThrowTest(
+        { isDeferred: true, namedImports: ["foo"], moduleSpecifier: "./mod" },
+        "A deferred import declaration must have a namespace import.",
+      );
+      doThrowTest(
+        { isDeferred: true, namedImports: writer => writer.write("foo"), moduleSpecifier: "./mod" },
+        "A deferred import declaration must have a namespace import.",
+      );
+      doThrowTest(
+        { isDeferred: true, namedImports: (...args) => args[0].write("foo"), moduleSpecifier: "./mod" },
+        "A deferred import declaration must have a namespace import.",
+      );
+    });
+
+    it("should throw when isDeferred is combined with defaultImport or namedImports", () => {
+      doThrowTest(
+        { isDeferred: true, defaultImport: "foo", namespaceImport: "ns", moduleSpecifier: "./mod" },
+        "A deferred import declaration cannot have a default import.",
+      );
+      doThrowTest(
+        { isDeferred: true, namespaceImport: "ns", namedImports: ["foo"], moduleSpecifier: "./mod" },
+        "An import declaration cannot have both a namespace import and a named import.",
+      );
+      doThrowTest(
+        { isDeferred: true, namespaceImport: "ns", namedImports: writer => writer.write("foo"), moduleSpecifier: "./mod" },
+        "An import declaration cannot have both a namespace import and a named import.",
+      );
+      doThrowTest(
+        { isDeferred: true, namespaceImport: "ns", namedImports: (...args) => args[0].write("foo"), moduleSpecifier: "./mod" },
+        "An import declaration cannot have both a namespace import and a named import.",
+      );
+    });
+  });
+
+  describe("named imports writer function", () => {
+    it("should write named imports with 1-arg and 0-arg writer functions", () => {
+      doTest({ namedImports: writer => writer.write("foo"), moduleSpecifier: "./mod" }, `import { foo } from "./mod";`);
+      doTest({ namedImports: (...args) => args[0].write("foo"), moduleSpecifier: "./mod" }, `import { foo } from "./mod";`);
     });
   });
 

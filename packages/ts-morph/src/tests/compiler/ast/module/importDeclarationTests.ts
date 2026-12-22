@@ -70,6 +70,14 @@ describe("ImportDeclaration", () => {
     it("should set not when is for namespace import", () => {
       doTest("import type * as test from './test'", false, "import * as test from './test'");
     });
+
+    it("should replace defer with type for deferred import", () => {
+      doTest("import defer * as test from './test'", true, "import type * as test from './test'");
+    });
+
+    it("should leave defer intact when setting isTypeOnly to false", () => {
+      doTest("import defer * as test from './test'", false, "import defer * as test from './test'");
+    });
   });
 
   describe(nameof<ImportDeclaration>("setModuleSpecifier"), () => {
@@ -273,10 +281,21 @@ describe("ImportDeclaration", () => {
       doTest(`import * as name from './file';`, "identifier", `import identifier, * as name from './file';`);
     });
 
-    it("should insert after the phase modifier when import is type-only or deferred", () => {
+    it("should insert after the phase modifier when import is type-only", () => {
       doTest(`import type { named } from './file';`, "identifier", `import type identifier, { named } from './file';`);
       doTest(`import type * as name from './file';`, "identifier", `import type identifier, * as name from './file';`);
-      doTest(`import defer * as name from './file';`, "identifier", `import defer identifier, * as name from './file';`);
+    });
+
+    it("should throw when setting a default import on a deferred import", () => {
+      const text = `import defer * as name from './file';`;
+      const { firstChild, sourceFile } = getInfoFromText<ImportDeclaration>(text);
+      expect(() => firstChild.setDefaultImport("identifier"))
+        .to.throw(errors.InvalidOperationError, "Cannot set a default import on a deferred import declaration.");
+      expect(sourceFile.getText()).to.equal(text);
+    });
+
+    it("should do nothing when setting empty default import on a deferred import", () => {
+      doTest(`import defer * as name from './file';`, "", `import defer * as name from './file';`);
     });
   });
 
@@ -307,10 +326,21 @@ describe("ImportDeclaration", () => {
       doTest(`import * as name from './file';`, "identifier", `import identifier, * as name from './file';`);
     });
 
-    it("should insert after the phase modifier when import is type-only or deferred", () => {
+    it("should insert after the phase modifier when import is type-only", () => {
       doTest(`import type { named } from './file';`, "identifier", `import type identifier, { named } from './file';`);
       doTest(`import type * as name from './file';`, "identifier", `import type identifier, * as name from './file';`);
-      doTest(`import defer * as name from './file';`, "identifier", `import defer identifier, * as name from './file';`);
+    });
+
+    it("should throw when setting a default import on a deferred import", () => {
+      const text = `import defer * as name from './file';`;
+      const { firstChild, sourceFile } = getInfoFromText<ImportDeclaration>(text);
+      expect(() => firstChild.renameDefaultImport("identifier"))
+        .to.throw(errors.InvalidOperationError, "Cannot set a default import on a deferred import declaration.");
+      expect(sourceFile.getText()).to.equal(text);
+    });
+
+    it("should do nothing when renaming default import to empty on a deferred import", () => {
+      doTest(`import defer * as name from './file';`, "", `import defer * as name from './file';`);
     });
   });
 
@@ -461,6 +491,10 @@ describe("ImportDeclaration", () => {
     it("should preserve import type when removing namespace import", () => {
       doTest(`import type * as identifier from './file';`, `import type {} from './file';`);
       doTest(`import type name, * as identifier from './file';`, `import type name from './file';`);
+    });
+
+    it("should convert deferred import to side-effect import when removing namespace import", () => {
+      doTest(`import defer * as identifier from './file';`, `import './file';`);
     });
   });
 
@@ -691,6 +725,16 @@ describe("ImportDeclaration", () => {
 
     it("should insert with a writer function", () => {
       doTest(`import { name1 } from "./test";`, 1, writer => writer.writeLine("name2,").write("name3"), `import { name1, name2,\n    name3 } from "./test";`);
+    });
+
+    it("should throw when inserting named imports on a deferred import", () => {
+      const text = `import defer * as ns from "./test";`;
+      const { firstChild, sourceFile } = getInfoFromText<ImportDeclaration>(text);
+      expect(() => firstChild.insertNamedImports(0, ["name1"]))
+        .to.throw(errors.InvalidOperationError, "Cannot add a named import to a deferred import declaration.");
+      expect(() => firstChild.addNamedImport("name1"))
+        .to.throw(errors.InvalidOperationError, "Cannot add a named import to a deferred import declaration.");
+      expect(sourceFile.getText()).to.equal(text);
     });
   });
 
@@ -985,6 +1029,7 @@ describe("ImportDeclaration", () => {
       const structure: OptionalKindAndTrivia<MakeRequired<ImportDeclarationStructure>> = {
         docs: [{ description: "Test" }],
         isTypeOnly: true,
+        isDeferred: false,
         defaultImport: "asdf",
         moduleSpecifier: "new",
         namedImports: undefined,
@@ -1001,9 +1046,98 @@ describe("ImportDeclaration", () => {
       );
     });
 
-    function doThrowTest(text: string, structure: Partial<ImportDeclarationStructure>) {
+    it("should set deferred import properties", () => {
+      doTest(`import "test";`, { isDeferred: true, namespaceImport: "ns" }, `import defer * as ns from "test";`);
+      doTest(`import * as ns from "test";`, { isDeferred: true }, `import defer * as ns from "test";`);
+      doTest(`import defer * as ns from "test";`, { isDeferred: false }, `import * as ns from "test";`);
+      doTest(`import defer * as ns from "test";`, { namespaceImport: "other" }, `import defer * as other from "test";`);
+      doTest(`import defer * as ns from "test";`, { moduleSpecifier: "./new" }, `import defer * as ns from "./new";`);
+      doTest(`import defer * as ns from "test";`, { isTypeOnly: false }, `import defer * as ns from "test";`);
+      doTest(`import type * as ns from "test";`, { isDeferred: false }, `import type * as ns from "test";`);
+      doTest(`import type { Foo } from "test";`, { isDeferred: false }, `import type { Foo } from "test";`);
+      doTest(`import "test";`, { isDeferred: false }, `import "test";`);
+      doTest(`import defer * as ns from "test";`, { namedImports: [] }, `import defer * as ns from "test";`);
+      doTest(`import {} from "test";`, { isDeferred: true, namespaceImport: "ns" }, `import defer * as ns from "test";`);
+      doTest(`import { Foo } from "test";`, { isDeferred: true, namedImports: undefined, namespaceImport: "ns" }, `import defer * as ns from "test";`);
+      doTest(`import { Foo } from "test";`, { isDeferred: true, namedImports: [], namespaceImport: "ns" }, `import defer * as ns from "test";`);
+      doTest(`import Foo from "test";`, { isDeferred: true, defaultImport: undefined, namespaceImport: "ns" }, `import defer * as ns from "test";`);
+      doTest(`import Foo, * as ns from "test";`, { isDeferred: true, defaultImport: undefined }, `import defer * as ns from "test";`);
+      doTest(`import Foo, * as ns from "test";`, { isDeferred: true, defaultImport: "" }, `import defer * as ns from "test";`);
+      doTest(`import defer * as ns from "test";`, { isDeferred: false, defaultImport: "Foo" }, `import Foo, * as ns from "test";`);
+      doTest(`import defer * as ns from "test";`, { isDeferred: false, namespaceImport: undefined }, `import "test";`);
+      doTest(`import defer * as ns from "test";`, { isDeferred: false, namespaceImport: undefined, defaultImport: "Foo" }, `import Foo from "test";`);
+      doTest(`import defer * as ns from "test";`, { isDeferred: false, namespaceImport: undefined, namedImports: ["Foo"] }, `import { Foo } from "test";`);
+      doTest(`import "test";`, { namedImports: (...args) => args[0].write("Foo") }, `import { Foo } from "test";`);
+    });
+
+    it("should round-trip deferred import structures via set(getStructure())", () => {
+      const { firstChild: deferredImport, sourceFile } = getInfoFromText<ImportDeclaration>(`import defer * as ns from "./mod";`);
+      const deferredStructure = deferredImport.getStructure();
+      deferredImport.set(deferredStructure);
+      expect(sourceFile.getFullText()).to.equal(`import defer * as ns from "./mod";`);
+
+      const { firstChild: sideEffect, sourceFile: sf2 } = getInfoFromText<ImportDeclaration>(`import "./other";`);
+      sideEffect.set(deferredStructure);
+      expect(sf2.getFullText()).to.equal(`import defer * as ns from "./mod";`);
+
+      const { firstChild: typeNamed, sourceFile: sf3 } = getInfoFromText<ImportDeclaration>(`import type { Foo } from "./other";`);
+      typeNamed.set(deferredStructure);
+      expect(sf3.getFullText()).to.equal(`import defer * as ns from "./mod";`);
+
+      const { firstChild: defaultImport } = getInfoFromText<ImportDeclaration>(`import Foo from "./other";`);
+      deferredImport.set(defaultImport.getStructure());
+      expect(sourceFile.getFullText()).to.equal(`import Foo from "./other";`);
+    });
+
+    it("should transition cleanly between type-only and deferred imports", () => {
+      doTest(`import type * as ns from "test";`, { isDeferred: true }, `import defer * as ns from "test";`);
+      doTest(`import type * as ns from "test";`, { isTypeOnly: false, isDeferred: true }, `import defer * as ns from "test";`);
+      doTest(`import type { Foo } from "test";`, { isDeferred: true, namedImports: undefined, namespaceImport: "ns" }, `import defer * as ns from "test";`);
+      doTest(`import type { Foo } from "test";`, { isDeferred: true, namedImports: [], namespaceImport: "ns" }, `import defer * as ns from "test";`);
+      doTest(
+        `import type { Foo } from "test";`,
+        { isTypeOnly: false, isDeferred: true, namedImports: undefined, namespaceImport: "ns" },
+        `import defer * as ns from "test";`,
+      );
+      doTest(`import type Foo from "test";`, { isDeferred: true, defaultImport: undefined, namespaceImport: "ns" }, `import defer * as ns from "test";`);
+      doTest(`import type Foo, * as ns from "test";`, { isDeferred: true, defaultImport: undefined }, `import defer * as ns from "test";`);
+      doTest(`import defer * as ns from "test";`, { isTypeOnly: true }, `import type * as ns from "test";`);
+      doTest(`import defer * as ns from "test";`, { isDeferred: false, isTypeOnly: true }, `import type * as ns from "test";`);
+      doTest(`import defer * as ns from "test";`, { isTypeOnly: true, namespaceImport: undefined }, `import type {} from "test";`);
+      doTest(`import defer * as ns from "test";`, { isDeferred: false, isTypeOnly: true, namespaceImport: undefined }, `import type {} from "test";`);
+      doTest(`import defer * as ns from "test";`, { isTypeOnly: true, namespaceImport: undefined, defaultImport: "Foo" }, `import type Foo from "test";`);
+      doTest(`import defer * as ns from "test";`, { isTypeOnly: true, namespaceImport: undefined, namedImports: ["Foo"] }, `import type { Foo } from "test";`);
+      doTest(`import defer * as ns from "test";`, { isTypeOnly: true, defaultImport: "Foo" }, `import type Foo, * as ns from "test";`);
+    });
+
+    it("should set all fields for a deferred import", () => {
+      const structure: OptionalKindAndTrivia<MakeRequired<ImportDeclarationStructure>> = {
+        docs: [{ description: "Lazy" }],
+        isTypeOnly: false,
+        isDeferred: true,
+        defaultImport: undefined,
+        moduleSpecifier: "new",
+        namedImports: undefined,
+        namespaceImport: "ns",
+        attributes: [{
+          name: "type",
+          value: `"json"`,
+        }],
+      };
+      doTest(
+        "import 'test';",
+        structure,
+        `/** Lazy */\nimport defer * as ns from 'new' with {\n    type: "json"\n};`,
+      );
+    });
+
+    function doThrowTest(text: string, structure: Partial<ImportDeclarationStructure>, expectedMessage?: string) {
       const { firstChild, sourceFile } = getInfoFromText<ImportDeclaration>(text);
-      expect(() => firstChild.set(structure)).to.throw(errors.InvalidOperationError);
+      if (expectedMessage != null)
+        expect(() => firstChild.set(structure)).to.throw(errors.InvalidOperationError, expectedMessage);
+      else
+        expect(() => firstChild.set(structure)).to.throw(errors.InvalidOperationError);
+      expect(sourceFile.getFullText()).to.equal(text);
     }
 
     it("should throw when adding named imports when a namespace exists", () => {
@@ -1012,6 +1146,45 @@ describe("ImportDeclaration", () => {
 
     it("should throw when adding namespace import when named exist", () => {
       doThrowTest(`import { asdf } from "test";`, { namespaceImport: "test" });
+    });
+
+    it("should throw when setting both isTypeOnly and isDeferred", () => {
+      doThrowTest(
+        `import * as ns from "test";`,
+        { isTypeOnly: true, isDeferred: true },
+        "An import declaration cannot be both type-only and deferred.",
+      );
+      doThrowTest(
+        `import "test";`,
+        { docs: [{ description: "Test" }], isTypeOnly: true, isDeferred: true, namespaceImport: "ns" },
+        "An import declaration cannot be both type-only and deferred.",
+      );
+    });
+
+    it("should throw without mutating when deferred import constraints are violated", () => {
+      doThrowTest(`import "test";`, { isDeferred: true }, "Cannot set an import as deferred when there is no import clause.");
+      doThrowTest(`import Foo from "test";`, { isDeferred: true }, "Cannot set an import as deferred when not a namespace import.");
+      doThrowTest(`import { Foo } from "test";`, { isDeferred: true }, "Cannot set an import as deferred when not a namespace import.");
+      doThrowTest(`import {} from "test";`, { isDeferred: true }, "Cannot set an import as deferred when not a namespace import.");
+      doThrowTest(`import Foo, * as ns from "test";`, { isDeferred: true }, "Cannot set an import as deferred when a default import exists.");
+      doThrowTest(
+        `import "test";`,
+        { docs: [{ description: "Test" }], isDeferred: true, defaultImport: "Foo", namespaceImport: "ns" },
+        "Cannot set an import as deferred when a default import exists.",
+      );
+      doThrowTest(
+        `import "test";`,
+        { isDeferred: true, namedImports: ["Foo"], namespaceImport: "ns" },
+        "Cannot add a named import to an import declaration that has a namespace import.",
+      );
+      doThrowTest(`import defer * as ns from "test";`, { defaultImport: "Foo" }, "Cannot set an import as deferred when a default import exists.");
+      doThrowTest(`import defer * as ns from "test";`, { namedImports: ["Foo"] });
+      doThrowTest(`import defer * as ns from "test";`, { namedImports: writer => writer.write("Foo") });
+      doThrowTest(`import defer * as ns from "test";`, { namedImports: (...args) => args[0].write("Foo") });
+      doThrowTest(`import defer * as ns from "test";`, { namespaceImport: undefined });
+      doThrowTest(`import defer * as ns from "test";`, { namespaceImport: "" });
+      doThrowTest(`import defer * as ns from "test";`, { namespaceImport: undefined, defaultImport: "Foo" });
+      doThrowTest(`import defer * as ns from "test";`, { namespaceImport: undefined, namedImports: ["Foo"] });
     });
   });
 
@@ -1026,6 +1199,7 @@ describe("ImportDeclaration", () => {
         kind: StructureKind.ImportDeclaration,
         docs: [],
         isTypeOnly: true,
+        isDeferred: false,
         defaultImport: undefined,
         moduleSpecifier: "foo",
         namedImports: [],
@@ -1038,11 +1212,30 @@ describe("ImportDeclaration", () => {
       });
     });
 
+    it("should work when is deferred", () => {
+      doTest(`/** Lazy */\nimport defer * as feature from './some-feature.js' with { type: 'json' }`, {
+        kind: StructureKind.ImportDeclaration,
+        docs: [{ kind: StructureKind.JSDoc, description: "Lazy", tags: [] }],
+        isTypeOnly: false,
+        isDeferred: true,
+        defaultImport: undefined,
+        moduleSpecifier: "./some-feature.js",
+        namedImports: [],
+        namespaceImport: "feature",
+        attributes: [{
+          kind: StructureKind.ImportAttribute,
+          name: "type",
+          value: "'json'",
+        }],
+      });
+    });
+
     it("should work when has named imports", () => {
       doTest(`import { a } from 'foo'`, {
         kind: StructureKind.ImportDeclaration,
         docs: [],
         isTypeOnly: false,
+        isDeferred: false,
         defaultImport: undefined,
         moduleSpecifier: "foo",
         namedImports: [{
@@ -1061,6 +1254,7 @@ describe("ImportDeclaration", () => {
         kind: StructureKind.ImportDeclaration,
         docs: [{ kind: StructureKind.JSDoc, description: "Test", tags: [] }],
         isTypeOnly: false,
+        isDeferred: false,
         defaultImport: undefined,
         moduleSpecifier: "typescript",
         namedImports: [],
@@ -1074,6 +1268,7 @@ describe("ImportDeclaration", () => {
         kind: StructureKind.ImportDeclaration,
         docs: [],
         isTypeOnly: false,
+        isDeferred: false,
         defaultImport: "bar",
         moduleSpecifier: "foo",
         namedImports: [],
@@ -1087,6 +1282,7 @@ describe("ImportDeclaration", () => {
         kind: StructureKind.ImportDeclaration,
         docs: [],
         isTypeOnly: false,
+        isDeferred: false,
         defaultImport: "bar",
         moduleSpecifier: "foo",
         namedImports: [{
@@ -1107,6 +1303,7 @@ describe("ImportDeclaration", () => {
       const { firstChild } = getInfoFromText<ImportDeclaration>(text);
       expect(firstChild.getPhaseModifier()).to.equal(SyntaxKind.DeferKeyword);
       expect(firstChild.isDeferred()).to.equal(true);
+      expect(firstChild.isTypeOnly()).to.equal(false);
     });
 
     it("should add and remove the defer keyword", () => {
@@ -1120,11 +1317,56 @@ describe("ImportDeclaration", () => {
       expect(firstChild.getText()).to.equal("import defer * as feature from './some-feature.js';");
     });
 
+    it("should switch cleanly between type-only and deferred", () => {
+      const { firstChild, sourceFile } = getInfoFromText<ImportDeclaration>("import type * as feature from './some-feature.js';");
+      firstChild.setIsDeferred(true);
+      expect(sourceFile.getFullText()).to.equal("import defer * as feature from './some-feature.js';");
+      expect(firstChild.isDeferred()).to.be.true;
+      expect(firstChild.isTypeOnly()).to.be.false;
+
+      firstChild.setIsTypeOnly(true);
+      expect(sourceFile.getFullText()).to.equal("import type * as feature from './some-feature.js';");
+      expect(firstChild.isTypeOnly()).to.be.true;
+      expect(firstChild.isDeferred()).to.be.false;
+
+      firstChild.setIsDeferred(false);
+      expect(sourceFile.getFullText()).to.equal("import type * as feature from './some-feature.js';");
+      expect(firstChild.isTypeOnly()).to.be.true;
+      expect(firstChild.isDeferred()).to.be.false;
+    });
+
     it("should error setting for non-namespace import", () => {
       const text = "import feature from './some-feature.js';";
       const { firstChild } = getInfoFromText<ImportDeclaration>(text);
       firstChild.setIsDeferred(false);
-      expect(() => firstChild.setIsDeferred(true)).to.throw(Error, "Cannot set an import as deferred when not a namespace import.");
+      expect(() => firstChild.setIsDeferred(true)).to.throw(errors.InvalidOperationError, "Cannot set an import as deferred when not a namespace import.");
+    });
+
+    it("should error setting when there is no import clause or a default import exists", () => {
+      const { firstChild: sideEffect } = getInfoFromText<ImportDeclaration>("import './some-feature.js';");
+      sideEffect.setIsDeferred(false);
+      expect(() => sideEffect.setIsDeferred(true))
+        .to.throw(errors.InvalidOperationError, "Cannot set an import as deferred when there is no import clause.");
+
+      const { firstChild: defaultAndNs } = getInfoFromText<ImportDeclaration>("import def, * as feature from './some-feature.js';");
+      expect(() => defaultAndNs.setIsDeferred(true))
+        .to.throw(errors.InvalidOperationError, "Cannot set an import as deferred when a default import exists.");
+    });
+
+    it("should round-trip a deferred import via addImportDeclaration and getStructure", () => {
+      const project = new Project({ useInMemoryFileSystem: true });
+      const sourceFile = project.createSourceFile("test.ts", "");
+      const added = sourceFile.addImportDeclaration({
+        isDeferred: true,
+        namespaceImport: "feature",
+        moduleSpecifier: "./some-feature.js",
+      });
+      expect(sourceFile.getFullText()).to.equal(`import defer * as feature from "./some-feature.js";\n`);
+      expect(added.isDeferred()).to.be.true;
+
+      const sourceFile2 = project.createSourceFile("test2.ts", "");
+      sourceFile2.addImportDeclaration(added.getStructure());
+      expect(sourceFile2.getFullText()).to.equal(`import defer * as feature from "./some-feature.js";\n`);
     });
   });
 });
