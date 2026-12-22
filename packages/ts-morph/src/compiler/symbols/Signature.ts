@@ -1,10 +1,10 @@
-import { ts } from "@ts-morph/common";
+import { errors, ts, TypeFormatFlags } from "@ts-morph/common";
 import { ProjectContext } from "../../ProjectContext";
 import { toSymbolDisplayParts } from "../../utils";
 import { wrapStaleHandleErrors } from "../../utils/compiler/wrapStaleHandleErrors";
-import { JSDocTagInfo } from "../ast/doc/JSDocTagInfo";
+import { JSDocTagInfo, Node } from "../ast";
 import { SymbolDisplayPart } from "../tools/results";
-import { Type } from "../types";
+import { Type, TypePredicate } from "../types";
 import { Symbol } from "./Symbol";
 
 export class Signature {
@@ -46,10 +46,50 @@ export class Signature {
   }
 
   /**
+   * Gets the `this` parameter if it exists.
+   */
+  getThisParameter(): Symbol | undefined {
+    const thisParameter = this.compilerSignature.getThisParameter();
+    return thisParameter == null ? undefined : this.#context.compilerFactory.getSymbol(thisParameter);
+  }
+
+  /**
+   * Gets the `this` parameter or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getThisParameterOrThrow(message?: string | (() => string)): Symbol {
+    return errors.throwIfNullOrUndefined(this.getThisParameter(), message ?? "Expected to find a 'this' parameter.");
+  }
+
+  /**
    * Gets the signature return type.
    */
   getReturnType(): Type {
     return this.#context.compilerFactory.getType(this.compilerSignature.getReturnType());
+  }
+
+  /**
+   * Gets the type predicate of the signature if it exists.
+   */
+  getTypePredicate(): TypePredicate | undefined {
+    return this.#context.typeChecker.getTypePredicateOfSignature(this);
+  }
+
+  /**
+   * Gets the type predicate of the signature or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getTypePredicateOrThrow(message?: string | (() => string)): TypePredicate {
+    return this.#context.typeChecker.getTypePredicateOfSignatureOrThrow(this, message);
+  }
+
+  /**
+   * Gets the text of the signature.
+   * @param enclosingNode - Enclosing node.
+   * @param flags - Format flags for the signature text.
+   */
+  getText(enclosingNode?: Node, flags?: TypeFormatFlags): string {
+    return this.#context.typeChecker.signatureToString(this, enclosingNode, flags);
   }
 
   /**

@@ -1348,4 +1348,5 @@ export import SyntaxKind = ts.SyntaxKind;
 export import TokenFlags = ts.TokenFlags;
 export import TypeFlags = ts.TypeFlags;
 export import TypeFormatFlags = ts.TypeFormatFlags;
+export import TypePredicateKind = ts.TypePredicateKind;
 export { ts };

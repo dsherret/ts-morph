@@ -1074,8 +1074,11 @@ export interface PseudoBigInt {
 }
 
 export type {
+  AssertsIdentifierTypePredicate,
+  AssertsThisTypePredicate,
   BigIntLiteralType,
   EmitResult,
+  IdentifierTypePredicate,
   InterfaceType,
   // tsgo folds the `GenericType` shape into `InterfaceType`, which already extends `TypeReference`.
   InterfaceType as GenericType,
@@ -1086,9 +1089,12 @@ export type {
   ObjectType,
   StringLiteralType,
   TemplateLiteralType,
+  ThisTypePredicate,
   TupleType,
   Type,
   TypeParameter,
+  TypePredicate,
+  TypePredicateBase,
   TypeReference,
   UnionOrIntersectionType,
   UnionType,

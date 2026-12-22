@@ -23,6 +23,7 @@ import {
   TokenFlags,
   TypeFlags,
   TypeFormatFlags,
+  TypePredicateKind,
 } from "../tsgo/ts";
 export {
   type CompilerOptions,
@@ -48,4 +49,5 @@ export {
   ts,
   TypeFlags,
   TypeFormatFlags,
+  TypePredicateKind,
 };
