@@ -24,6 +24,7 @@ export {
   type ResolutionHost,
   type ResolutionHostFactory,
   ResolutionHosts,
+  type ResolutionMode,
   type RuntimeDirEntry,
   ScriptKind,
   ScriptTarget,

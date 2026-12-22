@@ -8,6 +8,7 @@ import {
   isCompilerOwnedPath,
   LanguageVariant,
   ModuleResolutionKind,
+  ResolutionMode,
   ScriptKind,
   ScriptTarget,
   StandardizedFilePath,
@@ -61,7 +62,7 @@ export interface ResolveModuleSpecifierOptions {
    * Resolution mode to use when resolving conditional exports (ex. under Node16, NodeNext, or Bundler module resolution).
    * Defaults to the containing file's implied module format.
    */
-  resolutionMode?: ts.ResolutionMode;
+  resolutionMode?: ResolutionMode;
 }
 
 /** @internal */
@@ -847,6 +848,47 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
     // todo: open issue on typescript repo about making this not internal?
     // otherwise, store a collection of what each source file should be.
     return (this.compilerNode as any).scriptKind;
+  }
+
+  /**
+   * Gets the implied module format of the source file (ex. `ModuleKind.ESNext` or `ModuleKind.CommonJS`), if any.
+   */
+  getImpliedNodeFormat(): ResolutionMode {
+    const compilerNode = this.compilerNode;
+    if (!this._context.hasLanguageService())
+      return undefined;
+    const metadata = this._context.program.compilerObject.getSourceFileMetadata(compilerNode.fileName);
+    if (metadata == null)
+      return undefined;
+    const format = metadata.impliedNodeFormat;
+    if (format !== ts.ModuleKind.ESNext && format !== ts.ModuleKind.CommonJS)
+      return undefined;
+    const compilerOptions = this._context.compilerOptions.get();
+    const moduleResolution = getEmitModuleResolutionKind(compilerOptions);
+    if (moduleResolution === ModuleResolutionKind.Node16 || moduleResolution === ModuleResolutionKind.NodeNext)
+      return format;
+    const moduleKind = compilerOptions.module;
+    if (moduleKind != null && moduleKind >= ts.ModuleKind.Node16 && moduleKind <= ts.ModuleKind.NodeNext)
+      return format;
+    // tsgo populates impliedNodeFormat for all .ts/.js files even outside Node16/NodeNext; restrict to explicit extensions or package.json types
+    const lower = compilerNode.fileName.toLowerCase();
+    if (format === ts.ModuleKind.ESNext && (metadata.packageJsonType === "module" || lower.endsWith(".d.mts") || lower.endsWith(".mts") || lower.endsWith(".mjs")))
+      return format;
+    if (format === ts.ModuleKind.CommonJS && (metadata.packageJsonType === "commonjs" || lower.endsWith(".d.cts") || lower.endsWith(".cts") || lower.endsWith(".cjs")))
+      return format;
+    return undefined;
+  }
+
+  /**
+   * Gets the implied module format of the source file, or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getImpliedNodeFormatOrThrow(message?: string | (() => string)): NonNullable<ResolutionMode> {
+    return errors.throwIfNullOrUndefined(
+      this.getImpliedNodeFormat(),
+      message ?? (() => `Expected to find an implied node format for source file '${this.getFilePath()}'.`),
+      this,
+    );
   }
 
   /**

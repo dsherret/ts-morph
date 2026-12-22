@@ -18,7 +18,8 @@ export { JsxEmit } from "./tsgo/enums/jsxEmit";
 export { LanguageVariant } from "./tsgo/enums/languageVariant";
 export { ModifierFlags } from "./tsgo/enums/modifierFlags";
 export { ModuleDetectionKind } from "./tsgo/enums/moduleDetectionKind";
-export { ModuleKind } from "./tsgo/enums/moduleKind";
+import { ModuleKind } from "./tsgo/enums/moduleKind";
+export { ModuleKind };
 export { ModuleResolutionKind } from "./tsgo/enums/moduleResolutionKind";
 export { NodeBuilderFlags } from "./tsgo/enums/nodeBuilderFlags";
 export { NodeFlags } from "./tsgo/enums/nodeFlags";
@@ -279,9 +280,9 @@ export interface ModuleResolutionHost {
     getDirectories?(path: string): string[];
     useCaseSensitiveFileNames?(): boolean;
 }
-import type { ResolutionMode as TsgoResolutionMode, ResolvedModule as TsgoResolvedModule, ResolveModuleNameResult as TsgoResolveModuleNameResult } from "./tsgo/dist/api/proto";
+import type { ResolvedModule as TsgoResolvedModule, ResolveModuleNameResult as TsgoResolveModuleNameResult } from "./tsgo/dist/api/proto";
 import type { Program as TsgoProgram } from "./tsgo/dist/api/sync/api";
-export type ResolutionMode = TsgoResolutionMode | undefined;
+export type ResolutionMode = ModuleKind.ESNext | ModuleKind.CommonJS | undefined;
 export type ResolvedModule = TsgoResolvedModule;
 export type ResolveModuleNameResult = TsgoResolveModuleNameResult;
 export interface PackageJsonInfoCache {

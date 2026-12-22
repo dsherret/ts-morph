@@ -20,7 +20,8 @@ export { JsxEmit } from "../../../../submodules/typescript-go/packages/typescrip
 export { LanguageVariant } from "../../../../submodules/typescript-go/packages/typescript/enums/languageVariant.js";
 export { ModifierFlags } from "../../../../submodules/typescript-go/packages/typescript/enums/modifierFlags.js";
 export { ModuleDetectionKind } from "../../../../submodules/typescript-go/packages/typescript/enums/moduleDetectionKind.js";
-export { ModuleKind } from "../../../../submodules/typescript-go/packages/typescript/enums/moduleKind.js";
+import { ModuleKind } from "../../../../submodules/typescript-go/packages/typescript/enums/moduleKind.js";
+export { ModuleKind };
 export { ModuleResolutionKind } from "../../../../submodules/typescript-go/packages/typescript/enums/moduleResolutionKind.js";
 export { NodeBuilderFlags } from "../../../../submodules/typescript-go/packages/typescript/enums/nodeBuilderFlags.js";
 export { NodeFlags } from "../../../../submodules/typescript-go/packages/typescript/enums/nodeFlags.js";
@@ -804,13 +805,12 @@ export interface ModuleResolutionHost {
 
 import type {
   RawCompilerOptions as TsgoRawCompilerOptions,
-  ResolutionMode as TsgoResolutionMode,
   ResolvedModule as TsgoResolvedModule,
   ResolveModuleNameResult as TsgoResolveModuleNameResult,
 } from "../../../../submodules/typescript-go/packages/typescript/dist/api/proto.js";
 import type { Program as TsgoProgram } from "../../../../submodules/typescript-go/packages/typescript/dist/api/sync/api.js";
 
-export type ResolutionMode = TsgoResolutionMode | undefined;
+export type ResolutionMode = ModuleKind.ESNext | ModuleKind.CommonJS | undefined;
 export type ResolvedModule = TsgoResolvedModule;
 export type ResolveModuleNameResult = TsgoResolveModuleNameResult;
 
