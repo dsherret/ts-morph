@@ -70,7 +70,6 @@ sourceFile.transform(traversal => {
     return traversal.factory.updateFunctionDeclaration(
       node,
       [],
-      [],
       undefined,
       traversal.factory.createIdentifier("newName"),
       [],
@@ -196,7 +195,7 @@ sourceFile.transform([myPluginTransformer]);
 
 ### Accessing the transformation context
 
-In the callback form of `transform(...)`, `traversal.context` exposes the underlying `ts.TransformationContext` (for example, to read `traversal.context.getCompilerOptions()`, hoist declarations with `startLexicalEnvironment()` / `hoistVariableDeclaration()` / `endLexicalEnvironment()`, or delegate to helpers expecting a `ts.TransformationContext`):
+In the callback form of `transform(...)`, `traversal.context` exposes the underlying `ts.TransformationContext` (for example, to read `traversal.context.getCompilerOptions()`, hoist declarations with `startLexicalEnvironment()` / `hoistVariableDeclaration()` / `endLexicalEnvironment()`, register `onSubstituteNode` / `onEmitNode` hooks, or delegate to helpers expecting a `ts.TransformationContext`):
 
 ```ts
 import { Project, ts } from "ts-morph";

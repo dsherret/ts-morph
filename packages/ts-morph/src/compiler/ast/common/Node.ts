@@ -1706,8 +1706,10 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * ```ts
    * const classDec = sourceFile.getClassOrThrow("MyClass");
    * classDec.transform(traversal => {
-   *   const node = traversal.currentNode as ts.ClassDeclaration;
-   *   return traversal.factory.updateClassDeclaration(node, undefined, traversal.factory.createIdentifier("MyUpdatedClass"), undefined, undefined, []);
+   *   const node = traversal.currentNode;
+   *   if (ts.isClassDeclaration(node))
+   *     return traversal.factory.updateClassDeclaration(node, undefined, traversal.factory.createIdentifier("MyUpdatedClass"), undefined, undefined, []);
+   *   return node;
    * });
    * ```
    * @example Removes all debugger statements from a source file.
@@ -4777,106 +4779,44 @@ function transformWithFactories<NodeType extends ts.Node>(
       throw new errors.InvalidOperationError("Expected the transformer to return a node.");
 
     const hasSubstituteHook = context.onSubstituteNode !== initialOnSubstituteNode;
-    const hasEmitHook = context.onEmitNode !== initialOnEmitNode;
+    const hasEmitNodeHook = context.onEmitNode !== initialOnEmitNode;
+    const hasEmitHooks = hasSubstituteHook || hasEmitNodeHook;
     const hasEmitAnnotations = ts.getActiveEmitAnnotationCount() > 0;
-    if (transformedNode === compilerNode && !hasEmitAnnotations && !hasSubstituteHook && !hasEmitHook)
+    if (transformedNode === compilerNode && !hasEmitAnnotations && !hasEmitHooks)
       return undefined;
 
-    let didSubstitute = false;
-    let effectiveRootNode = transformedNode;
-    const applySubstitutions = (node: ts.Node, isRoot: boolean): ts.Node => {
-      let current = node;
-      if (context.isSubstitutionEnabled(current) && (ts.getEmitFlags(current) & ts.EmitFlags.NoSubstitution) === 0) {
-        const substituted = context.onSubstituteNode(ts.EmitHint.Unspecified, current);
-        if (substituted !== current) {
-          didSubstitute = true;
-          current = substituted;
-          if (isRoot)
-            effectiveRootNode = substituted;
-        }
+    const hookPrintResult = printRootWithEmitHooks(
+      emitter,
+      transformedNode,
+      compilerSourceFile,
+      rangeStart,
+      rangeEnd,
+      newLineKind,
+      context,
+      hasSubstituteHook,
+      hasEmitNodeHook,
+    );
+
+    if (transformedNode === compilerNode && !hasEmitAnnotations) {
+      if (!hookPrintResult.didSubstitute && (!hasEmitNodeHook || !hookPrintResult.didTriggerEmitNode))
+        return undefined;
+      if (!hookPrintResult.didSubstitute && hasEmitNodeHook && hookPrintResult.didTriggerEmitNode) {
+        if (!hookPrintResult.emitHookAddedAnnotations || hookPrintResult.newText === compilerSourceFile.text.substring(rangeStart, rangeEnd))
+          return undefined;
+        return { newText: hookPrintResult.newText, effectiveRootNode: hookPrintResult.effectiveRootNode, checkBaselineEquality: true };
       }
-      return ts.visitEachChild(current, child => applySubstitutions(child, false), context);
-    };
-
-    const substitutedRoot = hasSubstituteHook ? applySubstitutions(transformedNode, true) : transformedNode;
-
-    let didTriggerEmitNode = false;
-    const annotationsBeforeEmitHooks = ts.getActiveEmitAnnotationCount();
-    if (hasEmitHook) {
-      const visitEmitNode = (node: ts.Node) => {
-        if (context.isEmitNotificationEnabled(node) && (ts.getEmitFlags(node) & ts.EmitFlags.NoEmitNotifications) === 0) {
-          didTriggerEmitNode = true;
-          context.onEmitNode(ts.EmitHint.Unspecified, node, (_hint, emitted) => {
-            emitted.forEachChild(child => {
-              visitEmitNode(child);
-            });
-          });
-        } else {
-          node.forEachChild(child => {
-            visitEmitNode(child);
-          });
-        }
-      };
-      visitEmitNode(substitutedRoot);
     }
 
-    if (transformedNode === compilerNode && !hasEmitAnnotations && !didSubstitute) {
-      if (!didTriggerEmitNode || ts.getActiveEmitAnnotationCount() === annotationsBeforeEmitHooks)
-        return undefined;
-    }
-
-    const newText = printTransformedCompilerNode(emitter, compilerSourceFile, substitutedRoot, rangeStart, rangeEnd, newLineKind);
-    if (transformedNode === compilerNode && !hasEmitAnnotations && !didSubstitute && didTriggerEmitNode) {
-      if (newText === compilerSourceFile.text.substring(rangeStart, rangeEnd))
-        return undefined;
-      return { newText, effectiveRootNode, checkBaselineEquality: true };
-    }
-
-    return { newText, effectiveRootNode, checkBaselineEquality: false };
+    return { newText: hookPrintResult.newText, effectiveRootNode: hookPrintResult.effectiveRootNode, checkBaselineEquality: false };
   });
 
   if (outcome == null)
     return targetNode;
 
-  if (outcome.checkBaselineEquality) {
-    const baselineText = ts.runWithEmitContext(() =>
-      printTransformedCompilerNode(emitter, compilerSourceFile, compilerNode, rangeStart, rangeEnd, newLineKind)
-    );
-    if (outcome.newText === baselineText)
-      return targetNode;
-  }
-
-  if (isSourceFile) {
-    targetNode.forgetDescendants();
-    replaceSourceFileTextStraight({
-      sourceFile: targetNode._sourceFile,
-      newText: outcome.newText,
-    });
+  if (outcome.checkBaselineEquality && matchesHooklessBaselinePrint(emitter, outcome.newText, compilerNode, compilerSourceFile, rangeStart, rangeEnd, newLineKind))
     return targetNode;
-  } else {
-    if (outcome.effectiveRootNode.kind === ts.SyntaxKind.NotEmittedStatement)
-      throw new errors.InvalidOperationError("Cannot remove the root node being transformed. Transform an ancestor node instead.");
 
-    const parent = targetNode.getParentSyntaxList() || targetNode.getParentOrThrow();
-    const childIndex = targetNode.getChildIndex();
-    const wasCommentNode = Node.isCommentNode(targetNode);
-
-    if (shouldForgetTransformedNode(compilerNode, outcome.effectiveRootNode))
-      targetNode.forget();
-    else
-      targetNode.forgetDescendants();
-
-    insertIntoParentTextRange({
-      parent,
-      insertPos: rangeStart,
-      newText: outcome.newText,
-      replacing: {
-        textLength: rangeEnd - rangeStart,
-      },
-    });
-
-    return getTransformedChildNode(parent, childIndex, rangeStart, rangeStart + outcome.newText.length, wasCommentNode);
-  }
+  return applyFullRootTransformReplacement(targetNode, compilerNode, outcome.effectiveRootNode, isSourceFile, rangeStart, rangeEnd, outcome.newText);
 }
 
 function transformWithCallback(
@@ -4891,6 +4831,8 @@ function transformWithCallback(
     start: number;
     end: number;
     removalParent?: ts.Node;
+    removalContentStart?: number;
+    removalContentEnd?: number;
     getText: () => string;
   }
   interface ForgetTarget {
@@ -4912,11 +4854,149 @@ function transformWithCallback(
   const rangeStart = isSourceFile ? 0 : getTransformNodeStart(compilerNode, compilerSourceFile);
   const rangeEnd = targetNode.getEnd();
 
-  const newText = ts.runWithEmitContext(() => {
+  const outcome = ts.runWithEmitContext(() => {
     const context = ts.createTransformationContext(targetNode._context.compilerOptions.get());
-    innerVisit(compilerNode, context, undefined);
-    return getTransformedText([rangeStart, rangeEnd]);
+    const initialOnSubstituteNode = context.onSubstituteNode;
+    const initialOnEmitNode = context.onEmitNode;
+    let currentOnSubstituteNode = initialOnSubstituteNode;
+    let currentOnEmitNode = initialOnEmitNode;
+    let canModifyHooks = false;
+
+    context.onSubstituteNode = (hint, node) => currentOnSubstituteNode(hint, node);
+    context.onEmitNode = (hint, node, emitCallback) => currentOnEmitNode(hint, node, emitCallback);
+
+    const callbackContext: ts.TransformationContext = Object.create(context, {
+      onSubstituteNode: {
+        enumerable: true,
+        configurable: true,
+        get: () => currentOnSubstituteNode,
+        set: value => {
+          if (!canModifyHooks)
+            throw new errors.InvalidOperationError("Cannot modify transformation hooks after transformation has completed.");
+          if (typeof value !== "function")
+            throw new errors.InvalidOperationError("Expected onSubstituteNode to be a function.");
+          currentOnSubstituteNode = value;
+        },
+      },
+      onEmitNode: {
+        enumerable: true,
+        configurable: true,
+        get: () => currentOnEmitNode,
+        set: value => {
+          if (!canModifyHooks)
+            throw new errors.InvalidOperationError("Cannot modify transformation hooks after transformation has completed.");
+          if (typeof value !== "function")
+            throw new errors.InvalidOperationError("Expected onEmitNode to be a function.");
+          currentOnEmitNode = value;
+        },
+      },
+    });
+
+    let transformedRoot: ts.Node;
+    canModifyHooks = true;
+    try {
+      transformedRoot = (innerVisit(compilerNode, callbackContext, undefined) ?? compilerNode) as ts.Node;
+    } finally {
+      canModifyHooks = false;
+    }
+
+    const hasSubstituteHook = currentOnSubstituteNode !== initialOnSubstituteNode;
+    const hasEmitNodeHook = currentOnEmitNode !== initialOnEmitNode;
+    const hasEmitHooks = hasSubstituteHook || hasEmitNodeHook;
+
+    if (transformations.length === 0 && !hasEmitHooks)
+      return undefined;
+
+    if (hasEmitHooks) {
+      if (transformations.length === 0) {
+        const hookPrintResult = printRootWithEmitHooks(
+          emitter,
+          transformedRoot,
+          compilerSourceFile,
+          rangeStart,
+          rangeEnd,
+          newLineKind,
+          context,
+          hasSubstituteHook,
+          hasEmitNodeHook,
+        );
+        if (!hookPrintResult.didSubstitute && (!hasEmitNodeHook || !hookPrintResult.didTriggerEmitNode))
+          return undefined;
+        if (!hookPrintResult.didSubstitute && hasEmitNodeHook && hookPrintResult.didTriggerEmitNode) {
+          if (!hookPrintResult.emitHookAddedAnnotations || hookPrintResult.newText === fileText.substring(rangeStart, rangeEnd))
+            return undefined;
+          return {
+            newText: hookPrintResult.newText,
+            effectiveRootNode: hookPrintResult.effectiveRootNode,
+            useFullRootReplacement: true,
+            checkBaselineEquality: true,
+          };
+        }
+        return {
+          newText: hookPrintResult.newText,
+          effectiveRootNode: hookPrintResult.effectiveRootNode,
+          useFullRootReplacement: true,
+          checkBaselineEquality: false,
+        };
+      }
+
+      let surgicalText: string | undefined;
+      let baselineFullText: string | undefined;
+      if (hasEmitNodeHook) {
+        // capture surgical and hookless prints before onEmitNode can mutate emit annotations
+        surgicalText = getTransformedText([rangeStart, rangeEnd]);
+        baselineFullText = printTransformedCompilerNode(emitter, compilerSourceFile, transformedRoot, rangeStart, rangeEnd, newLineKind);
+      }
+
+      const hookPrintResult = printRootWithEmitHooks(
+        emitter,
+        transformedRoot,
+        compilerSourceFile,
+        rangeStart,
+        rangeEnd,
+        newLineKind,
+        context,
+        hasSubstituteHook,
+        hasEmitNodeHook,
+      );
+      const hooksChangedOutput = hookPrintResult.didSubstitute
+        || (hasEmitNodeHook && hookPrintResult.didTriggerEmitNode && hookPrintResult.newText !== baselineFullText);
+
+      if (hooksChangedOutput) {
+        return {
+          newText: hookPrintResult.newText,
+          effectiveRootNode: hookPrintResult.effectiveRootNode,
+          useFullRootReplacement: true,
+          checkBaselineEquality: false,
+        };
+      }
+
+      return {
+        newText: surgicalText ?? getTransformedText([rangeStart, rangeEnd]),
+        effectiveRootNode: compilerNode,
+        useFullRootReplacement: false,
+        checkBaselineEquality: false,
+      };
+    }
+
+    return {
+      newText: getTransformedText([rangeStart, rangeEnd]),
+      effectiveRootNode: compilerNode,
+      useFullRootReplacement: false,
+      checkBaselineEquality: false,
+    };
   });
+
+  if (outcome == null)
+    return targetNode;
+
+  if (outcome.checkBaselineEquality && matchesHooklessBaselinePrint(emitter, outcome.newText, compilerNode, compilerSourceFile, rangeStart, rangeEnd, newLineKind))
+    return targetNode;
+
+  if (outcome.useFullRootReplacement)
+    return applyFullRootTransformReplacement(targetNode, compilerNode, outcome.effectiveRootNode, isSourceFile, rangeStart, rangeEnd, outcome.newText);
+
+  const newText = outcome.newText;
 
   if (isSourceFile) {
     applyForgetTargets();
@@ -5001,8 +5081,11 @@ function transformWithCallback(
       visitContext,
       parentContext,
     );
-    if (parentContext == null)
-      return undefined;
+    if (parentContext == null) {
+      if (isTransformRemoveResult(resultNode))
+        return undefined;
+      return ArrayUtils.isReadonlyArray(resultNode) ? resultNode[0] : resultNode;
+    }
     if (isTransformRemoveResult(resultNode) || ArrayUtils.isReadonlyArray(resultNode)) {
       const resultNodes = isTransformRemoveResult(resultNode) ? [] : resultNode;
       if (resultNodes.length === 1)
@@ -5058,7 +5141,7 @@ function transformWithCallback(
         if (resultNodes.length === 0)
           addDelimiterlessListRemoval(originalNode, parentContext.originalNode);
         else
-          addDelimiterlessListMultiNodeReplacement(originalNode, resultNodes);
+          addDelimiterlessListMultiNodeReplacement(originalNode, resultNodes, parentContext.originalNode);
       } else {
         parentContext.hasStructuralChildChange = true;
       }
@@ -5098,6 +5181,7 @@ function transformWithCallback(
     transformations.length = initialTransformationCount;
     forgetTargets.length = initialForgetCount;
 
+    clampPreviousTransformationEnd(start);
     transformations.push({
       start,
       end,
@@ -5113,15 +5197,22 @@ function transformWithCallback(
   }
 
   function addDelimiterlessListRemoval(originalNode: ts.Node, parentNode: ts.Node) {
+    if (ts.isJsxElement(parentNode) || ts.isJsxFragment(parentNode)) {
+      addJsxChildRemoval(originalNode, parentNode);
+      return;
+    }
+
     const nodeStart = getTransformNodeStart(originalNode, compilerSourceFile);
     const nodeEnd = originalNode.end;
     let spanStart = nodeStart;
-    const lastTransform = transformations[transformations.length - 1];
-    if (
-      lastTransform != null
-      && lastTransform.removalParent === parentNode
-      && canMergeDelimiterlessRemoval(fileText, lastTransform.start, lastTransform.end, nodeStart, nodeEnd, rangeStart, rangeEnd)
-    ) {
+    while (transformations.length > 0) {
+      const lastTransform = transformations[transformations.length - 1];
+      if (
+        lastTransform.removalParent !== parentNode
+        || !canMergeDelimiterlessRemoval(fileText, lastTransform.start, lastTransform.end, spanStart, nodeEnd, rangeStart, rangeEnd)
+      ) {
+        break;
+      }
       spanStart = lastTransform.start;
       transformations.pop();
     }
@@ -5138,24 +5229,105 @@ function transformWithCallback(
     });
   }
 
-  function addDelimiterlessListMultiNodeReplacement(originalNode: ts.Node, resultNodes: readonly ts.Node[]) {
+  function addJsxChildRemoval(originalNode: ts.Node, parentNode: ts.JsxElement | ts.JsxFragment) {
+    const syntaxListStart = parentNode.children.pos;
+    const syntaxListEnd = parentNode.children.end;
+
+    if (ts.isJsxText(originalNode)) {
+      const contentRange = getJsxTextContentRange(fileText, originalNode.pos, originalNode.end);
+      if (contentRange == null) {
+        clampPreviousTransformationEnd(originalNode.pos);
+        transformations.push({
+          start: originalNode.pos,
+          end: originalNode.end,
+          getText: () => "",
+        });
+        return;
+      }
+      addJsxContentRemoval(contentRange[0], contentRange[1], parentNode, syntaxListStart, syntaxListEnd);
+      return;
+    }
+
+    const nodeStart = getTransformNodeStart(originalNode, compilerSourceFile);
+    addJsxContentRemoval(nodeStart, originalNode.end, parentNode, syntaxListStart, syntaxListEnd);
+  }
+
+  function addJsxContentRemoval(
+    nodeStart: number,
+    nodeEnd: number,
+    parentNode: ts.JsxElement | ts.JsxFragment,
+    syntaxListStart: number,
+    syntaxListEnd: number,
+  ) {
+    let spanStart = nodeStart;
+    while (transformations.length > 0) {
+      const lastTransform = transformations[transformations.length - 1];
+      if (
+        lastTransform.removalParent !== parentNode
+        || lastTransform.removalContentStart == null
+        || lastTransform.removalContentEnd == null
+        || !canMergeDelimiterlessRemoval(
+          fileText,
+          lastTransform.removalContentStart,
+          lastTransform.removalContentEnd,
+          spanStart,
+          nodeEnd,
+          syntaxListStart,
+          syntaxListEnd,
+        )
+      ) {
+        break;
+      }
+      spanStart = lastTransform.removalContentStart;
+      transformations.pop();
+    }
+
+    const prevTransformEnd = transformations.length > 0 ? transformations[transformations.length - 1].end : syntaxListStart;
+    const minStart = Math.max(syntaxListStart, prevTransformEnd);
+    const [removalStart, removalEnd] = getJsxChildRemovalRange(fileText, spanStart, nodeEnd, minStart, syntaxListStart, syntaxListEnd);
+
+    transformations.push({
+      start: removalStart,
+      end: removalEnd,
+      removalParent: parentNode,
+      removalContentStart: spanStart,
+      removalContentEnd: nodeEnd,
+      getText: () => "",
+    });
+  }
+
+  function addDelimiterlessListMultiNodeReplacement(originalNode: ts.Node, resultNodes: readonly ts.Node[], parentNode: ts.Node) {
     const start = getTransformNodeStart(originalNode, compilerSourceFile);
     const end = originalNode.end;
-    const horizStart = skipHorizontalWhitespaceBackwards(fileText, start, rangeStart);
-    const isAloneBeforeOnLine = horizStart === rangeStart || getPosBeforeNewLine(fileText, horizStart, rangeStart) != null;
-    const horizEnd = skipHorizontalWhitespaceForwards(fileText, end, rangeEnd);
-    const isAloneAfterOnLine = horizEnd === rangeEnd
-      || getPosAfterNewLine(fileText, horizEnd, rangeEnd) != null
-      || fileText.startsWith("//", horizEnd);
-    const separator = isAloneBeforeOnLine && isAloneAfterOnLine
-      ? newLineText + fileText.substring(horizStart, start)
-      : " ";
+    const isJsxParent = ts.isJsxElement(parentNode) || ts.isJsxFragment(parentNode);
 
+    let separator: string;
+    if (isJsxParent && resultNodes.some(ts.isJsxText)) {
+      separator = "";
+    } else {
+      const horizStart = skipHorizontalWhitespaceBackwards(fileText, start, rangeStart);
+      const isAloneBeforeOnLine = horizStart === rangeStart || getPosBeforeNewLine(fileText, horizStart, rangeStart) != null;
+      const horizEnd = skipHorizontalWhitespaceForwards(fileText, end, rangeEnd);
+      const isAloneAfterOnLine = horizEnd === rangeEnd
+        || getPosAfterNewLine(fileText, horizEnd, rangeEnd) != null
+        || (!isJsxParent && fileText.startsWith("//", horizEnd));
+      if (isAloneBeforeOnLine && isAloneAfterOnLine)
+        separator = newLineText + fileText.substring(horizStart, start);
+      else
+        separator = isJsxParent ? "" : " ";
+    }
+
+    clampPreviousTransformationEnd(start);
     transformations.push({
       start,
       end,
       getText: () => resultNodes.map(n => printTransformedCompilerNode(emitter, compilerSourceFile, n, start, end, newLineKind)).join(separator),
     });
+  }
+
+  function clampPreviousTransformationEnd(start: number) {
+    if (transformations.length > 0 && transformations[transformations.length - 1].end > start)
+      transformations[transformations.length - 1].end = start;
   }
 
   function applyForgetTargets() {
@@ -5183,6 +5355,127 @@ function transformWithCallback(
     finalText += fileText.substring(lastPos, replaceRange[1]);
     return finalText;
   }
+}
+
+interface RootEmitHookPrintResult {
+  newText: string;
+  effectiveRootNode: ts.Node;
+  didSubstitute: boolean;
+  didTriggerEmitNode: boolean;
+  emitHookAddedAnnotations: boolean;
+}
+
+function printRootWithEmitHooks(
+  emitter: { printNode(node: ts.Node, options?: ts.PrintNodeOptions): string },
+  transformedNode: ts.Node,
+  compilerSourceFile: ts.SourceFile,
+  rangeStart: number,
+  rangeEnd: number,
+  newLineKind: ts.NewLineKind,
+  context: ts.TransformationContext,
+  hasSubstituteHook: boolean,
+  hasEmitNodeHook: boolean,
+): RootEmitHookPrintResult {
+  let effectiveRootNode = transformedNode;
+  let didSubstitute = false;
+  const applySubstitutions = (node: ts.Node, isRoot: boolean): ts.Node => {
+    let current = node;
+    if (context.isSubstitutionEnabled(current) && (ts.getEmitFlags(current) & ts.EmitFlags.NoSubstitution) === 0) {
+      const substituted = context.onSubstituteNode(ts.EmitHint.Unspecified, current);
+      if (substituted !== current) {
+        didSubstitute = true;
+        current = substituted;
+        if (isRoot)
+          effectiveRootNode = substituted;
+      }
+    }
+    return ts.visitEachChild(current, child => applySubstitutions(child, false), context);
+  };
+
+  const substitutedRoot = hasSubstituteHook ? applySubstitutions(transformedNode, true) : transformedNode;
+
+  let didTriggerEmitNode = false;
+  const annotationsBeforeEmitHooks = ts.getActiveEmitAnnotationCount();
+  if (hasEmitNodeHook) {
+    const visitEmitNode = (node: ts.Node) => {
+      if (context.isEmitNotificationEnabled(node) && (ts.getEmitFlags(node) & ts.EmitFlags.NoEmitNotifications) === 0) {
+        didTriggerEmitNode = true;
+        context.onEmitNode(ts.EmitHint.Unspecified, node, (_hint, emitted) => {
+          emitted.forEachChild(child => {
+            visitEmitNode(child);
+          });
+        });
+      } else {
+        node.forEachChild(child => {
+          visitEmitNode(child);
+        });
+      }
+    };
+    visitEmitNode(substitutedRoot);
+  }
+  const emitHookAddedAnnotations = ts.getActiveEmitAnnotationCount() > annotationsBeforeEmitHooks;
+
+  const newText = printTransformedCompilerNode(emitter, compilerSourceFile, substitutedRoot, rangeStart, rangeEnd, newLineKind);
+  return { newText, effectiveRootNode, didSubstitute, didTriggerEmitNode, emitHookAddedAnnotations };
+}
+
+function matchesHooklessBaselinePrint(
+  emitter: { printNode(node: ts.Node, options?: ts.PrintNodeOptions): string },
+  newText: string,
+  compilerNode: ts.Node,
+  compilerSourceFile: ts.SourceFile,
+  rangeStart: number,
+  rangeEnd: number,
+  newLineKind: ts.NewLineKind,
+): boolean {
+  // an onEmitNode hook fired without changing the AST; compare against a hookless print
+  // so no-op hooks do not reformat files whose style differs from the compiler printer
+  const baselineText = ts.runWithEmitContext(() =>
+    printTransformedCompilerNode(emitter, compilerSourceFile, compilerNode, rangeStart, rangeEnd, newLineKind)
+  );
+  return newText === baselineText;
+}
+
+function applyFullRootTransformReplacement(
+  targetNode: Node,
+  compilerNode: ts.Node,
+  effectiveRootNode: ts.Node,
+  isSourceFile: boolean,
+  rangeStart: number,
+  rangeEnd: number,
+  newText: string,
+): Node {
+  if (isSourceFile) {
+    targetNode.forgetDescendants();
+    replaceSourceFileTextStraight({
+      sourceFile: targetNode._sourceFile,
+      newText,
+    });
+    return targetNode;
+  }
+
+  if (effectiveRootNode.kind === ts.SyntaxKind.NotEmittedStatement)
+    throw new errors.InvalidOperationError("Cannot remove the root node being transformed. Transform an ancestor node instead.");
+
+  const parent = targetNode.getParentSyntaxList() || targetNode.getParentOrThrow();
+  const childIndex = targetNode.getChildIndex();
+  const wasCommentNode = Node.isCommentNode(targetNode);
+
+  if (shouldForgetTransformedNode(compilerNode, effectiveRootNode))
+    targetNode.forget();
+  else
+    targetNode.forgetDescendants();
+
+  insertIntoParentTextRange({
+    parent,
+    insertPos: rangeStart,
+    newText,
+    replacing: {
+      textLength: rangeEnd - rangeStart,
+    },
+  });
+
+  return getTransformedChildNode(parent, childIndex, rangeStart, rangeStart + newText.length, wasCommentNode);
 }
 
 function isCompilerNode(value: unknown): value is ts.Node {
@@ -5574,10 +5867,12 @@ function isDelimiterlessListChild(parent: ts.Node, child: ts.Node) {
   ) {
     return (parent.statements as readonly ts.Node[]).includes(child);
   }
-  if (ts.isClassLike(parent))
+  if (ts.isClassLike(parent) || ts.isInterfaceDeclaration(parent) || ts.isTypeLiteralNode(parent))
     return (parent.members as readonly ts.Node[]).includes(child);
   if (ts.isCaseBlock(parent))
     return (parent.clauses as readonly ts.Node[]).includes(child);
+  if (ts.isJsxElement(parent) || ts.isJsxFragment(parent))
+    return (parent.children as readonly ts.Node[]).includes(child);
   return false;
 }
 
@@ -5676,13 +5971,132 @@ function getDelimiterlessRemovalRange(
   return [spanStart, spanEnd];
 }
 
+function getJsxTextContentRange(text: string, pos: number, end: number): [number, number] | undefined {
+  let contentStart = -1;
+  for (let i = pos; i < end; i++) {
+    if (!isWhitespaceCharCode(text.charCodeAt(i))) {
+      contentStart = i;
+      break;
+    }
+  }
+  if (contentStart === -1)
+    return undefined;
+
+  let contentEnd = contentStart + 1;
+  for (let i = end - 1; i > contentStart; i--) {
+    if (!isWhitespaceCharCode(text.charCodeAt(i))) {
+      contentEnd = i + 1;
+      break;
+    }
+  }
+
+  return [contentStart, contentEnd];
+}
+
+function getJsxChildRemovalRange(
+  text: string,
+  spanStart: number,
+  spanEnd: number,
+  minStart: number,
+  syntaxListStart: number,
+  syntaxListEnd: number,
+): [number, number] {
+  const leadingSpacesStart = skipHorizontalWhitespaceBackwards(text, spanStart, minStart);
+  const trailingSpacesEnd = skipHorizontalWhitespaceForwards(text, spanEnd, syntaxListEnd);
+
+  const precedingNewLineStart = getPosBeforeNewLine(text, leadingSpacesStart, minStart);
+  const followingNewLineEnd = getPosAfterNewLine(text, trailingSpacesEnd, syntaxListEnd);
+
+  const isAfterOpeningTag = leadingSpacesStart === syntaxListStart;
+  const isBeforeClosingTag = trailingSpacesEnd === syntaxListEnd;
+
+  if (precedingNewLineStart != null) {
+    if (followingNewLineEnd != null || isBeforeClosingTag) {
+      let removalStart = precedingNewLineStart;
+      let removalEnd = trailingSpacesEnd;
+
+      if (followingNewLineEnd != null) {
+        const hasContentBefore = !isOnlyWhitespaceInRange(text, syntaxListStart, removalStart);
+        const hasContentAfter = !isOnlyWhitespaceInRange(text, followingNewLineEnd, syntaxListEnd);
+        if (!hasContentBefore)
+          removalEnd = skipJsxBlankLinesForward(text, removalEnd, syntaxListEnd);
+        if (!hasContentAfter)
+          removalStart = skipJsxBlankLinesBackward(text, removalStart, minStart);
+        else if (hasContentBefore && hasJsxBlankLineBefore(text, removalStart, syntaxListStart))
+          removalEnd = skipJsxBlankLinesForward(text, removalEnd, syntaxListEnd);
+      } else {
+        removalStart = skipJsxBlankLinesBackward(text, removalStart, minStart);
+      }
+
+      return [removalStart, removalEnd];
+    }
+
+    return [spanStart, trailingSpacesEnd];
+  }
+
+  if (isAfterOpeningTag) {
+    if (followingNewLineEnd != null) {
+      const removalEnd = skipJsxBlankLinesForward(text, trailingSpacesEnd, syntaxListEnd);
+      return [leadingSpacesStart, removalEnd];
+    }
+
+    if (isBeforeClosingTag)
+      return [leadingSpacesStart, trailingSpacesEnd];
+
+    return [spanStart, trailingSpacesEnd];
+  }
+
+  if (followingNewLineEnd != null)
+    return [leadingSpacesStart, trailingSpacesEnd];
+
+  if (isBeforeClosingTag)
+    return [leadingSpacesStart, spanEnd];
+
+  if (leadingSpacesStart < spanStart && trailingSpacesEnd > spanEnd)
+    return [leadingSpacesStart, spanEnd];
+
+  return [spanStart, spanEnd];
+}
+
+function hasJsxBlankLineBefore(text: string, newLinePos: number, minPos: number) {
+  const lineStart = skipHorizontalWhitespaceBackwards(text, newLinePos, minPos);
+  return getPosBeforeNewLine(text, lineStart, minPos) != null;
+}
+
+function skipJsxBlankLinesBackward(text: string, newLinePos: number, minPos: number) {
+  let pos = newLinePos;
+  while (true) {
+    const lineStart = skipHorizontalWhitespaceBackwards(text, pos, minPos);
+    const prevNewLineStart = getPosBeforeNewLine(text, lineStart, minPos);
+    if (prevNewLineStart == null)
+      return pos;
+    pos = prevNewLineStart;
+  }
+}
+
+function skipJsxBlankLinesForward(text: string, newLinePos: number, maxPos: number) {
+  let pos = newLinePos;
+  while (true) {
+    const afterNewLine = getPosAfterNewLine(text, pos, maxPos);
+    if (afterNewLine == null)
+      return pos;
+    const nextNonSpace = skipHorizontalWhitespaceForwards(text, afterNewLine, maxPos);
+    if (getPosAfterNewLine(text, nextNonSpace, maxPos) == null)
+      return pos;
+    pos = nextNonSpace;
+  }
+}
+
 function isOnlyWhitespaceInRange(text: string, start: number, end: number) {
   for (let i = start; i < end; i++) {
-    const code = text.charCodeAt(i);
-    if (!isHorizontalWhitespace(code) && code !== CharCodes.NEWLINE && code !== CharCodes.CARRIAGE_RETURN)
+    if (!isWhitespaceCharCode(text.charCodeAt(i)))
       return false;
   }
   return true;
+}
+
+function isWhitespaceCharCode(charCode: number) {
+  return isHorizontalWhitespace(charCode) || charCode === CharCodes.NEWLINE || charCode === CharCodes.CARRIAGE_RETURN;
 }
 
 function hasNewLineBetween(text: string, start: number, end: number) {

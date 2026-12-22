@@ -5004,6 +5004,23 @@ namespace N {
             return traversal.remove();
           return node;
         },
+        "// comment\ninterface Foo { a: number; }",
+      );
+
+      doTest(
+        "// comment\nexport interface Foo { a: number; b: string; }",
+        sourceFile => {
+          sourceFile.getDescendants();
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (node.kind === ts.SyntaxKind.ExportKeyword)
+            return traversal.remove();
+          if (ts.isPropertySignatureDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "b")
+            return traversal.remove();
+          return node;
+        },
         "// comment\ninterface Foo {\n    a: number;\n}",
       );
 
@@ -5252,7 +5269,7 @@ namespace N {
             return traversal.remove();
           return node;
         },
-        "type T = {\n    a: number;\n    c: boolean;\n};",
+        "type T = { a: number, c: boolean };",
       );
 
       // interface and enum member removal
@@ -5270,7 +5287,7 @@ namespace N {
             return traversal.remove();
           return node;
         },
-        "interface I {\n    b: number;\n}\nenum E {\n    A,\n    C\n}",
+        "interface I { b: number; }\nenum E {\n    A,\n    C\n}",
       );
 
       // adjacent removal combined with multi-node splice in the same pass
@@ -5330,6 +5347,571 @@ namespace N {
           expect(removedInBlock!.wasForgotten()).to.be.true;
           expect(collapsedUnion!.wasForgotten()).to.be.true;
         },
+      );
+    });
+
+    it("should remove and splice members in InterfaceDeclaration and TypeLiteralNode while preserving sibling formatting and comments", () => {
+      // single-line interface: remove last, remove all, splice multiple
+      let iface: Node;
+      doTest(
+        "interface A { a: string; b: number; }",
+        sourceFile => {
+          sourceFile.getDescendants();
+          iface = sourceFile.getInterfaceOrThrow("A");
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isPropertySignatureDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "b")
+            return traversal.remove();
+          return node;
+        },
+        "interface A { a: string; }",
+        () => {
+          expect(iface!.wasForgotten()).to.be.false;
+        },
+      );
+
+      doTest(
+        "interface A { a: string; b: number; }",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isPropertySignatureDeclaration(node))
+            return traversal.remove();
+          return node;
+        },
+        "interface A {}",
+      );
+
+      doTest(
+        "interface A { a: string; b: number; }",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isPropertySignatureDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "a") {
+            return [
+              traversal.factory.createPropertySignatureDeclaration(undefined, "x", undefined, traversal.factory.createKeywordTypeNode(ts.SyntaxKind.BooleanKeyword)),
+              traversal.factory.createPropertySignatureDeclaration(undefined, "y", undefined, traversal.factory.createKeywordTypeNode(ts.SyntaxKind.SymbolKeyword)),
+            ];
+          }
+          return node;
+        },
+        "interface A { x: boolean; y: symbol; b: number; }",
+      );
+
+      // multi-line interface preserves 2-space indent, blank lines, and sibling comments on removal and splice
+      doTest(
+        "interface A {\n  // keep a\n  a: string;\n  /** doc b */\n  b: number;\n  // keep c\n  c: boolean;\n}",
+        sourceFile => {
+          sourceFile.getDescendants();
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isPropertySignatureDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "b")
+            return traversal.remove();
+          return node;
+        },
+        "interface A {\n  // keep a\n  a: string;\n  // keep c\n  c: boolean;\n}",
+      );
+
+      doTest(
+        "interface A {\n  // keep a\n  a: string;\n  b: number;\n  // keep c\n  c: boolean;\n}",
+        sourceFile => sourceFile.getInterfaceOrThrow("A"),
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isPropertySignatureDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "b") {
+            return [
+              traversal.factory.createPropertySignatureDeclaration(undefined, "x", undefined, traversal.factory.createKeywordTypeNode(ts.SyntaxKind.NumberKeyword)),
+              traversal.factory.createPropertySignatureDeclaration(undefined, "y", undefined, traversal.factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword)),
+            ];
+          }
+          return node;
+        },
+        "interface A {\n  // keep a\n  a: string;\n  x: number;\n  y: string;\n  // keep c\n  c: boolean;\n}",
+      );
+
+      // removing a full-line member followed by multiple same-line members consumes the preceding blank line
+      doTest(
+        "interface A {\n  x: number;\n\n  a: string;\n  b: number; c: boolean;\n}",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isPropertySignatureDeclaration(node) && ts.isIdentifier(node.name) && node.name.text !== "x")
+            return traversal.remove();
+          return node;
+        },
+        "interface A {\n  x: number;\n}",
+      );
+
+      // single-line type literal (semicolons and commas)
+      doTest(
+        "type T = { a: string, b: number }",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isPropertySignatureDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "b")
+            return traversal.remove();
+          return node;
+        },
+        "type T = { a: string, }",
+      );
+
+      doTest(
+        "type T = { a: string; b: number }",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isPropertySignatureDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "a")
+            return traversal.remove();
+          return node;
+        },
+        "type T = { b: number }",
+      );
+
+      doTest(
+        "type T = { a: string; b: number }",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isPropertySignatureDeclaration(node))
+            return traversal.remove();
+          return node;
+        },
+        "type T = {}",
+      );
+
+      doTest(
+        "type T = { a: string; b: number }",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isPropertySignatureDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "b") {
+            return [
+              node,
+              traversal.factory.createPropertySignatureDeclaration(undefined, "c", undefined, traversal.factory.createKeywordTypeNode(ts.SyntaxKind.BooleanKeyword)),
+            ];
+          }
+          return node;
+        },
+        "type T = { a: string; b: number; c: boolean; }",
+      );
+
+      // multi-line type literal preserves comments and formatting on removal and splice
+      let typeLiteral: Node;
+      doTest(
+        "type T = {\n  a: string;\n\n  b: number;\n  // keep c\n  c: boolean;\n};",
+        sourceFile => {
+          sourceFile.getDescendants();
+          typeLiteral = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.TypeLiteral);
+          return typeLiteral;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isPropertySignatureDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "a")
+            return traversal.remove();
+          return node;
+        },
+        "type T = {\n  b: number;\n  // keep c\n  c: boolean;\n};",
+        () => {
+          expect(typeLiteral!.wasForgotten()).to.be.false;
+        },
+      );
+
+      doTest(
+        "type T = {\n  // keep a\n  a: string;\n  b: number;\n  // keep c\n  c: boolean;\n};",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isPropertySignatureDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "b")
+            return traversal.remove();
+          return node;
+        },
+        "type T = {\n  // keep a\n  a: string;\n  // keep c\n  c: boolean;\n};",
+      );
+
+      doTest(
+        "type T = {\n  // keep a\n  a: string\n  b: number\n  // keep c\n  c: boolean\n};",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isPropertySignatureDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "b") {
+            return [
+              traversal.factory.createPropertySignatureDeclaration(undefined, "x", undefined, traversal.factory.createKeywordTypeNode(ts.SyntaxKind.NumberKeyword)),
+              traversal.factory.createPropertySignatureDeclaration(undefined, "y", undefined, traversal.factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword)),
+            ];
+          }
+          return node;
+        },
+        "type T = {\n  // keep a\n  a: string\n  x: number;\n  y: string;\n  // keep c\n  c: boolean\n};",
+      );
+    });
+
+    it("should remove and splice children in JsxElement and JsxFragment cleanly", () => {
+      // multi-line JsxElement: remove first, last, all, and blank lines while preserving indentation and comments
+      let jsxEl: Node;
+      doTest(
+        "const x = (\n  <div>\n    {/* keep */}\n    <a />\n    <b />\n  </div>\n);",
+        sourceFile => {
+          sourceFile.getDescendants();
+          jsxEl = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JsxElement);
+          return sourceFile;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isJsxSelfClosingElement(node) && ts.isIdentifier(node.tagName) && node.tagName.text === "a")
+            return traversal.remove();
+          return node;
+        },
+        "const x = (\n  <div>\n    {/* keep */}\n    <b />\n  </div>\n);",
+        () => {
+          expect(jsxEl!.wasForgotten()).to.be.false;
+        },
+        { isJsx: true },
+      );
+
+      doTest(
+        "<div>\n    <a />\n    <b />\n</div>",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isJsxSelfClosingElement(node))
+            return traversal.remove();
+          return node;
+        },
+        "<div>\n</div>",
+        undefined,
+        { isJsx: true },
+      );
+
+      doTest(
+        "<div>\n    <a />\n\n    <b />\n</div>",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isJsxSelfClosingElement(node) && ts.isIdentifier(node.tagName) && node.tagName.text === "a")
+            return traversal.remove();
+          return node;
+        },
+        "<div>\n    <b />\n</div>",
+        undefined,
+        { isJsx: true },
+      );
+
+      doTest(
+        "<div>\n    <a />\n\n    <b />\n</div>",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isJsxSelfClosingElement(node) && ts.isIdentifier(node.tagName) && node.tagName.text === "b")
+            return traversal.remove();
+          return node;
+        },
+        "<div>\n    <a />\n</div>",
+        undefined,
+        { isJsx: true },
+      );
+
+      // removing a full-line JSX child followed by multiple same-line children consumes adjacent blank lines
+      doTest(
+        "<div>\n    <a />\n    <b /> <c />\n\n    <d />\n</div>",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isJsxSelfClosingElement(node) && ts.isIdentifier(node.tagName) && node.tagName.text !== "d")
+            return traversal.remove();
+          return node;
+        },
+        "<div>\n    <d />\n</div>",
+        undefined,
+        { isJsx: true },
+      );
+
+      doTest(
+        "<div>\n    <x />\n\n    <a />\n    <b /> <c />\n</div>",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isJsxSelfClosingElement(node) && ts.isIdentifier(node.tagName) && node.tagName.text !== "x")
+            return traversal.remove();
+          return node;
+        },
+        "<div>\n    <x />\n</div>",
+        undefined,
+        { isJsx: true },
+      );
+
+      // CRLF JSX child removal with blank lines
+      doTest(
+        "<div>\r\n    <a />\r\n\r\n    <b />\r\n</div>",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isJsxSelfClosingElement(node) && ts.isIdentifier(node.tagName) && node.tagName.text === "a")
+            return traversal.remove();
+          return node;
+        },
+        "<div>\r\n    <b />\r\n</div>",
+        undefined,
+        { isJsx: true },
+      );
+
+      doTest(
+        "<div>\r\n    <a />\r\n\r\n    <b />\r\n</div>",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isJsxSelfClosingElement(node) && ts.isIdentifier(node.tagName) && node.tagName.text === "b")
+            return traversal.remove();
+          return node;
+        },
+        "<div>\r\n    <a />\r\n</div>",
+        undefined,
+        { isJsx: true },
+      );
+
+      // single-line JsxElement: adjacent, space-separated, and padded children
+      doTest(
+        "<div><a /><b /></div>",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isJsxSelfClosingElement(node) && ts.isIdentifier(node.tagName) && node.tagName.text === "a")
+            return traversal.remove();
+          return node;
+        },
+        "<div><b /></div>",
+        undefined,
+        { isJsx: true },
+      );
+
+      doTest(
+        "<div><a /> <b /></div>",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isJsxSelfClosingElement(node) && ts.isIdentifier(node.tagName) && node.tagName.text === "b")
+            return traversal.remove();
+          return node;
+        },
+        "<div><a /></div>",
+        undefined,
+        { isJsx: true },
+      );
+
+      doTest(
+        "<div>  <a />  </div>",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isJsxSelfClosingElement(node))
+            return traversal.remove();
+          return node;
+        },
+        "<div></div>",
+        undefined,
+        { isJsx: true },
+      );
+
+      // inline mixed text and JSX elements
+      doTest(
+        "<div>hello <b /> world</div>",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isJsxSelfClosingElement(node))
+            return traversal.remove();
+          return node;
+        },
+        "<div>hello world</div>",
+        undefined,
+        { isJsx: true },
+      );
+
+      doTest(
+        "<div>hello <a /> <b /> world</div>",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isJsxSelfClosingElement(node))
+            return traversal.remove();
+          return node;
+        },
+        "<div>hello world</div>",
+        undefined,
+        { isJsx: true },
+      );
+
+      doTest(
+        "<div>hello <b /></div>",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isJsxSelfClosingElement(node))
+            return traversal.remove();
+          return node;
+        },
+        "<div>hello</div>",
+        undefined,
+        { isJsx: true },
+      );
+
+      doTest(
+        "<div><b /> world</div>",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isJsxSelfClosingElement(node))
+            return traversal.remove();
+          return node;
+        },
+        "<div>world</div>",
+        undefined,
+        { isJsx: true },
+      );
+
+      // removing JsxText in multi-line JSX preserves sibling indentation
+      doTest(
+        "<div>\n    hello\n    <b />\n</div>",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isJsxText(node) && node.text.includes("hello"))
+            return traversal.remove();
+          return node;
+        },
+        "<div>\n    <b />\n</div>",
+        undefined,
+        { isJsx: true },
+      );
+
+      // removing a JSX child and transforming the adjacent JsxText in the same pass does not overlap
+      doTest(
+        "<div><b /> world</div>",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isJsxSelfClosingElement(node))
+            return traversal.remove();
+          if (ts.isJsxText(node))
+            return traversal.factory.createJsxText(" universe", false);
+          return node;
+        },
+        "<div> universe</div>",
+        undefined,
+        { isJsx: true },
+      );
+
+      // preserving line break when removing mid-line JSX children across lines
+      doTest(
+        "<div>\n    <a /> <b />\n    <c /> <d />\n</div>",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isJsxSelfClosingElement(node) && ts.isIdentifier(node.tagName) && (node.tagName.text === "b" || node.tagName.text === "c"))
+            return traversal.remove();
+          return node;
+        },
+        "<div>\n    <a />\n    <d />\n</div>",
+        undefined,
+        { isJsx: true },
+      );
+
+      // multi-node splicing in multi-line, single-line, and mixed-text JsxElement
+      doTest(
+        "<div>\n    <a />\n    <b />\n</div>",
+        sourceFile => sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JsxElement),
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isJsxSelfClosingElement(node) && ts.isIdentifier(node.tagName) && node.tagName.text === "a") {
+            return [
+              traversal.factory.createJsxSelfClosingElement(traversal.factory.createIdentifier("x"), undefined, traversal.factory.createJsxAttributes([])),
+              traversal.factory.createJsxSelfClosingElement(traversal.factory.createIdentifier("y"), undefined, traversal.factory.createJsxAttributes([])),
+            ];
+          }
+          return node;
+        },
+        "<div>\n    <x />\n    <y />\n    <b />\n</div>",
+        undefined,
+        { isJsx: true },
+      );
+
+      doTest(
+        "<div><a /><b /></div>",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isJsxSelfClosingElement(node) && ts.isIdentifier(node.tagName) && node.tagName.text === "a") {
+            return [
+              traversal.factory.createJsxSelfClosingElement(traversal.factory.createIdentifier("x"), undefined, traversal.factory.createJsxAttributes([])),
+              traversal.factory.createJsxSelfClosingElement(traversal.factory.createIdentifier("y"), undefined, traversal.factory.createJsxAttributes([])),
+            ];
+          }
+          return node;
+        },
+        "<div><x /><y /><b /></div>",
+        undefined,
+        { isJsx: true },
+      );
+
+      doTest(
+        "<div>hello <b /> world</div>",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isJsxSelfClosingElement(node)) {
+            return [
+              traversal.factory.createJsxSelfClosingElement(traversal.factory.createIdentifier("x"), undefined, traversal.factory.createJsxAttributes([])),
+              traversal.factory.createJsxText(" ", false),
+              traversal.factory.createJsxSelfClosingElement(traversal.factory.createIdentifier("y"), undefined, traversal.factory.createJsxAttributes([])),
+            ];
+          }
+          return node;
+        },
+        "<div>hello <x /> <y /> world</div>",
+        undefined,
+        { isJsx: true },
+      );
+
+      // JsxFragment removal and splicing (multi-line and single-line)
+      let fragment: Node;
+      doTest(
+        "<>\n  {/* comment */}\n  <a />\n  <b />\n</>",
+        sourceFile => {
+          sourceFile.getDescendants();
+          fragment = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JsxFragment);
+          return fragment;
+        },
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isJsxSelfClosingElement(node) && ts.isIdentifier(node.tagName) && node.tagName.text === "a")
+            return traversal.remove();
+          return node;
+        },
+        "<>\n  {/* comment */}\n  <b />\n</>",
+        () => {
+          expect(fragment!.wasForgotten()).to.be.false;
+        },
+        { isJsx: true },
+      );
+
+      doTest(
+        "<><a /><b /></>",
+        sourceFile => sourceFile,
+        traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isJsxSelfClosingElement(node) && ts.isIdentifier(node.tagName) && node.tagName.text === "a") {
+            return [
+              traversal.factory.createJsxSelfClosingElement(traversal.factory.createIdentifier("x"), undefined, traversal.factory.createJsxAttributes([])),
+              traversal.factory.createJsxSelfClosingElement(traversal.factory.createIdentifier("y"), undefined, traversal.factory.createJsxAttributes([])),
+            ];
+          }
+          return node;
+        },
+        "<><x /><y /><b /></>",
+        undefined,
+        { isJsx: true },
       );
     });
 
@@ -5864,6 +6446,466 @@ namespace N {
       }
     });
 
+    it("should support onSubstituteNode and onEmitNode hooks in callback transform", () => {
+      // active onSubstituteNode on SourceFile (without AST return changes)
+      {
+        const { sourceFile } = getInfoFromText("const x = OLD_NAME;\n");
+        const decl = sourceFile.getVariableDeclarationOrThrow("x");
+        sourceFile.transform(traversal => {
+          if (ts.isSourceFile(traversal.currentNode)) {
+            const prev = traversal.context.onSubstituteNode;
+            traversal.context.enableSubstitution(ts.SyntaxKind.Identifier);
+            traversal.context.onSubstituteNode = (hint, node) => {
+              node = prev(hint, node);
+              if (ts.isIdentifier(node) && node.text === "OLD_NAME")
+                return traversal.context.factory.createIdentifier("NEW_NAME");
+              return node;
+            };
+          }
+          return traversal.visitChildren();
+        });
+
+        expect(sourceFile.getFullText()).to.equal("const x = NEW_NAME;\n");
+        expect(sourceFile.wasForgotten()).to.be.false;
+        expect(decl.wasForgotten()).to.be.true;
+      }
+
+      // active onSubstituteNode on a non-SourceFile node changing kind and preserving outer comments
+      {
+        const { sourceFile } = getInfoFromText("const x = /* lead */ foo /* trail */;");
+        const ident = sourceFile.getVariableDeclarationOrThrow("x").getInitializerOrThrow();
+        let substitutedOnce = false;
+        const returned = ident.transform(traversal => {
+          const prev = traversal.context.onSubstituteNode;
+          traversal.context.enableSubstitution(ts.SyntaxKind.Identifier);
+          traversal.context.onSubstituteNode = (hint, node) => {
+            node = prev(hint, node);
+            if (!substitutedOnce && ts.isIdentifier(node) && node.text === "foo") {
+              substitutedOnce = true;
+              const call = traversal.factory.createCallExpression(traversal.factory.createIdentifier("wrap"), undefined, undefined, [node], ts.NodeFlags.None);
+              return ts.setTextRange(call, node);
+            }
+            return node;
+          };
+          return traversal.currentNode;
+        });
+
+        expect(sourceFile.getFullText()).to.equal("const x = /* lead */ wrap(foo) /* trail */;");
+        expect(ident.wasForgotten()).to.be.true;
+        expect(returned.getKind()).to.equal(SyntaxKind.CallExpression);
+      }
+
+      // non-SourceFile root substituted with NotEmittedStatement via onSubstituteNode throws without mutating
+      {
+        const { sourceFile } = getInfoFromText("const a = 1;\nconst b = 2;");
+        const firstStmt = sourceFile.getVariableStatementOrThrow("a");
+        expect(() => {
+          firstStmt.transform(traversal => {
+            const prev = traversal.context.onSubstituteNode;
+            traversal.context.enableSubstitution(ts.SyntaxKind.VariableStatement);
+            traversal.context.onSubstituteNode = (hint, node) => {
+              node = prev(hint, node);
+              if (ts.isVariableStatement(node))
+                return traversal.factory.createNotEmittedStatement(node);
+              return node;
+            };
+            return traversal.currentNode;
+          });
+        }).to.throw(errors.InvalidOperationError, "Cannot remove the root node being transformed. Transform an ancestor node instead.");
+
+        expect(sourceFile.getFullText()).to.equal("const a = 1;\nconst b = 2;");
+        expect(firstStmt.wasForgotten()).to.be.false;
+      }
+
+      // no-op onSubstituteNode hook does not reformat, modify, or forget wrapped nodes
+      {
+        const originalText = "const s = 'hello';\nfunction foo() {\n  return s;\n}\nfunction empty() {}\n";
+        const { sourceFile } = getInfoFromText(originalText);
+        const decl = sourceFile.getVariableDeclarationOrThrow("s");
+        const fn = sourceFile.getFunctionOrThrow("foo");
+        let modified = false;
+        sourceFile.onModified(() => {
+          modified = true;
+        });
+
+        sourceFile.transform(traversal => {
+          if (ts.isSourceFile(traversal.currentNode)) {
+            const prev = traversal.context.onSubstituteNode;
+            traversal.context.enableSubstitution(ts.SyntaxKind.Identifier);
+            traversal.context.onSubstituteNode = (hint, node) => {
+              node = prev(hint, node);
+              if (ts.isIdentifier(node) && node.text === "DOES_NOT_EXIST")
+                return traversal.context.factory.createIdentifier("OTHER");
+              return node;
+            };
+          }
+          return traversal.visitChildren();
+        });
+
+        expect(sourceFile.getFullText()).to.equal(originalText);
+        expect(decl.wasForgotten()).to.be.false;
+        expect(fn.wasForgotten()).to.be.false;
+        expect(modified).to.be.false;
+      }
+
+      // no-op onEmitNode hook triggers on matching nodes without reformatting, modifying, or leaking emit annotations
+      {
+        const originalText = "const s = 'hello';\nfunction foo() {\n  return s;\n}\nfunction empty() {}\n";
+        const { sourceFile } = getInfoFromText(originalText);
+        const decl = sourceFile.getVariableDeclarationOrThrow("s");
+        const fn = sourceFile.getFunctionOrThrow("foo");
+        let modified = false;
+        let seenFunctions = 0;
+        sourceFile.onModified(() => {
+          modified = true;
+        });
+
+        sourceFile.transform(traversal => {
+          if (ts.isSourceFile(traversal.currentNode)) {
+            const prev = traversal.context.onEmitNode;
+            traversal.context.enableEmitNotification(ts.SyntaxKind.FunctionDeclaration);
+            traversal.context.onEmitNode = (hint, node, emitCallback) => {
+              if (ts.isFunctionDeclaration(node))
+                seenFunctions++;
+              prev(hint, node, emitCallback);
+            };
+          }
+          return traversal.visitChildren();
+        });
+
+        expect(seenFunctions).to.equal(2);
+        expect(sourceFile.getFullText()).to.equal(originalText);
+        expect(decl.wasForgotten()).to.be.false;
+        expect(fn.wasForgotten()).to.be.false;
+        expect(modified).to.be.false;
+        expect((sourceFile.compilerNode as any).emitNode).to.be.undefined;
+      }
+
+      // active onEmitNode hook adding synthetic leading comment on a non-SourceFile node
+      {
+        const { sourceFile } = getInfoFromText("// lead\nfunction foo() {}\n");
+        const fn = sourceFile.getFunctionOrThrow("foo");
+
+        const returned = fn.transform(traversal => {
+          const prev = traversal.context.onEmitNode;
+          traversal.context.enableEmitNotification(ts.SyntaxKind.FunctionDeclaration);
+          traversal.context.onEmitNode = (hint, node, emitCallback) => {
+            if (ts.isFunctionDeclaration(node))
+              ts.addSyntheticLeadingComment(node, ts.SyntaxKind.MultiLineCommentTrivia, "emit", false);
+            prev(hint, node, emitCallback);
+          };
+          return traversal.currentNode;
+        });
+
+        expect(sourceFile.getFullText()).to.equal("// lead\n/*emit*/ function foo() { }\n");
+        expect(returned).to.equal(fn);
+        expect(fn.wasForgotten()).to.be.false;
+      }
+
+      // no-op onEmitNode hook on a non-SourceFile node does not reformat, modify, or leak emit annotations
+      {
+        const originalText = "// lead\nfunction foo() {}\n";
+        const { sourceFile } = getInfoFromText(originalText);
+        const fn = sourceFile.getFunctionOrThrow("foo");
+        let modified = false;
+        let triggered = false;
+        sourceFile.onModified(() => {
+          modified = true;
+        });
+
+        const returned = fn.transform(traversal => {
+          const prev = traversal.context.onEmitNode;
+          traversal.context.enableEmitNotification(ts.SyntaxKind.FunctionDeclaration);
+          traversal.context.onEmitNode = (hint, node, emitCallback) => {
+            triggered = true;
+            prev(hint, node, emitCallback);
+          };
+          return traversal.currentNode;
+        });
+
+        expect(returned).to.equal(fn);
+        expect(triggered).to.be.true;
+        expect(sourceFile.getFullText()).to.equal(originalText);
+        expect(fn.wasForgotten()).to.be.false;
+        expect(modified).to.be.false;
+        expect((sourceFile.compilerNode as any).emitNode).to.be.undefined;
+      }
+
+      // combining normal callback transformations with a no-op onSubstituteNode hook preserves untouched sibling formatting
+      {
+        const { sourceFile } = getInfoFromText("const a = 1;\nfunction empty() {}\n");
+        const emptyFn = sourceFile.getFunctionOrThrow("empty");
+        sourceFile.transform(traversal => {
+          if (ts.isSourceFile(traversal.currentNode)) {
+            const prev = traversal.context.onSubstituteNode;
+            traversal.context.enableSubstitution(ts.SyntaxKind.Identifier);
+            traversal.context.onSubstituteNode = (hint, node) => {
+              node = prev(hint, node);
+              if (ts.isIdentifier(node) && node.text === "DOES_NOT_EXIST")
+                return traversal.context.factory.createIdentifier("OTHER");
+              return node;
+            };
+          }
+          const node = traversal.visitChildren();
+          if (ts.isNumericLiteral(node) && node.text === "1")
+            return traversal.factory.createNumericLiteral("2");
+          return node;
+        });
+
+        expect(sourceFile.getFullText()).to.equal("const a = 2;\nfunction empty() {}\n");
+        expect(emptyFn.wasForgotten()).to.be.false;
+      }
+
+      // combining normal callback transformations with active onSubstituteNode and traversal.remove()
+      {
+        const { sourceFile } = getInfoFromText("const removed = 0;\nconst a = 1;\nconst b = OLD;\n");
+        sourceFile.transform(traversal => {
+          if (ts.isSourceFile(traversal.currentNode)) {
+            const prev = traversal.context.onSubstituteNode;
+            traversal.context.enableSubstitution(ts.SyntaxKind.Identifier);
+            traversal.context.onSubstituteNode = (hint, node) => {
+              node = prev(hint, node);
+              if (ts.isIdentifier(node) && node.text === "OLD")
+                return traversal.context.factory.createIdentifier("NEW");
+              return node;
+            };
+          }
+          const node = traversal.visitChildren();
+          if (ts.isVariableStatement(node) && node.declarationList.declarations[0].name.getText() === "removed")
+            return traversal.remove();
+          if (ts.isNumericLiteral(node) && node.text === "1")
+            return traversal.factory.createNumericLiteral("2");
+          return node;
+        });
+
+        expect(sourceFile.getFullText()).to.equal("const a = 2;\nconst b = NEW;\n");
+      }
+
+      // combining normal callback transformations with a no-op onEmitNode hook preserves untouched sibling formatting
+      {
+        const { sourceFile } = getInfoFromText("const a = 1;\nfunction empty() {}\n");
+        const emptyFn = sourceFile.getFunctionOrThrow("empty");
+        let seenFunctions = 0;
+
+        sourceFile.transform(traversal => {
+          if (ts.isSourceFile(traversal.currentNode)) {
+            const prev = traversal.context.onEmitNode;
+            traversal.context.enableEmitNotification(ts.SyntaxKind.FunctionDeclaration);
+            traversal.context.onEmitNode = (hint, node, emitCallback) => {
+              if (ts.isFunctionDeclaration(node))
+                seenFunctions++;
+              prev(hint, node, emitCallback);
+            };
+          }
+          const node = traversal.visitChildren();
+          if (ts.isNumericLiteral(node) && node.text === "1")
+            return traversal.factory.createNumericLiteral("2");
+          return node;
+        });
+
+        expect(seenFunctions).to.equal(1);
+        expect(sourceFile.getFullText()).to.equal("const a = 2;\nfunction empty() {}\n");
+        expect(emptyFn.wasForgotten()).to.be.false;
+      }
+
+      // combining normal callback transformations with an active onEmitNode hook applies both
+      {
+        const { sourceFile } = getInfoFromText("const a = 1;\nfunction empty() {}\n");
+        sourceFile.transform(traversal => {
+          if (ts.isSourceFile(traversal.currentNode)) {
+            const prev = traversal.context.onEmitNode;
+            traversal.context.enableEmitNotification(ts.SyntaxKind.FunctionDeclaration);
+            traversal.context.onEmitNode = (hint, node, emitCallback) => {
+              if (ts.isFunctionDeclaration(node))
+                ts.addSyntheticLeadingComment(node, ts.SyntaxKind.MultiLineCommentTrivia, "emit", false);
+              prev(hint, node, emitCallback);
+            };
+          }
+          const node = traversal.visitChildren();
+          if (ts.isNumericLiteral(node) && node.text === "1")
+            return traversal.factory.createNumericLiteral("2");
+          return node;
+        });
+
+        expect(sourceFile.getFullText()).to.equal("const a = 2;\n/*emit*/ function empty() { }\n");
+      }
+
+      // enabling emit notifications without overriding onEmitNode alongside a no-op onSubstituteNode does not reformat
+      {
+        const { sourceFile } = getInfoFromText("const a = 1;\nfunction empty() {}\n");
+        const emptyFn = sourceFile.getFunctionOrThrow("empty");
+        sourceFile.transform(traversal => {
+          if (ts.isSourceFile(traversal.currentNode)) {
+            const prev = traversal.context.onSubstituteNode;
+            traversal.context.enableSubstitution(ts.SyntaxKind.Identifier);
+            traversal.context.enableEmitNotification(ts.SyntaxKind.FunctionDeclaration);
+            traversal.context.onSubstituteNode = (hint, node) => prev(hint, node);
+          }
+          const node = traversal.visitChildren();
+          if (ts.isNumericLiteral(node) && node.text === "1")
+            return traversal.factory.createNumericLiteral("2");
+          return node;
+        });
+
+        expect(sourceFile.getFullText()).to.equal("const a = 2;\nfunction empty() {}\n");
+        expect(emptyFn.wasForgotten()).to.be.false;
+      }
+
+      // delegating to a ts.TransformerFactory that installs onSubstituteNode via traversal.context
+      {
+        const substituteFactory: ts.TransformerFactory<ts.SourceFile> = context => {
+          const prev = context.onSubstituteNode;
+          context.enableSubstitution(ts.SyntaxKind.Identifier);
+          context.onSubstituteNode = (hint, node) => {
+            node = prev(hint, node);
+            if (ts.isIdentifier(node) && node.text === "OLD")
+              return context.factory.createIdentifier("NEW");
+            return node;
+          };
+          return sf => sf;
+        };
+
+        const { sourceFile } = getInfoFromText("const x = OLD;\n");
+        sourceFile.transform(traversal => substituteFactory(traversal.context)(traversal.currentNode as ts.SourceFile));
+        expect(sourceFile.getFullText()).to.equal("const x = NEW;\n");
+      }
+
+      // modifying hooks on a captured traversal.context after transformation has completed throws
+      {
+        const { sourceFile } = getInfoFromText("const x = 1;\n");
+        let capturedContext: ts.TransformationContext | undefined;
+        sourceFile.transform(traversal => {
+          if (ts.isSourceFile(traversal.currentNode))
+            capturedContext = traversal.context;
+          return traversal.visitChildren();
+        });
+
+        expect(() => {
+          capturedContext!.onSubstituteNode = (_hint, node) => node;
+        }).to.throw(errors.InvalidOperationError, "Cannot modify transformation hooks after transformation has completed.");
+        expect(() => {
+          capturedContext!.onEmitNode = (hint, node, emitCallback) => emitCallback(hint, node);
+        }).to.throw(errors.InvalidOperationError, "Cannot modify transformation hooks after transformation has completed.");
+      }
+
+      // chaining multiple onSubstituteNode and onEmitNode assignments in a single callback
+      {
+        const { sourceFile } = getInfoFromText("function foo() { return OLD; }\n");
+        const emitOrder: string[] = [];
+
+        sourceFile.transform(traversal => {
+          if (ts.isSourceFile(traversal.currentNode)) {
+            const prevSub1 = traversal.context.onSubstituteNode;
+            traversal.context.enableSubstitution(ts.SyntaxKind.Identifier);
+            traversal.context.onSubstituteNode = (hint, node) => {
+              node = prevSub1(hint, node);
+              if (ts.isIdentifier(node) && node.text === "OLD")
+                return traversal.context.factory.createIdentifier("MID");
+              return node;
+            };
+            const prevSub2 = traversal.context.onSubstituteNode;
+            traversal.context.onSubstituteNode = (hint, node) => {
+              node = prevSub2(hint, node);
+              if (ts.isIdentifier(node) && node.text === "MID")
+                return traversal.context.factory.createIdentifier("NEW");
+              return node;
+            };
+
+            const prevEmit1 = traversal.context.onEmitNode;
+            traversal.context.enableEmitNotification(ts.SyntaxKind.FunctionDeclaration);
+            traversal.context.onEmitNode = (hint, node, emitCallback) => {
+              if (ts.isFunctionDeclaration(node)) {
+                emitOrder.push("first");
+                ts.addSyntheticLeadingComment(node, ts.SyntaxKind.MultiLineCommentTrivia, "one", false);
+              }
+              prevEmit1(hint, node, emitCallback);
+            };
+            const prevEmit2 = traversal.context.onEmitNode;
+            traversal.context.onEmitNode = (hint, node, emitCallback) => {
+              if (ts.isFunctionDeclaration(node))
+                emitOrder.push("second");
+              prevEmit2(hint, node, emitCallback);
+            };
+          }
+          return traversal.visitChildren();
+        });
+
+        expect(emitOrder).to.deep.equal(["second", "first"]);
+        expect(sourceFile.getFullText()).to.equal("/*one*/ function foo() { return NEW; }\n");
+      }
+
+      // throwing mid-traversal after installing hooks cleans up emitNode annotations and locks hook setters
+      {
+        const { sourceFile } = getInfoFromText("const a = 1;\nconst b = 2;");
+        const firstStmt = sourceFile.getVariableStatementOrThrow("a");
+        let capturedContext: ts.TransformationContext | undefined;
+
+        expect(() => {
+          sourceFile.transform(traversal => {
+            if (ts.isSourceFile(traversal.currentNode)) {
+              capturedContext = traversal.context;
+              const prevSub = traversal.context.onSubstituteNode;
+              traversal.context.enableSubstitution(ts.SyntaxKind.Identifier);
+              traversal.context.onSubstituteNode = (hint, node) => prevSub(hint, node);
+              const prevEmit = traversal.context.onEmitNode;
+              traversal.context.enableEmitNotification(ts.SyntaxKind.VariableStatement);
+              traversal.context.onEmitNode = (hint, node, emitCallback) => prevEmit(hint, node, emitCallback);
+            }
+            const node = traversal.visitChildren();
+            if (ts.isIdentifier(node) && node.text === "a")
+              return ts.addSyntheticLeadingComment(node, ts.SyntaxKind.MultiLineCommentTrivia, "leaked", false);
+            if (ts.isIdentifier(node) && node.text === "b")
+              throw new Error("boom");
+            return node;
+          });
+        }).to.throw("boom");
+
+        expect(sourceFile.getFullText()).to.equal("const a = 1;\nconst b = 2;");
+        expect(sourceFile.print()).to.not.include("leaked");
+        expect((sourceFile.compilerNode as any).emitNode).to.be.undefined;
+        expect(firstStmt.wasForgotten()).to.be.false;
+        expect(() => {
+          capturedContext!.onSubstituteNode = (_hint, node) => node;
+        }).to.throw(errors.InvalidOperationError, "Cannot modify transformation hooks after transformation has completed.");
+        expect(() => {
+          capturedContext!.onEmitNode = (hint, node, emitCallback) => emitCallback(hint, node);
+        }).to.throw(errors.InvalidOperationError, "Cannot modify transformation hooks after transformation has completed.");
+      }
+
+      // assigning non-function values to hook setters throws InvalidOperationError
+      {
+        const { sourceFile } = getInfoFromText("const x = 1;\n");
+
+        expect(() => {
+          sourceFile.transform(traversal => {
+            traversal.context.onSubstituteNode = undefined as any;
+            return traversal.currentNode;
+          });
+        }).to.throw(errors.InvalidOperationError, "Expected onSubstituteNode to be a function.");
+
+        expect(() => {
+          sourceFile.transform(traversal => {
+            traversal.context.onSubstituteNode = "not a function" as any;
+            return traversal.currentNode;
+          });
+        }).to.throw(errors.InvalidOperationError, "Expected onSubstituteNode to be a function.");
+
+        expect(() => {
+          sourceFile.transform(traversal => {
+            traversal.context.onEmitNode = null as any;
+            return traversal.currentNode;
+          });
+        }).to.throw(errors.InvalidOperationError, "Expected onEmitNode to be a function.");
+
+        expect(() => {
+          sourceFile.transform(traversal => {
+            traversal.context.onEmitNode = 123 as any;
+            return traversal.currentNode;
+          });
+        }).to.throw(errors.InvalidOperationError, "Expected onEmitNode to be a function.");
+      }
+    });
+
     it("should return the transformed AST node rather than newly inserted leading comment nodes", () => {
       // factory mode: SingleLineCommentTrivia on top-level function
       {
@@ -6242,23 +7284,31 @@ namespace N {
       assert<ts.TransformerFactory<ts.SourceFile> extends NodeTransformerFactory<ts.ClassDeclaration> ? true : false>(false);
       assert<ts.CustomTransformerFactory extends NodeTransformerFactory<ts.ClassDeclaration> ? true : false>(false);
 
-      // inline contextual typing on SourceFile and ClassDeclaration
+      // inline contextual typing and return types on SourceFile and ClassDeclaration
       const { sourceFile } = getInfoFromText("class C {}");
       const classDec = sourceFile.getClassOrThrow("C");
-      sourceFile.transform([
+      const transformedSfFromFactories = sourceFile.transform([
         context => sf => {
           assert<IsExact<typeof context, ts.TransformationContext>>(true);
           assert<IsExact<typeof sf, ts.SourceFile>>(true);
           return sf;
         },
       ]);
-      classDec.transform([
+      assert<IsExact<typeof transformedSfFromFactories, SourceFile>>(true);
+      expect(transformedSfFromFactories).to.equal(sourceFile);
+
+      const transformedSfFromCallback = sourceFile.transform(traversal => traversal.visitChildren());
+      assert<IsExact<typeof transformedSfFromCallback, SourceFile>>(true);
+      expect(transformedSfFromCallback).to.equal(sourceFile);
+
+      const transformedClass = classDec.transform([
         context => cls => {
           assert<IsExact<typeof context, ts.TransformationContext>>(true);
           assert<IsExact<typeof cls, ts.ClassDeclaration>>(true);
           return cls;
         },
       ]);
+      assert<IsExact<typeof transformedClass, Node>>(true);
     });
   });
 

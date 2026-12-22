@@ -34,7 +34,7 @@ import { PreModificationSpanCache } from "../../tools/results/PreModificationSpa
 import { ModuledNode, TextInsertableNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
-import { Node, TextRange } from "../common";
+import { Node, NodeTransformerFactory, TextRange, TransformRemoveResult, TransformTraversalControl } from "../common";
 import { StringLiteral } from "../literal";
 import { StatementedNode } from "../statement";
 import { FileReference, FileSystemRefreshResult } from "./results";
@@ -1028,6 +1028,35 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
       sourceFile: this,
       newText: this._context.languageService.getFormattedDocumentText(this.getFilePath(), settings),
     });
+  }
+
+  /**
+   * Transforms the source file using TypeScript compiler transformer factories and returns
+   * this source file (experimental).
+   *
+   * WARNING: This will forget descendants of transformed nodes.
+   * @param transformers - Compiler transformer factories to apply in order.
+   */
+  transform(transformers: ReadonlyArray<NodeTransformerFactory<ts.SourceFile>>): this;
+  /**
+   * Transforms the source file using the compiler api nodes and functions and returns
+   * this source file (experimental).
+   *
+   * Return a `ts.Node` to replace the node, an array of `ts.Node` to splice multiple nodes,
+   * or `traversal.remove()` to remove the node.
+   *
+   * WARNING: This will forget descendants of transformed nodes.
+   * @param visitNode - Callback invoked for each visited node.
+   */
+  transform(visitNode: (traversal: TransformTraversalControl) => ts.Node | readonly ts.Node[] | TransformRemoveResult): this;
+  transform(
+    visitNodeOrTransformers:
+      | ((traversal: TransformTraversalControl) => ts.Node | readonly ts.Node[] | TransformRemoveResult)
+      | ReadonlyArray<NodeTransformerFactory<ts.SourceFile>>,
+  ): this {
+    if (ArrayUtils.isReadonlyArray(visitNodeOrTransformers))
+      return super.transform(visitNodeOrTransformers) as this;
+    return super.transform(visitNodeOrTransformers) as this;
   }
 
   /**
