@@ -1,5 +1,8 @@
-import { ts } from "@ts-morph/common";
+import { errors, ts } from "@ts-morph/common";
+import { insertIntoParentTextRange, removeCommaSeparatedChild } from "../../../manipulation";
 import { ImportAttributeStructure, ImportAttributeStructureSpecificStructure, StructureKind } from "../../../structures";
+import { WriterFunction } from "../../../types";
+import { getTextFromStringOrWriter } from "../../../utils";
 import { ChildOrderableNode, ImportAttributeNamedNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
@@ -14,12 +17,40 @@ export class ImportAttribute extends ImportAttributeBase<ts.ImportAttribute> {
     return this._getNodeFromCompilerNode(this.compilerNode.value);
   }
 
+  /**
+   * Sets the value of the import attribute.
+   * @param value - Value text or writer function. Quote this when providing a string literal.
+   */
+  setValue(value: string | WriterFunction): this {
+    const text = getTextFromStringOrWriter(this._getWriterWithQueuedChildIndentation(), value);
+    errors.throwIfWhitespaceOrNotString(text, "value");
+
+    const valueNode = this.getValue();
+    insertIntoParentTextRange({
+      insertPos: valueNode.getStart(),
+      newText: text,
+      parent: this,
+      replacing: {
+        textLength: valueNode.getWidth(),
+      },
+    });
+    return this;
+  }
+
+  /** Removes the import attribute. */
+  remove() {
+    removeCommaSeparatedChild(this);
+  }
+
   /** Sets the name and value. */
   set(structure: Partial<ImportAttributeStructure>) {
+    if (structure.value != null)
+      errors.throwIfWhitespaceOrNotString(structure.value, "value");
+
     callBaseSet(ImportAttributeBase.prototype, this, structure);
 
-    if (structure.value)
-      this.getValue().replaceWithText(structure.value);
+    if (structure.value != null)
+      this.setValue(structure.value);
 
     return this;
   }

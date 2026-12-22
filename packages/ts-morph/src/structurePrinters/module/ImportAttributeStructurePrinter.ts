@@ -6,11 +6,16 @@ import { CommaNewLineSeparatedStructuresPrinter, CommaSeparatedStructuresPrinter
 import { NodePrinter } from "../NodePrinter";
 
 export class ImportAttributeStructurePrinter extends NodePrinter<OptionalKind<ImportAttributeStructure>> {
-  readonly #multipleWriter = new CommaNewLineSeparatedStructuresPrinter(this);
-  readonly #inlineMultipleWriter = new CommaSeparatedStructuresPrinter(this);
+  readonly #singleLineWriter = new CommaSeparatedStructuresPrinter(this);
+  readonly #multiLineWriter = new CommaNewLineSeparatedStructuresPrinter(this);
 
-  printTexts(writer: CodeBlockWriter, structures: ReadonlyArray<OptionalKind<ImportAttributeStructure>> | undefined) {
-    this.#multipleWriter.printText(writer, structures);
+  printTexts(
+    writer: CodeBlockWriter,
+    structures: ReadonlyArray<OptionalKind<ImportAttributeStructure>> | undefined,
+    options?: { useNewLines?: boolean },
+  ) {
+    const multipleWriter = (options?.useNewLines ?? true) ? this.#multiLineWriter : this.#singleLineWriter;
+    multipleWriter.printText(writer, structures);
   }
 
   printAttributes(writer: CodeBlockWriter, structures: ReadonlyArray<OptionalKind<ImportAttributeStructure>> | undefined) {
@@ -18,6 +23,15 @@ export class ImportAttributeStructurePrinter extends NodePrinter<OptionalKind<Im
       return;
 
     writer.write("with ");
+    this.printElementsBlock(writer, structures);
+  }
+
+  printElementsBlock(writer: CodeBlockWriter, structures: ReadonlyArray<OptionalKind<ImportAttributeStructure>>) {
+    if (structures.length === 0) {
+      writer.write("{}");
+      return;
+    }
+
     writer.inlineBlock(() => {
       this.printTexts(writer, structures);
     });
@@ -40,7 +54,7 @@ export class ImportAttributeStructurePrinter extends NodePrinter<OptionalKind<Im
     writer.write("{");
     if (structures.length > 0) {
       const elementsWriter = this.getNewWriter(writer);
-      this.#inlineMultipleWriter.printText(elementsWriter, structures);
+      this.#singleLineWriter.printText(elementsWriter, structures);
       elementsWriter.closeComment();
       const elementsText = elementsWriter.toString();
       if (insertSpace && !StringUtils.startsWithNewLine(elementsText))
