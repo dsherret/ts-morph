@@ -29,6 +29,7 @@ export { ScriptKind } from "./tsgo/enums/scriptKind";
 export { ScriptTarget } from "./tsgo/enums/scriptTarget";
 export { SignatureKind } from "./tsgo/enums/signatureKind";
 export { SymbolFlags } from "./tsgo/enums/symbolFlags";
+export { SymbolFormatFlags } from "./tsgo/enums/symbolFormatFlags";
 export { SyntaxKind } from "./tsgo/enums/syntaxKind";
 export { TokenFlags } from "./tsgo/enums/tokenFlags";
 export { TypeFlags } from "./tsgo/enums/typeFlags";
@@ -337,7 +338,7 @@ export interface PseudoBigInt {
     negative: boolean;
     base10Value: string;
 }
-export type { AssertsIdentifierTypePredicate, AssertsThisTypePredicate, BigIntLiteralType, EmitResult, IdentifierTypePredicate, InterfaceType, InterfaceType as GenericType, IntersectionType, JSDocTagInfo, LiteralType, NumberLiteralType, ObjectType, StringLiteralType, TemplateLiteralType, ThisTypePredicate, TupleType, Type, TypeParameter, TypePredicate, TypePredicateBase, TypeReference, UnionOrIntersectionType, UnionType, } from "./tsgo/dist/api/sync/types";
+export type { AssertsIdentifierTypePredicate, AssertsThisTypePredicate, BigIntLiteralType, EmitResult, IdentifierTypePredicate, InterfaceType, InterfaceType as GenericType, IntersectionType, JSDocTagInfo, LiteralType, NumberLiteralType, ObjectType, StringLiteralType, TemplateLiteralType, ThisTypePredicate, TupleType, TupleTypeReference, Type, TypeParameter, TypePredicate, TypePredicateBase, TypeReference, UnionOrIntersectionType, UnionType, UniqueESSymbolType, } from "./tsgo/dist/api/sync/types";
 export type { IterationStatementBase as IterationStatement, JSDocTypeBase as JSDocType, MemberExpressionBase as MemberExpression, MethodSignatureDeclaration as MethodSignature, NodeWithTypeArgumentsBase as NodeWithTypeArguments, PrimaryExpressionBase as PrimaryExpression, PropertySignatureDeclaration as PropertySignature, StringLiteralLikeNode as StringLiteralLike, UnaryExpressionBase as UnaryExpression, UpdateExpressionBase as UpdateExpression, } from "./tsgo/dist/ast/ast.generated";
 export type { CommentKind, CommentRange } from "./tsgo/dist/ast/scanner";
 import type { ArrayLiteralExpression, AssignmentOperatorToken, BinaryExpression, BindingPattern, CallExpression, ConstructorTypeNode, Decorator, ElementAccessExpression, EqualsToken, Expression, ForInStatement as TsgoForInStatement, ForOfStatement as TsgoForOfStatement, ForStatement as TsgoForStatement, FunctionTypeNode, Identifier, JSDocParameterTag as TsgoJSDocParameterTag, JSDocPropertyTag as TsgoJSDocPropertyTag, JSDocTypeExpression, JSDocTypeTag as TsgoJSDocTypeTag, JsxAttributeName, JsxNamespacedName, JsxOpeningFragment, JsxOpeningLikeElement, LeftHandSideExpression, LiteralExpression, MemberExpressionBase, NewExpression, NodeWithTypeArgumentsBase, ObjectLiteralExpression, PrimaryExpressionBase, PropertyAccessExpression, PropertyName, StringLiteral, StringLiteralLikeNode, SuperExpression as TsgoSuperExpression, TaggedTemplateExpression as TsgoTaggedTemplateExpression, Token, TypeNodeBase, UnaryExpressionBase, UpdateExpressionBase, VariableDeclarationList as TsgoVariableDeclarationList, VariableStatement } from "./tsgo/dist/ast/ast.generated";

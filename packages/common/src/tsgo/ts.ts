@@ -31,6 +31,7 @@ export { ScriptKind } from "../../../../submodules/typescript-go/packages/typesc
 export { ScriptTarget } from "../../../../submodules/typescript-go/packages/typescript/enums/scriptTarget.js";
 export { SignatureKind } from "../../../../submodules/typescript-go/packages/typescript/enums/signatureKind.js";
 export { SymbolFlags } from "../../../../submodules/typescript-go/packages/typescript/enums/symbolFlags.js";
+export { SymbolFormatFlags } from "../../../../submodules/typescript-go/packages/typescript/enums/symbolFormatFlags.js";
 export { SyntaxKind } from "../../../../submodules/typescript-go/packages/typescript/enums/syntaxKind.js";
 export { TokenFlags } from "../../../../submodules/typescript-go/packages/typescript/enums/tokenFlags.js";
 export { TypeFlags } from "../../../../submodules/typescript-go/packages/typescript/enums/typeFlags.js";
@@ -1098,6 +1099,7 @@ export type {
   TemplateLiteralType,
   ThisTypePredicate,
   TupleType,
+  TupleTypeReference,
   Type,
   TypeParameter,
   TypePredicate,
@@ -1105,6 +1107,7 @@ export type {
   TypeReference,
   UnionOrIntersectionType,
   UnionType,
+  UniqueESSymbolType,
 } from "../../../../submodules/typescript-go/packages/typescript/dist/api/sync/types.js";
 
 export type {
