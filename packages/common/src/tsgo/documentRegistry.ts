@@ -262,7 +262,7 @@ export class DocumentRegistry {
    */
   getExistingSourceFile(fileName: string): SourceFile | undefined {
     this.#assertNotDisposed();
-    if (this.#project == null)
+    if (this.#project == null || this.#configStale || this.#pendingInvalidateAll)
       return undefined;
     if (this.#pendingChanged.has(fileName) || this.#pendingCreated.has(fileName) || this.#pendingDeleted.has(fileName))
       return undefined;

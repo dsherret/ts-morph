@@ -43,7 +43,7 @@ import {
   Type,
   TypeParameter,
 } from "../compiler";
-import { CommentNodeParser } from "../compiler/ast/utils";
+import { CommentNodeParser, ExtendedParser } from "../compiler/ast/utils";
 import { Directory } from "../fileSystem";
 import { replaceSourceFileForCacheUpdate } from "../manipulation";
 import { SourceFileCreateOptions } from "../Project";
@@ -77,12 +77,14 @@ export class CompilerFactory {
   readonly #typeCache = new WeakCache<ts.Type, Type>();
   readonly #typeParameterCache = new WeakCache<ts.TypeParameter, TypeParameter>();
   readonly #nodeCache = new ForgetfulNodeCache();
+  readonly #forgottenSourceFiles = new WeakSet<ts.SourceFile>();
   readonly #directoryCache: DirectoryCache;
   readonly #sourceFileAddedEventContainer = new EventContainer<SourceFile>();
   readonly #sourceFileRemovedEventContainer = new EventContainer<SourceFile>();
   readonly #sourceFileMovedEventContainer = new EventContainer<SourceFile>();
   // set only while createSourceFiles is running — see there for why
   #deferredSourceFilesAdded: SourceFile[] | undefined;
+  #isDisposed = false;
   readonly #onCompilerOptionsModified: () => void;
 
   readonly documentRegistry: DocumentRegistry;
@@ -117,6 +119,8 @@ export class CompilerFactory {
       // repopulate the cache
       const currentSourceFiles = Array.from(this.#sourceFileCacheByFilePath.values()); // store this to prevent modifying while iterating
       for (const sourceFile of currentSourceFiles) {
+        if (isCompilerOwnedPath(sourceFile.getFilePath()))
+          continue;
         // re-parse the source files in the new document registry, then populate the cache with the new nodes
         replaceSourceFileForCacheUpdate(sourceFile);
       }
@@ -568,6 +572,100 @@ export class CompilerFactory {
   }
 
   /**
+   * Validates that a compiler node belongs to a current source file in this factory and returns its wrapped node.
+   * @param compilerNode - Compiler node to validate and wrap.
+   */
+  getValidatedNodeFromCompilerNode<NodeType extends ts.Node>(compilerNode: NodeType): CompilerNodeToWrappedType<NodeType> {
+    if (this.#isDisposed)
+      throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Project.");
+    if (compilerNode == null)
+      throw new errors.InvalidOperationError("The provided compiler node cannot be null or undefined.");
+
+    const cachedNode = this.#nodeCache.get(compilerNode);
+    if (cachedNode != null)
+      return cachedNode as CompilerNodeToWrappedType<NodeType>;
+
+    if (compilerNode.kind === SyntaxKind.SourceFile) {
+      const resolved = this.#resolveProgramSourceFile(compilerNode as unknown as ts.SourceFile);
+      if (resolved != null)
+        return resolved as unknown as CompilerNodeToWrappedType<NodeType>;
+      throw new errors.InvalidOperationError("The provided compiler node does not belong to a source file in this project or is out of date.");
+    }
+
+    const isSynthesized = (compilerNode.flags & ts.NodeFlags.Synthesized) !== 0;
+    const isReconstructedCandidate = isSynthesized
+      && (compilerNode.kind === SyntaxKind.SyntaxList || isPunctuationOrKeywordToken(compilerNode.kind))
+      && compilerNode.parent != null;
+    if ((isSynthesized && !isReconstructedCandidate) || !(compilerNode.pos >= 0) || !(compilerNode.end >= compilerNode.pos))
+      throw new errors.InvalidOperationError("Cannot get a wrapped node from a synthesized or invalid compiler node.");
+
+    let current: ts.Node | undefined = compilerNode.parent;
+    let wrappedSourceFile: SourceFile | undefined;
+    let rootSourceFile: ts.SourceFile | undefined;
+    while (current != null) {
+      const cachedAncestor = this.#nodeCache.get(current);
+      if (cachedAncestor != null) {
+        wrappedSourceFile = cachedAncestor._sourceFile;
+        break;
+      }
+      if (current.kind === SyntaxKind.SourceFile)
+        rootSourceFile = current as ts.SourceFile;
+      current = current.parent;
+    }
+
+    if (wrappedSourceFile == null && rootSourceFile != null)
+      wrappedSourceFile = this.#resolveProgramSourceFile(rootSourceFile);
+
+    if (wrappedSourceFile == null)
+      throw new errors.InvalidOperationError("The provided compiler node does not belong to a source file in this project or is out of date.");
+
+    const owningSourceFile = rootSourceFile ?? wrappedSourceFile.compilerNode;
+    if (isSynthesized && !isReconstructedChild(compilerNode, owningSourceFile))
+      throw new errors.InvalidOperationError("Cannot get a wrapped node from a synthesized or invalid compiler node.");
+
+    let targetCompilerNode: ts.Node = compilerNode;
+    if (rootSourceFile != null && wrappedSourceFile.compilerNode !== rootSourceFile) {
+      const matched = findMatchingCompilerNode(wrappedSourceFile.compilerNode, compilerNode);
+      if (matched == null)
+        throw new errors.InvalidOperationError("The provided compiler node does not belong to a source file in this project or is out of date.");
+      targetCompilerNode = matched;
+    }
+
+    // track parent tokens in ExtendedParser so wrapped tokens, syntax lists, and JSDoc nodes stay synced across manipulations and forget()
+    const tokenHost = getTokenTrackingHost(targetCompilerNode);
+    if (tokenHost != null && !ExtendedParser.hasParsedTokens(tokenHost))
+      ExtendedParser.getCompilerChildren(tokenHost, wrappedSourceFile.compilerNode);
+
+    return this.getNodeFromCompilerNode(targetCompilerNode, wrappedSourceFile) as CompilerNodeToWrappedType<NodeType>;
+  }
+
+  #resolveProgramSourceFile(sf: ts.SourceFile): SourceFile | undefined {
+    if (this.#forgottenSourceFiles.has(sf))
+      return undefined;
+    if (this.documentRegistry.getExistingSourceFile(sf.fileName) !== sf)
+      return undefined;
+    if (isCompilerOwnedPath(sf.fileName)) {
+      const existing = this.#sourceFileCacheByFilePath.get(sf.fileName as string as StandardizedFilePath);
+      if (existing != null)
+        return existing;
+      return this.getSourceFile(sf, { markInProject: false });
+    }
+    const filePath = this.#context.fileSystemWrapper.getStandardizedAbsolutePath(sf.fileName);
+    const existing = this.#sourceFileCacheByFilePath.get(filePath);
+    if (existing != null) {
+      // trigger lazy compilerNode initialization so it binds to `sf` when not yet parsed
+      existing.compilerNode;
+      return existing;
+    }
+    const wrapped = this.getSourceFile(sf, { markInProject: false });
+    wrapped._setIsSaved(true);
+    const fileText = this.#context.fileSystemWrapper.readFileIfExistsSync(filePath, this.#context.getEncoding());
+    if (fileText != null && StringUtils.hasBom(fileText))
+      wrapped._hasBom = true;
+    return wrapped;
+  }
+
+  /**
    * Gets a wrapped compiler type based on the node's kind.
    * @param node - Node to get the wrapped object from.
    */
@@ -599,10 +697,6 @@ export class CompilerFactory {
 
       const ctor = kindToWrapperMappings[compilerNode.kind] || Node as any;
       return new ctor(this.#context, compilerNode, sourceFile) as Node<NodeType>;
-    }
-
-    function isCommentNode(node: ts.Node): node is CompilerCommentNode {
-      return (node as CompilerCommentNode)._commentKind != null;
     }
 
     function initializeNode(this: CompilerFactory, node: Node<NodeType>) {
@@ -651,7 +745,8 @@ export class CompilerFactory {
     this.documentRegistry.setSourceFileText(filePath, text, { isRoot: options.markInProject });
 
     const sourceFile: SourceFile = new SourceFile(this.#context, () => {
-      const compilerSourceFile = this.documentRegistry.parseSourceFileAt(filePath, options.scriptKind);
+      const compilerSourceFile = (options.scriptKind == null ? this.documentRegistry.getExistingSourceFile(filePath) : undefined)
+        ?? this.documentRegistry.parseSourceFileAt(filePath, options.scriptKind);
       // the node the wrapper is for is only known now, so this is where the node
       // cache learns of it — every other path to it goes through the file path
       // cache, which has had the wrapper since it was made
@@ -1005,6 +1100,7 @@ export class CompilerFactory {
 
     if (compilerNode.kind === SyntaxKind.SourceFile) {
       const sourceFile = compilerNode as ts.SourceFile;
+      this.#forgottenSourceFiles.add(sourceFile);
       // a lib file the compiler carries is cached under the name the compiler gave
       // it, and standardizing that would look for a different file — see
       // #addSourceFileToCache, which keeps it out of the file system's caches
@@ -1095,6 +1191,7 @@ export class CompilerFactory {
    * Disposes all cached nodes, source files, directories, and event listeners.
    */
   dispose() {
+    this.#isDisposed = true;
     this.#context.compilerOptions.onModified(this.#onCompilerOptionsModified, false);
     this.#sourceFileAddedEventContainer.clear();
     this.#sourceFileRemovedEventContainer.clear();
@@ -1126,4 +1223,60 @@ function getRegistryCompilerOptions(context: ProjectContext): ts.CompilerOptions
   if (context.skipLoadingLibFiles)
     return { ...compilerOptions, noLib: true };
   return compilerOptions;
+}
+
+function getTokenTrackingHost(compilerNode: ts.Node): ts.Node | undefined {
+  if (compilerNode.kind === SyntaxKind.SyntaxList || compilerNode.kind === SyntaxKind.JSDoc)
+    return compilerNode.parent;
+  if (compilerNode.kind >= SyntaxKind.FirstJSDocTagNode && compilerNode.kind <= SyntaxKind.LastJSDocTagNode)
+    return compilerNode.parent.kind === SyntaxKind.JSDoc ? compilerNode.parent.parent : undefined;
+  if (isPunctuationOrKeywordToken(compilerNode.kind) && !isDirectForEachChild(compilerNode.parent, compilerNode))
+    return compilerNode.parent;
+  return undefined;
+}
+
+function isPunctuationOrKeywordToken(kind: SyntaxKind) {
+  return (kind >= SyntaxKind.FirstPunctuation && kind <= SyntaxKind.LastPunctuation)
+    || (kind >= SyntaxKind.FirstKeyword && kind <= SyntaxKind.LastKeyword);
+}
+
+function isDirectForEachChild(parent: ts.Node, child: ts.Node) {
+  return parent.forEachChild(c => c === child ? true : undefined) === true;
+}
+
+function isCommentNode(node: ts.Node): node is CompilerCommentNode {
+  return (node as CompilerCommentNode)._commentKind != null;
+}
+
+function isReconstructedChild(node: ts.Node, sourceFile: ts.SourceFile): boolean {
+  const parent = node.parent;
+  if (parent == null)
+    return false;
+  for (const child of parent.getChildren(sourceFile)) {
+    if (child === node)
+      return true;
+    if (child.kind === SyntaxKind.SyntaxList && child.getChildren(sourceFile).includes(node))
+      return true;
+  }
+  return false;
+}
+
+function findMatchingCompilerNode(sourceFile: ts.SourceFile, target: ts.Node): ts.Node | undefined {
+  let current: ts.Node = sourceFile;
+  while (true) {
+    if (current.kind === target.kind && current.pos === target.pos && current.end === target.end)
+      return current;
+    let next: ts.Node | undefined;
+    for (const child of current.getChildren(sourceFile)) {
+      if (child.pos <= target.pos && child.end >= target.end) {
+        if (child.kind === target.kind && child.pos === target.pos && child.end === target.end)
+          return child;
+        if (child.pos < child.end || (target.pos === target.end && child.pos === target.pos))
+          next = child;
+      }
+    }
+    if (next == null || next === current)
+      return undefined;
+    current = next;
+  }
 }
