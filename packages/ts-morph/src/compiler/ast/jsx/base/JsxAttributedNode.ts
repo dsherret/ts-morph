@@ -1,6 +1,6 @@
 import { errors, SyntaxKind, ts } from "@ts-morph/common";
 import { getNodesToReturn, insertIntoParentTextRange, removeChildren, verifyAndGetIndex } from "../../../../manipulation";
-import { SpaceFormattingStructuresPrinter } from "../../../../structurePrinters";
+import { NewLineFormattingStructuresPrinter, SpaceFormattingStructuresPrinter } from "../../../../structurePrinters";
 import { JsxAttributeStructure, JsxSpreadAttributeStructure, OptionalKind } from "../../../../structures";
 import { JsxAttributedNodeStructure } from "../../../../structures";
 import { Constructor } from "../../../../types";
@@ -9,7 +9,9 @@ import { JsxAttributeLike } from "../../aliases";
 import { callBaseGetStructure } from "../../callBaseGetStructure";
 import { callBaseSet } from "../../callBaseSet";
 import { Node } from "../../common";
+import { hasNewLineInRange } from "../../general/helpers/whitespaceHelpers";
 import { compilerNodeTextEquals } from "../../name/helpers/compilerNodeNameHelpers";
+import { getLineIndentation } from "../../type/helpers/typeNodeHelpers";
 import { JsxTagNamedNode } from "./JsxTagNamedNode";
 
 export type JsxAttributedNodeExtensionType = Node<ts.Node & { attributes: ts.JsxAttributes }> & JsxTagNamedNode;
@@ -114,15 +116,21 @@ export function JsxAttributedNode<T extends Constructor<JsxAttributedNodeExtensi
 
       const attributesSyntaxList = this.getNodeProperty("attributes").getFirstChildByKindOrThrow(SyntaxKind.SyntaxList);
       const insertPos = index === 0 ? attributesSyntaxList.getPos() : this.compilerNode.attributes.properties[index - 1].end;
-      const writer = needsQueuedIndentationForJsxAttributes(structures)
+      const useNewLines = isEachAttributeOnOwnLine(this, attributesSyntaxList.getPos());
+      const writer = useNewLines
+        ? getWriterWithFirstAttributeIndentation(this)
+        : needsQueuedIndentationForJsxAttributes(structures)
         ? this._getWriterWithQueuedChildIndentation()
         : this._getWriter();
-      const structuresPrinter = new SpaceFormattingStructuresPrinter(this._context.structurePrinterFactory.forJsxAttributeDecider());
+      const attributePrinter = this._context.structurePrinterFactory.forJsxAttributeDecider();
+      const structuresPrinter = useNewLines
+        ? new NewLineFormattingStructuresPrinter(attributePrinter)
+        : new SpaceFormattingStructuresPrinter(attributePrinter);
       structuresPrinter.printText(writer, structures);
 
       insertIntoParentTextRange({
         insertPos,
-        newText: " " + writer.toString(),
+        newText: (useNewLines ? this._context.manipulationSettings.getNewLineKindAsString() : " ") + writer.toString(),
         parent: attributesSyntaxList,
       });
 
@@ -163,6 +171,28 @@ export function JsxAttributedNode<T extends Constructor<JsxAttributedNodeExtensi
       });
     }
   };
+}
+
+/** Gets if the node has attributes and each one starts on a new line (ex. after the tag name). */
+function isEachAttributeOnOwnLine(node: JsxAttributedNodeExtensionType, attributesPos: number) {
+  const attributes = node.compilerNode.attributes.properties;
+  if (attributes.length === 0)
+    return false;
+
+  const sourceFile = node._sourceFile.compilerNode;
+  let previousEnd = attributesPos;
+  for (let i = 0; i < attributes.length; i++) {
+    if (!hasNewLineInRange(sourceFile.text, previousEnd, attributes[i].getStart(sourceFile)))
+      return false;
+    previousEnd = attributes[i].end;
+  }
+  return true;
+}
+
+function getWriterWithFirstAttributeIndentation(node: JsxAttributedNode & JsxAttributedNodeExtensionType) {
+  const writer = node._getWriter();
+  writer.setIndentationLevel(getLineIndentation(node.getAttributes()[0]));
+  return writer;
 }
 
 function needsQueuedIndentationForJsxAttributes(
