@@ -6980,14 +6980,40 @@ export interface JsxAttributedNode {
    * @param findFunction - Find function.
    */
   getAttributeOrThrow(findFunction: (attribute: JsxAttributeLike) => boolean): JsxAttributeLike;
-  /** Adds an attribute into the element. */
-  addAttribute(attribute: OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure): JsxAttributeLike;
-  /** Adds attributes into the element. */
-  addAttributes(attributes: ReadonlyArray<OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure>): JsxAttributeLike[];
-  /** Inserts an attribute into the element. */
-  insertAttribute(index: number, attribute: OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure): JsxAttributeLike;
-  /** Inserts attributes into the element. */
-  insertAttributes(index: number, attributes: ReadonlyArray<OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure>): JsxAttributeLike[];
+  /**
+   * Adds an attribute into the element.
+   * @param attribute - Attribute structure to add.
+   * @param options - Options.
+   */
+  addAttribute(attribute: OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure, options?: {
+        useNewLines?: boolean;
+    }): JsxAttributeLike;
+  /**
+   * Adds attributes into the element.
+   * @param attributes - Attribute structures to add.
+   * @param options - Options.
+   */
+  addAttributes(attributes: ReadonlyArray<OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure>, options?: {
+        useNewLines?: boolean;
+    }): JsxAttributeLike[];
+  /**
+   * Inserts an attribute into the element.
+   * @param index - Child index to insert at.
+   * @param attribute - Attribute structure to insert.
+   * @param options - Options.
+   */
+  insertAttribute(index: number, attribute: OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure, options?: {
+        useNewLines?: boolean;
+    }): JsxAttributeLike;
+  /**
+   * Inserts attributes into the element.
+   * @param index - Child index to insert at.
+   * @param attributes - Attribute structures to insert.
+   * @param options - Options.
+   */
+  insertAttributes(index: number, attributes: ReadonlyArray<OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure>, options?: {
+        useNewLines?: boolean;
+    }): JsxAttributeLike[];
 }
 
 type JsxAttributedNodeExtensionType = Node<ts.Node & {

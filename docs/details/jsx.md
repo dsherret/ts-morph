@@ -53,6 +53,7 @@ const classNameAttr = opening.getAttribute("className");
 opening.addAttribute({ name: "id", initializer: `"main"` });
 opening.addAttribute({ kind: StructureKind.JsxSpreadAttribute, expression: "props" });
 opening.insertAttributes(0, [{ name: "data-active" }]);
+opening.addAttribute({ name: "align", initializer: `"center"` }, { useNewLines: true });
 
 if (classNameAttr && Node.isJsxAttribute(classNameAttr)) {
   const name = classNameAttr.getName();
@@ -61,6 +62,8 @@ if (classNameAttr && Node.isJsxAttribute(classNameAttr)) {
   classNameAttr.remove();
 }
 ```
+
+New attributes match the element's existing single-line or multi-line attribute layout by default, and can be overridden with `{ useNewLines: true | false }`.
 
 For namespaced names (`xmlns:xlink`, `svg:path`), `JsxNamespacedName` provides `getNamespace()`, `setNamespace()`, `getName()`, and `setName()`.
 
