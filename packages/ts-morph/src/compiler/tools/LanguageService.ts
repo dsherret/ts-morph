@@ -236,19 +236,16 @@ export class LanguageService {
     for (const referencedSymbol of referencedSymbols) {
       const isAlias = referencedSymbol.definition.kind === ts.ScriptElementKind.alias;
       const references = referencedSymbol.references;
-      // this group is the one the search started from, so its leading definition
-      // is the node being searched for rather than a reference to it. tsgo also
-      // flags the *declaring* file's entry as a definition, where the `typescript`
-      // package only flagged the origin's — dropping those would lose a real
-      // reference, so the check is scoped to the origin's own group.
-      const isOriginGroup = references.some(r =>
-        this.#context.fileSystemWrapper.getStandardizedAbsolutePath(r.fileName) === originFilePath && r.textSpan.start === originStart
-      );
+      // only skip the leading definition when the search started at that definition;
+      // tsgo flags declarations as isDefinition even when searching from a usage or another file
+      const isOriginAtLeadingDef = references.length > 0
+        && this.#context.fileSystemWrapper.getStandardizedAbsolutePath(references[0].fileName) === originFilePath
+        && references[0].textSpan.start === originStart;
       for (let i = 0; i < references.length; i++) {
         // the first reference always seems to be the main definition... the other definitions
         // could be constructed in initializers or elsewhere
         const reference = references[i];
-        if (isAlias || !reference.isDefinition || i > 0 || !isOriginGroup) {
+        if (isAlias || !reference.isDefinition || i > 0 || !isOriginAtLeadingDef) {
           if (reference.fileName !== lastFileName) {
             lastFileName = reference.fileName;
             lastSourceFile = this.#context.compilerFactory.getSourceFileFromCompilerFileName(reference.fileName)!;

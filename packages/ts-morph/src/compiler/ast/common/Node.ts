@@ -3632,6 +3632,11 @@ export class Node<NodeType extends ts.Node = ts.Node> {
     }
   }
 
+  /** Gets if the node is a MemberNamedNode. */
+  static isMemberNamed<T extends compiler.Node>(node: T | undefined): node is compiler.MemberNamedNode & compiler.MemberNamedNodeExtensionType & T {
+    return node?.getKind() === SyntaxKind.PropertyAccessExpression;
+  }
+
   /** Gets if the node is a MetaProperty. */
   static readonly isMetaProperty: (node: compiler.Node | undefined) => node is compiler.MetaProperty = createKindGuard(SyntaxKind.MetaProperty);
   /** Gets if the node is a MethodDeclaration. */
@@ -3736,7 +3741,6 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       case SyntaxKind.MetaProperty:
       case SyntaxKind.NamedTupleMember:
       case SyntaxKind.NamespaceExportDeclaration:
-      case SyntaxKind.PropertyAccessExpression:
       case SyntaxKind.ShorthandPropertyAssignment:
       case SyntaxKind.TypeAliasDeclaration:
       case SyntaxKind.TypeParameter:
