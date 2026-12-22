@@ -387,6 +387,7 @@ export declare class Directory {
    */
   emit(options?: {
         emitOnlyDtsFiles?: boolean;
+        forceDtsEmit?: boolean;
         outDir?: string;
         declarationDir?: string;
     }): Promise<DirectoryEmitResult>;
@@ -398,6 +399,7 @@ export declare class Directory {
    */
   emitSync(options?: {
         emitOnlyDtsFiles?: boolean;
+        forceDtsEmit?: boolean;
         outDir?: string;
         declarationDir?: string;
     }): DirectoryEmitResult;
@@ -519,6 +521,27 @@ export declare class Directory {
    * @param directory - Directory.
    */
   getRelativePathAsModuleSpecifierTo(directory: Directory): string;
+  /**
+   * Resolves a module specifier relative to this directory using the project's module resolution settings.
+   * @param moduleSpecifier - Module specifier to resolve (ex. `"./foo"`, `"express"`).
+   * @param options - Optional resolution options.
+   */
+  resolveModuleSpecifier(moduleSpecifier: string, options?: ResolveModuleSpecifierOptions): SourceFile | undefined;
+  /**
+   * Resolves a module specifier relative to this directory using the project's module resolution settings,
+   * or throws if it cannot be resolved.
+   * @param moduleSpecifier - Module specifier to resolve (ex. `"./foo"`, `"express"`).
+   * @param message - Optional error message.
+   */
+  resolveModuleSpecifierOrThrow(moduleSpecifier: string, message?: string | (() => string)): SourceFile;
+  /**
+   * Resolves a module specifier relative to this directory using the project's module resolution settings,
+   * or throws if it cannot be resolved.
+   * @param moduleSpecifier - Module specifier to resolve (ex. `"./foo"`, `"express"`).
+   * @param options - Optional resolution options.
+   * @param message - Optional error message.
+   */
+  resolveModuleSpecifierOrThrow(moduleSpecifier: string, options: ResolveModuleSpecifierOptions | undefined, message?: string | (() => string)): SourceFile;
   /** Gets the project. */
   getProject(): Project;
   /** Gets if the directory was forgotten. */
@@ -582,6 +605,27 @@ export declare class Project {
    * not specifying to not add the source files.
    */
   resolveSourceFileDependencies(): SourceFile[];
+  /**
+   * Resolves a module specifier to a source file using the project's module resolution settings.
+   * @param moduleSpecifier - Module specifier to resolve (ex. `"./foo"`, `"express"`).
+   * @param options - Optional resolution options.
+   */
+  resolveModuleSpecifier(moduleSpecifier: string, options?: ProjectResolveModuleSpecifierOptions): SourceFile | undefined;
+  /**
+   * Resolves a module specifier to a source file using the project's module resolution settings,
+   * or throws if it cannot be resolved.
+   * @param moduleSpecifier - Module specifier to resolve (ex. `"./foo"`, `"express"`).
+   * @param message - Optional error message.
+   */
+  resolveModuleSpecifierOrThrow(moduleSpecifier: string, message?: string | (() => string)): SourceFile;
+  /**
+   * Resolves a module specifier to a source file using the project's module resolution settings,
+   * or throws if it cannot be resolved.
+   * @param moduleSpecifier - Module specifier to resolve (ex. `"./foo"`, `"express"`).
+   * @param options - Optional resolution options.
+   * @param message - Optional error message.
+   */
+  resolveModuleSpecifierOrThrow(moduleSpecifier: string, options: ProjectResolveModuleSpecifierOptions | undefined, message?: string | (() => string)): SourceFile;
   /**
    * Adds an existing directory from the path or returns undefined if it doesn't exist.
    *
@@ -721,8 +765,11 @@ export declare class Project {
    * @param enabled - Enabled.
    */
   enableLogging(enabled?: boolean): void;
-  /** Gets the pre-emit diagnostics. */
-  getPreEmitDiagnostics(): Diagnostic[];
+  /**
+   * Gets the pre-emit diagnostics.
+   * @param cancellationToken - Optional cancellation token.
+   */
+  getPreEmitDiagnostics(cancellationToken?: ts.CancellationToken): Diagnostic[];
   /** Gets the language service. */
   getLanguageService(): LanguageService;
   /** Gets the program. */
@@ -769,6 +816,19 @@ export declare class Project {
    * @param block - Block of code to run. Use the `remember` callback or return a node to remember it.
    */
   forgetNodesCreatedInBlock<T = void>(block: (remember: (...node: Node[]) => void) => Promise<T>): Promise<T>;
+  /**
+   * Gets a wrapped node from a compiler node belonging to this project.
+   *
+   * Throws an error if the compiler node is out of date, synthesized, or does not belong to this project.
+   * @param compilerNode - Compiler node to get the wrapped node for.
+   */
+  getNodeFromCompilerNode<NodeType extends ts.Node = ts.Node>(compilerNode: NodeType): CompilerNodeToWrappedType<NodeType>;
+  /**
+   * Gets a wrapped node from a compiler node belonging to this project, or returns undefined if the compiler node is undefined,
+   * out of date, synthesized, or does not belong to this project.
+   * @param compilerNode - Compiler node to get the wrapped node for.
+   */
+  getNodeFromCompilerNodeIfExists<NodeType extends ts.Node = ts.Node>(compilerNode: NodeType | undefined): CompilerNodeToWrappedType<NodeType> | undefined;
   /**
    * Formats an array of diagnostics with their color and context into a string.
    * @param diagnostics - Diagnostics to get a string of.
@@ -860,6 +920,15 @@ export interface ProjectOptions {
    * Defaults to 512 MiB; pass `0` to skip pre-allocation.
    */
   initialHeapSize?: number;
+}
+
+/** Options for resolving a module specifier from a project. */
+export interface ProjectResolveModuleSpecifierOptions extends ResolveModuleSpecifierOptions {
+  /**
+   * Source file, file path, or directory path to resolve the module specifier from.
+   * Defaults to a virtual file in the project's tsconfig directory, or the current directory when no tsconfig is used.
+   */
+  containingFile?: SourceFile | string;
 }
 
 /** One of the source files to create in a call to `createSourceFiles`. */
@@ -954,7 +1023,7 @@ export interface PrintNodeOptions {
   terminateUnterminatedLiterals?: boolean;
 }
 
-export type SourceFileReferencingNodes = ImportDeclaration | ExportDeclaration | ImportEqualsDeclaration | CallExpression;
+export type SourceFileReferencingNodes = ImportDeclaration | ExportDeclaration | ImportEqualsDeclaration | CallExpression | JSDocImportTag;
 
 export interface CompilerOptionsFromTsConfigOptions {
   encoding?: string;
@@ -979,12 +1048,21 @@ export declare class Writers {
   /**
    * Gets a writer function for writing the provided object as an object literal expression.
    * @param obj - Object to write.
+   * @param options - Options.
    */
   static object(obj: {
         [key: string]: WriterFunctionOrValue | undefined;
+    }, options?: {
+        useNewLines?: boolean;
     }): WriterFunction;
-  /** Gets a writer function for writing an object type. */
-  static objectType(structure: TypeElementMemberedNodeStructure): WriterFunction;
+  /**
+   * Gets a writer function for writing an object type.
+   * @param structure - Structure to write.
+   * @param options - Options.
+   */
+  static objectType(structure: TypeElementMemberedNodeStructure, options?: {
+        useNewLines?: boolean;
+    }): WriterFunction;
   /** Gets a writer function for writing a union type (ex. `FirstType | SecondType`). */
   static unionType(firstType: WriterFunctionOrValue, secondType: WriterFunctionOrValue, ...additionalTypes: WriterFunctionOrValue[]): (writer: CodeBlockWriter) => void;
   /** Gets a writer function for writing an intersection type (ex. `FirstType & SecondType`). */
@@ -1028,6 +1106,7 @@ export type WriterFunctionOrValue = string | number | WriterFunction;
 export type AssertionKey = Identifier | StringLiteral;
 export type PropertyName = Identifier | StringLiteral | NumericLiteral | ComputedPropertyName | PrivateIdentifier | NoSubstitutionTemplateLiteral | BigIntLiteral;
 export type ModuleName = Identifier | StringLiteral;
+export type MemberName = Identifier | PrivateIdentifier;
 export type AccessorDeclaration = GetAccessorDeclaration | SetAccessorDeclaration;
 export type ArrayBindingElement = BindingElement | OmittedExpression;
 export type BindingName = Identifier | BindingPattern;
@@ -1206,7 +1285,19 @@ type BodyableNodeExtensionType = Node<ts.Node & {
 export declare function ChildOrderableNode<T extends Constructor<ChildOrderableNodeExtensionType>>(Base: T): Constructor<ChildOrderableNode> & T;
 
 export interface ChildOrderableNode {
-  /** Sets the child order of the node within the parent. */
+  /**
+   * Gets the 0-based child order of the node within its parent syntax list (excluding separator tokens like commas).
+   *
+   * Matches the index accepted by `#setOrder` and unfiltered parent `insert*` methods (such as on `ObjectLiteralExpression`,
+   * `EnumDeclaration`, `InterfaceDeclaration`, `ArrayBindingPattern`, `ArrayLiteralExpression`, and `StatementedNode`).
+   * Note: In class declarations and expressions, `insert*` methods index `getMembersWithComments()`, which omits overload signatures
+   * and semicolon class elements (`;`), so `#getOrder` can differ when those precede the node.
+   */
+  getOrder(): number;
+  /**
+   * Sets the 0-based child order of the node within its parent.
+   * @param order - Zero-based order within the parent syntax list (excluding separator tokens like commas).
+   */
   setOrder(order: number): this;
 }
 
@@ -1608,6 +1699,52 @@ export interface ModuledNode {
   /** Get the module's import declarations. */
   getImportDeclarations(): ImportDeclaration[];
   /**
+   * Adds an import equals declaration.
+   * @param structure - Structure that represents the import equals declaration.
+   */
+  addImportEqualsDeclaration(structure: OptionalKind<ImportEqualsDeclarationStructure>): ImportEqualsDeclaration;
+  /**
+   * Adds import equals declarations.
+   * @param structures - Structures that represent the import equals declarations.
+   */
+  addImportEqualsDeclarations(structures: ReadonlyArray<OptionalKind<ImportEqualsDeclarationStructure>>): ImportEqualsDeclaration[];
+  /**
+   * Inserts an import equals declaration.
+   * @param index - Child index to insert at.
+   * @param structure - Structure that represents the import equals declaration.
+   */
+  insertImportEqualsDeclaration(index: number, structure: OptionalKind<ImportEqualsDeclarationStructure>): ImportEqualsDeclaration;
+  /**
+   * Inserts import equals declarations.
+   * @param index - Child index to insert at.
+   * @param structures - Structures that represent the import equals declarations to insert.
+   */
+  insertImportEqualsDeclarations(index: number, structures: ReadonlyArray<OptionalKind<ImportEqualsDeclarationStructure>>): ImportEqualsDeclaration[];
+  /**
+   * Gets the first import equals declaration that matches a name, or undefined if it doesn't exist.
+   * @param name - Name of the import equals declaration.
+   */
+  getImportEqualsDeclaration(name: string): ImportEqualsDeclaration | undefined;
+  /**
+   * Gets the first import equals declaration that matches a condition, or undefined if it doesn't exist.
+   * @param condition - Condition to get the import equals declaration by.
+   */
+  getImportEqualsDeclaration(condition: (declaration: ImportEqualsDeclaration) => boolean): ImportEqualsDeclaration | undefined;
+  /**
+   * Gets the first import equals declaration that matches a name, or throws if it doesn't exist.
+   * @param name - Name of the import equals declaration.
+   * @param message - Optional error message.
+   */
+  getImportEqualsDeclarationOrThrow(name: string, message?: string | (() => string)): ImportEqualsDeclaration;
+  /**
+   * Gets the first import equals declaration that matches a condition, or throws if it doesn't exist.
+   * @param condition - Condition to get the import equals declaration by.
+   * @param message - Optional error message.
+   */
+  getImportEqualsDeclarationOrThrow(condition: (declaration: ImportEqualsDeclaration) => boolean, message?: string | (() => string)): ImportEqualsDeclaration;
+  /** Gets the module's import equals declarations. */
+  getImportEqualsDeclarations(): ImportEqualsDeclaration[];
+  /**
    * Add export declarations.
    * @param structure - Structure that represents the export.
    */
@@ -1715,6 +1852,13 @@ export interface ImportAttributeNamedNode extends ImportAttributeNamedNodeSpecif
 
 type ImportAttributeNamedNodeExtensionType = NamedNodeBaseExtensionType<ts.ImportAttributeName>;
 export type ImportAttributeNamedNodeSpecific = NamedNodeSpecificBase<AssertionKey>;
+export declare function MemberNamedNode<T extends Constructor<MemberNamedNodeExtensionType>>(Base: T): Constructor<MemberNamedNode> & T;
+
+export interface MemberNamedNode extends MemberNamedNodeSpecific, ReferenceFindableNode, RenameableNode {
+}
+
+type MemberNamedNodeExtensionType = NamedNodeBaseExtensionType<ts.MemberName>;
+export type MemberNamedNodeSpecific = NamedNodeSpecificBase<MemberName>;
 export declare function ModuleNamedNode<T extends Constructor<ModuleNamedNodeExtensionType>>(Base: T): Constructor<ModuleNamedNode> & T;
 
 export interface ModuleNamedNode extends ModuleNamedNodeSpecific, ReferenceFindableNode, RenameableNode {
@@ -1751,7 +1895,7 @@ export interface NamedNode extends NamedNodeSpecific, ReferenceFindableNode, Ren
 
 type NamedNodeExtensionType = NamedNodeBaseExtensionType<ts.Identifier>;
 export type NamedNodeSpecific = NamedNodeSpecificBase<Identifier>;
-export declare function NamedNodeBase<TCompilerNode extends ts.Node, U extends Constructor<NamedNodeBaseExtensionType<TCompilerNode>>>(Base: U): Constructor<NamedNodeSpecificBase<CompilerNodeToWrappedType<TCompilerNode>>> & U;
+export declare function NamedNodeBase<TCompilerNode extends ts.Node, U extends Constructor<NamedNodeBaseExtensionType<TCompilerNode>>>(Base: U, formatName?: (node: Node, name: string) => string): Constructor<NamedNodeSpecificBase<CompilerNodeToWrappedType<TCompilerNode>>> & U;
 
 export interface NamedNodeSpecificBase<TNode extends Node> {
   /** Gets the name node. */
@@ -2464,13 +2608,63 @@ type UnwrappableNodeExtensionType = Node;
 export declare class ArrayBindingPattern extends Node<ts.ArrayBindingPattern> {
   /** Gets the array binding pattern's elements. */
   getElements(): BindingElement[];
+  /**
+   * Adds an element to the array binding pattern.
+   *
+   * Pass an empty string (`""`) to add an omitted element (hole).
+   * @param structureOrText - Structure, text, or writer function to add as an element.
+   * @param options - Options.
+   */
+  addElement(structureOrText: OptionalKind<BindingElementStructure> | string | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): BindingElement;
+  /**
+   * Adds elements to the array binding pattern.
+   * @param structuresOrTexts - Structures, texts, or writer function to add as elements.
+   * @param options - Options.
+   */
+  addElements(structuresOrTexts: ReadonlyArray<OptionalKind<BindingElementStructure> | string | WriterFunction> | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): BindingElement[];
+  /**
+   * Inserts an element into the array binding pattern.
+   *
+   * Pass an empty string (`""`) to insert an omitted element (hole).
+   * @param index - Child index to insert at.
+   * @param structureOrText - Structure, text, or writer function to insert as an element.
+   * @param options - Options.
+   */
+  insertElement(index: number, structureOrText: OptionalKind<BindingElementStructure> | string | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): BindingElement;
+  /**
+   * Inserts elements into the array binding pattern.
+   * @param index - Child index to insert at.
+   * @param structuresOrTexts - Structures, texts, or writer function to insert as elements.
+   * @param options - Options.
+   */
+  insertElements(index: number, structuresOrTexts: ReadonlyArray<OptionalKind<BindingElementStructure> | string | WriterFunction> | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): BindingElement[];
+  /**
+   * Removes an element from the array binding pattern.
+   * @param index - Index to remove from.
+   */
+  removeElement(index: number): this;
+  /**
+   * Removes an element from the array binding pattern.
+   * @param element - Element to remove.
+   */
+  removeElement(element: BindingElement): this;
+  /** Gets the indentation level of the current node. */
+  getIndentationLevel(): number;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.ArrayBindingPattern>;
   /** @inheritdoc **/
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ArrayBindingPattern>>;
 }
 
-declare const BindingElementBase: Constructor<DotDotDotTokenableNode> & Constructor<InitializerExpressionableNode> & Constructor<BindingNamedNode> & typeof Node;
+declare const BindingElementBase: Constructor<ChildOrderableNode> & Constructor<DotDotDotTokenableNode> & Constructor<InitializerExpressionableNode> & Constructor<BindingNamedNode> & typeof Node;
 
 export declare class BindingElement extends BindingElementBase<ts.BindingElement> {
   #private;
@@ -2509,8 +2703,34 @@ export declare class BindingElement extends BindingElementBase<ts.BindingElement
    * For example in `const { a: b } = { a: 5 }`, `a` would be the property name.
    */
   getPropertyNameNode(): PropertyName | undefined;
+  /**
+   * Sets the property name.
+   * @param propertyName - Property name to set. Removes the property name if empty or whitespace.
+   */
+  setPropertyName(propertyName: string): this;
+  /** Removes the property name. */
+  removePropertyName(): this;
+  /**
+   * Sets the initializer.
+   * @param textOrWriterFunction - Text or writer function to set for the initializer.
+   */
+  setInitializer(textOrWriterFunction: string | WriterFunction): this;
+  /** Gets if this is a rest binding element (ex. `...rest`). */
+  isRest(): boolean;
+  /**
+   * Sets if this is a rest binding element.
+   * @param value - Whether this should be a rest binding element.
+   */
+  setIsRest(value: boolean): this;
   /** Removes this binding element. */
   remove(): void;
+  /**
+   * Sets the node from a structure.
+   * @param structure - Structure to set the node with.
+   */
+  set(structure: Partial<BindingElementStructure>): this;
+  /** Gets the structure equivalent to this node. */
+  getStructure(): BindingElementStructure;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.BindingElement>;
   /** @inheritdoc **/
@@ -2518,8 +2738,66 @@ export declare class BindingElement extends BindingElementBase<ts.BindingElement
 }
 
 export declare class ObjectBindingPattern extends Node<ts.ObjectBindingPattern> {
+  /**
+   * Gets an element by name or returns undefined if it doesn't exist.
+   * @param name - Name of the binding element.
+   */
+  getElement(name: string): BindingElement | undefined;
+  /**
+   * Gets an element by a find function or returns undefined if it doesn't exist.
+   * @param findFunction - Function to use to find the binding element.
+   */
+  getElement(findFunction: (element: BindingElement) => boolean): BindingElement | undefined;
+  /**
+   * Gets an element by name or throws if it doesn't exist.
+   * @param name - Name of the binding element.
+   * @param message - Optional error message.
+   */
+  getElementOrThrow(name: string, message?: string | (() => string)): BindingElement;
+  /**
+   * Gets an element by a find function or throws if it doesn't exist.
+   * @param findFunction - Function to use to find the binding element.
+   * @param message - Optional error message.
+   */
+  getElementOrThrow(findFunction: (element: BindingElement) => boolean, message?: string | (() => string)): BindingElement;
   /** Gets the object binding pattern's elements. */
   getElements(): BindingElement[];
+  /**
+   * Adds an element to the object binding pattern.
+   * @param structureOrText - Structure, text, or writer function to add as an element.
+   * @param options - Options.
+   */
+  addElement(structureOrText: OptionalKind<BindingElementStructure> | string | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): BindingElement;
+  /**
+   * Adds elements to the object binding pattern.
+   * @param structuresOrTexts - Structures, texts, or writer function to add as elements.
+   * @param options - Options.
+   */
+  addElements(structuresOrTexts: ReadonlyArray<OptionalKind<BindingElementStructure> | string | WriterFunction> | string | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): BindingElement[];
+  /**
+   * Inserts an element into the object binding pattern.
+   * @param index - Child index to insert at.
+   * @param structureOrText - Structure, text, or writer function to insert as an element.
+   * @param options - Options.
+   */
+  insertElement(index: number, structureOrText: OptionalKind<BindingElementStructure> | string | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): BindingElement;
+  /**
+   * Inserts elements into the object binding pattern.
+   * @param index - Child index to insert at.
+   * @param structuresOrTexts - Structures, texts, or writer function to insert as elements.
+   * @param options - Options.
+   */
+  insertElements(index: number, structuresOrTexts: ReadonlyArray<OptionalKind<BindingElementStructure> | string | WriterFunction> | string | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): BindingElement[];
+  /** Gets the indentation level of the current node. */
+  getIndentationLevel(): number;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.ObjectBindingPattern>;
   /** @inheritdoc **/
@@ -3094,7 +3372,9 @@ export declare class ClassStaticBlockDeclaration extends ClassStaticBlockDeclara
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ClassStaticBlockDeclaration>>;
 }
 
-export declare class CommentClassElement extends ClassElement<CompilerCommentClassElement> {
+declare const CommentClassElementBase: Constructor<ChildOrderableNode> & typeof ClassElement;
+
+export declare class CommentClassElement extends CommentClassElementBase<CompilerCommentClassElement> {
 }
 
 declare const ConstructorDeclarationBase: Constructor<ReferenceFindableNode> & Constructor<ChildOrderableNode> & Constructor<TextInsertableNode> & Constructor<OverloadableNode> & Constructor<ScopedNode> & Constructor<FunctionLikeDeclaration> & Constructor<BodyableNode> & typeof ClassElement;
@@ -3136,7 +3416,7 @@ export declare class ConstructorDeclaration extends ConstructorDeclarationBase<t
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ConstructorDeclaration>>;
 }
 
-declare const GetAccessorDeclarationBase: Constructor<ChildOrderableNode> & Constructor<TextInsertableNode> & Constructor<DecoratableNode> & Constructor<AbstractableNode> & Constructor<ScopedNode> & Constructor<StaticableNode> & Constructor<FunctionLikeDeclaration> & Constructor<BodyableNode> & Constructor<PropertyNamedNode> & typeof ClassElement;
+declare const GetAccessorDeclarationBase: Constructor<ChildOrderableNode> & Constructor<TextInsertableNode> & Constructor<OverrideableNode> & Constructor<DecoratableNode> & Constructor<AbstractableNode> & Constructor<ScopedNode> & Constructor<StaticableNode> & Constructor<FunctionLikeDeclaration> & Constructor<BodyableNode> & Constructor<PropertyNamedNode> & typeof ClassElement;
 
 export declare class GetAccessorDeclaration extends GetAccessorDeclarationBase<ts.GetAccessorDeclaration> {
   /**
@@ -3215,7 +3495,7 @@ export declare class PropertyDeclaration extends PropertyDeclarationBase<ts.Prop
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.PropertyDeclaration>>;
 }
 
-declare const SetAccessorDeclarationBase: Constructor<ChildOrderableNode> & Constructor<TextInsertableNode> & Constructor<DecoratableNode> & Constructor<AbstractableNode> & Constructor<ScopedNode> & Constructor<StaticableNode> & Constructor<FunctionLikeDeclaration> & Constructor<BodyableNode> & Constructor<PropertyNamedNode> & typeof ClassElement;
+declare const SetAccessorDeclarationBase: Constructor<ChildOrderableNode> & Constructor<TextInsertableNode> & Constructor<OverrideableNode> & Constructor<DecoratableNode> & Constructor<AbstractableNode> & Constructor<ScopedNode> & Constructor<StaticableNode> & Constructor<FunctionLikeDeclaration> & Constructor<BodyableNode> & Constructor<PropertyNamedNode> & typeof ClassElement;
 
 export declare class SetAccessorDeclaration extends SetAccessorDeclarationBase<ts.SetAccessorDeclaration> {
   /**
@@ -3293,8 +3573,46 @@ export declare class CompilerCommentObjectLiteralElement extends CompilerComment
 export declare class CompilerCommentEnumMember extends CompilerCommentNode implements ts.Node {
 }
 
+export interface ForEachDescendantTraversalControl {
+  /** Stops traversal. */
+  stop(): void;
+  /**
+   * Skips traversal of the current node's descendants.
+   * @remarks Has no effect when traversing in post-order because descendants are visited before the current node.
+   */
+  skip(): void;
+  /**
+   * Skips traversal of the current node, siblings, and all their descendants.
+   * @remarks In post-order, skips remaining siblings and their descendants and continues to the parent node.
+   */
+  up(): void;
+}
+
+/** Sentinel returned by `TransformTraversalControl#remove()` to remove the current node during `Node#transform()`. */
+export interface TransformRemoveResult {
+  readonly _transformRemoveResultBrand: undefined;
+}
+
+export interface TransformTraversalControl {
+  /** Factory to create nodes with. */
+  factory: ts.NodeFactory;
+  /** Transformation context. */
+  context: ts.TransformationContext;
+  /**
+   * The node currently being transformed.
+   * @remarks Use the result of `.visitChildren()` instead before transforming if visiting the children.
+   */
+  currentNode: ts.Node;
+  /** Visits the children of the current node and returns a new node for the current node. */
+  visitChildren(): ts.Node;
+  /** Returns a sentinel indicating that the current node should be removed. */
+  remove(): TransformRemoveResult;
+}
+
 export type NodePropertyToWrappedType<NodeType extends ts.Node, KeyName extends keyof NodeType, NonNullableNodeType = NonNullable<NodeType[KeyName]>> = NodeType[KeyName] extends ts.NodeArray<infer ArrayNodeTypeForNullable> | undefined ? CompilerNodeToWrappedType<ArrayNodeTypeForNullable>[] | undefined : NodeType[KeyName] extends ts.NodeArray<infer ArrayNodeType> ? CompilerNodeToWrappedType<ArrayNodeType>[] : NodeType[KeyName] extends ts.Node ? CompilerNodeToWrappedType<NodeType[KeyName]> : NonNullableNodeType extends ts.Node ? CompilerNodeToWrappedType<NonNullableNodeType> | undefined : NodeType[KeyName];
 export type NodeParentType<NodeType extends ts.Node> = NodeType extends ts.SourceFile ? undefined : ts.Node extends NodeType ? CompilerNodeToWrappedType<NodeType["parent"]> | undefined : CompilerNodeToWrappedType<NodeType["parent"]>;
+/** Compiler transformer factory accepted by `Node#transform()`. */
+export type NodeTransformerFactory<NodeType extends ts.Node = ts.Node> = ((context: ts.TransformationContext) => (node: NodeType) => ts.Node) | ([NodeType] extends [ts.SourceFile] ? ts.CustomTransformerFactory : never);
 
 export declare class Node<NodeType extends ts.Node = ts.Node> {
   #private;
@@ -3480,6 +3798,8 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isJSDocVariadicType: (node: Node | undefined) => node is JSDocVariadicType;
   /** Gets if the node is a JsxAttribute. */
   static readonly isJsxAttribute: (node: Node | undefined) => node is JsxAttribute;
+  /** Gets if the node is a JsxAttributes. */
+  static readonly isJsxAttributes: (node: Node | undefined) => node is Node<ts.JsxAttributes>;
   /** Gets if the node is a JsxClosingElement. */
   static readonly isJsxClosingElement: (node: Node | undefined) => node is JsxClosingElement;
   /** Gets if the node is a JsxClosingFragment. */
@@ -3510,6 +3830,8 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isMethodDeclaration: (node: Node | undefined) => node is MethodDeclaration;
   /** Gets if the node is a MethodSignature. */
   static readonly isMethodSignature: (node: Node | undefined) => node is MethodSignature;
+  /** Gets if the node is a MissingDeclaration. */
+  static readonly isMissingDeclaration: (node: Node | undefined) => node is Node<ts.MissingDeclaration>;
   /** Gets if the node is a ModuleBlock. */
   static readonly isModuleBlock: (node: Node | undefined) => node is ModuleBlock;
   /** Gets if the node is a ModuleDeclaration. */
@@ -3522,6 +3844,8 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isNamedTupleMember: (node: Node | undefined) => node is NamedTupleMember;
   /** Gets if the node is a NamespaceExport. */
   static readonly isNamespaceExport: (node: Node | undefined) => node is NamespaceExport;
+  /** Gets if the node is a NamespaceExportDeclaration. */
+  static readonly isNamespaceExportDeclaration: (node: Node | undefined) => node is NamespaceExportDeclaration;
   /** Gets if the node is a NamespaceImport. */
   static readonly isNamespaceImport: (node: Node | undefined) => node is NamespaceImport;
   /** Gets if the node is a NeverKeyword. */
@@ -3534,6 +3858,8 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isNoSubstitutionTemplateLiteral: (node: Node | undefined) => node is NoSubstitutionTemplateLiteral;
   /** Gets if the node is a NotEmittedStatement. */
   static readonly isNotEmittedStatement: (node: Node | undefined) => node is NotEmittedStatement;
+  /** Gets if the node is a NotEmittedTypeElement. */
+  static readonly isNotEmittedTypeElement: (node: Node | undefined) => node is TypeElement<ts.NotEmittedTypeElement>;
   /** Gets if the node is a NumberKeyword. */
   static readonly isNumberKeyword: (node: Node | undefined) => node is Expression;
   /** Gets if the node is a NumericLiteral. */
@@ -3572,6 +3898,8 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isReturnStatement: (node: Node | undefined) => node is ReturnStatement;
   /** Gets if the node is a SatisfiesExpression. */
   static readonly isSatisfiesExpression: (node: Node | undefined) => node is SatisfiesExpression;
+  /** Gets if the node is a SemicolonClassElement. */
+  static readonly isSemicolonClassElement: (node: Node | undefined) => node is ClassElement<ts.SemicolonClassElement>;
   /** Gets if the node is a SemicolonToken. */
   static readonly isSemicolonToken: (node: Node | undefined) => node is Node<ts.Token<SyntaxKind.SemicolonToken>>;
   /** Gets if the node is a ShorthandPropertyAssignment. */
@@ -3592,12 +3920,16 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isSymbolKeyword: (node: Node | undefined) => node is Expression;
   /** Gets if the node is a SyntaxList. */
   static readonly isSyntaxList: (node: Node | undefined) => node is SyntaxList;
+  /** Gets if the node is a SyntheticExpression. */
+  static readonly isSyntheticExpression: (node: Node | undefined) => node is Expression<ts.SyntheticExpression>;
   /** Gets if the node is a TaggedTemplateExpression. */
   static readonly isTaggedTemplateExpression: (node: Node | undefined) => node is TaggedTemplateExpression;
   /** Gets if the node is a TemplateExpression. */
   static readonly isTemplateExpression: (node: Node | undefined) => node is TemplateExpression;
   /** Gets if the node is a TemplateHead. */
   static readonly isTemplateHead: (node: Node | undefined) => node is TemplateHead;
+  /** Gets if the node is a TemplateLiteralTypeSpan. */
+  static readonly isTemplateLiteralTypeSpan: (node: Node | undefined) => node is TemplateLiteralTypeSpan;
   /** Gets if the node is a TemplateMiddle. */
   static readonly isTemplateMiddle: (node: Node | undefined) => node is TemplateMiddle;
   /** Gets if the node is a TemplateSpan. */
@@ -3855,14 +4187,35 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
    * @param cbNodeArray - Callback invoked for each array of nodes.
    */
   forEachDescendant<T>(cbNode: (node: Node, traversal: ForEachDescendantTraversalControl) => T | undefined, cbNodeArray?: (nodes: Node[], traversal: ForEachDescendantTraversalControl) => T | undefined): T | undefined;
+  /**
+   * Invokes the `cbNode` callback for each descendant and the `cbNodeArray` for every array of nodes stored in properties of the node and descendant nodes
+   * in the specified tree order.
+   * If `cbNodeArray` is not defined, then it will pass every element of the array to `cbNode`.
+   *
+   * @returns The first truthy value returned by a callback.
+   * @remarks There exists a `traversal` object on the second parameter that allows various control of iteration.
+   * @param order - Order to traverse the tree.
+   * @param cbNode - Callback invoked for each descendant.
+   * @param cbNodeArray - Callback invoked for each array of nodes.
+   */
+  forEachDescendant<T>(order: TreeOrder, cbNode: (node: Node, traversal: ForEachDescendantTraversalControl) => T | undefined, cbNodeArray?: (nodes: Node[], traversal: ForEachDescendantTraversalControl) => T | undefined): T | undefined;
   /** Gets the child nodes passed to the delegate of `node.forEachChild(child => {})` as an array. */
   forEachChildAsArray(): Node<ts.Node>[];
-  /** Gets the descendant nodes passed to the delegate of `node.forEachDescendant(descendant => {})` as an array. */
-  forEachDescendantAsArray(): Node<ts.Node>[];
-  /** Gets the node's descendants. */
-  getDescendants(): Node[];
-  /** Gets the node's descendant statements and any arrow function statement-like expressions (ex. returns the expression `5` in `() => 5`). */
-  getDescendantStatements(): (Statement | Expression)[];
+  /**
+   * Gets the descendant nodes passed to the delegate of `node.forEachDescendant(descendant => {})` as an array.
+   * @param order - Order to traverse the tree (defaults to `TreeOrder.Pre`).
+   */
+  forEachDescendantAsArray(order?: TreeOrder): Node<ts.Node>[];
+  /**
+   * Gets the node's descendants.
+   * @param order - Order to traverse the tree (defaults to `TreeOrder.Pre`).
+   */
+  getDescendants(order?: TreeOrder): Node[];
+  /**
+   * Gets the node's descendant statements and any arrow function statement-like expressions (ex. returns the expression `5` in `() => 5`).
+   * @param order - Order to traverse the tree (defaults to `TreeOrder.Pre`).
+   */
+  getDescendantStatements(order?: TreeOrder): (Statement | Expression)[];
   /** Gets the number of children the node has. */
   getChildCount(): number;
   /**
@@ -3987,7 +4340,11 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   getParentSyntaxListOrThrow(message?: string | (() => string)): SyntaxList;
   /** Gets the parent if it's a syntax list. */
   getParentSyntaxList(): SyntaxList | undefined;
-  /** Gets the child index of this node relative to the parent. */
+  /**
+   * Gets the child index of this node relative to the parent (including tokens such as commas).
+   *
+   * Note: For an insertion index that excludes separator tokens like commas, use `#getOrder` on child-orderable nodes instead.
+   */
   getChildIndex(): number;
   /** Gets the indentation level of the current node. */
   getIndentationLevel(): number;
@@ -4043,8 +4400,31 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
    */
   formatText(settings?: FormatCodeSettings): void;
   /**
+   * Transforms the node using TypeScript compiler transformer factories and returns
+   * the node that was transformed (experimental).
+   *
+   * WARNING: This will forget descendants of transformed nodes and potentially this node.
+   * @param transformers - Compiler transformer factories to apply in order.
+   * @example Applies a TypeScript `TransformerFactory` to a source file.
+   * ```ts
+   * const transformer: ts.TransformerFactory<ts.SourceFile> = context => sourceFile => {
+   *   const visitor: ts.Visitor = node => {
+   *     if (ts.isNumericLiteral(node))
+   *       return context.factory.createNumericLiteral((parseInt(node.text, 10) + 1).toString());
+   *     return ts.visitEachChild(node, visitor, context);
+   *   };
+   *   return ts.visitEachChild(sourceFile, visitor, context);
+   * };
+   * sourceFile.transform([transformer]);
+   * ```
+   */
+  transform(transformers: ReadonlyArray<NodeTransformerFactory<NodeType>>): Node;
+  /**
    * Transforms the node using the compiler api nodes and functions and returns
    * the node that was transformed (experimental).
+   *
+   * Return a `ts.Node` to replace the node, an array of `ts.Node` to splice multiple nodes,
+   * or `traversal.remove()` to remove the node.
    *
    * WARNING: This will forget descendants of transformed nodes and potentially this node.
    * @example Increments all the numeric literals in a source file.
@@ -4060,12 +4440,23 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
    * ```ts
    * const classDec = sourceFile.getClassOrThrow("MyClass");
    * classDec.transform(traversal => {
-   *   const node = traversal.currentNode as ts.ClassDeclaration;
-   *   return traversal.factory.updateClassDeclaration(node, undefined, traversal.factory.createIdentifier("MyUpdatedClass"), undefined, undefined, []);
+   *   const node = traversal.currentNode;
+   *   if (ts.isClassDeclaration(node))
+   *     return traversal.factory.updateClassDeclaration(node, undefined, traversal.factory.createIdentifier("MyUpdatedClass"), undefined, undefined, []);
+   *   return node;
+   * });
+   * ```
+   * @example Removes all debugger statements from a source file.
+   * ```ts
+   * sourceFile.transform(traversal => {
+   *   const node = traversal.visitChildren();
+   *   if (ts.isDebuggerStatement(node))
+   *     return traversal.remove();
+   *   return node;
    * });
    * ```
    */
-  transform(visitNode: (traversal: TransformTraversalControl) => ts.Node): Node;
+  transform(visitNode: (traversal: TransformTraversalControl) => ts.Node | readonly ts.Node[] | TransformRemoveResult): Node;
   /** Gets the leading comment ranges of the current node. */
   getLeadingCommentRanges(): CommentRange[];
   /** Gets the trailing comment ranges of the current node. */
@@ -4192,18 +4583,28 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   /**
    * Gets the descendants that match a specified syntax kind.
    * @param kind - Kind to check.
+   * @param order - Order to traverse the tree (defaults to `TreeOrder.Pre`).
    */
-  getDescendantsOfKind<TKind extends SyntaxKind>(kind: TKind): KindToNodeMappings[TKind][];
+  getDescendantsOfKind<TKind extends SyntaxKind>(kind: TKind, order?: TreeOrder): KindToNodeMappings[TKind][];
   /**
    * Gets the first descendant by syntax kind or throws.
    * @param kind - Syntax kind.
+   * @param order - Order to traverse the tree (defaults to `TreeOrder.Pre`).
+   * @param message - Optional error message.
+   */
+  getFirstDescendantByKindOrThrow<TKind extends SyntaxKind>(kind: TKind, order: TreeOrder | undefined, message?: string | (() => string)): KindToNodeMappings[TKind];
+  /**
+   * Gets the first descendant by syntax kind or throws.
+   * @param kind - Syntax kind.
+   * @param message - Optional error message.
    */
   getFirstDescendantByKindOrThrow<TKind extends SyntaxKind>(kind: TKind, message?: string | (() => string)): KindToNodeMappings[TKind];
   /**
    * Gets the first descendant by syntax kind.
    * @param kind - Syntax kind.
+   * @param order - Order to traverse the tree (defaults to `TreeOrder.Pre`).
    */
-  getFirstDescendantByKind<TKind extends SyntaxKind>(kind: TKind): KindToNodeMappings[TKind] | undefined;
+  getFirstDescendantByKind<TKind extends SyntaxKind>(kind: TKind, order?: TreeOrder): KindToNodeMappings[TKind] | undefined;
   /**
    * Gets if the node has an expression.
    * @param node - Node to check.
@@ -4395,6 +4796,8 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static isMappedTypeNode(node: Node | undefined): node is MappedTypeNode;
   /** Gets if the node is a MemberExpression. */
   static isMemberExpression(node: Node | undefined): node is MemberExpression;
+  /** Gets if the node is a MemberNamedNode. */
+  static isMemberNamed<T extends Node>(node: T | undefined): node is MemberNamedNode & MemberNamedNodeExtensionType & T;
   /** Gets if the node is a ModifierableNode. */
   static isModifierable<T extends Node>(node: T | undefined): node is ModifierableNode & ModifierableNodeExtensionType & T;
   /** Gets if the node is a ModuleChildableNode. */
@@ -4556,31 +4959,19 @@ export declare class TextRange<TRange extends ts.TextRange = ts.TextRange> {
   wasForgotten(): boolean;
 }
 
-export interface ForEachDescendantTraversalControl {
-  /** Stops traversal. */
-  stop(): void;
-  /** Skips traversal of the current node's descendants. */
-  skip(): void;
-  /** Skips traversal of the current node, siblings, and all their descendants. */
-  up(): void;
-}
-
-export interface TransformTraversalControl {
-  /** Factory to create nodes with. */
-  factory: ts.NodeFactory;
-  /**
-   * The node currently being transformed.
-   * @remarks Use the result of `.visitChildren()` instead before transforming if visiting the children.
-   */
-  currentNode: ts.Node;
-  /** Visits the children of the current node and returns a new node for the current node. */
-  visitChildren(): ts.Node;
+/** Order to traverse a tree. */
+export declare enum TreeOrder {
+  /** Visits a node before its descendants (parent before children). */
+  Pre = "pre",
+  /** Visits a node after its descendants (children before parent). */
+  Post = "post"
 }
 
 export type CompilerNodeToWrappedType<T extends ts.Node> = T extends ts.ObjectDestructuringAssignment ? ObjectDestructuringAssignment : T extends ts.ArrayDestructuringAssignment ? ArrayDestructuringAssignment : T extends ts.SuperElementAccessExpression ? SuperElementAccessExpression : T extends ts.SuperPropertyAccessExpression ? SuperPropertyAccessExpression : T extends ts.AssignmentExpression<infer U> ? AssignmentExpression<ts.AssignmentExpression<U>> : T["kind"] extends keyof ImplementedKindToNodeMappings ? ImplementedKindToNodeMappings[T["kind"]] : T extends ts.SyntaxList ? SyntaxList : T extends ts.JSDocTypeExpression ? JSDocTypeExpression : T extends ts.JSDocType ? JSDocType : T extends ts.TypeNode ? TypeNode : T extends ts.NodeWithTypeArguments ? NodeWithTypeArguments : T extends ts.JSDocTag ? JSDocTag : T extends ts.LiteralExpression ? LiteralExpression : T extends ts.PrimaryExpression ? PrimaryExpression : T extends ts.MemberExpression ? MemberExpression : T extends ts.LeftHandSideExpression ? LeftHandSideExpression : T extends ts.UpdateExpression ? UpdateExpression : T extends ts.UnaryExpression ? UnaryExpression : T extends ts.Expression ? Expression : T extends ts.IterationStatement ? IterationStatement : T extends CompilerCommentStatement ? CommentStatement : T extends CompilerCommentClassElement ? CommentClassElement : T extends CompilerCommentTypeElement ? CommentTypeElement : T extends CompilerCommentObjectLiteralElement ? CommentObjectLiteralElement : T extends CompilerCommentEnumMember ? CommentEnumMember : T extends ts.TypeElement ? TypeElement : T extends ts.Statement ? Statement : T extends ts.ClassElement ? ClassElement : T extends ts.ObjectLiteralElement ? ObjectLiteralElement : Node<T>;
 declare const DecoratorBase: Constructor<LeftHandSideExpressionedNode> & typeof Node;
 
 export declare class Decorator extends DecoratorBase<ts.Decorator> {
+  #private;
   private _getInnerExpression;
   /** Gets the decorator name. */
   getName(): string;
@@ -4695,6 +5086,8 @@ export interface JSDocPropertyLikeTag {
   getNameNode(): EntityName;
   /** Checks if the JS doc property like tag is bracketed. */
   isBracketed(): boolean;
+  /** Checks if the property name came before the type. */
+  isNameFirst(): boolean;
 }
 
 type JSDocPropertyLikeTagExtensionType = Node<ts.JSDocPropertyLikeTag> & JSDocTag;
@@ -4726,12 +5119,34 @@ declare const JSDocBase: typeof Node;
 export declare class JSDoc extends JSDocBase<ts.JSDoc> {
   /** Gets if this JS doc spans multiple lines. */
   isMultiLine(): boolean;
+  /**
+   * Gets a tag by tag name or returns undefined if it doesn't exist.
+   * @param tagName - Name of the tag (ex. `"param"` for `&#64;param`).
+   */
+  getTag(tagName: string): JSDocTag | undefined;
+  /**
+   * Gets a tag by a find function or returns undefined if it doesn't exist.
+   * @param findFunction - Function to use to find the tag.
+   */
+  getTag(findFunction: (tag: JSDocTag) => boolean): JSDocTag | undefined;
+  /**
+   * Gets a tag by tag name or throws if it doesn't exist.
+   * @param tagName - Name of the tag (ex. `"param"` for `&#64;param`).
+   * @param message - Optional error message.
+   */
+  getTagOrThrow(tagName: string, message?: string | (() => string)): JSDocTag;
+  /**
+   * Gets a tag by a find function or throws if it doesn't exist.
+   * @param findFunction - Function to use to find the tag.
+   * @param message - Optional error message.
+   */
+  getTagOrThrow(findFunction: (tag: JSDocTag) => boolean, message?: string | (() => string)): JSDocTag;
   /** Gets the tags of the JSDoc. */
   getTags(): JSDocTag[];
   /** Gets the JSDoc's text without the surrounding slashes and stars. */
   getInnerText(): string;
   /** Gets the comment property. Use `#getCommentText()` to get the text of the JS doc comment if necessary. */
-  getComment(): string | (JSDocText | JSDocLink | JSDocLinkCode | JSDocLinkPlain | undefined)[] | undefined;
+  getComment(): string | (JSDocText | JSDocLink | JSDocLinkCode | JSDocLinkPlain)[] | undefined;
   /** Gets the text of the JS doc comment. */
   getCommentText(): string | undefined;
   /**
@@ -4791,6 +5206,8 @@ export declare class JSDocAllType extends JSDocType<ts.JSDocAllType> {
 
 /** JS doc augments tag node. */
 export declare class JSDocAugmentsTag extends JSDocTag<ts.JSDocAugmentsTag> {
+  /** Gets the class expression with type arguments of the JS doc augments tag. */
+  getClass(): TypeReferenceNode;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocAugmentsTag>;
   /** @inheritdoc **/
@@ -4799,6 +5216,24 @@ export declare class JSDocAugmentsTag extends JSDocTag<ts.JSDocAugmentsTag> {
 
 /** JS doc callback tag node. */
 export declare class JSDocCallbackTag extends JSDocTag<ts.JSDocCallbackTag> {
+  /** Gets the name of the JS doc callback tag if it exists. */
+  getName(): string | undefined;
+  /** Gets the name of the JS doc callback tag or throws if it doesn't exist. */
+  getNameOrThrow(message?: string | (() => string)): string;
+  /** Gets the name node of the JS doc callback tag if it exists. */
+  getNameNode(): Identifier | undefined;
+  /** Gets the name node of the JS doc callback tag or throws if it doesn't exist. */
+  getNameNodeOrThrow(message?: string | (() => string)): Identifier;
+  /** Gets the full name of the JS doc callback tag if it exists. */
+  getFullName(): string | undefined;
+  /** Gets the full name of the JS doc callback tag or throws if it doesn't exist. */
+  getFullNameOrThrow(message?: string | (() => string)): string;
+  /** Gets the full name node of the JS doc callback tag if it exists. */
+  getFullNameNode(): Identifier | ModuleDeclaration | undefined;
+  /** Gets the full name node of the JS doc callback tag or throws if it doesn't exist. */
+  getFullNameNodeOrThrow(message?: string | (() => string)): Identifier | ModuleDeclaration;
+  /** Gets the type expression signature node of the JS doc callback tag. */
+  getTypeExpression(): JSDocSignature;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocCallbackTag>;
   /** @inheritdoc **/
@@ -4815,6 +5250,8 @@ export declare class JSDocDeprecatedTag extends JSDocTag<ts.JSDocDeprecatedTag> 
 
 /** JS doc implements tag node. */
 export declare class JSDocImplementsTag extends JSDocTag<ts.JSDocImplementsTag> {
+  /** Gets the class expression with type arguments of the JS doc implements tag. */
+  getClass(): TypeReferenceNode;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocImplementsTag>;
   /** @inheritdoc **/
@@ -4823,6 +5260,49 @@ export declare class JSDocImplementsTag extends JSDocTag<ts.JSDocImplementsTag> 
 
 /** JS doc import tag node. */
 export declare class JSDocImportTag extends JSDocTag<ts.JSDocImportTag> {
+  /** Gets the import clause or returns undefined if it doesn't exist. */
+  getImportClause(): ImportClause | undefined;
+  /** Gets the import clause or throws if it doesn't exist. */
+  getImportClauseOrThrow(message?: string | (() => string)): ImportClause;
+  /** Gets the default import or returns undefined if it doesn't exist. */
+  getDefaultImport(): Identifier | undefined;
+  /** Gets the default import or throws if it doesn't exist. */
+  getDefaultImportOrThrow(message?: string | (() => string)): Identifier;
+  /** Gets the namespace import identifier, if it exists. */
+  getNamespaceImport(): Identifier | undefined;
+  /** Gets the namespace import identifier or throws if it doesn't exist. */
+  getNamespaceImportOrThrow(message?: string | (() => string)): Identifier;
+  /** Gets the named imports. */
+  getNamedImports(): ImportSpecifier[];
+  /**
+   * Sets the module specifier.
+   * @param text - Text to set as the module specifier.
+   */
+  setModuleSpecifier(text: string): this;
+  /**
+   * Sets the module specifier.
+   * @param sourceFile - Source file to set the module specifier from.
+   */
+  setModuleSpecifier(sourceFile: SourceFile): this;
+  /**
+   * Sets the module specifier.
+   * @param textOrSourceFile - Text or source file to set the module specifier from.
+   */
+  setModuleSpecifier(textOrSourceFile: string | SourceFile): this;
+  /** Gets the module specifier. */
+  getModuleSpecifier(): StringLiteral;
+  /** Gets the module specifier string literal value. */
+  getModuleSpecifierValue(): string;
+  /** Gets the source file referenced in the module specifier or returns undefined if it can't find it. */
+  getModuleSpecifierSourceFile(): SourceFile | undefined;
+  /** Gets the source file referenced in the module specifier or throws if it can't find it. */
+  getModuleSpecifierSourceFileOrThrow(message?: string | (() => string)): SourceFile;
+  /** Gets if the module specifier starts with `./` or `../`. */
+  isModuleSpecifierRelative(): boolean;
+  /** Gets the import attributes or returns undefined if they don't exist. */
+  getAttributes(): ImportAttributes | undefined;
+  /** Gets the import attributes or throws if they don't exist. */
+  getAttributesOrThrow(message?: string | (() => string)): ImportAttributes;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocImportTag>;
   /** @inheritdoc **/
@@ -4831,6 +5311,16 @@ export declare class JSDocImportTag extends JSDocTag<ts.JSDocImportTag> {
 
 /** JS doc link node. */
 export declare class JSDocLink extends Node<ts.JSDocLink> {
+  /** Gets the name of the JS doc link if it exists. */
+  getName(): string | undefined;
+  /** Gets the name of the JS doc link or throws if it doesn't exist. */
+  getNameOrThrow(message?: string | (() => string)): string;
+  /** Gets the name node of the JS doc link if it exists. */
+  getNameNode(): Identifier | QualifiedName | undefined;
+  /** Gets the name node of the JS doc link or throws if it doesn't exist. */
+  getNameNodeOrThrow(message?: string | (() => string)): Identifier | QualifiedName;
+  /** Gets the link text following the target name. */
+  getLinkText(): string;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocLink>;
   /** @inheritdoc **/
@@ -4839,6 +5329,16 @@ export declare class JSDocLink extends Node<ts.JSDocLink> {
 
 /** JS doc link code node. */
 export declare class JSDocLinkCode extends Node<ts.JSDocLinkCode> {
+  /** Gets the name of the JS doc link code if it exists. */
+  getName(): string | undefined;
+  /** Gets the name of the JS doc link code or throws if it doesn't exist. */
+  getNameOrThrow(message?: string | (() => string)): string;
+  /** Gets the name node of the JS doc link code if it exists. */
+  getNameNode(): Identifier | QualifiedName | undefined;
+  /** Gets the name node of the JS doc link code or throws if it doesn't exist. */
+  getNameNodeOrThrow(message?: string | (() => string)): Identifier | QualifiedName;
+  /** Gets the link text following the target name. */
+  getLinkText(): string;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocLinkCode>;
   /** @inheritdoc **/
@@ -4847,6 +5347,16 @@ export declare class JSDocLinkCode extends Node<ts.JSDocLinkCode> {
 
 /** JS doc link plain node. */
 export declare class JSDocLinkPlain extends Node<ts.JSDocLinkPlain> {
+  /** Gets the name of the JS doc link plain if it exists. */
+  getName(): string | undefined;
+  /** Gets the name of the JS doc link plain or throws if it doesn't exist. */
+  getNameOrThrow(message?: string | (() => string)): string;
+  /** Gets the name node of the JS doc link plain if it exists. */
+  getNameNode(): Identifier | QualifiedName | undefined;
+  /** Gets the name node of the JS doc link plain or throws if it doesn't exist. */
+  getNameNodeOrThrow(message?: string | (() => string)): Identifier | QualifiedName;
+  /** Gets the link text following the target name. */
+  getLinkText(): string;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocLinkPlain>;
   /** @inheritdoc **/
@@ -4893,10 +5403,10 @@ export declare class JSDocOptionalType extends JSDocType<ts.JSDocOptionalType> {
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.JSDocOptionalType>>;
 }
 
-declare const JSDocOverloadTagBase: Constructor<JSDocTypeExpressionableTag> & typeof JSDocTag;
-
 /** JS doc overload tag. */
-export declare class JSDocOverloadTag extends JSDocOverloadTagBase<ts.JSDocOverloadTag> {
+export declare class JSDocOverloadTag extends JSDocTag<ts.JSDocOverloadTag> {
+  /** Gets the type expression signature node of the JS doc overload tag. */
+  getTypeExpression(): JSDocSignature;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocOverloadTag>;
   /** @inheritdoc **/
@@ -4983,10 +5493,12 @@ export declare class JSDocSatisfiesTag extends JSDocSatisfiesTagBase<ts.JSDocSat
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.JSDocSatisfiesTag>>;
 }
 
-declare const JSDocSeeTagBase: Constructor<JSDocTypeExpressionableTag> & typeof JSDocTag;
-
 /** JS doc "see" tag node. */
-export declare class JSDocSeeTag extends JSDocSeeTagBase<ts.JSDocSeeTag> {
+export declare class JSDocSeeTag extends JSDocTag<ts.JSDocSeeTag> {
+  /** Gets the name reference of the JS doc "see" tag if it exists. */
+  getNameReference(): JSDocNameReference | undefined;
+  /** Gets the name reference of the JS doc "see" tag or throws if it doesn't exist. */
+  getNameReferenceOrThrow(message?: string | (() => string)): JSDocNameReference;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocSeeTag>;
   /** @inheritdoc **/
@@ -4995,8 +5507,21 @@ export declare class JSDocSeeTag extends JSDocSeeTagBase<ts.JSDocSeeTag> {
 
 /** JS doc signature node. */
 export declare class JSDocSignature extends JSDocType<ts.JSDocSignature> {
-  /** Gets the type node of the JS doc signature. */
+  /** Gets the return tag of the JS doc signature if it exists. */
+  getReturnTag(): JSDocReturnTag | undefined;
+  /**
+   * Gets the return tag of the JS doc signature or throws if it doesn't exist.
+   * @param message - Optional error message.
+   */
+  getReturnTagOrThrow(message?: string | (() => string)): JSDocReturnTag;
+  /** Gets the type node of the JS doc signature if it exists. */
   getTypeNode(): JSDocReturnTag | undefined;
+  /** Gets the type node of the JS doc signature or throws if it doesn't exist. */
+  getTypeNodeOrThrow(message?: string | (() => string)): JSDocReturnTag;
+  /** Gets the type parameters of the JS doc signature. */
+  getTypeParameters(): JSDocTemplateTag[];
+  /** Gets the parameters of the JS doc signature. */
+  getParameters(): (JSDocParameterTag | JSDocThisTag)[];
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocSignature>;
   /** @inheritdoc **/
@@ -5019,7 +5544,7 @@ export declare class JSDocTag<NodeType extends ts.JSDocTag = ts.JSDocTag> extend
    */
   setTagName(tagName: string): Node<ts.Node>;
   /** Gets the tag's comment property. Use `#getCommentText()` to get the text of the JS doc tag comment if necessary. */
-  getComment(): string | (JSDocText | JSDocLink | JSDocLinkCode | JSDocLinkPlain | undefined)[] | undefined;
+  getComment(): string | (JSDocText | JSDocLink | JSDocLinkCode | JSDocLinkPlain)[] | undefined;
   /** Gets the text of the JS doc tag comment (ex. `"Some description."` for `&#64;param value Some description.`). */
   getCommentText(): string | undefined;
   /** Removes the JS doc comment. */
@@ -5064,6 +5589,8 @@ export declare class JSDocTemplateTag extends JSDocTemplateTagBase<ts.JSDocTempl
 
 /** JS doc text node. */
 export declare class JSDocText extends Node<ts.JSDocText> {
+  /** Gets the text of the JS doc text node. */
+  getCommentText(): string;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocText>;
   /** @inheritdoc **/
@@ -5096,6 +5623,26 @@ export declare class JSDocType<T extends ts.JSDocType = ts.JSDocType> extends Ty
 
 /** JS doc type def tag node. */
 export declare class JSDocTypedefTag extends JSDocTag<ts.JSDocTypedefTag> {
+  /** Gets the name of the JS doc typedef tag if it exists. */
+  getName(): string | undefined;
+  /** Gets the name of the JS doc typedef tag or throws if it doesn't exist. */
+  getNameOrThrow(message?: string | (() => string)): string;
+  /** Gets the name node of the JS doc typedef tag if it exists. */
+  getNameNode(): Identifier | undefined;
+  /** Gets the name node of the JS doc typedef tag or throws if it doesn't exist. */
+  getNameNodeOrThrow(message?: string | (() => string)): Identifier;
+  /** Gets the full name of the JS doc typedef tag if it exists. */
+  getFullName(): string | undefined;
+  /** Gets the full name of the JS doc typedef tag or throws if it doesn't exist. */
+  getFullNameOrThrow(message?: string | (() => string)): string;
+  /** Gets the full name node of the JS doc typedef tag if it exists. */
+  getFullNameNode(): Identifier | ModuleDeclaration | undefined;
+  /** Gets the full name node of the JS doc typedef tag or throws if it doesn't exist. */
+  getFullNameNodeOrThrow(message?: string | (() => string)): Identifier | ModuleDeclaration;
+  /** Gets the type expression or type literal node of the JS doc typedef tag if it exists. */
+  getTypeExpression(): JSDocTypeExpression | JSDocTypeLiteral | undefined;
+  /** Gets the type expression or type literal node of the JS doc typedef tag or throws if it doesn't exist. */
+  getTypeExpressionOrThrow(message?: string | (() => string)): JSDocTypeExpression | JSDocTypeLiteral;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocTypedefTag>;
   /** @inheritdoc **/
@@ -5116,18 +5663,42 @@ export declare class JSDocTypeExpression extends TypeNode<ts.JSDocTypeExpression
 export declare class JSDocTypeLiteral extends JSDocType<ts.JSDocTypeLiteral> {
   /** Gets if it's an array type. */
   isArrayType(): boolean;
+  /**
+   * Gets a JS doc property tag by name or returns undefined if it doesn't exist.
+   * @param name - Name of the property tag.
+   */
+  getPropertyTag(name: string): JSDocPropertyTag | JSDocParameterTag | undefined;
+  /**
+   * Gets a JS doc property tag by a find function or returns undefined if it doesn't exist.
+   * @param findFunction - Function to use to find the property tag.
+   */
+  getPropertyTag(findFunction: (tag: JSDocPropertyTag | JSDocParameterTag) => boolean): JSDocPropertyTag | JSDocParameterTag | undefined;
+  /**
+   * Gets a JS doc property tag by name or throws if it doesn't exist.
+   * @param name - Name of the property tag.
+   * @param message - Optional error message.
+   */
+  getPropertyTagOrThrow(name: string, message?: string | (() => string)): JSDocPropertyTag | JSDocParameterTag;
+  /**
+   * Gets a JS doc property tag by a find function or throws if it doesn't exist.
+   * @param findFunction - Function to use to find the property tag.
+   * @param message - Optional error message.
+   */
+  getPropertyTagOrThrow(findFunction: (tag: JSDocPropertyTag | JSDocParameterTag) => boolean, message?: string | (() => string)): JSDocPropertyTag | JSDocParameterTag;
   /** Gets the JS doc property tags if they exist. */
-  getPropertyTags(): JSDocTag<ts.JSDocTagBase>[] | undefined;
+  getPropertyTags(): (JSDocParameterTag | JSDocPropertyTag)[] | undefined;
+  /** Gets the JS doc property tags or throws if they don't exist. */
+  getPropertyTagsOrThrow(message?: string | (() => string)): (JSDocParameterTag | JSDocPropertyTag)[];
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocTypeLiteral>;
   /** @inheritdoc **/
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.JSDocTypeLiteral>>;
 }
 
+declare const JSDocTypeTagBase: Constructor<JSDocTypeExpressionableTag> & typeof JSDocTag;
+
 /** JS doc type tag node. */
-export declare class JSDocTypeTag extends JSDocTag<ts.JSDocTypeTag> {
-  /** Gets the type expression node of the JS doc property type tag. */
-  getTypeExpression(): JSDocTypeExpression | undefined;
+export declare class JSDocTypeTag extends JSDocTypeTagBase<ts.JSDocTypeTag> {
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocTypeTag>;
   /** @inheritdoc **/
@@ -5152,7 +5723,9 @@ export declare class JSDocVariadicType extends JSDocType<ts.JSDocVariadicType> {
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.JSDocVariadicType>>;
 }
 
-export declare class CommentEnumMember extends Node<CompilerCommentEnumMember> {
+declare const CommentEnumMemberBase: Constructor<ChildOrderableNode> & typeof Node;
+
+export declare class CommentEnumMember extends CommentEnumMemberBase<CompilerCommentEnumMember> {
   /** Removes this enum member comment. */
   remove(): void;
 }
@@ -5247,7 +5820,7 @@ export declare class EnumDeclaration extends EnumDeclarationBase<ts.EnumDeclarat
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.EnumDeclaration>>;
 }
 
-declare const EnumMemberBase: Constructor<JSDocableNode> & Constructor<InitializerExpressionableNode> & Constructor<PropertyNamedNode> & typeof Node;
+declare const EnumMemberBase: Constructor<ChildOrderableNode> & Constructor<JSDocableNode> & Constructor<InitializerExpressionableNode> & Constructor<PropertyNamedNode> & typeof Node;
 
 export declare class EnumMember extends EnumMemberBase<ts.EnumMember> {
   /** Gets the constant value of the enum. */
@@ -5556,7 +6129,9 @@ export declare class NonNullExpression extends NonNullExpressionBase<ts.NonNullE
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.NonNullExpression>>;
 }
 
-export declare class CommentObjectLiteralElement extends ObjectLiteralElement<CompilerCommentObjectLiteralElement> {
+declare const CommentObjectLiteralElementBase: Constructor<ChildOrderableNode> & typeof ObjectLiteralElement;
+
+export declare class CommentObjectLiteralElement extends CommentObjectLiteralElementBase<CompilerCommentObjectLiteralElement> {
 }
 
 declare const ObjectDestructuringAssignmentBase: typeof AssignmentExpression;
@@ -5607,171 +6182,255 @@ export declare class ObjectLiteralExpression extends ObjectLiteralExpressionBase
    * Adds the specified property to the object literal expression.
    *
    * Note: If you only want to add a property assignment, then it might be more convenient to use #addPropertyAssignment.
-   * @structure - The structure to add.
+   * @param structure - The structure to add.
+   * @param options - Options.
    */
-  addProperty(structure: string | WriterFunction | ObjectLiteralExpressionPropertyStructures): CommentObjectLiteralElement | ObjectLiteralElementLike;
+  addProperty(structure: string | WriterFunction | ObjectLiteralExpressionPropertyStructures, options?: {
+        useNewLines?: boolean;
+    }): CommentObjectLiteralElement | ObjectLiteralElementLike;
   /**
    * Adds the specified properties to the object literal expression.
    *
    * Note: If you only want to add property assignments, then it might be more convenient to use #addPropertyAssignments.
-   * @structures - The structures to add.
+   * @param structures - The structures to add.
+   * @param options - Options.
    */
-  addProperties(structures: string | WriterFunction | ReadonlyArray<string | WriterFunction | ObjectLiteralExpressionPropertyStructures>): (CommentObjectLiteralElement | ObjectLiteralElementLike)[];
+  addProperties(structures: string | WriterFunction | ReadonlyArray<string | WriterFunction | ObjectLiteralExpressionPropertyStructures>, options?: {
+        useNewLines?: boolean;
+    }): (CommentObjectLiteralElement | ObjectLiteralElementLike)[];
   /**
    * Inserts the specified property to the object literal expression.
    *
    * Note: If you only want to insert a property assignment, then it might be more convenient to use #insertPropertyAssignment.
-   * @index - The index to insert at.
-   * @structure - The structure to insert.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
+   * @param structure - The structure to insert.
+   * @param options - Options.
    */
-  insertProperty(index: number, structure: string | WriterFunction | ObjectLiteralExpressionPropertyStructures): CommentObjectLiteralElement | ObjectLiteralElementLike;
+  insertProperty(index: number, structure: string | WriterFunction | ObjectLiteralExpressionPropertyStructures, options?: {
+        useNewLines?: boolean;
+    }): CommentObjectLiteralElement | ObjectLiteralElementLike;
   /**
    * Inserts the specified properties to the object literal expression.
    *
    * Note: If you only want to insert property assignments, then it might be more convenient to use #insertPropertyAssignments.
-   * @index - The index to insert at.
-   * @structures - The structures to insert.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
+   * @param structures - The structures to insert.
+   * @param options - Options.
    */
-  insertProperties(index: number, structures: string | WriterFunction | ReadonlyArray<string | WriterFunction | ObjectLiteralExpressionPropertyStructures>): (CommentObjectLiteralElement | ObjectLiteralElementLike)[];
+  insertProperties(index: number, structures: string | WriterFunction | ReadonlyArray<string | WriterFunction | ObjectLiteralExpressionPropertyStructures>, options?: {
+        useNewLines?: boolean;
+    }): (CommentObjectLiteralElement | ObjectLiteralElementLike)[];
   /**
    * Adds a property assignment.
    * @param structure - Structure that represents the property assignment to add.
+   * @param options - Options.
    */
-  addPropertyAssignment(structure: OptionalKind<PropertyAssignmentStructure>): PropertyAssignment;
+  addPropertyAssignment(structure: OptionalKind<PropertyAssignmentStructure>, options?: {
+        useNewLines?: boolean;
+    }): PropertyAssignment;
   /**
    * Adds property assignments.
    * @param structures - Structure that represents the property assignments to add.
+   * @param options - Options.
    */
-  addPropertyAssignments(structures: ReadonlyArray<OptionalKind<PropertyAssignmentStructure>>): PropertyAssignment[];
+  addPropertyAssignments(structures: ReadonlyArray<OptionalKind<PropertyAssignmentStructure>>, options?: {
+        useNewLines?: boolean;
+    }): PropertyAssignment[];
   /**
    * Inserts a property assignment at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structure - Structure that represents the property assignment to insert.
+   * @param options - Options.
    */
-  insertPropertyAssignment(index: number, structure: OptionalKind<PropertyAssignmentStructure>): PropertyAssignment;
+  insertPropertyAssignment(index: number, structure: OptionalKind<PropertyAssignmentStructure>, options?: {
+        useNewLines?: boolean;
+    }): PropertyAssignment;
   /**
    * Inserts property assignments at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structures - Structures that represent the property assignments to insert.
+   * @param options - Options.
    */
-  insertPropertyAssignments(index: number, structures: ReadonlyArray<OptionalKind<PropertyAssignmentStructure>>): PropertyAssignment[];
+  insertPropertyAssignments(index: number, structures: ReadonlyArray<OptionalKind<PropertyAssignmentStructure>>, options?: {
+        useNewLines?: boolean;
+    }): PropertyAssignment[];
   /**
    * Adds a shorthand property assignment.
    * @param structure - Structure that represents the shorthand property assignment to add.
+   * @param options - Options.
    */
-  addShorthandPropertyAssignment(structure: OptionalKind<ShorthandPropertyAssignmentStructure>): ShorthandPropertyAssignment;
+  addShorthandPropertyAssignment(structure: OptionalKind<ShorthandPropertyAssignmentStructure>, options?: {
+        useNewLines?: boolean;
+    }): ShorthandPropertyAssignment;
   /**
    * Adds shorthand property assignments.
    * @param structures - Structure that represents the shorthand property assignments to add.
+   * @param options - Options.
    */
-  addShorthandPropertyAssignments(structures: ReadonlyArray<OptionalKind<ShorthandPropertyAssignmentStructure>>): ShorthandPropertyAssignment[];
+  addShorthandPropertyAssignments(structures: ReadonlyArray<OptionalKind<ShorthandPropertyAssignmentStructure>>, options?: {
+        useNewLines?: boolean;
+    }): ShorthandPropertyAssignment[];
   /**
    * Inserts a shorthand property assignment at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structure - Structure that represents the shorthand property assignment to insert.
+   * @param options - Options.
    */
-  insertShorthandPropertyAssignment(index: number, structure: OptionalKind<ShorthandPropertyAssignmentStructure>): ShorthandPropertyAssignment;
+  insertShorthandPropertyAssignment(index: number, structure: OptionalKind<ShorthandPropertyAssignmentStructure>, options?: {
+        useNewLines?: boolean;
+    }): ShorthandPropertyAssignment;
   /**
    * Inserts shorthand property assignments at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structures - Structures that represent the shorthand property assignments to insert.
+   * @param options - Options.
    */
-  insertShorthandPropertyAssignments(index: number, structures: ReadonlyArray<OptionalKind<ShorthandPropertyAssignmentStructure>>): ShorthandPropertyAssignment[];
+  insertShorthandPropertyAssignments(index: number, structures: ReadonlyArray<OptionalKind<ShorthandPropertyAssignmentStructure>>, options?: {
+        useNewLines?: boolean;
+    }): ShorthandPropertyAssignment[];
   /**
    * Adds a spread assignment.
    * @param structure - Structure that represents the spread assignment to add.
+   * @param options - Options.
    */
-  addSpreadAssignment(structure: OptionalKind<SpreadAssignmentStructure>): SpreadAssignment;
+  addSpreadAssignment(structure: OptionalKind<SpreadAssignmentStructure>, options?: {
+        useNewLines?: boolean;
+    }): SpreadAssignment;
   /**
    * Adds spread assignments.
    * @param structures - Structure that represents the spread assignments to add.
+   * @param options - Options.
    */
-  addSpreadAssignments(structures: ReadonlyArray<OptionalKind<SpreadAssignmentStructure>>): SpreadAssignment[];
+  addSpreadAssignments(structures: ReadonlyArray<OptionalKind<SpreadAssignmentStructure>>, options?: {
+        useNewLines?: boolean;
+    }): SpreadAssignment[];
   /**
    * Inserts a spread assignment at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structure - Structure that represents the spread assignment to insert.
+   * @param options - Options.
    */
-  insertSpreadAssignment(index: number, structure: OptionalKind<SpreadAssignmentStructure>): SpreadAssignment;
+  insertSpreadAssignment(index: number, structure: OptionalKind<SpreadAssignmentStructure>, options?: {
+        useNewLines?: boolean;
+    }): SpreadAssignment;
   /**
    * Inserts spread assignments at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structures - Structures that represent the spread assignments to insert.
+   * @param options - Options.
    */
-  insertSpreadAssignments(index: number, structures: ReadonlyArray<OptionalKind<SpreadAssignmentStructure>>): SpreadAssignment[];
+  insertSpreadAssignments(index: number, structures: ReadonlyArray<OptionalKind<SpreadAssignmentStructure>>, options?: {
+        useNewLines?: boolean;
+    }): SpreadAssignment[];
   /**
    * Adds a method.
    * @param structure - Structure that represents the method to add.
+   * @param options - Options.
    */
-  addMethod(structure: OptionalKind<MethodDeclarationStructure>): MethodDeclaration;
+  addMethod(structure: OptionalKind<MethodDeclarationStructure>, options?: {
+        useNewLines?: boolean;
+    }): MethodDeclaration;
   /**
    * Adds methods.
    * @param structures - Structure that represents the methods to add.
+   * @param options - Options.
    */
-  addMethods(structures: ReadonlyArray<OptionalKind<MethodDeclarationStructure>>): MethodDeclaration[];
+  addMethods(structures: ReadonlyArray<OptionalKind<MethodDeclarationStructure>>, options?: {
+        useNewLines?: boolean;
+    }): MethodDeclaration[];
   /**
    * Inserts a method at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structure - Structure that represents the method to insert.
+   * @param options - Options.
    */
-  insertMethod(index: number, structure: OptionalKind<MethodDeclarationStructure>): MethodDeclaration;
+  insertMethod(index: number, structure: OptionalKind<MethodDeclarationStructure>, options?: {
+        useNewLines?: boolean;
+    }): MethodDeclaration;
   /**
    * Inserts methods at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structures - Structures that represent the methods to insert.
+   * @param options - Options.
    */
-  insertMethods(index: number, structures: ReadonlyArray<OptionalKind<MethodDeclarationStructure>>): MethodDeclaration[];
+  insertMethods(index: number, structures: ReadonlyArray<OptionalKind<MethodDeclarationStructure>>, options?: {
+        useNewLines?: boolean;
+    }): MethodDeclaration[];
   /**
    * Adds a get accessor.
    * @param structure - Structure that represents the property assignment to add.
+   * @param options - Options.
    */
-  addGetAccessor(structure: OptionalKind<GetAccessorDeclarationStructure>): GetAccessorDeclaration;
+  addGetAccessor(structure: OptionalKind<GetAccessorDeclarationStructure>, options?: {
+        useNewLines?: boolean;
+    }): GetAccessorDeclaration;
   /**
    * Adds get accessors.
    * @param structures - Structure that represents the get accessors to add.
+   * @param options - Options.
    */
-  addGetAccessors(structures: ReadonlyArray<OptionalKind<GetAccessorDeclarationStructure>>): GetAccessorDeclaration[];
+  addGetAccessors(structures: ReadonlyArray<OptionalKind<GetAccessorDeclarationStructure>>, options?: {
+        useNewLines?: boolean;
+    }): GetAccessorDeclaration[];
   /**
    * Inserts a get accessor at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structure - Structure that represents the get accessor to insert.
+   * @param options - Options.
    */
-  insertGetAccessor(index: number, structure: OptionalKind<GetAccessorDeclarationStructure>): GetAccessorDeclaration;
+  insertGetAccessor(index: number, structure: OptionalKind<GetAccessorDeclarationStructure>, options?: {
+        useNewLines?: boolean;
+    }): GetAccessorDeclaration;
   /**
    * Inserts get accessors at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structures - Structures that represent the get accessors to insert.
+   * @param options - Options.
    */
-  insertGetAccessors(index: number, structures: ReadonlyArray<OptionalKind<GetAccessorDeclarationStructure>>): GetAccessorDeclaration[];
+  insertGetAccessors(index: number, structures: ReadonlyArray<OptionalKind<GetAccessorDeclarationStructure>>, options?: {
+        useNewLines?: boolean;
+    }): GetAccessorDeclaration[];
   /**
    * Adds a set accessor.
    * @param structure - Structure that represents the property assignment to add.
+   * @param options - Options.
    */
-  addSetAccessor(structure: OptionalKind<SetAccessorDeclarationStructure>): SetAccessorDeclaration;
+  addSetAccessor(structure: OptionalKind<SetAccessorDeclarationStructure>, options?: {
+        useNewLines?: boolean;
+    }): SetAccessorDeclaration;
   /**
    * Adds set accessors.
    * @param structures - Structure that represents the set accessors to add.
+   * @param options - Options.
    */
-  addSetAccessors(structures: ReadonlyArray<OptionalKind<SetAccessorDeclarationStructure>>): SetAccessorDeclaration[];
+  addSetAccessors(structures: ReadonlyArray<OptionalKind<SetAccessorDeclarationStructure>>, options?: {
+        useNewLines?: boolean;
+    }): SetAccessorDeclaration[];
   /**
    * Inserts a set accessor at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structure - Structure that represents the set accessor to insert.
+   * @param options - Options.
    */
-  insertSetAccessor(index: number, structure: OptionalKind<SetAccessorDeclarationStructure>): SetAccessorDeclaration;
+  insertSetAccessor(index: number, structure: OptionalKind<SetAccessorDeclarationStructure>, options?: {
+        useNewLines?: boolean;
+    }): SetAccessorDeclaration;
   /**
    * Inserts set accessors at the specified index.
-   * @param index - Child index to insert at.
+   * @param index - Zero-based index to insert at (excluding commas; matches `#getOrder()` on existing properties).
    * @param structures - Structures that represent the set accessors to insert.
+   * @param options - Options.
    */
-  insertSetAccessors(index: number, structures: ReadonlyArray<OptionalKind<SetAccessorDeclarationStructure>>): SetAccessorDeclaration[];
+  insertSetAccessors(index: number, structures: ReadonlyArray<OptionalKind<SetAccessorDeclarationStructure>>, options?: {
+        useNewLines?: boolean;
+    }): SetAccessorDeclaration[];
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.ObjectLiteralExpression>;
   /** @inheritdoc **/
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ObjectLiteralExpression>>;
 }
 
-declare const PropertyAssignmentBase: Constructor<JSDocableNode> & Constructor<InitializerExpressionGetableNode> & Constructor<QuestionTokenableNode> & Constructor<PropertyNamedNode> & typeof ObjectLiteralElement;
+declare const PropertyAssignmentBase: Constructor<ChildOrderableNode> & Constructor<JSDocableNode> & Constructor<InitializerExpressionGetableNode> & Constructor<QuestionTokenableNode> & Constructor<PropertyNamedNode> & typeof ObjectLiteralElement;
 
 export declare class PropertyAssignment extends PropertyAssignmentBase<ts.PropertyAssignment> {
   /**
@@ -5798,7 +6457,7 @@ export declare class PropertyAssignment extends PropertyAssignmentBase<ts.Proper
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.PropertyAssignment>>;
 }
 
-declare const ShorthandPropertyAssignmentBase: Constructor<JSDocableNode> & Constructor<InitializerExpressionGetableNode> & Constructor<QuestionTokenableNode> & Constructor<NamedNode> & typeof ObjectLiteralElement;
+declare const ShorthandPropertyAssignmentBase: Constructor<ChildOrderableNode> & Constructor<JSDocableNode> & Constructor<InitializerExpressionGetableNode> & Constructor<QuestionTokenableNode> & Constructor<NamedNode> & typeof ObjectLiteralElement;
 
 export declare class ShorthandPropertyAssignment extends ShorthandPropertyAssignmentBase<ts.ShorthandPropertyAssignment> {
   /** Gets if the shorthand property assignment has an object assignment initializer. */
@@ -5844,7 +6503,7 @@ export declare class ShorthandPropertyAssignment extends ShorthandPropertyAssign
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ShorthandPropertyAssignment>>;
 }
 
-declare const SpreadAssignmentBase: Constructor<ExpressionedNode> & Constructor<JSDocableNode> & typeof ObjectLiteralElement;
+declare const SpreadAssignmentBase: Constructor<ChildOrderableNode> & Constructor<ExpressionedNode> & Constructor<JSDocableNode> & typeof ObjectLiteralElement;
 
 export declare class SpreadAssignment extends SpreadAssignmentBase<ts.SpreadAssignment> {
   /**
@@ -5860,9 +6519,11 @@ export declare class SpreadAssignment extends SpreadAssignmentBase<ts.SpreadAssi
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.SpreadAssignment>>;
 }
 
-declare const OmittedExpressionBase: typeof Expression;
+declare const OmittedExpressionBase: Constructor<ChildOrderableNode> & typeof Expression;
 
 export declare class OmittedExpression extends OmittedExpressionBase<ts.OmittedExpression> {
+  /** Removes this omitted expression. */
+  remove(): void;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.OmittedExpression>;
   /** @inheritdoc **/
@@ -5916,7 +6577,7 @@ export declare class PrefixUnaryExpression extends PrefixUnaryExpressionBase<ts.
 export declare class PrimaryExpression<T extends ts.PrimaryExpression = ts.PrimaryExpression> extends MemberExpression<T> {
 }
 
-declare const PropertyAccessExpressionBase: Constructor<NamedNode> & Constructor<QuestionDotTokenableNode> & Constructor<LeftHandSideExpressionedNode> & typeof MemberExpression;
+declare const PropertyAccessExpressionBase: Constructor<MemberNamedNode> & Constructor<QuestionDotTokenableNode> & Constructor<LeftHandSideExpressionedNode> & typeof MemberExpression;
 
 export declare class PropertyAccessExpression<T extends ts.PropertyAccessExpression = ts.PropertyAccessExpression> extends PropertyAccessExpressionBase<T> {
 }
@@ -6103,7 +6764,7 @@ export interface OverloadableNode {
 }
 
 type OverloadableNodeExtensionType = Node & BodyableNode;
-declare const ParameterDeclarationBase: Constructor<JSDocableNode> & Constructor<OverrideableNode> & Constructor<QuestionTokenableNode> & Constructor<DecoratableNode> & Constructor<ScopeableNode> & Constructor<ReadonlyableNode> & Constructor<ModifierableNode> & Constructor<DotDotDotTokenableNode> & Constructor<TypedNode> & Constructor<InitializerExpressionableNode> & Constructor<BindingNamedNode> & typeof Node;
+declare const ParameterDeclarationBase: Constructor<ChildOrderableNode> & Constructor<JSDocableNode> & Constructor<OverrideableNode> & Constructor<QuestionTokenableNode> & Constructor<DecoratableNode> & Constructor<ScopeableNode> & Constructor<ReadonlyableNode> & Constructor<ModifierableNode> & Constructor<DotDotDotTokenableNode> & Constructor<TypedNode> & Constructor<InitializerExpressionableNode> & Constructor<BindingNamedNode> & typeof Node;
 
 export declare class ParameterDeclaration extends ParameterDeclarationBase<ts.ParameterDeclaration> {
   /** Gets if it's a rest parameter. */
@@ -6196,7 +6857,9 @@ export declare class CallSignatureDeclaration extends CallSignatureDeclarationBa
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.CallSignatureDeclaration>>;
 }
 
-export declare class CommentTypeElement extends TypeElement<CompilerCommentTypeElement> {
+declare const CommentTypeElementBase: Constructor<ChildOrderableNode> & typeof TypeElement;
+
+export declare class CommentTypeElement extends CommentTypeElementBase<CompilerCommentTypeElement> {
 }
 
 declare const ConstructSignatureDeclarationBase: Constructor<TypeParameteredNode> & Constructor<ChildOrderableNode> & Constructor<JSDocableNode> & Constructor<SignaturedDeclaration> & typeof TypeElement;
@@ -6231,9 +6894,9 @@ export declare class IndexSignatureDeclaration extends IndexSignatureDeclaration
   getKeyType(): Type;
   /**
    * Sets the key type.
-   * @param type - Type.
+   * @param type - Text or writer function to set the key type with.
    */
-  setKeyType(type: string): this;
+  setKeyType(type: string | WriterFunction): this;
   /** Gets the key type node. */
   getKeyTypeNode(): TypeNode;
   /** Removes the index signature. */
@@ -6340,13 +7003,13 @@ export interface JsxAttributedNode {
    */
   getAttributeOrThrow(findFunction: (attribute: JsxAttributeLike) => boolean): JsxAttributeLike;
   /** Adds an attribute into the element. */
-  addAttribute(attribute: OptionalKind<JsxAttributeStructure> | OptionalKind<JsxSpreadAttributeStructure>): JsxAttributeLike;
+  addAttribute(attribute: OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure): JsxAttributeLike;
   /** Adds attributes into the element. */
-  addAttributes(attributes: ReadonlyArray<OptionalKind<JsxAttributeStructure> | OptionalKind<JsxSpreadAttributeStructure>>): JsxAttributeLike[];
+  addAttributes(attributes: ReadonlyArray<OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure>): JsxAttributeLike[];
   /** Inserts an attribute into the element. */
-  insertAttribute(index: number, attribute: OptionalKind<JsxAttributeStructure> | OptionalKind<JsxSpreadAttributeStructure>): JsxAttributeLike;
+  insertAttribute(index: number, attribute: OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure): JsxAttributeLike;
   /** Inserts attributes into the element. */
-  insertAttributes(index: number, attributes: ReadonlyArray<OptionalKind<JsxAttributeStructure> | OptionalKind<JsxSpreadAttributeStructure>>): JsxAttributeLike[];
+  insertAttributes(index: number, attributes: ReadonlyArray<OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure>): JsxAttributeLike[];
 }
 
 type JsxAttributedNodeExtensionType = Node<ts.Node & {
@@ -6355,6 +7018,13 @@ type JsxAttributedNodeExtensionType = Node<ts.Node & {
 export declare function JsxTagNamedNode<T extends Constructor<JsxTagNamedNodeExtensionType>>(Base: T): Constructor<JsxTagNamedNode> & T;
 
 export interface JsxTagNamedNode {
+  /** Gets the tag name of the JSX element. */
+  getTagName(): string;
+  /**
+   * Sets the tag name of the JSX element.
+   * @param name - New tag name.
+   */
+  setTagName(name: string): this;
   /** Gets the tag name of the JSX closing element. */
   getTagNameNode(): JsxTagNameExpression;
 }
@@ -6365,10 +7035,14 @@ type JsxTagNamedNodeExtensionType = Node<ts.Node & {
 declare const JsxAttributeBase: typeof Node;
 
 export declare class JsxAttribute extends JsxAttributeBase<ts.JsxAttribute> {
+  /** Gets the name of the JSX attribute. */
+  getName(): string;
   /** Gets the name node of the JSX attribute. */
   getNameNode(): JsxAttributeName;
   /** Sets the name of the JSX attribute. */
   setName(name: string | JsxNamespacedNameStructure): this;
+  /** Gets if the JSX attribute has an initializer. */
+  hasInitializer(): boolean;
   /** Gets the JSX attribute's initializer or throws if it doesn't exist. */
   getInitializerOrThrow(message?: string | (() => string)): StringLiteral | JsxElement | JsxSelfClosingElement | JsxFragment | JsxExpression;
   /** Gets the JSX attribute's initializer or returns undefined if it doesn't exist. */
@@ -6415,12 +7089,72 @@ export declare class JsxClosingFragment extends Expression<ts.JsxClosingFragment
 declare const JsxElementBase: typeof PrimaryExpression;
 
 export declare class JsxElement extends JsxElementBase<ts.JsxElement> {
-  /** Gets the children of the JSX element. */
-  getJsxChildren(): JsxChild[];
+  /** Gets the tag name of the JSX element. */
+  getTagName(): string;
+  /**
+   * Sets the tag name on both the opening and closing elements.
+   * @param name - New tag name.
+   */
+  setTagName(name: string): this;
+  /**
+   * Gets the children of the JSX element.
+   * @param options - Options for getting the children.
+   */
+  getJsxChildren(options?: {
+        includeTriviaWhiteSpaces?: boolean;
+    }): JsxChild[];
+  /**
+   * Adds a JSX child at the end of the element.
+   * @param child - Child text, writer function, or structure to add.
+   * @param options - Formatting options.
+   * @throws InvalidOperationError when the input does not produce a non-trivia JSX child.
+   */
+  addJsxChild(child: JsxChildStructure, options?: {
+        useNewLines?: boolean;
+    }): JsxChild;
+  /**
+   * Adds JSX children at the end of the element.
+   * @param children - Child texts, writer functions, or structures to add.
+   * @param options - Formatting options.
+   */
+  addJsxChildren(children: ReadonlyArray<JsxChildStructure>, options?: {
+        useNewLines?: boolean;
+    }): JsxChild[];
+  /**
+   * Inserts a JSX child at the specified index among non-trivia-whitespace children.
+   * @param index - Zero-based index among non-trivia-whitespace children (`getJsxChildren({ includeTriviaWhiteSpaces: false })`).
+   * @param child - Child text, writer function, or structure to insert.
+   * @param options - Formatting options.
+   * @throws InvalidOperationError when the input does not produce a non-trivia JSX child.
+   */
+  insertJsxChild(index: number, child: JsxChildStructure, options?: {
+        useNewLines?: boolean;
+    }): JsxChild;
+  /**
+   * Inserts JSX children at the specified index among non-trivia-whitespace children.
+   * @param index - Zero-based index among non-trivia-whitespace children (`getJsxChildren({ includeTriviaWhiteSpaces: false })`).
+   * @param children - Child texts, writer functions, or structures to insert.
+   * @param options - Formatting options.
+   */
+  insertJsxChildren(index: number, children: ReadonlyArray<JsxChildStructure>, options?: {
+        useNewLines?: boolean;
+    }): JsxChild[];
+  /**
+   * Removes a JSX child at the specified index among non-trivia-whitespace children.
+   * @param index - Zero-based index among non-trivia-whitespace children (`getJsxChildren({ includeTriviaWhiteSpaces: false })`).
+   */
+  removeJsxChild(index: number): this;
+  /**
+   * Removes the specified JSX child from this element.
+   * @param child - Child node to remove.
+   */
+  removeJsxChild(child: JsxChild): this;
   /** Gets the opening element. */
   getOpeningElement(): JsxOpeningElement;
   /** Gets the closing element. */
   getClosingElement(): JsxClosingElement;
+  /** Gets the body text without leading whitespace, leading indentation, or trailing whitespace. */
+  getBodyText(): string;
   /**
    * Sets the body text.
    * @param textOrWriterFunction - Text or writer function to set as the body.
@@ -6431,6 +7165,18 @@ export declare class JsxElement extends JsxElementBase<ts.JsxElement> {
    * @param textOrWriterFunction - Text to set as the body.
    */
   setBodyTextInline(textOrWriterFunction: string | WriterFunction): this;
+  /**
+   * Converts this JSX element to a self-closing element, removing any children.
+   *
+   * Note: The current node will be forgotten.
+   */
+  toJsxSelfClosingElement(): JsxSelfClosingElement;
+  /**
+   * Converts this JSX element to a JSX fragment, preserving its children and removing its tag name, type arguments, and attributes.
+   *
+   * Note: The current node will be forgotten.
+   */
+  toJsxFragment(): JsxFragment;
   /**
    * Removes this JSX element.
    * @throws InvalidOperationError when the parent does not allow removing this node.
@@ -6452,24 +7198,123 @@ export declare class JsxElement extends JsxElementBase<ts.JsxElement> {
 declare const JsxExpressionBase: Constructor<ExpressionableNode> & Constructor<DotDotDotTokenableNode> & typeof Expression;
 
 export declare class JsxExpression extends JsxExpressionBase<ts.JsxExpression> {
+  /** Gets if this JSX expression is a spread expression (e.g. `{...items}`). */
+  isSpread(): boolean;
+  /**
+   * Sets whether this JSX expression is a spread expression.
+   * @param value - True to make this a spread expression, false to remove the spread operator.
+   * @throws InvalidOperationError when setting to true and there is no expression or the parent is a JSX attribute.
+   */
+  setIsSpread(value: boolean): this;
+  /**
+   * Sets the expression.
+   * @param textOrWriterFunction - Text or writer function to set the expression with.
+   */
+  setExpression(textOrWriterFunction: string | WriterFunction): this;
+  /** Removes the expression, leaving empty braces while preserving any comments. */
+  removeExpression(): this;
+  /**
+   * Removes this JSX expression.
+   * @throws InvalidOperationError when the parent does not allow removing this node.
+   */
+  remove(): void;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JsxExpression>;
   /** @inheritdoc **/
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.JsxExpression>>;
 }
 
-export declare class JsxFragment extends PrimaryExpression<ts.JsxFragment> {
-  /** Gets the children of the JSX fragment. */
-  getJsxChildren(): JsxChild[];
+declare const JsxFragmentBase: typeof PrimaryExpression;
+
+export declare class JsxFragment extends JsxFragmentBase<ts.JsxFragment> {
+  /**
+   * Gets the children of the JSX fragment.
+   * @param options - Options for getting the children.
+   */
+  getJsxChildren(options?: {
+        includeTriviaWhiteSpaces?: boolean;
+    }): JsxChild[];
+  /**
+   * Adds a JSX child at the end of the fragment.
+   * @param child - Child text, writer function, or structure to add.
+   * @param options - Formatting options.
+   * @throws InvalidOperationError when the input does not produce a non-trivia JSX child.
+   */
+  addJsxChild(child: JsxChildStructure, options?: {
+        useNewLines?: boolean;
+    }): JsxChild;
+  /**
+   * Adds JSX children at the end of the fragment.
+   * @param children - Child texts, writer functions, or structures to add.
+   * @param options - Formatting options.
+   */
+  addJsxChildren(children: ReadonlyArray<JsxChildStructure>, options?: {
+        useNewLines?: boolean;
+    }): JsxChild[];
+  /**
+   * Inserts a JSX child at the specified index among non-trivia-whitespace children.
+   * @param index - Zero-based index among non-trivia-whitespace children (`getJsxChildren({ includeTriviaWhiteSpaces: false })`).
+   * @param child - Child text, writer function, or structure to insert.
+   * @param options - Formatting options.
+   * @throws InvalidOperationError when the input does not produce a non-trivia JSX child.
+   */
+  insertJsxChild(index: number, child: JsxChildStructure, options?: {
+        useNewLines?: boolean;
+    }): JsxChild;
+  /**
+   * Inserts JSX children at the specified index among non-trivia-whitespace children.
+   * @param index - Zero-based index among non-trivia-whitespace children (`getJsxChildren({ includeTriviaWhiteSpaces: false })`).
+   * @param children - Child texts, writer functions, or structures to insert.
+   * @param options - Formatting options.
+   */
+  insertJsxChildren(index: number, children: ReadonlyArray<JsxChildStructure>, options?: {
+        useNewLines?: boolean;
+    }): JsxChild[];
+  /**
+   * Removes a JSX child at the specified index among non-trivia-whitespace children.
+   * @param index - Zero-based index among non-trivia-whitespace children (`getJsxChildren({ includeTriviaWhiteSpaces: false })`).
+   */
+  removeJsxChild(index: number): this;
+  /**
+   * Removes the specified JSX child from this fragment.
+   * @param child - Child node to remove.
+   */
+  removeJsxChild(child: JsxChild): this;
   /** Gets the opening fragment. */
   getOpeningFragment(): JsxOpeningFragment;
   /** Gets the closing fragment. */
   getClosingFragment(): JsxClosingFragment;
+  /** Gets the body text without leading whitespace, leading indentation, or trailing whitespace. */
+  getBodyText(): string;
+  /**
+   * Sets the body text.
+   * @param textOrWriterFunction - Text or writer function to set as the body.
+   */
+  setBodyText(textOrWriterFunction: string | WriterFunction): this;
+  /**
+   * Sets the body text without surrounding new lines.
+   * @param textOrWriterFunction - Text or writer function to set as the body.
+   */
+  setBodyTextInline(textOrWriterFunction: string | WriterFunction): this;
+  /**
+   * Converts this JSX fragment to a JSX element with the specified tag name, preserving its children.
+   *
+   * Note: The current node will be forgotten.
+   * @param tagName - Tag name for the new JSX element.
+   */
+  toJsxElement(tagName: string): JsxElement;
   /**
    * Removes this JSX fragment.
    * @throws InvalidOperationError when the parent does not allow removing this node.
    */
   remove(): void;
+  /**
+   * Sets the node from a structure.
+   * @param structure - Structure to set the node with.
+   */
+  set(structure: Partial<JsxFragmentStructure>): this;
+  /** Gets the structure equivalent to this node. */
+  getStructure(): JsxFragmentStructure;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JsxFragment>;
   /** @inheritdoc **/
@@ -6479,10 +7324,24 @@ export declare class JsxFragment extends PrimaryExpression<ts.JsxFragment> {
 declare const JsxNamespacedNameBase: typeof Node;
 
 export declare class JsxNamespacedName extends JsxNamespacedNameBase<ts.JsxNamespacedName> {
+  /** Gets the namespace text. */
+  getNamespace(): string;
   /** Gets the namespace name node. */
   getNamespaceNode(): Identifier;
+  /**
+   * Sets the namespace text.
+   * @param namespace - New namespace name.
+   */
+  setNamespace(namespace: string): this;
+  /** Gets the name text. */
+  getName(): string;
   /** Gets the name node. */
   getNameNode(): Identifier;
+  /**
+   * Sets the name text.
+   * @param name - New name.
+   */
+  setName(name: string): this;
   set(structure: JsxNamespacedNameStructure): this;
   getStructure(): JsxNamespacedNameStructure;
   /** @inheritdoc **/
@@ -6510,6 +7369,12 @@ export declare class JsxOpeningFragment extends Expression<ts.JsxOpeningFragment
 declare const JsxSelfClosingElementBase: Constructor<TypeArgumentedNode> & Constructor<JsxAttributedNode> & Constructor<JsxTagNamedNode> & typeof PrimaryExpression;
 
 export declare class JsxSelfClosingElement extends JsxSelfClosingElementBase<ts.JsxSelfClosingElement> {
+  /**
+   * Converts this self-closing JSX element to an element with separate opening and closing tags.
+   *
+   * Note: The current node will be forgotten.
+   */
+  toJsxElement(): JsxElement;
   /**
    * Removes this JSX self-closing element.
    * @throws InvalidOperationError when the parent does not allow removing this node.
@@ -6551,6 +7416,17 @@ declare const JsxTextBase: Constructor<LiteralLikeNode> & typeof Node;
 export declare class JsxText extends JsxTextBase<ts.JsxText> {
   /** Gets if the JSX text contains only white spaces. */
   containsOnlyTriviaWhiteSpaces(): boolean;
+  /**
+   * Sets the literal value of the JSX text while preserving surrounding newline indentation trivia.
+   * @param value - Value to set. When empty, removes this JSX text node (forgetting it).
+   * @throws ArgumentError when the value contains unescaped '<', '>', '{', or '}' characters.
+   */
+  setLiteralValue(value: string): this;
+  /**
+   * Removes this JSX text node.
+   * @throws InvalidOperationError when the parent does not allow removing this node.
+   */
+  remove(): void;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JsxText>;
   /** @inheritdoc **/
@@ -6682,6 +7558,7 @@ export interface ImplementedKindToNodeMappings {
   [SyntaxKind.NamedImports]: NamedImports;
   [SyntaxKind.NamedTupleMember]: NamedTupleMember;
   [SyntaxKind.NamespaceExport]: NamespaceExport;
+  [SyntaxKind.NamespaceExportDeclaration]: NamespaceExportDeclaration;
   [SyntaxKind.NamespaceImport]: NamespaceImport;
   [SyntaxKind.NewExpression]: NewExpression;
   [SyntaxKind.NonNullExpression]: NonNullExpression;
@@ -6718,6 +7595,7 @@ export interface ImplementedKindToNodeMappings {
   [SyntaxKind.TemplateExpression]: TemplateExpression;
   [SyntaxKind.TemplateHead]: TemplateHead;
   [SyntaxKind.TemplateLiteralType]: TemplateLiteralTypeNode;
+  [SyntaxKind.TemplateLiteralTypeSpan]: TemplateLiteralTypeSpan;
   [SyntaxKind.TemplateMiddle]: TemplateMiddle;
   [SyntaxKind.TemplateSpan]: TemplateSpan;
   [SyntaxKind.TemplateTail]: TemplateTail;
@@ -6749,6 +7627,8 @@ export interface ImplementedKindToNodeMappings {
   [SyntaxKind.NeverKeyword]: Node<ts.Token<SyntaxKind.NeverKeyword>>;
   [SyntaxKind.UnknownKeyword]: Node<ts.Token<SyntaxKind.UnknownKeyword>>;
   [SyntaxKind.VoidKeyword]: Node<ts.Token<SyntaxKind.VoidKeyword>>;
+  [SyntaxKind.JsxAttributes]: Node<ts.JsxAttributes>;
+  [SyntaxKind.MissingDeclaration]: Node<ts.MissingDeclaration>;
   [SyntaxKind.AnyKeyword]: Expression;
   [SyntaxKind.BooleanKeyword]: Expression;
   [SyntaxKind.NumberKeyword]: Expression;
@@ -6756,6 +7636,7 @@ export interface ImplementedKindToNodeMappings {
   [SyntaxKind.StringKeyword]: Expression;
   [SyntaxKind.SymbolKeyword]: Expression;
   [SyntaxKind.UndefinedKeyword]: Expression;
+  [SyntaxKind.SyntheticExpression]: Expression<ts.SyntheticExpression>;
   [SyntaxKind.FalseKeyword]: FalseLiteral;
   [SyntaxKind.ImportKeyword]: ImportExpression;
   [SyntaxKind.NullKeyword]: NullLiteral;
@@ -6763,6 +7644,8 @@ export interface ImplementedKindToNodeMappings {
   [SyntaxKind.ThisKeyword]: ThisExpression;
   [SyntaxKind.TrueKeyword]: TrueLiteral;
   [SyntaxKind.VoidExpression]: VoidExpression;
+  [SyntaxKind.NotEmittedTypeElement]: TypeElement<ts.NotEmittedTypeElement>;
+  [SyntaxKind.SemicolonClassElement]: ClassElement<ts.SemicolonClassElement>;
 }
 
 export interface KindToNodeMappings extends ImplementedKindToNodeMappings {
@@ -6782,6 +7665,7 @@ export interface KindToExpressionMappings {
   [SyntaxKind.ConditionalExpression]: ConditionalExpression;
   [SyntaxKind.DeleteExpression]: DeleteExpression;
   [SyntaxKind.ElementAccessExpression]: ElementAccessExpression;
+  [SyntaxKind.ExpressionWithTypeArguments]: ExpressionWithTypeArguments;
   [SyntaxKind.FunctionExpression]: FunctionExpression;
   [SyntaxKind.Identifier]: Identifier;
   [SyntaxKind.JsxClosingFragment]: JsxClosingFragment;
@@ -6819,6 +7703,7 @@ export interface KindToExpressionMappings {
   [SyntaxKind.StringKeyword]: Expression;
   [SyntaxKind.SymbolKeyword]: Expression;
   [SyntaxKind.UndefinedKeyword]: Expression;
+  [SyntaxKind.SyntheticExpression]: Expression<ts.SyntheticExpression>;
   [SyntaxKind.FalseKeyword]: FalseLiteral;
   [SyntaxKind.ImportKeyword]: ImportExpression;
   [SyntaxKind.NullKeyword]: NullLiteral;
@@ -6980,7 +7865,9 @@ export declare class NoSubstitutionTemplateLiteral extends NoSubstitutionTemplat
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.NoSubstitutionTemplateLiteral>>;
 }
 
-export declare class TaggedTemplateExpression extends MemberExpression<ts.TaggedTemplateExpression> {
+declare const TaggedTemplateExpressionBase: Constructor<TypeArgumentedNode> & typeof MemberExpression;
+
+export declare class TaggedTemplateExpression extends TaggedTemplateExpressionBase<ts.TaggedTemplateExpression> {
   /** Gets the tag. */
   getTag(): LeftHandSideExpression;
   /** Gets the template literal. */
@@ -7055,7 +7942,58 @@ export declare class TemplateTail extends TemplateTailBase<ts.TemplateTail> {
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.TemplateTail>>;
 }
 
-declare const ExportAssignmentBase: Constructor<ExpressionedNode> & Constructor<JSDocableNode> & typeof Statement;
+declare function ImportOrExportSpecifierBase<TAliasCompilerNode extends ts.ModuleExportName, T extends Constructor<ImportOrExportSpecifierBaseExtensionType<TAliasCompilerNode>>>(Base: T): Constructor<ImportOrExportSpecifierBase<CompilerNodeToWrappedType<TAliasCompilerNode>>> & T;
+
+interface ImportOrExportSpecifierBase<TAliasNode extends Node = Identifier | StringLiteral> {
+  /**
+   * Sets the name of what's being imported or exported.
+   * @param name - Name to set.
+   */
+  setName(name: string): this;
+  /** Gets the name of the specifier. */
+  getName(): string;
+  /** Gets the name node of what's being imported or exported. */
+  getNameNode(): Identifier | StringLiteral;
+  /**
+   * Sets the alias for the name and renames all the usages.
+   * @param alias - Alias to set.
+   */
+  renameAlias(alias: string): this;
+  /**
+   * Sets the alias without renaming all the usages.
+   * @param alias - Alias to set.
+   */
+  setAlias(alias: string): this;
+  /**
+   * Removes the alias without renaming.
+   * @remarks Use removeAliasWithRename() if you want it to rename any usages to the name of the specifier.
+   */
+  removeAlias(): this;
+  /** Removes the alias and renames any usages to the name of the specifier. */
+  removeAliasWithRename(): this;
+  /** Gets the alias, if it exists. */
+  getAlias(): string | undefined;
+  /** Gets the alias, or throws if it doesn't exist. */
+  getAliasOrThrow(message?: string | (() => string)): string;
+  /** Gets the alias node, if it exists. */
+  getAliasNode(): TAliasNode | undefined;
+  /** Gets the alias node, or throws if it doesn't exist. */
+  getAliasNodeOrThrow(message?: string | (() => string)): TAliasNode;
+  /** Gets if this is a type-only specifier. */
+  isTypeOnly(): boolean;
+  /**
+   * Sets if this is a type-only specifier.
+   * @param value - Whether the specifier is type-only.
+   */
+  setIsTypeOnly(value: boolean): this;
+}
+
+type ImportOrExportSpecifierBaseExtensionType<TAliasCompilerNode extends ts.ModuleExportName = ts.ModuleExportName> = Node<ts.Node & {
+      readonly propertyName?: ts.ModuleExportName;
+      readonly name: TAliasCompilerNode;
+      readonly isTypeOnly: boolean;
+  }>;
+declare const ExportAssignmentBase: Constructor<ReferenceFindableNode> & Constructor<ExpressionedNode> & Constructor<JSDocableNode> & typeof Statement;
 
 export declare class ExportAssignment extends ExportAssignmentBase<ts.ExportAssignment> {
   /**
@@ -7107,8 +8045,12 @@ export declare class ExportDeclaration extends ExportDeclarationBase<ts.ExportDe
   setModuleSpecifier(sourceFile: SourceFile): this;
   /** Gets the module specifier or undefined if it doesn't exist. */
   getModuleSpecifier(): StringLiteral | undefined;
+  /** Gets the module specifier or throws if it doesn't exist. */
+  getModuleSpecifierOrThrow(message?: string | (() => string)): StringLiteral;
   /** Gets the module specifier value or undefined if it doesn't exist. */
   getModuleSpecifierValue(): string | undefined;
+  /** Gets the module specifier value or throws if it doesn't exist. */
+  getModuleSpecifierValueOrThrow(message?: string | (() => string)): string;
   /** Gets the source file referenced in the module specifier or throws if it can't find it or it doesn't exist. */
   getModuleSpecifierSourceFileOrThrow(message?: string | (() => string)): SourceFile;
   /** Gets the source file referenced in the module specifier. */
@@ -7145,6 +8087,28 @@ export declare class ExportDeclaration extends ExportDeclarationBase<ts.ExportDe
    * @param namedExports - Structures, names, or writer funciton to write the named exports.
    */
   insertNamedExports(index: number, namedExports: ReadonlyArray<OptionalKind<ExportSpecifierStructure> | string | WriterFunction> | WriterFunction): ExportSpecifier[];
+  /**
+   * Gets a named export by name or returns undefined if it doesn't exist.
+   * @param name - Name of the named export.
+   */
+  getNamedExport(name: string): ExportSpecifier | undefined;
+  /**
+   * Gets a named export by a find function or returns undefined if it doesn't exist.
+   * @param findFunction - Function to use to find the named export.
+   */
+  getNamedExport(findFunction: (exportSpecifier: ExportSpecifier) => boolean): ExportSpecifier | undefined;
+  /**
+   * Gets a named export by name or throws if it doesn't exist.
+   * @param name - Name of the named export.
+   * @param message - Optional error message.
+   */
+  getNamedExportOrThrow(name: string, message?: string | (() => string)): ExportSpecifier;
+  /**
+   * Gets a named export by a find function or throws if it doesn't exist.
+   * @param findFunction - Function to use to find the named export.
+   * @param message - Optional error message.
+   */
+  getNamedExportOrThrow(findFunction: (exportSpecifier: ExportSpecifier) => boolean, message?: string | (() => string)): ExportSpecifier;
   /** Gets the named exports. */
   getNamedExports(): ExportSpecifier[];
   /** Changes the export declaration to namespace export. Removes all the named exports. */
@@ -7153,6 +8117,8 @@ export declare class ExportDeclaration extends ExportDeclarationBase<ts.ExportDe
   setAttributes(elements: ReadonlyArray<OptionalKind<ImportAttributeStructure>> | undefined): this;
   /** Gets the import attributes or returns undefined if it doesn't exist. */
   getAttributes(): ImportAttributes | undefined;
+  /** Gets the import attributes or throws if it doesn't exist. */
+  getAttributesOrThrow(message?: string | (() => string)): ImportAttributes;
   /**
    * Sets the node from a structure.
    * @param structure - Structure to set the node with.
@@ -7166,38 +8132,9 @@ export declare class ExportDeclaration extends ExportDeclarationBase<ts.ExportDe
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ExportDeclaration>>;
 }
 
-declare const ExportSpecifierBase: Constructor<JSDocableNode> & typeof Node;
+declare const ExportSpecifierBase: Constructor<ImportOrExportSpecifierBase<StringLiteral | Identifier>> & Constructor<ChildOrderableNode> & Constructor<JSDocableNode> & typeof Node;
 
 export declare class ExportSpecifier extends ExportSpecifierBase<ts.ExportSpecifier> {
-  /** Sets the name of what's being exported. */
-  setName(name: string): this;
-  /** Gets the name of the export specifier. */
-  getName(): string;
-  /** Gets the name node of what's being exported. */
-  getNameNode(): StringLiteral | Identifier;
-  /**
-   * Sets the alias for the name being exported and renames all the usages.
-   * @param alias - Alias to set.
-   */
-  renameAlias(alias: string): this;
-  /**
-   * Sets the alias without renaming all the usages.
-   * @param alias - Alias to set.
-   */
-  setAlias(alias: string): this;
-  /**
-   * Removes the alias without renaming.
-   * @remarks Use removeAliasWithRename() if you want it to rename any usages to the name of the export specifier.
-   */
-  removeAlias(): this;
-  /** Removes the alias and renames any usages to the name of the export specifier. */
-  removeAliasWithRename(): this;
-  /** Gets the alias identifier, if it exists. */
-  getAliasNode(): StringLiteral | Identifier | undefined;
-  /** Gets if this is a type only import specifier. */
-  isTypeOnly(): boolean;
-  /** Sets if this is a type only import specifier. */
-  setIsTypeOnly(value: boolean): this;
   /** Gets the export declaration associated with this export specifier. */
   getExportDeclaration(): ExportDeclaration;
   /** Gets the local target symbol of the export specifier or throws if it doesn't exist. */
@@ -7236,11 +8173,18 @@ export declare class ExternalModuleReference extends ExternalModuleReferenceBase
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ExternalModuleReference>>;
 }
 
-declare const ImportAttributeBase: Constructor<ImportAttributeNamedNode> & typeof Node;
+declare const ImportAttributeBase: Constructor<ChildOrderableNode> & Constructor<ImportAttributeNamedNode> & typeof Node;
 
 export declare class ImportAttribute extends ImportAttributeBase<ts.ImportAttribute> {
   /** Gets the value of the assert entry. */
   getValue(): Expression;
+  /**
+   * Sets the value of the import attribute.
+   * @param value - Value text or writer function. Quote this when providing a string literal.
+   */
+  setValue(value: string | WriterFunction): this;
+  /** Removes the import attribute. */
+  remove(): void;
   /** Sets the name and value. */
   set(structure: Partial<ImportAttributeStructure>): this;
   /** Gets the structure equivalent to this node. */
@@ -7254,12 +8198,74 @@ export declare class ImportAttribute extends ImportAttributeBase<ts.ImportAttrib
 declare const ImportAttributesBase: typeof Node;
 
 export declare class ImportAttributes extends ImportAttributesBase<ts.ImportAttributes> {
-  /** Sets the elements in the import attributes */
-  setElements(elements: ReadonlyArray<OptionalKind<ImportAttributeStructure>>): this;
+  /** Gets the import attributes token (`SyntaxKind.WithKeyword` or `SyntaxKind.AssertKeyword`). */
+  getToken(): SyntaxKind.WithKeyword | SyntaxKind.AssertKeyword;
+  /** Gets the `with` or `assert` keyword node. */
+  getKeyword(): Node;
+  /**
+   * Gets an element by name or returns undefined if it doesn't exist.
+   * @param name - Name of the import attribute.
+   */
+  getElement(name: string): ImportAttribute | undefined;
+  /**
+   * Gets an element by a find function or returns undefined if it doesn't exist.
+   * @param findFunction - Function to use to find the import attribute.
+   */
+  getElement(findFunction: (element: ImportAttribute) => boolean): ImportAttribute | undefined;
+  /**
+   * Gets an element by name or throws if it doesn't exist.
+   * @param name - Name of the import attribute.
+   * @param message - Optional error message.
+   */
+  getElementOrThrow(name: string, message?: string | (() => string)): ImportAttribute;
+  /**
+   * Gets an element by a find function or throws if it doesn't exist.
+   * @param findFunction - Function to use to find the import attribute.
+   * @param message - Optional error message.
+   */
+  getElementOrThrow(findFunction: (element: ImportAttribute) => boolean, message?: string | (() => string)): ImportAttribute;
   /** Gets the elements of the import attributes. */
   getElements(): ImportAttribute[];
-  /** Removes the assert clause. */
+  /**
+   * Adds an element to the import attributes.
+   * @param structure - Structure that represents the import attribute to add.
+   * @param options - Options.
+   */
+  addElement(structure: OptionalKind<ImportAttributeStructure>, options?: {
+        useNewLines?: boolean;
+    }): ImportAttribute;
+  /**
+   * Adds elements to the import attributes.
+   * @param structures - Structures that represent the import attributes to add.
+   * @param options - Options.
+   */
+  addElements(structures: ReadonlyArray<OptionalKind<ImportAttributeStructure>>, options?: {
+        useNewLines?: boolean;
+    }): ImportAttribute[];
+  /**
+   * Inserts an element into the import attributes.
+   * @param index - Child index to insert at.
+   * @param structure - Structure that represents the import attribute to insert.
+   * @param options - Options.
+   */
+  insertElement(index: number, structure: OptionalKind<ImportAttributeStructure>, options?: {
+        useNewLines?: boolean;
+    }): ImportAttribute;
+  /**
+   * Inserts elements into the import attributes.
+   * @param index - Child index to insert at.
+   * @param structures - Structures that represent the import attributes to insert.
+   * @param options - Options.
+   */
+  insertElements(index: number, structures: ReadonlyArray<OptionalKind<ImportAttributeStructure>>, options?: {
+        useNewLines?: boolean;
+    }): ImportAttribute[];
+  /** Sets the elements in the import attributes. */
+  setElements(elements: ReadonlyArray<OptionalKind<ImportAttributeStructure>>): this;
+  /** Removes the import attributes. */
   remove(): void;
+  /** Gets the indentation level of the current node. */
+  getIndentationLevel(): number;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.ImportAttributes>;
   /** @inheritdoc **/
@@ -7273,13 +8279,16 @@ export declare class ImportClause extends ImportClauseBase<ts.ImportClause> {
   getPhaseModifier(): ImportPhaseModifierSyntaxKind | undefined;
   /** Gets if this import clause is type only. */
   isTypeOnly(): boolean;
-  /** Sets if this import declaration is type only. */
+  /**
+   * Sets if this import declaration is type only.
+   * @throws InvalidOperationError when removing the type-only modifier from a JSDoc import tag.
+   */
   setIsTypeOnly(value: boolean): this;
   /** Gets if this import clause has a defer phase modifier. */
   isDeferred(): boolean;
   /**
    * Sets if this import declaration should have a defer keyword.
-   * @throws When not a namespace import.
+   * @throws InvalidOperationError when on a JSDoc import tag, not a namespace import, or a default import exists.
    */
   setIsDeferred(value: boolean): this;
   /** Gets the default import or throws if it doesn't exit. */
@@ -7294,7 +8303,7 @@ export declare class ImportClause extends ImportClauseBase<ts.ImportClause> {
   getNamespaceImportOrThrow(message?: string | (() => string)): Identifier;
   /** Gets the namespace import identifier, if it exists. */
   getNamespaceImport(): Identifier | undefined;
-  /** Gets the namespace import identifier, if it exists. */
+  /** Gets the named imports. */
   getNamedImports(): ImportSpecifier[];
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.ImportClause>;
@@ -7313,7 +8322,7 @@ export declare class ImportDeclaration extends ImportDeclarationBase<ts.ImportDe
   isDeferred(): boolean;
   /**
    * Sets if this import declaration is a deferred import.
-   * @throws When the import is not a namespace import.
+   * @throws When the import is not a namespace import or has a default import.
    */
   setIsDeferred(value: boolean): this;
   /** Gets the phase modifier of the import declaration. */
@@ -7341,6 +8350,7 @@ export declare class ImportDeclaration extends ImportDeclarationBase<ts.ImportDe
   /**
    * Sets the default import.
    * @param text - Text to set as the default import.
+   * @throws InvalidOperationError if the import declaration is deferred.
    * @remarks Use renameDefaultImport to rename.
    */
   setDefaultImport(text: string): this;
@@ -7389,6 +8399,28 @@ export declare class ImportDeclaration extends ImportDeclarationBase<ts.ImportDe
    * @param namedImports - Structures, names, or writer function to write the named import with.
    */
   insertNamedImports(index: number, namedImports: ReadonlyArray<OptionalKind<ImportSpecifierStructure> | string | WriterFunction> | WriterFunction): ImportSpecifier[];
+  /**
+   * Gets a named import by name or returns undefined if it doesn't exist.
+   * @param name - Name of the named import.
+   */
+  getNamedImport(name: string): ImportSpecifier | undefined;
+  /**
+   * Gets a named import by a find function or returns undefined if it doesn't exist.
+   * @param findFunction - Function to use to find the named import.
+   */
+  getNamedImport(findFunction: (importSpecifier: ImportSpecifier) => boolean): ImportSpecifier | undefined;
+  /**
+   * Gets a named import by name or throws if it doesn't exist.
+   * @param name - Name of the named import.
+   * @param message - Optional error message.
+   */
+  getNamedImportOrThrow(name: string, message?: string | (() => string)): ImportSpecifier;
+  /**
+   * Gets a named import by a find function or throws if it doesn't exist.
+   * @param findFunction - Function to use to find the named import.
+   * @param message - Optional error message.
+   */
+  getNamedImportOrThrow(findFunction: (importSpecifier: ImportSpecifier) => boolean, message?: string | (() => string)): ImportSpecifier;
   /** Gets the named imports. */
   getNamedImports(): ImportSpecifier[];
   /**
@@ -7404,6 +8436,8 @@ export declare class ImportDeclaration extends ImportDeclarationBase<ts.ImportDe
   setAttributes(elements: ReadonlyArray<OptionalKind<ImportAttributeStructure>> | undefined): this;
   /** Gets the import attributes or returns undefined if it doesn't exist. */
   getAttributes(): ImportAttributes | undefined;
+  /** Gets the import attributes or throws if it doesn't exist. */
+  getAttributesOrThrow(message?: string | (() => string)): ImportAttributes;
   /**
    * Sets the node from a structure.
    * @param structure - Structure to set the node with.
@@ -7426,6 +8460,11 @@ export declare class ImportEqualsDeclaration extends ImportEqualsDeclarationBase
   setIsTypeOnly(value: boolean): this;
   /** Gets the module reference of the import equals declaration. */
   getModuleReference(): ModuleReference;
+  /**
+   * Sets the module reference.
+   * @param textOrWriterFunction - Text or writer function to set the module reference with.
+   */
+  setModuleReference(textOrWriterFunction: string | WriterFunction): this;
   /** Gets if the external module reference is relative. */
   isExternalModuleReferenceRelative(): boolean;
   /**
@@ -7442,47 +8481,22 @@ export declare class ImportEqualsDeclaration extends ImportEqualsDeclarationBase
   getExternalModuleReferenceSourceFileOrThrow(message?: string | (() => string)): SourceFile;
   /** Gets the source file referenced in the external module reference or returns undefined if it doesn't exist. */
   getExternalModuleReferenceSourceFile(): SourceFile | undefined;
+  /**
+   * Sets the node from a structure.
+   * @param structure - Structure to set the node with.
+   */
+  set(structure: Partial<ImportEqualsDeclarationStructure>): this;
+  /** Gets the structure equivalent to this node. */
+  getStructure(): ImportEqualsDeclarationStructure;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.ImportEqualsDeclaration>;
   /** @inheritdoc **/
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ImportEqualsDeclaration>>;
 }
 
-declare const ImportSpecifierBase: typeof Node;
+declare const ImportSpecifierBase: Constructor<ImportOrExportSpecifierBase<Identifier>> & Constructor<ChildOrderableNode> & typeof Node;
 
 export declare class ImportSpecifier extends ImportSpecifierBase<ts.ImportSpecifier> {
-  /**
-   * Sets the identifier being imported.
-   * @param name - Name being imported.
-   */
-  setName(name: string): this;
-  /** Gets the name of the import specifier. */
-  getName(): string;
-  /** Gets the name node of what's being imported. */
-  getNameNode(): StringLiteral | Identifier;
-  /**
-   * Sets the alias for the name being imported and renames all the usages.
-   * @param alias - Alias to set.
-   */
-  renameAlias(alias: string): this;
-  /**
-   * Sets the alias without renaming all the usages.
-   * @param alias - Alias to set.
-   */
-  setAlias(alias: string): this;
-  /**
-   * Removes the alias without renaming.
-   * @remarks Use removeAliasWithRename() if you want it to rename any usages to the name of the import specifier.
-   */
-  removeAlias(): this;
-  /** Removes the alias and renames any usages to the name of the import specifier. */
-  removeAliasWithRename(): this;
-  /** Gets the alias identifier, if it exists. */
-  getAliasNode(): Identifier | undefined;
-  /** Gets if this is a type only import specifier. */
-  isTypeOnly(): boolean;
-  /** Sets if this is a type only import specifier. */
-  setIsTypeOnly(value: boolean): this;
   /** Gets the import declaration associated with this import specifier. */
   getImportDeclaration(): ImportDeclaration;
   /** Remove the import specifier. */
@@ -7608,6 +8622,20 @@ export declare class NamespaceExport extends NamespaceExportBase<ts.NamespaceExp
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.NamespaceExport>>;
 }
 
+declare const NamespaceExportDeclarationBase: Constructor<JSDocableNode> & Constructor<NamedNode> & typeof Statement;
+
+export declare class NamespaceExportDeclaration extends NamespaceExportDeclarationBase<ts.NamespaceExportDeclaration> {
+  /**
+   * Sets the name without renaming references.
+   * @param name - New name.
+   */
+  setName(name: string): this;
+  /** @inheritdoc **/
+  getParent(): NodeParentType<ts.NamespaceExportDeclaration>;
+  /** @inheritdoc **/
+  getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.NamespaceExportDeclaration>>;
+}
+
 declare const NamespaceImportBase: Constructor<RenameableNode> & typeof Node;
 
 export declare class NamespaceImport extends NamespaceImportBase<ts.NamespaceImport> {
@@ -7627,6 +8655,15 @@ export declare class FileReference extends TextRange<ts.FileReference> {
   constructor(compilerObject: ts.FileReference, sourceFile: SourceFile);
   /** Gets the referenced file name. */
   getFileName(): string;
+  /** Gets the resolution mode specified on the reference directive, if any. */
+  getResolutionMode(): ResolutionMode;
+  /**
+   * Gets the resolution mode specified on the reference directive, or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getResolutionModeOrThrow(message?: string | (() => string)): NonNullable<ResolutionMode>;
+  /** Gets if the reference directive has `preserve="true"`. */
+  isPreserved(): boolean;
 }
 
 /** Result of refreshing a source file from the file system. */
@@ -7649,6 +8686,15 @@ export interface SourceFileMoveOptions {
 
 /** Options for emitting a source file. */
 export interface SourceFileEmitOptions extends EmitOptionsBase {
+}
+
+/** Options for resolving a module specifier. */
+export interface ResolveModuleSpecifierOptions {
+  /**
+   * Resolution mode to use when resolving conditional exports (ex. under Node16, NodeNext, or Bundler module resolution).
+   * Defaults to the containing file's implied module format.
+   */
+  resolutionMode?: ResolutionMode;
 }
 
 declare const SourceFileBase: Constructor<ModuledNode> & Constructor<StatementedNode> & Constructor<TextInsertableNode> & typeof Node;
@@ -7807,10 +8853,19 @@ export declare class SourceFile extends SourceFileBase<ts.SourceFile> {
   getLanguageVariant(): LanguageVariant;
   /** Gets the script kind of the source file. */
   getScriptKind(): ScriptKind;
+  /** Gets the implied module format of the source file (ex. `ModuleKind.ESNext` or `ModuleKind.CommonJS`), if any. */
+  getImpliedNodeFormat(): ResolutionMode;
+  /**
+   * Gets the implied module format of the source file, or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getImpliedNodeFormatOrThrow(message?: string | (() => string)): NonNullable<ResolutionMode>;
   /** Gets if this is a declaration file. */
   isDeclarationFile(): boolean;
   /** Gets if the source file was discovered while loading an external library. */
   isFromExternalLibrary(): boolean;
+  /** Gets if the source file is a default library. */
+  isFromDefaultLibrary(): boolean;
   /** Gets if the source file is a descendant of a node_modules directory. */
   isInNodeModules(): boolean;
   /**
@@ -7820,8 +8875,11 @@ export declare class SourceFile extends SourceFileBase<ts.SourceFile> {
    * it, so its changes are never persisted anywhere.
    */
   isSaved(): boolean;
-  /** Gets the pre-emit diagnostics of the specified source file. */
-  getPreEmitDiagnostics(): Diagnostic[];
+  /**
+   * Gets the pre-emit diagnostics of the specified source file.
+   * @param cancellationToken - Optional cancellation token.
+   */
+  getPreEmitDiagnostics(cancellationToken?: ts.CancellationToken): Diagnostic[];
   /**
    * Deindents the line at the specified position.
    * @param pos - Position.
@@ -7856,12 +8914,32 @@ export declare class SourceFile extends SourceFileBase<ts.SourceFile> {
    */
   getEmitOutput(options?: {
         emitOnlyDtsFiles?: boolean;
+        forceDtsEmit?: boolean;
     }): EmitOutput;
   /**
    * Formats the source file text using the internal TypeScript formatting API.
    * @param settings - Format code settings.
    */
   formatText(settings?: FormatCodeSettings): void;
+  /**
+   * Transforms the source file using TypeScript compiler transformer factories and returns
+   * this source file (experimental).
+   *
+   * WARNING: This will forget descendants of transformed nodes.
+   * @param transformers - Compiler transformer factories to apply in order.
+   */
+  transform(transformers: ReadonlyArray<NodeTransformerFactory<ts.SourceFile>>): this;
+  /**
+   * Transforms the source file using the compiler api nodes and functions and returns
+   * this source file (experimental).
+   *
+   * Return a `ts.Node` to replace the node, an array of `ts.Node` to splice multiple nodes,
+   * or `traversal.remove()` to remove the node.
+   *
+   * WARNING: This will forget descendants of transformed nodes.
+   * @param visitNode - Callback invoked for each visited node.
+   */
+  transform(visitNode: (traversal: TransformTraversalControl) => ts.Node | readonly ts.Node[] | TransformRemoveResult): this;
   /**
    * Refresh the source file from the file system.
    *
@@ -7907,6 +8985,27 @@ export declare class SourceFile extends SourceFileBase<ts.SourceFile> {
    * @param directory - Directory.
    */
   getRelativePathAsModuleSpecifierTo(directory: Directory): string;
+  /**
+   * Resolves a module specifier relative to this source file using the project's module resolution settings.
+   * @param moduleSpecifier - Module specifier to resolve (ex. `"./foo"`, `"express"`).
+   * @param options - Optional resolution options.
+   */
+  resolveModuleSpecifier(moduleSpecifier: string, options?: ResolveModuleSpecifierOptions): SourceFile | undefined;
+  /**
+   * Resolves a module specifier relative to this source file using the project's module resolution settings,
+   * or throws if it cannot be resolved.
+   * @param moduleSpecifier - Module specifier to resolve (ex. `"./foo"`, `"express"`).
+   * @param message - Optional error message.
+   */
+  resolveModuleSpecifierOrThrow(moduleSpecifier: string, message?: string | (() => string)): SourceFile;
+  /**
+   * Resolves a module specifier relative to this source file using the project's module resolution settings,
+   * or throws if it cannot be resolved.
+   * @param moduleSpecifier - Module specifier to resolve (ex. `"./foo"`, `"express"`).
+   * @param options - Optional resolution options.
+   * @param message - Optional error message.
+   */
+  resolveModuleSpecifierOrThrow(moduleSpecifier: string, options: ResolveModuleSpecifierOptions | undefined, message?: string | (() => string)): SourceFile;
   /**
    * Subscribe to when the source file is modified.
    * @param subscription - Subscription.
@@ -7960,6 +9059,17 @@ interface CommonIdentifierBase {
    * @remarks This is similar to "go to definition" and `.getDefinitions()`, but only returns the nodes.
    */
   getDefinitionNodes(): Node[];
+  /**
+   * Gets the first definition node of the identifier that matches the provided syntax kind or returns undefined if it doesn't exist.
+   * @param kind - Syntax kind to find the definition node by.
+   */
+  getDefinitionNodeByKind<TKind extends SyntaxKind>(kind: TKind): KindToNodeMappings[TKind] | undefined;
+  /**
+   * Gets the first definition node of the identifier that matches the provided syntax kind or throws if it doesn't exist.
+   * @param kind - Syntax kind to find the definition node by.
+   * @param message - Optional custom error message.
+   */
+  getDefinitionNodeByKindOrThrow<TKind extends SyntaxKind>(kind: TKind, message?: string | (() => string)): KindToNodeMappings[TKind];
   /**
    * Gets the definitions of the identifier.
    * @remarks This is similar to "go to definition." Use `.getDefinitionNodes()` if you only care about the nodes.
@@ -8017,6 +9127,13 @@ export declare class QualifiedName extends Node<ts.QualifiedName> {
 declare const BlockBase: Constructor<JSDocableNode> & Constructor<TextInsertableNode> & Constructor<StatementedNode> & typeof Statement;
 
 export declare class Block extends BlockBase<ts.Block> {
+  /** Gets the body text without leading whitespace, leading indentation, or trailing whitespace. */
+  getBodyText(): string;
+  /**
+   * Sets the body text.
+   * @param textOrWriterFunction - Text or writer function to set as the body.
+   */
+  setBodyText(textOrWriterFunction: string | WriterFunction): this;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.Block>;
   /** @inheritdoc **/
@@ -8039,8 +9156,64 @@ export declare class BreakStatement extends BreakStatementBase<ts.BreakStatement
 declare const CaseBlockBase: Constructor<TextInsertableNode> & typeof Node;
 
 export declare class CaseBlock extends CaseBlockBase<ts.CaseBlock> {
+  #private;
   /** Gets the clauses. */
   getClauses(): CaseOrDefaultClause[];
+  /**
+   * Adds a clause to the case block.
+   * @param structure - Structure, text, or writer function of the clause to add.
+   */
+  addClause(structure: string | WriterFunction | CaseOrDefaultClauseStructures): CaseOrDefaultClause;
+  /**
+   * Adds clauses to the case block.
+   * @param structures - Structures, text, or writer function of the clauses to add.
+   */
+  addClauses(structures: string | WriterFunction | ReadonlyArray<string | WriterFunction | CaseOrDefaultClauseStructures>): CaseOrDefaultClause[];
+  /**
+   * Inserts a clause at the specified index.
+   * @param index - Child index to insert at.
+   * @param structure - Structure, text, or writer function of the clause to insert.
+   */
+  insertClause(index: number, structure: string | WriterFunction | CaseOrDefaultClauseStructures): CaseOrDefaultClause;
+  /**
+   * Inserts clauses at the specified index.
+   * @param index - Child index to insert at.
+   * @param structures - Structures, text, or writer function of the clauses to insert.
+   */
+  insertClauses(index: number, structures: string | WriterFunction | ReadonlyArray<string | WriterFunction | CaseOrDefaultClauseStructures>): CaseOrDefaultClause[];
+  /**
+   * Adds a case clause to the case block.
+   * @param structure - Structure of the case clause to add.
+   */
+  addCaseClause(structure: OptionalKind<CaseClauseStructure>): CaseClause;
+  /**
+   * Adds case clauses to the case block.
+   * @param structures - Structures of the case clauses to add.
+   */
+  addCaseClauses(structures: ReadonlyArray<OptionalKind<CaseClauseStructure>>): CaseClause[];
+  /**
+   * Inserts a case clause at the specified index.
+   * @param index - Child index to insert at.
+   * @param structure - Structure of the case clause to insert.
+   */
+  insertCaseClause(index: number, structure: OptionalKind<CaseClauseStructure>): CaseClause;
+  /**
+   * Inserts case clauses at the specified index.
+   * @param index - Child index to insert at.
+   * @param structures - Structures of the case clauses to insert.
+   */
+  insertCaseClauses(index: number, structures: ReadonlyArray<OptionalKind<CaseClauseStructure>>): CaseClause[];
+  /**
+   * Adds a default clause to the case block.
+   * @param structure - Structure of the default clause to add.
+   */
+  addDefaultClause(structure?: OptionalKind<DefaultClauseStructure>): DefaultClause;
+  /**
+   * Inserts a default clause at the specified index.
+   * @param index - Child index to insert at.
+   * @param structure - Structure of the default clause to insert.
+   */
+  insertDefaultClause(index: number, structure?: OptionalKind<DefaultClauseStructure>): DefaultClause;
   /**
    * Removes the clause at the specified index.
    * @param index - Index.
@@ -8051,6 +9224,8 @@ export declare class CaseBlock extends CaseBlockBase<ts.CaseBlock> {
    * @param indexRange - Index range.
    */
   removeClauses(indexRange: [number, number]): this;
+  /** Gets the indentation level of the current node. */
+  getIndentationLevel(): number;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.CaseBlock>;
   /** @inheritdoc **/
@@ -8062,6 +9237,15 @@ declare const CaseClauseBase: Constructor<JSDocableNode> & Constructor<Expressio
 export declare class CaseClause extends CaseClauseBase<ts.CaseClause> {
   /** Removes this case clause. */
   remove(): void;
+  /**
+   * Sets the node from a structure.
+   * @param structure - Structure to set the node with.
+   */
+  set(structure: Partial<CaseClauseStructure>): this;
+  /** Gets the structure equivalent to this node. */
+  getStructure(): CaseClauseStructure;
+  /** Gets the indentation level of the current node. */
+  getIndentationLevel(): number;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.CaseClause>;
   /** @inheritdoc **/
@@ -8113,6 +9297,15 @@ declare const DefaultClauseBase: Constructor<TextInsertableNode> & Constructor<S
 export declare class DefaultClause extends DefaultClauseBase<ts.DefaultClause> {
   /** Removes the default clause. */
   remove(): void;
+  /**
+   * Sets the node from a structure.
+   * @param structure - Structure to set the node with.
+   */
+  set(structure: Partial<DefaultClauseStructure>): this;
+  /** Gets the structure equivalent to this node. */
+  getStructure(): DefaultClauseStructure;
+  /** Gets the indentation level of the current node. */
+  getIndentationLevel(): number;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.DefaultClause>;
   /** @inheritdoc **/
@@ -8196,6 +9389,45 @@ export declare class IfStatement extends IfStatementBase<ts.IfStatement> {
   getThenStatement(): Statement;
   /** Gets this if statement's else statement. */
   getElseStatement(): Statement | undefined;
+  /** Gets this if statement's else statement or throws if none exists. */
+  getElseStatementOrThrow(message?: string | (() => string)): Statement;
+  /** Gets whether this if statement is an else-if clause of a parent if statement. */
+  isElseIf(): boolean;
+  /** Gets the chained else-if statements following this if statement. */
+  getElseIfStatements(): IfStatement[];
+  /**
+   * Sets this if statement's then statement.
+   * @param textOrWriterFunction - Text or writer function to set the then statement with.
+   * @throws InvalidOperationError when the new statement would capture this if statement's else clause or is not a single statement.
+   */
+  setThenStatement(textOrWriterFunction: string | WriterFunction): this;
+  /**
+   * Sets or adds this if statement's else statement.
+   * @param textOrWriterFunction - Text or writer function to set the else statement with.
+   * @throws InvalidOperationError when the new statement would capture an outer else clause, adding an else clause
+   * would belong to an inner if statement, or the input is not a single statement.
+   */
+  setElseStatement(textOrWriterFunction: string | WriterFunction): this;
+  /**
+   * Removes this if statement's else statement if it exists.
+   * @throws InvalidOperationError when removing the else statement would cause an outer else to belong to this if statement.
+   */
+  removeElseStatement(): this;
+  /**
+   * Adds an else-if statement to the end of the else-if chain (before any trailing else clause).
+   * @param expression - Condition expression text or writer function.
+   * @param thenStatement - Then statement text or writer function.
+   * @throws InvalidOperationError when the new then statement would capture the trailing else clause, adding an else-if
+   * clause would belong to an inner if statement, or the inputs are invalid.
+   */
+  addElseIf(expression: string | WriterFunction, thenStatement: string | WriterFunction): IfStatement;
+  /**
+   * Removes only this if or else-if branch while preserving any chained else-if or else clause.
+   * @returns The promoted else-if or else statement, or undefined if there was no else clause.
+   * @throws InvalidOperationError when there is no else clause and removing this statement is invalid (for example,
+   * when it is the then statement of an outer if statement or removing it would bind an outer else to its parent if statement).
+   */
+  removeIfBlock(): Statement | undefined;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.IfStatement>;
   /** @inheritdoc **/
@@ -8660,6 +9892,61 @@ export declare class SwitchStatement extends SwitchStatementBase<ts.SwitchStatem
   /** Gets the switch statement's case block's clauses. */
   getClauses(): CaseOrDefaultClause[];
   /**
+   * Adds a clause to the switch statement's case block.
+   * @param structure - Structure, text, or writer function of the clause to add.
+   */
+  addClause(structure: string | WriterFunction | CaseOrDefaultClauseStructures): CaseOrDefaultClause;
+  /**
+   * Adds clauses to the switch statement's case block.
+   * @param structures - Structures, text, or writer function of the clauses to add.
+   */
+  addClauses(structures: string | WriterFunction | ReadonlyArray<string | WriterFunction | CaseOrDefaultClauseStructures>): CaseOrDefaultClause[];
+  /**
+   * Inserts a clause at the specified index in the switch statement's case block.
+   * @param index - Child index to insert at.
+   * @param structure - Structure, text, or writer function of the clause to insert.
+   */
+  insertClause(index: number, structure: string | WriterFunction | CaseOrDefaultClauseStructures): CaseOrDefaultClause;
+  /**
+   * Inserts clauses at the specified index in the switch statement's case block.
+   * @param index - Child index to insert at.
+   * @param structures - Structures, text, or writer function of the clauses to insert.
+   */
+  insertClauses(index: number, structures: string | WriterFunction | ReadonlyArray<string | WriterFunction | CaseOrDefaultClauseStructures>): CaseOrDefaultClause[];
+  /**
+   * Adds a case clause to the switch statement's case block.
+   * @param structure - Structure of the case clause to add.
+   */
+  addCaseClause(structure: OptionalKind<CaseClauseStructure>): CaseClause;
+  /**
+   * Adds case clauses to the switch statement's case block.
+   * @param structures - Structures of the case clauses to add.
+   */
+  addCaseClauses(structures: ReadonlyArray<OptionalKind<CaseClauseStructure>>): CaseClause[];
+  /**
+   * Inserts a case clause at the specified index in the switch statement's case block.
+   * @param index - Child index to insert at.
+   * @param structure - Structure of the case clause to insert.
+   */
+  insertCaseClause(index: number, structure: OptionalKind<CaseClauseStructure>): CaseClause;
+  /**
+   * Inserts case clauses at the specified index in the switch statement's case block.
+   * @param index - Child index to insert at.
+   * @param structures - Structures of the case clauses to insert.
+   */
+  insertCaseClauses(index: number, structures: ReadonlyArray<OptionalKind<CaseClauseStructure>>): CaseClause[];
+  /**
+   * Adds a default clause to the switch statement's case block.
+   * @param structure - Structure of the default clause to add.
+   */
+  addDefaultClause(structure?: OptionalKind<DefaultClauseStructure>): DefaultClause;
+  /**
+   * Inserts a default clause at the specified index in the switch statement's case block.
+   * @param index - Child index to insert at.
+   * @param structure - Structure of the default clause to insert.
+   */
+  insertDefaultClause(index: number, structure?: OptionalKind<DefaultClauseStructure>): DefaultClause;
+  /**
    * Removes the specified clause based on the provided index.
    * @param index - Index.
    */
@@ -8777,6 +10064,11 @@ export declare class WithStatement extends WithStatementBase<ts.WithStatement> {
 export declare class ArrayTypeNode extends TypeNode<ts.ArrayTypeNode> {
   /** Gets the array type node's element type node. */
   getElementTypeNode(): TypeNode;
+  /**
+   * Sets the array type node's element type.
+   * @param textOrWriterFunction - Text or writer function to set the element type with.
+   */
+  setElementType(textOrWriterFunction: string | WriterFunction): this;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.ArrayTypeNode>;
   /** @inheritdoc **/
@@ -8791,11 +10083,21 @@ export declare class ConditionalTypeNode extends TypeNode<ts.ConditionalTypeNode
    */
   getCheckType(): TypeNode<ts.TypeNodeBase>;
   /**
+   * Sets the conditional type node's check type.
+   * @param textOrWriterFunction - Text or writer function to set the check type with.
+   */
+  setCheckType(textOrWriterFunction: string | WriterFunction): this;
+  /**
    * Gets the conditional type node's extends type.
    *
    * Ex. In `CheckType extends ExtendsType ? TrueType : FalseType` returns `ExtendsType`.
    */
   getExtendsType(): TypeNode<ts.TypeNodeBase>;
+  /**
+   * Sets the conditional type node's extends type.
+   * @param textOrWriterFunction - Text or writer function to set the extends type with.
+   */
+  setExtendsType(textOrWriterFunction: string | WriterFunction): this;
   /**
    * Gets the conditional type node's true type.
    *
@@ -8803,11 +10105,21 @@ export declare class ConditionalTypeNode extends TypeNode<ts.ConditionalTypeNode
    */
   getTrueType(): TypeNode<ts.TypeNodeBase>;
   /**
+   * Sets the conditional type node's true type.
+   * @param textOrWriterFunction - Text or writer function to set the true type with.
+   */
+  setTrueType(textOrWriterFunction: string | WriterFunction): this;
+  /**
    * Gets the conditional type node's false type.
    *
    * Ex. In `CheckType extends ExtendsType ? TrueType : FalseType` returns `FalseType`.
    */
   getFalseType(): TypeNode<ts.TypeNodeBase>;
+  /**
+   * Sets the conditional type node's false type.
+   * @param textOrWriterFunction - Text or writer function to set the false type with.
+   */
+  setFalseType(textOrWriterFunction: string | WriterFunction): this;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.ConditionalTypeNode>;
   /** @inheritdoc **/
@@ -8823,7 +10135,7 @@ export declare class ConstructorTypeNode extends ConstructorTypeNodeBase<ts.Cons
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ConstructorTypeNode>>;
 }
 
-declare const ExpressionWithTypeArgumentsBase: Constructor<LeftHandSideExpressionedNode> & typeof NodeWithTypeArguments;
+declare const ExpressionWithTypeArgumentsBase: Constructor<ChildOrderableNode> & Constructor<TypeArgumentedNode> & Constructor<LeftHandSideExpressionedNode> & typeof MemberExpression;
 
 export declare class ExpressionWithTypeArguments extends ExpressionWithTypeArgumentsBase<ts.ExpressionWithTypeArguments> {
   /** @inheritdoc **/
@@ -8845,6 +10157,13 @@ export declare class FunctionTypeNode extends FunctionOrConstructorTypeNodeBase<
 }
 
 export declare class ImportTypeNode extends NodeWithTypeArguments<ts.ImportTypeNode> {
+  /** Gets if this import type has a `typeof` modifier. */
+  isTypeOf(): boolean;
+  /**
+   * Sets if this import type has a `typeof` modifier.
+   * @param value - True to add `typeof`, false to remove it.
+   */
+  setIsTypeOf(value: boolean): this;
   /**
    * Sets the argument text.
    * @param text - Text of the argument.
@@ -8857,10 +10176,19 @@ export declare class ImportTypeNode extends NodeWithTypeArguments<ts.ImportTypeN
    * @param text - Text.
    */
   setQualifier(text: string): this;
+  /** Removes the qualifier of the import type. */
+  removeQualifier(): this;
   /** Gets the qualifier of the import type if it exists or throws */
   getQualifierOrThrow(message?: string | (() => string)): EntityName;
   /** Gets the qualifier of the import type if it exists or returns undefined. */
   getQualifier(): EntityName | undefined;
+  /**
+   * Sets the import attributes.
+   * @param elements - Import attribute structures to set, or undefined to remove the attributes.
+   */
+  setAttributes(elements: ReadonlyArray<OptionalKind<ImportAttributeStructure>> | undefined): this;
+  /** Removes the import attributes. */
+  removeAttributes(): this;
   /** Gets the import attributes container if it exists. */
   getAttributes(): ImportAttributes | undefined;
   /** Gets the import attributes container if it exists or throws. */
@@ -8879,11 +10207,21 @@ export declare class IndexedAccessTypeNode extends TypeNode<ts.IndexedAccessType
    */
   getObjectTypeNode(): TypeNode;
   /**
+   * Sets the indexed access type node's object type.
+   * @param textOrWriterFunction - Text or writer function to set the object type with.
+   */
+  setObjectType(textOrWriterFunction: string | WriterFunction): this;
+  /**
    * Gets the indexed access type node's index type node.
    *
    * This is `"myIndex"` in `MyObjectType["myIndex"]`.
    */
   getIndexTypeNode(): TypeNode;
+  /**
+   * Sets the indexed access type node's index type.
+   * @param textOrWriterFunction - Text or writer function to set the index type with.
+   */
+  setIndexType(textOrWriterFunction: string | WriterFunction): this;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.IndexedAccessTypeNode>;
   /** @inheritdoc **/
@@ -8906,6 +10244,52 @@ export declare class InferTypeNode extends TypeNode<ts.InferTypeNode> {
 export declare class IntersectionTypeNode extends TypeNode<ts.IntersectionTypeNode> {
   /** Gets the intersection type nodes. */
   getTypeNodes(): TypeNode[];
+  /**
+   * Adds a type node to the intersection type.
+   * @param textOrWriterFunction - Text or writer function to add as a type node.
+   * @param options - Options.
+   */
+  addTypeNode(textOrWriterFunction: string | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): TypeNode;
+  /**
+   * Adds type nodes to the intersection type.
+   * @param textsOrWriterFunction - Texts or writer function to add as type nodes.
+   * @param options - Options.
+   */
+  addTypeNodes(textsOrWriterFunction: ReadonlyArray<string | WriterFunction> | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): TypeNode[];
+  /**
+   * Inserts a type node into the intersection type.
+   * @param index - Child index to insert at.
+   * @param textOrWriterFunction - Text or writer function to insert as a type node.
+   * @param options - Options.
+   */
+  insertTypeNode(index: number, textOrWriterFunction: string | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): TypeNode;
+  /**
+   * Inserts type nodes into the intersection type.
+   * @param index - Child index to insert at.
+   * @param textsOrWriterFunction - Texts or writer function to insert as type nodes.
+   * @param options - Options.
+   */
+  insertTypeNodes(index: number, textsOrWriterFunction: ReadonlyArray<string | WriterFunction> | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): TypeNode[];
+  /**
+   * Removes a type node from the intersection type.
+   * @param index - Index of the type node to remove.
+   * @returns This intersection type node, or the remaining type node if the intersection is reduced to a single type.
+   */
+  removeTypeNode(index: number): TypeNode;
+  /**
+   * Removes a type node from the intersection type.
+   * @param typeNode - Type node to remove.
+   * @returns This intersection type node, or the remaining type node if the intersection is reduced to a single type.
+   */
+  removeTypeNode(typeNode: TypeNode): TypeNode;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.IntersectionTypeNode>;
   /** @inheritdoc **/
@@ -8926,20 +10310,48 @@ export declare class MappedTypeNode extends TypeNode<ts.MappedTypeNode> {
   getNameTypeNode(): TypeNode | undefined;
   /** Gets the mapped type node's name type node or throws if it doesn't exist. */
   getNameTypeNodeOrThrow(message?: string | (() => string)): TypeNode;
+  /**
+   * Sets the mapped type node's `as` name type clause.
+   * @param textOrWriterFunction - Text or writer function to set as the name type. Removes the name type if empty or whitespace.
+   */
+  setNameTypeNode(textOrWriterFunction: string | WriterFunction): this;
+  /** Removes the mapped type node's `as` name type clause. */
+  removeNameTypeNode(): this;
   /** Gets the mapped type's readonly token. */
   getReadonlyToken(): Node<ts.ReadonlyKeyword> | Node<ts.PlusToken> | Node<ts.MinusToken> | undefined;
   /** Gets the mapped type's readonly token or throws if not exist. */
   getReadonlyTokenOrThrow(message?: string | (() => string)): Node<ts.ReadonlyKeyword> | Node<ts.PlusToken> | Node<ts.MinusToken>;
+  /**
+   * Sets the mapped type's readonly modifier (`readonly`, `+readonly`, `-readonly`, or removes it when `false`).
+   * @param value - `true` for `readonly`, `"+"` for `+readonly`, `"-"` for `-readonly`, or `false` to remove.
+   */
+  setReadonlyToken(value: boolean | "+" | "-"): this;
+  /** Removes the mapped type's readonly modifier (`readonly`, `+readonly`, or `-readonly`). */
+  removeReadonlyToken(): this;
   /** Gets the mapped type's question token. */
   getQuestionToken(): Node<ts.QuestionToken> | Node<ts.PlusToken> | Node<ts.MinusToken> | undefined;
   /** Gets the mapped type's question token or throws if not exist. */
   getQuestionTokenOrThrow(message?: string | (() => string)): Node<ts.QuestionToken> | Node<ts.PlusToken> | Node<ts.MinusToken>;
+  /**
+   * Sets the mapped type's question modifier (`?`, `+?`, `-?`, or removes it when `false`).
+   * @param value - `true` for `?`, `"+"` for `+?`, `"-"` for `-?`, or `false` to remove.
+   */
+  setQuestionToken(value: boolean | "+" | "-"): this;
+  /** Removes the mapped type's question modifier (`?`, `+?`, or `-?`). */
+  removeQuestionToken(): this;
   /** Gets the mapped type node's type parameter. */
   getTypeParameter(): TypeParameterDeclaration;
   /** Gets the mapped type node's type node if it exists or returns undefined when not. */
   getTypeNode(): TypeNode | undefined;
   /** Gets the mapped type node's type node if it exists or throws when undefined. */
   getTypeNodeOrThrow(message?: string | (() => string)): TypeNode;
+  /**
+   * Sets the mapped type node's value type.
+   * @param textOrWriterFunction - Text or writer function to set the type with. Removes the type if empty or whitespace.
+   */
+  setType(textOrWriterFunction: string | WriterFunction): this;
+  /** Removes the mapped type node's value type. */
+  removeType(): this;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.MappedTypeNode>;
   /** @inheritdoc **/
@@ -8967,6 +10379,11 @@ export declare class NamedTupleMember extends NamedTupleMemberBase<ts.NamedTuple
 export declare class OptionalTypeNode extends TypeNode<ts.OptionalTypeNode> {
   /** Gets the optional type node's inner type. */
   getTypeNode(): TypeNode<ts.TypeNodeBase>;
+  /**
+   * Sets the optional type node's inner type.
+   * @param textOrWriterFunction - Text or writer function to set the type with.
+   */
+  setType(textOrWriterFunction: string | WriterFunction): this;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.OptionalTypeNode>;
   /** @inheritdoc **/
@@ -8990,6 +10407,11 @@ export declare class ParenthesizedTypeNode extends TypeNode<ts.ParenthesizedType
 export declare class RestTypeNode extends TypeNode<ts.RestTypeNode> {
   /** Gets the rest type node's inner type. */
   getTypeNode(): TypeNode<ts.TypeNodeBase>;
+  /**
+   * Sets the rest type node's inner type.
+   * @param textOrWriterFunction - Text or writer function to set the type with.
+   */
+  setType(textOrWriterFunction: string | WriterFunction): this;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.RestTypeNode>;
   /** @inheritdoc **/
@@ -9000,7 +10422,7 @@ export declare class TemplateLiteralTypeNode extends TypeNode<ts.TemplateLiteral
   /** Gets the template head. */
   getHead(): TemplateHead;
   /** Gets the template spans. */
-  getTemplateSpans(): TypeNode<ts.TypeNodeBase>[];
+  getTemplateSpans(): TemplateLiteralTypeSpan[];
   /**
    * Sets the literal value.
    *
@@ -9015,6 +10437,22 @@ export declare class TemplateLiteralTypeNode extends TypeNode<ts.TemplateLiteral
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.TemplateLiteralTypeNode>>;
 }
 
+export declare class TemplateLiteralTypeSpan extends TypeNode<ts.TemplateLiteralTypeSpan> {
+  /** Gets the type node of the template literal type span. */
+  getTypeNode(): TypeNode;
+  /**
+   * Sets the type of the template literal type span.
+   * @param textOrWriterFunction - Text or writer function to set the type with.
+   */
+  setType(textOrWriterFunction: string | WriterFunction): this;
+  /** Gets the template literal. */
+  getLiteral(): TemplateMiddle | TemplateTail;
+  /** @inheritdoc **/
+  getParent(): NodeParentType<ts.TemplateLiteralTypeSpan>;
+  /** @inheritdoc **/
+  getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.TemplateLiteralTypeSpan>>;
+}
+
 export declare class ThisTypeNode extends TypeNode<ts.ThisTypeNode> {
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.ThisTypeNode>;
@@ -9025,6 +10463,50 @@ export declare class ThisTypeNode extends TypeNode<ts.ThisTypeNode> {
 export declare class TupleTypeNode extends TypeNode<ts.TupleTypeNode> {
   /** Gets the tuple element type nodes. */
   getElements(): (TypeNode<ts.TypeNodeBase> | NamedTupleMember)[];
+  /**
+   * Adds an element to the tuple type.
+   * @param textOrWriterFunction - Text or writer function to add as an element.
+   * @param options - Options.
+   */
+  addElement(textOrWriterFunction: string | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): TypeNode<ts.TypeNodeBase> | NamedTupleMember;
+  /**
+   * Adds elements to the tuple type.
+   * @param textsOrWriterFunction - Texts or writer function to add as elements.
+   * @param options - Options.
+   */
+  addElements(textsOrWriterFunction: ReadonlyArray<string | WriterFunction> | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): (TypeNode<ts.TypeNodeBase> | NamedTupleMember)[];
+  /**
+   * Inserts an element into the tuple type.
+   * @param index - Child index to insert at.
+   * @param textOrWriterFunction - Text or writer function to insert as an element.
+   * @param options - Options.
+   */
+  insertElement(index: number, textOrWriterFunction: string | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): TypeNode<ts.TypeNodeBase> | NamedTupleMember;
+  /**
+   * Inserts elements into the tuple type.
+   * @param index - Child index to insert at.
+   * @param textsOrWriterFunction - Texts or writer function to insert as elements.
+   * @param options - Options.
+   */
+  insertElements(index: number, textsOrWriterFunction: ReadonlyArray<string | WriterFunction> | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): (TypeNode<ts.TypeNodeBase> | NamedTupleMember)[];
+  /**
+   * Removes an element from the tuple type.
+   * @param index - Index of the element to remove.
+   */
+  removeElement(index: number): this;
+  /**
+   * Removes an element from the tuple type.
+   * @param element - Element to remove.
+   */
+  removeElement(element: TypeNode): this;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.TupleTypeNode>;
   /** @inheritdoc **/
@@ -9067,8 +10549,18 @@ export declare class NodeWithTypeArguments<T extends ts.NodeWithTypeArguments = 
 export declare class TypeOperatorTypeNode extends TypeNode<ts.TypeOperatorNode> {
   /** Gets the operator of the type node. */
   getOperator(): SyntaxKind.KeyOfKeyword | SyntaxKind.ReadonlyKeyword | SyntaxKind.UniqueKeyword;
+  /**
+   * Sets the operator of the type node.
+   * @param operator - Type operator syntax kind (`SyntaxKind.KeyOfKeyword`, `SyntaxKind.UniqueKeyword`, or `SyntaxKind.ReadonlyKeyword`).
+   */
+  setOperator(operator: SyntaxKind.KeyOfKeyword | SyntaxKind.UniqueKeyword | SyntaxKind.ReadonlyKeyword): this;
   /** Gets the node within the type operator. */
   getTypeNode(): TypeNode;
+  /**
+   * Sets the type within the type operator.
+   * @param textOrWriterFunction - Text or writer function to set the type with.
+   */
+  setType(textOrWriterFunction: string | WriterFunction): this;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.TypeOperatorNode>;
   /** @inheritdoc **/
@@ -9087,7 +10579,7 @@ export declare enum TypeParameterVariance {
   InOut = 3
 }
 
-declare const TypeParameterDeclarationBase: Constructor<ModifierableNode> & Constructor<NamedNode> & typeof Node;
+declare const TypeParameterDeclarationBase: Constructor<ChildOrderableNode> & Constructor<ModifierableNode> & Constructor<NamedNode> & typeof Node;
 
 export declare class TypeParameterDeclaration extends TypeParameterDeclarationBase<ts.TypeParameterDeclaration> {
   /** Gets if this is a const type parameter. */
@@ -9145,16 +10637,33 @@ export declare class TypeParameterDeclaration extends TypeParameterDeclarationBa
 export declare class TypePredicateNode extends TypeNode<ts.TypePredicateNode> {
   /** Gets the parameter name node */
   getParameterNameNode(): Identifier | ThisTypeNode;
+  /**
+   * Sets the parameter name (an identifier or `"this"`).
+   * @param name - Parameter name to set.
+   */
+  setParameterName(name: string): this;
   /** Gets if the type predicate has an `asserts` modifier (ex. `asserts condition`). */
   hasAssertsModifier(): boolean;
   /** Gets the asserts modifier if it exists. */
   getAssertsModifier(): Node<ts.AssertsKeyword> | undefined;
   /** Gets the asserts modifier if it exists or throws otherwise. */
   getAssertsModifierOrThrow(message?: string | (() => string)): Node<ts.AssertsKeyword>;
+  /**
+   * Sets whether the type predicate has an `asserts` modifier.
+   * @param value - True to add `asserts`, false to remove it.
+   */
+  setHasAssertsModifier(value: boolean): this;
   /** Gets the type name if it exists or returns undefined when it asserts a condition. */
   getTypeNode(): TypeNode | undefined;
   /** Gets the type name if it exists or throws when it asserts a condition. */
   getTypeNodeOrThrow(message?: string | (() => string)): TypeNode;
+  /**
+   * Sets the type of the type predicate, adding `is <type>` if the predicate currently only asserts a condition.
+   * @param textOrWriterFunction - Text or writer function to set the type with.
+   */
+  setType(textOrWriterFunction: string | WriterFunction): this;
+  /** Removes the `is <type>` clause from an `asserts` type predicate. */
+  removeType(): this;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.TypePredicateNode>;
   /** @inheritdoc **/
@@ -9164,15 +10673,27 @@ export declare class TypePredicateNode extends TypeNode<ts.TypePredicateNode> {
 export declare class TypeQueryNode extends NodeWithTypeArguments<ts.TypeQueryNode> {
   /** Gets the expression name. */
   getExprName(): EntityName;
+  /**
+   * Sets the expression name.
+   * @param textOrWriterFunction - Text or writer function to set the expression name with.
+   */
+  setExprName(textOrWriterFunction: string | WriterFunction): this;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.TypeQueryNode>;
   /** @inheritdoc **/
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.TypeQueryNode>>;
 }
 
-export declare class TypeReferenceNode extends NodeWithTypeArguments<ts.TypeReferenceNode> {
+declare const TypeReferenceNodeBase: Constructor<ChildOrderableNode> & typeof NodeWithTypeArguments;
+
+export declare class TypeReferenceNode extends TypeReferenceNodeBase<ts.TypeReferenceNode> {
   /** Gets the type name. */
   getTypeName(): EntityName;
+  /**
+   * Sets the type name.
+   * @param textOrWriterFunction - Text or writer function to set the type name with.
+   */
+  setTypeName(textOrWriterFunction: string | WriterFunction): this;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.TypeReferenceNode>;
   /** @inheritdoc **/
@@ -9182,13 +10703,59 @@ export declare class TypeReferenceNode extends NodeWithTypeArguments<ts.TypeRefe
 export declare class UnionTypeNode extends TypeNode<ts.UnionTypeNode> {
   /** Gets the union type nodes. */
   getTypeNodes(): TypeNode[];
+  /**
+   * Adds a type node to the union type.
+   * @param textOrWriterFunction - Text or writer function to add as a type node.
+   * @param options - Options.
+   */
+  addTypeNode(textOrWriterFunction: string | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): TypeNode;
+  /**
+   * Adds type nodes to the union type.
+   * @param textsOrWriterFunction - Texts or writer function to add as type nodes.
+   * @param options - Options.
+   */
+  addTypeNodes(textsOrWriterFunction: ReadonlyArray<string | WriterFunction> | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): TypeNode[];
+  /**
+   * Inserts a type node into the union type.
+   * @param index - Child index to insert at.
+   * @param textOrWriterFunction - Text or writer function to insert as a type node.
+   * @param options - Options.
+   */
+  insertTypeNode(index: number, textOrWriterFunction: string | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): TypeNode;
+  /**
+   * Inserts type nodes into the union type.
+   * @param index - Child index to insert at.
+   * @param textsOrWriterFunction - Texts or writer function to insert as type nodes.
+   * @param options - Options.
+   */
+  insertTypeNodes(index: number, textsOrWriterFunction: ReadonlyArray<string | WriterFunction> | WriterFunction, options?: {
+        useNewLines?: boolean;
+    }): TypeNode[];
+  /**
+   * Removes a type node from the union type.
+   * @param index - Index of the type node to remove.
+   * @returns This union type node, or the remaining type node if the union is reduced to a single type.
+   */
+  removeTypeNode(index: number): TypeNode;
+  /**
+   * Removes a type node from the union type.
+   * @param typeNode - Type node to remove.
+   * @returns This union type node, or the remaining type node if the union is reduced to a single type.
+   */
+  removeTypeNode(typeNode: TypeNode): TypeNode;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.UnionTypeNode>;
   /** @inheritdoc **/
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.UnionTypeNode>>;
 }
 
-declare const VariableDeclarationBase: Constructor<JSDocableNode> & Constructor<ExportGetableNode> & Constructor<ExclamationTokenableNode> & Constructor<TypedNode> & Constructor<InitializerExpressionableNode> & Constructor<BindingNamedNode> & typeof Node;
+declare const VariableDeclarationBase: Constructor<ChildOrderableNode> & Constructor<JSDocableNode> & Constructor<ExportGetableNode> & Constructor<ExclamationTokenableNode> & Constructor<TypedNode> & Constructor<InitializerExpressionableNode> & Constructor<BindingNamedNode> & typeof Node;
 
 export declare class VariableDeclaration extends VariableDeclarationBase<ts.VariableDeclaration> {
   /** Removes this variable declaration. */
@@ -9267,16 +10834,45 @@ export declare class Signature {
   get compilerSignature(): ts.Signature;
   /** Gets the type parameters. */
   getTypeParameters(): TypeParameter[];
+  /** Gets the type arguments for a resolved signature. */
+  getTypeArguments(): Type[];
   /** Gets the parameters. */
   getParameters(): Symbol[];
+  /** Gets the `this` parameter if it exists. */
+  getThisParameter(): Symbol | undefined;
+  /**
+   * Gets the `this` parameter or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getThisParameterOrThrow(message?: string | (() => string)): Symbol;
   /** Gets the signature return type. */
   getReturnType(): Type;
+  /** Gets the type predicate of the signature if it exists. */
+  getTypePredicate(): TypePredicate | undefined;
+  /**
+   * Gets the type predicate of the signature or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getTypePredicateOrThrow(message?: string | (() => string)): TypePredicate;
+  /**
+   * Gets the text of the signature.
+   * @param enclosingNode - Enclosing node.
+   * @param flags - Format flags for the signature text.
+   */
+  getText(enclosingNode?: Node, flags?: TypeFormatFlags): string;
   /** Gets the documentation comments. */
   getDocumentationComments(): SymbolDisplayPart[];
   /** Gets the JS doc tags. */
   getJsDocTags(): JSDocTagInfo[];
-  /** Gets the signature's declaration. */
-  getDeclaration(): MethodSignature | MethodDeclaration | ConstructorDeclaration | GetAccessorDeclaration | SetAccessorDeclaration | CallSignatureDeclaration | ConstructSignatureDeclaration | IndexSignatureDeclaration | FunctionTypeNode | ConstructorTypeNode | FunctionExpression | ArrowFunction | FunctionDeclaration;
+  /**
+   * Gets the signature's declaration or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getDeclaration(message?: string | (() => string)): MethodSignature | MethodDeclaration | ConstructorDeclaration | GetAccessorDeclaration | SetAccessorDeclaration | CallSignatureDeclaration | ConstructSignatureDeclaration | IndexSignatureDeclaration | FunctionTypeNode | ConstructorTypeNode | FunctionExpression | ArrowFunction | FunctionDeclaration;
+  /**
+   * Gets the signature's declaration if it exists.
+   */
+  getDeclarationIfExists(): MethodSignature | MethodDeclaration | ConstructorDeclaration | GetAccessorDeclaration | SetAccessorDeclaration | CallSignatureDeclaration | ConstructSignatureDeclaration | IndexSignatureDeclaration | FunctionTypeNode | ConstructorTypeNode | FunctionExpression | ArrowFunction | FunctionDeclaration | undefined;
 }
 
 export declare class Symbol {
@@ -9381,6 +10977,8 @@ export declare class Symbol {
    * @param node - Location to get the type at for this symbol.
    */
   getTypeAtLocation(node: Node): Type<ts.Type>;
+  /** Gets the documentation comment of the symbol. */
+  getDocumentationComment(): SymbolDisplayPart[];
   /** Gets the JS doc tag infos of the symbol. */
   getJsDocTags(): JSDocTagInfo[];
 }
@@ -9389,6 +10987,10 @@ export declare class Symbol {
 export interface FormatCodeSettings extends ts.FormatCodeSettings {
   /** Whether to ensure the file ends with a newline. Applied after formatting. */
   ensureNewLineAtEndOfFile?: boolean;
+}
+
+/** Options for getting completions at a position. */
+export interface GetCompletionsAtPositionOptions extends ts.CompletionOptions {
 }
 
 /** Options for renaming a node. */
@@ -9435,6 +11037,17 @@ export declare class LanguageService {
    */
   getDefinitionsAtPosition(sourceFile: SourceFile, pos: number): DefinitionInfo[];
   /**
+   * Gets the type definitions for the specified node.
+   * @param node - Node.
+   */
+  getTypeDefinitions(node: Node): DefinitionInfo[];
+  /**
+   * Gets the type definitions at the specified position.
+   * @param filePathOrSourceFile - File path or source file.
+   * @param position - Position.
+   */
+  getTypeDefinitionsAtPosition(filePathOrSourceFile: string | SourceFile, position: number): DefinitionInfo[];
+  /**
    * Gets the implementations for the specified node.
    * @param node - Node.
    */
@@ -9461,6 +11074,33 @@ export declare class LanguageService {
    * @param pos - Position to find the reference at.
    */
   findReferencesAtPosition(sourceFile: SourceFile, pos: number): ReferencedSymbol[];
+  /**
+   * Gets all references to the specified source file.
+   * @param filePathOrSourceFile - File path or source file.
+   */
+  getFileReferences(filePathOrSourceFile: string | SourceFile): ReferenceEntry[];
+  /**
+   * Gets completion entries at the specified position in a source file.
+   * @param filePathOrSourceFile - File path or source file.
+   * @param position - Position in the source file.
+   * @param options - Options for getting completions.
+   */
+  getCompletionsAtPosition(filePathOrSourceFile: string | SourceFile, position: number, options?: GetCompletionsAtPositionOptions): CompletionInfo | undefined;
+  /**
+   * Gets completion entries at the specified position in a source file or throws if none exist.
+   * @param filePathOrSourceFile - File path or source file.
+   * @param position - Position in the source file.
+   * @param message - Optional error message.
+   */
+  getCompletionsAtPositionOrThrow(filePathOrSourceFile: string | SourceFile, position: number, message?: string | (() => string)): CompletionInfo;
+  /**
+   * Gets completion entries at the specified position in a source file or throws if none exist.
+   * @param filePathOrSourceFile - File path or source file.
+   * @param position - Position in the source file.
+   * @param options - Options for getting completions.
+   * @param message - Optional error message.
+   */
+  getCompletionsAtPositionOrThrow(filePathOrSourceFile: string | SourceFile, position: number, options: GetCompletionsAtPositionOptions | undefined, message?: string | (() => string)): CompletionInfo;
   /**
    * Find the rename locations for the specified node.
    *
@@ -9500,14 +11140,16 @@ export declare class LanguageService {
    * Gets the emit output of a source file.
    * @param sourceFile - Source file.
    * @param emitOnlyDtsFiles - Whether to only emit the d.ts files.
+   * @param forceDtsEmit - Whether to force emitting d.ts files even when disabled by compiler options.
    */
-  getEmitOutput(sourceFile: SourceFile, emitOnlyDtsFiles?: boolean): EmitOutput;
+  getEmitOutput(sourceFile: SourceFile, emitOnlyDtsFiles?: boolean, forceDtsEmit?: boolean): EmitOutput;
   /**
    * Gets the emit output of a source file.
    * @param filePath - File path.
    * @param emitOnlyDtsFiles - Whether to only emit the d.ts files.
+   * @param forceDtsEmit - Whether to force emitting d.ts files even when disabled by compiler options.
    */
-  getEmitOutput(filePath: string, emitOnlyDtsFiles?: boolean): EmitOutput;
+  getEmitOutput(filePath: string, emitOnlyDtsFiles?: boolean, forceDtsEmit?: boolean): EmitOutput;
   /**
    * Gets the indentation at the specified position.
    * @param sourceFile - Source file.
@@ -9588,6 +11230,8 @@ export interface EmitOptions extends EmitOptionsBase {
 export interface EmitOptionsBase {
   /** Whether only .d.ts files should be emitted. */
   emitOnlyDtsFiles?: boolean;
+  /** Optional cancellation token. */
+  cancellationToken?: ts.CancellationToken;
 }
 
 /** Wrapper around Program. */
@@ -9598,6 +11242,12 @@ export declare class Program {
   get compilerObject(): ts.Program;
   /** Get the program's type checker. */
   getTypeChecker(): TypeChecker;
+  /** Gets all the source files in the program (including external and default library files). */
+  getSourceFiles(): SourceFile[];
+  /** Gets the project references for the program, if any. */
+  getProjectReferences(): ReadonlyArray<ts.ProjectReference> | undefined;
+  /** Gets the resolved project references for the program, if any. */
+  getResolvedProjectReferences(): ReadonlyArray<ts.ResolvedProjectReference | undefined> | undefined;
   /**
    * Asynchronously emits the TypeScript files as JavaScript files.
    * @param options - Options for emitting.
@@ -9620,18 +11270,21 @@ export declare class Program {
    * These are `Diagnostic`s — there is no separate `DiagnosticWithLocation`
    * type; see {@link Diagnostic#getSourceFile}.
    * @param sourceFile - Optional source file to filter by.
+   * @param cancellationToken - Optional cancellation token.
    */
-  getSyntacticDiagnostics(sourceFile?: SourceFile): Diagnostic[];
+  getSyntacticDiagnostics(sourceFile?: SourceFile, cancellationToken?: ts.CancellationToken): Diagnostic[];
   /**
    * Gets the semantic diagnostics.
    * @param sourceFile - Optional source file to filter by.
+   * @param cancellationToken - Optional cancellation token.
    */
-  getSemanticDiagnostics(sourceFile?: SourceFile): Diagnostic[];
+  getSemanticDiagnostics(sourceFile?: SourceFile, cancellationToken?: ts.CancellationToken): Diagnostic[];
   /**
    * Gets the declaration diagnostics.
    * @param sourceFile - Optional source file to filter by.
+   * @param cancellationToken - Optional cancellation token.
    */
-  getDeclarationDiagnostics(sourceFile?: SourceFile): Diagnostic[];
+  getDeclarationDiagnostics(sourceFile?: SourceFile, cancellationToken?: ts.CancellationToken): Diagnostic[];
   /**
    * Gets the global diagnostics.
    *
@@ -9639,8 +11292,14 @@ export declare class Program {
    * global category also carries the options diagnostics that
    * `Program#getProgramDiagnostics` reports, which the `typescript` package kept
    * out of this one.
+   * @param cancellationToken - Optional cancellation token.
    */
-  getGlobalDiagnostics(): Diagnostic[];
+  getGlobalDiagnostics(cancellationToken?: ts.CancellationToken): Diagnostic[];
+  /**
+   * Gets the options diagnostics.
+   * @param cancellationToken - Optional cancellation token.
+   */
+  getOptionsDiagnostics(cancellationToken?: ts.CancellationToken): Diagnostic[];
   /**
    * Gets the diagnostics found when parsing the tsconfig.json file.
    *
@@ -9652,10 +11311,21 @@ export declare class Program {
   /** Gets the emit module resolution kind. */
   getEmitModuleResolutionKind(): ModuleResolutionKind;
   /**
+   * Gets the resolution mode for a module reference node in the given source file.
+   * @param file - Source file containing the usage.
+   * @param usage - Module specifier string literal or no-substitution template literal.
+   */
+  getModeForUsageLocation(file: SourceFile, usage: StringLiteralLike): ResolutionMode;
+  /**
    * Gets if the provided source file was discovered while loading an external library.
    * @param sourceFile - Source file.
    */
   isSourceFileFromExternalLibrary(sourceFile: SourceFile): boolean;
+  /**
+   * Gets if the provided source file is a default library.
+   * @param sourceFile - Source file.
+   */
+  isSourceFileDefaultLibrary(sourceFile: SourceFile): boolean;
 }
 
 /** Represents a code action. */
@@ -9701,6 +11371,77 @@ export declare class CombinedCodeActions {
    * @options - Options used when applying the changes.
    */
   applyChanges(options?: ApplyFileTextChangesOptions): this;
+}
+
+/** Represents a single completion entry. */
+export declare class CompletionEntry {
+  #private;
+  private constructor();
+  /** Gets the compiler completion entry. */
+  get compilerObject(): ts.CompletionEntry;
+  /** Gets the completion entry name. */
+  getName(): string;
+  /** Gets the completion item kind, if present. */
+  getKind(): ts.CompletionItemKind | undefined;
+  /**
+   * Gets the completion item kind or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getKindOrThrow(message?: string | (() => string)): ts.CompletionItemKind;
+  /** Gets the string used for sorting completion items, if present. */
+  getSortText(): string | undefined;
+  /**
+   * Gets the string used for sorting completion items or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getSortTextOrThrow(message?: string | (() => string)): string;
+  /** Gets the text to insert instead of the name, if present. */
+  getInsertText(): string | undefined;
+  /**
+   * Gets the text to insert instead of the name or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getInsertTextOrThrow(message?: string | (() => string)): string;
+  /** Gets the string used when filtering completion items, if present. */
+  getFilterText(): string | undefined;
+  /**
+   * Gets the string used when filtering completion items or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getFilterTextOrThrow(message?: string | (() => string)): string;
+  /** Gets the detail string for this completion item, if present. */
+  getDetail(): string | undefined;
+  /**
+   * Gets the detail string for this completion item or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getDetailOrThrow(message?: string | (() => string)): string;
+  /** Gets additional details for the label, if present. */
+  getLabelDetails(): ts.CompletionEntryLabelDetails | undefined;
+  /**
+   * Gets additional details for the label or throws if they do not exist.
+   * @param message - Optional error message.
+   */
+  getLabelDetailsOrThrow(message?: string | (() => string)): ts.CompletionEntryLabelDetails;
+  /** Gets the symbol for this completion entry when `includeSymbol: true` was specified. */
+  getSymbol(): Symbol | undefined;
+  /**
+   * Gets the symbol for this completion entry or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getSymbolOrThrow(message?: string | (() => string)): Symbol;
+}
+
+/** Completion info returned for a position in a source file. */
+export declare class CompletionInfo {
+  #private;
+  private constructor();
+  /** Gets the compiler completion info. */
+  get compilerObject(): ts.CompletionInfo;
+  /** Gets whether the completion list is incomplete. */
+  isIncomplete(): boolean;
+  /** Gets the completion entries. */
+  getEntries(): CompletionEntry[];
 }
 
 /** Definition info. */
@@ -9831,6 +11572,7 @@ export declare class EmitOutput {
 
 /** Result of an emit. */
 export declare class EmitResult {
+  #private;
   protected constructor();
   /** TypeScript compiler emit result. */
   get compilerObject(): ts.EmitResult;
@@ -9937,6 +11679,7 @@ export declare class ReferencedSymbol {
 }
 
 export declare class ReferencedSymbolDefinitionInfo extends DefinitionInfo<ts.ReferencedSymbolDefinitionInfo> {
+  #private;
   private constructor();
   /**
    * Gets the display parts.
@@ -10011,6 +11754,21 @@ export declare class TypeChecker {
   /** Gets the compiler's TypeChecker. */
   get compilerObject(): ts.TypeChecker;
   /**
+   * Gets a wrapped type from a compiler type.
+   * @param compilerType - Compiler type to wrap.
+   */
+  getTypeFromCompilerType<TType extends ts.Type = ts.Type>(compilerType: TType): Type<TType>;
+  /**
+   * Gets a wrapped symbol from a compiler symbol.
+   * @param compilerSymbol - Compiler symbol to wrap.
+   */
+  getSymbolFromCompilerSymbol(compilerSymbol: ts.Symbol): Symbol;
+  /**
+   * Gets a wrapped signature from a compiler signature.
+   * @param compilerSignature - Compiler signature to wrap.
+   */
+  getSignatureFromCompilerSignature(compilerSignature: ts.Signature): Signature;
+  /**
    * Gets the ambient module symbols (ex. modules in the
    * @types folder or node_modules).
    */
@@ -10030,6 +11788,11 @@ export declare class TypeChecker {
    * @param node - Node to get the type for.
    */
   getTypeAtLocation(node: Node): Type;
+  /**
+   * Gets the type from a type node.
+   * @param node - Type node to get the type from.
+   */
+  getTypeFromTypeNode(node: TypeNode): Type;
   /**
    * Gets the contextual type of an expression.
    * @param expression - Expression.
@@ -10097,15 +11860,74 @@ export declare class TypeChecker {
    */
   getAwaitedType(type: Type): Type | undefined;
   /**
+   * Gets the awaited type of a type or throws if it does not exist.
+   * @param type - Type to get the awaited type of.
+   * @param message - Optional error message.
+   */
+  getAwaitedTypeOrThrow(type: Type, message?: string | (() => string)): Type;
+  /**
    * Gets the fully qualified name of a symbol, that is its name qualified by each of its parents.
    * @param symbol - Symbol to get the fully qualified name of.
    */
   getFullyQualifiedName(symbol: Symbol): string;
   /**
+   * Gets the root symbols of a symbol (for example, the underlying property symbols of a synthetic union, intersection, spread, or mapped property).
+   * @param symbol - Symbol to get the root symbols of.
+   */
+  getRootSymbols(symbol: Symbol): Symbol[];
+  /**
    * Gets the properties of a type.
    * @param type - Type.
    */
   getPropertiesOfType(type: Type): Symbol[];
+  /**
+   * Gets the private identifier property symbol of a type (ex. `#secret`) as resolved at the specified location,
+   * or returns undefined if it does not exist or is not accessible at that location.
+   * @param leftType - Type to look up the private identifier property on.
+   * @param name - Name of the private identifier property (including the leading `#`).
+   * @param location - Lexical location used to resolve private identifier scope.
+   */
+  getPrivateIdentifierPropertyOfType(leftType: Type, name: string, location: Node): Symbol | undefined;
+  /**
+   * Gets the private identifier property symbol of a type (ex. `#secret`) as resolved at the specified location,
+   * or throws if it does not exist or is not accessible at that location.
+   * @param leftType - Type to look up the private identifier property on.
+   * @param name - Name of the private identifier property (including the leading `#`).
+   * @param location - Lexical location used to resolve private identifier scope.
+   * @param message - Optional error message.
+   */
+  getPrivateIdentifierPropertyOfTypeOrThrow(leftType: Type, name: string, location: Node, message?: string | (() => string)): Symbol;
+  /**
+   * Gets the index infos of a type.
+   * @param type - Type.
+   */
+  getIndexInfosOfType(type: Type): IndexInfo[];
+  /**
+   * Gets the index info of a type for the specified index kind.
+   * @param type - Type.
+   * @param kind - Index kind.
+   */
+  getIndexInfoOfType(type: Type, kind: IndexKind): IndexInfo | undefined;
+  /**
+   * Gets the index info of a type for the specified index kind or throws if it does not exist.
+   * @param type - Type.
+   * @param kind - Index kind.
+   * @param message - Optional error message.
+   */
+  getIndexInfoOfTypeOrThrow(type: Type, kind: IndexKind, message?: string | (() => string)): IndexInfo;
+  /**
+   * Gets the index type of a type for the specified index kind.
+   * @param type - Type.
+   * @param kind - Index kind.
+   */
+  getIndexTypeOfType(type: Type, kind: IndexKind): Type | undefined;
+  /**
+   * Gets the index type of a type for the specified index kind or throws if it does not exist.
+   * @param type - Type.
+   * @param kind - Index kind.
+   * @param message - Optional error message.
+   */
+  getIndexTypeOfTypeOrThrow(type: Type, kind: IndexKind, message?: string | (() => string)): Type;
   /**
    * Gets the type text
    * @param type - Type to get the text of.
@@ -10118,6 +11940,39 @@ export declare class TypeChecker {
    * @param signature - Signature to get the return type of.
    */
   getReturnTypeOfSignature(signature: Signature): Type;
+  /**
+   * Gets the type predicate of a signature if it exists.
+   * @param signature - Signature to get the type predicate of.
+   */
+  getTypePredicateOfSignature(signature: Signature): TypePredicate | undefined;
+  /**
+   * Gets the type predicate of a signature or throws if it does not exist.
+   * @param signature - Signature to get the type predicate of.
+   * @param message - Optional error message.
+   */
+  getTypePredicateOfSignatureOrThrow(signature: Signature, message?: string | (() => string)): TypePredicate;
+  /**
+   * Gets the text of a signature.
+   * @param signature - Signature to get the text of.
+   * @param enclosingNode - Enclosing node.
+   * @param flags - Format flags for the signature text.
+   */
+  signatureToString(signature: Signature, enclosingNode?: Node, flags?: TypeFormatFlags): string;
+  /**
+   * Gets the text of a type predicate.
+   * @param typePredicate - Type predicate to get the text of.
+   * @param enclosingNode - Enclosing node.
+   * @param flags - Format flags for the type predicate text.
+   */
+  typePredicateToString(typePredicate: TypePredicate, enclosingNode?: Node, flags?: TypeFormatFlags): string;
+  /**
+   * Gets the text of a symbol.
+   * @param symbol - Symbol to get the text of.
+   * @param enclosingDeclaration - Enclosing declaration used to determine the scope.
+   * @param meaning - Meaning of the symbol.
+   * @param flags - Format flags for the symbol text.
+   */
+  symbolToString(symbol: Symbol, enclosingDeclaration?: Node, meaning?: SymbolFlags, flags?: ts.SymbolFormatFlags): string;
   /**
    * Gets a signature from a node.
    * @param node - Node to get the signature from.
@@ -10141,8 +11996,14 @@ export declare class TypeChecker {
   /**
    * Gets the resolved signature from a node or throws if the signature cannot be resolved.
    * @param node - Node to get the signature from.
+   * @param message - Optional error message.
    */
   getResolvedSignatureOrThrow(node: CallLikeExpression, message?: string | (() => string)): Signature;
+  /**
+   * Gets the type arguments for a resolved signature.
+   * @param signature - Resolved signature to get the type arguments for.
+   */
+  getTypeArgumentsForResolvedSignature(signature: Signature): Type[];
   /**
    * Gets the base type of a literal type.
    *
@@ -10151,15 +12012,152 @@ export declare class TypeChecker {
    */
   getBaseTypeOfLiteralType(type: Type): Type<ts.Type>;
   /**
+   * Gets the base constraint of a type, or returns undefined if it does not have one.
+   * @param type - Type to get the base constraint of.
+   */
+  getBaseConstraintOfType(type: Type): Type | undefined;
+  /**
+   * Gets the base constraint of a type, or throws if it does not have one.
+   * @param type - Type to get the base constraint of.
+   * @param message - Optional error message.
+   */
+  getBaseConstraintOfTypeOrThrow(type: Type, message?: string | (() => string)): Type;
+  /**
+   * Gets the default type of a type parameter, or returns undefined if it does not have one or is not a type parameter.
+   * @param type - Type parameter to get the default type of.
+   */
+  getDefaultFromTypeParameter(type: Type): Type | undefined;
+  /**
+   * Gets the default type of a type parameter, or throws if it does not have one or is not a type parameter.
+   * @param type - Type parameter to get the default type of.
+   * @param message - Optional error message.
+   */
+  getDefaultFromTypeParameterOrThrow(type: Type, message?: string | (() => string)): Type;
+  /**
+   * Gets the widened type of a type.
+   * @param type - Type to get the widened type of.
+   */
+  getWidenedType(type: Type): Type;
+  /**
    * Gets the type arguments from a type reference.
    * @param typeReference - Type reference.
    */
   getTypeArguments(typeReference: Type): Type<ts.Type>[];
   /** Checks if a type is assignable to another type. */
   isTypeAssignableTo(sourceType: Type, targetType: Type): boolean;
+  /**
+   * Checks if the provided type is the `Array` or `ReadonlyArray` type from lib.d.ts.
+   * @param type - Type to check.
+   */
+  isArrayType(type: Type): boolean;
+  /**
+   * Checks if the provided type is assignable to `ReadonlyArray<any>`.
+   * @param type - Type to check.
+   */
+  isArrayLikeType(type: Type): boolean;
+  /**
+   * Checks if the provided type is a tuple type.
+   * @param type - Type to check.
+   */
+  isTupleType(type: Type): boolean;
+  /**
+   * Checks if a parameter declaration is semantically optional according to the type checker.
+   * @param node - Parameter declaration to check.
+   */
+  isOptionalParameter(node: ParameterDeclaration): boolean;
+  /**
+   * Runs the provided callback with the specified cancellation token.
+   * @param token - Cancellation token.
+   * @param cb - Callback to execute with this type checker.
+   */
+  runWithCancellationToken<T>(token: ts.CancellationToken, cb: (checker: TypeChecker) => T): T;
+  /**
+   * Gets the intrinsic `any` type.
+   *
+   * There are multiple types that act as `any` used internally in the compiler,
+   * so the type returned by this function should not be used in equality checks to determine if another type
+   * is `any`. Instead, use `type.isAny()`.
+   */
+  getAnyType(): Type;
+  /** Gets the intrinsic `string` type. */
+  getStringType(): Type;
+  /**
+   * Gets the string literal type for the specified value.
+   * @param value - String literal value.
+   */
+  getStringLiteralType(value: string): Type<ts.StringLiteralType>;
+  /** Gets the intrinsic `number` type. */
+  getNumberType(): Type;
+  /**
+   * Gets the number literal type for the specified value.
+   * @param value - Number literal value.
+   */
+  getNumberLiteralType(value: number): Type<ts.NumberLiteralType>;
+  /** Gets the intrinsic `bigint` type. */
+  getBigIntType(): Type;
+  /**
+   * Gets the bigint literal type for the specified value.
+   * @param value - BigInt literal value.
+   */
+  getBigIntLiteralType(value: bigint | ts.PseudoBigInt): Type<ts.BigIntLiteralType>;
+  /** Gets the intrinsic `boolean` type. */
+  getBooleanType(): Type;
+  /** Gets the intrinsic `unknown` type. */
+  getUnknownType(): Type;
+  /** Gets the intrinsic `false` type. */
+  getFalseType(): Type;
+  /** Gets the intrinsic `true` type. */
+  getTrueType(): Type;
+  /** Gets the intrinsic `void` type. */
+  getVoidType(): Type;
+  /**
+   * Gets the intrinsic `undefined` type.
+   *
+   * There are multiple types that act as `undefined` used internally in the compiler
+   * depending on compiler options, so the type returned by this function should not be used in equality checks to determine
+   * if another type is `undefined`. Instead, use `type.isUndefined()`.
+   */
+  getUndefinedType(): Type;
+  /**
+   * Gets the intrinsic `null` type.
+   *
+   * There are multiple types that act as `null` used internally in the compiler,
+   * so the type returned by this function should not be used in equality checks to determine if another type
+   * is `null`. Instead, use `type.isNull()`.
+   */
+  getNullType(): Type;
+  /** Gets the intrinsic `symbol` type. */
+  getESSymbolType(): Type;
+  /**
+   * Gets the intrinsic `never` type.
+   *
+   * There are multiple types that act as `never` used internally in the compiler,
+   * so the type returned by this function should not be used in equality checks to determine if another type
+   * is `never`. Instead, use `type.isNever()`.
+   */
+  getNeverType(): Type;
+  /** Gets the intrinsic `object` type. */
+  getNonPrimitiveType(): Type;
   /** Gets the shorthand assignment value symbol of the provided node. */
   getShorthandAssignmentValueSymbol(node: Node): Symbol | undefined;
   resolveName(name: string, location: Node | undefined, meaning: SymbolFlags, excludeGlobals: boolean): Symbol | undefined;
+}
+
+export declare class IndexInfo {
+  #private;
+  private constructor();
+  /** Gets the underlying compiler index info. */
+  get compilerObject(): ts.IndexInfo;
+  /** Gets the key type of the index signature. */
+  getKeyType(): Type;
+  /** Gets the value type of the index signature. */
+  getType(): Type;
+  /** Gets whether the index signature is readonly. */
+  isReadonly(): boolean;
+  /** Gets the index signature declaration if it exists. */
+  getDeclaration(): IndexSignatureDeclaration | undefined;
+  /** Gets the index signature declaration or throws if it does not exist. */
+  getDeclarationOrThrow(message?: string | (() => string)): IndexSignatureDeclaration;
 }
 
 export declare class Type<TType extends ts.Type = ts.Type> {
@@ -10183,6 +12181,11 @@ export declare class Type<TType extends ts.Type = ts.Type> {
   getApparentType(): Type;
   /** Gets the type the type resolves to when awaited, or undefined when it cannot be awaited. */
   getAwaitedType(): Type | undefined;
+  /**
+   * Gets the awaited type or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getAwaitedTypeOrThrow(message?: string | (() => string)): Type;
   /** Gets the array element type or throws if it doesn't exist (ex. for `T[]` it would be `T`). */
   getArrayElementTypeOrThrow(message?: string | (() => string)): Type<ts.Type>;
   /** Gets the array element type or returns undefined if it doesn't exist (ex. for `T[]` it would be `T`). */
@@ -10208,6 +12211,17 @@ export declare class Type<TType extends ts.Type = ts.Type> {
    * An indexed access, index or conditional type has none and reads undefined.
    */
   getConstraint(): Type<ts.Type> | undefined;
+  /**
+   * Gets the base constraint or throws if it doesn't exist.
+   * @param message - Optional error message.
+   */
+  getBaseConstraintOrThrow(message?: string | (() => string)): Type;
+  /**
+   * Gets the base constraint or returns undefined if it doesn't exist.
+   *
+   * Resolves chained type parameter constraints and returns undefined for circular constraints.
+   */
+  getBaseConstraint(): Type | undefined;
   /** Gets the default type or throws if it doesn't exist. */
   getDefaultOrThrow(message?: string | (() => string)): Type<ts.Type>;
   /**
@@ -10242,12 +12256,32 @@ export declare class Type<TType extends ts.Type = ts.Type> {
   /** Gets the apparent properties of the type. */
   getApparentProperties(): Symbol[];
   /**
+   * Gets an apparent property or throws if it does not exist.
+   * @param name - By a name.
+   * @param message - Optional error message.
+   */
+  getApparentPropertyOrThrow(name: string, message?: string | (() => string)): Symbol;
+  /**
+   * Gets an apparent property or throws if it does not exist.
+   * @param findFunction - Function for searching for an apparent property.
+   * @param message - Optional error message.
+   */
+  getApparentPropertyOrThrow(findFunction: (declaration: Symbol) => boolean, message?: string | (() => string)): Symbol;
+  /**
    * Gets an apparent property.
    * @param name - By a name.
    * @param findFunction - Function for searching for an apparent property.
    */
   getApparentProperty(name: string): Symbol | undefined;
   getApparentProperty(findFunction: (declaration: Symbol) => boolean): Symbol | undefined;
+  /**
+   * Gets the discriminant properties of a union type.
+   *
+   * Returns an empty array if this is not a union type or has no discriminant properties.
+   * For nullable unions (ex. `Shape | undefined`), call `getNonNullableType().getDiscriminantProperties()`
+   * to inspect the non-nullable constituents.
+   */
+  getDiscriminantProperties(): Symbol[];
   /** Gets if the type is possibly null or undefined. */
   isNullable(): boolean;
   /** Gets the non-nullable type. */
@@ -10256,6 +12290,32 @@ export declare class Type<TType extends ts.Type = ts.Type> {
   getNumberIndexType(): Type | undefined;
   /** Gets the string index type. */
   getStringIndexType(): Type | undefined;
+  /** Gets the symbol index type. */
+  getSymbolIndexType(): Type | undefined;
+  /**
+   * Gets the index type for the specified index kind.
+   * @param kind - Index kind.
+   */
+  getIndexTypeOfType(kind: IndexKind): Type | undefined;
+  /**
+   * Gets the index type for the specified index kind or throws if it does not exist.
+   * @param kind - Index kind.
+   * @param message - Optional error message.
+   */
+  getIndexTypeOfTypeOrThrow(kind: IndexKind, message?: string | (() => string)): Type;
+  /** Gets the index infos of the type. */
+  getIndexInfos(): IndexInfo[];
+  /**
+   * Gets the index info for the specified index kind.
+   * @param kind - Index kind.
+   */
+  getIndexInfo(kind: IndexKind): IndexInfo | undefined;
+  /**
+   * Gets the index info for the specified index kind or throws if it does not exist.
+   * @param kind - Index kind.
+   * @param message - Optional error message.
+   */
+  getIndexInfoOrThrow(kind: IndexKind, message?: string | (() => string)): IndexInfo;
   /**
    * Returns the generic type when the type is a type reference, returns itself when it's
    * already a generic type, or otherwise returns undefined.
@@ -10283,6 +12343,12 @@ export declare class Type<TType extends ts.Type = ts.Type> {
   /** Gets the individual element types of the tuple. */
   getTupleElements(): Type[];
   /**
+   * Gets the flags for each element of the tuple (ex. required, optional, rest, or variadic).
+   *
+   * Returns an empty array if this is not a tuple type.
+   */
+  getTupleElementFlags(): ElementFlags[];
+  /**
    * Gets the tuple element labels, with `undefined` for unlabeled elements.
    *
    * Returns an empty array if this is not a tuple type.
@@ -10298,6 +12364,18 @@ export declare class Type<TType extends ts.Type = ts.Type> {
   getUnionTypes(): Type[];
   /** Gets the intersection types (ex. for `T & U` it returns the array `[T, U]`). */
   getIntersectionTypes(): Type[];
+  /**
+   * Gets the literal text segments of a template literal type (ex. for `` `prefix-${string}-suffix` `` it returns `["prefix-", "-suffix"]`).
+   *
+   * Returns an empty array if this is not a template literal type.
+   */
+  getTemplateLiteralTexts(): string[];
+  /**
+   * Gets the interpolated types of a template literal type (ex. for `` `prefix-${string}-${number}` `` it returns `[string, number]`).
+   *
+   * Returns an empty array if this is not a template literal type.
+   */
+  getTemplateLiteralTypes(): Type[];
   /** Gets the value of a literal or returns undefined if this is not a literal type. */
   getLiteralValue(): string | number | bigint | boolean | undefined;
   /** Gets the value of the literal or throws if this is not a literal type. */
@@ -10330,6 +12408,8 @@ export declare class Type<TType extends ts.Type = ts.Type> {
   getSymbol(): Symbol | undefined;
   /** Gets the symbol of the type or throws. */
   getSymbolOrThrow(message?: string | (() => string)): Symbol;
+  /** Gets the widened type. */
+  getWidenedType(): Type;
   /** Gets if the type is assignable to another type. */
   isAssignableTo(target: Type): boolean;
   /** Gets if this is an anonymous type. */
@@ -10338,10 +12418,12 @@ export declare class Type<TType extends ts.Type = ts.Type> {
   isAny(): boolean;
   /** Gets if this is a never type. */
   isNever(): boolean;
-  /** Gets if this is an array type. */
+  /** Gets if this is an array type (`Array<T>` or `ReadonlyArray<T>`). */
   isArray(): boolean;
-  /** Gets if this is a readonly array type. */
+  /** Gets if this is a readonly array type (`ReadonlyArray<T>`). */
   isReadonlyArray(): boolean;
+  /** Gets if this is an array-like type (assignable to `ReadonlyArray<any>`). */
+  isArrayLike(): boolean;
   /** Gets if this is a template literal type. */
   isTemplateLiteral(): this is Type<ts.TemplateLiteralType>;
   /** Gets if this is a boolean type. */
@@ -10352,6 +12434,10 @@ export declare class Type<TType extends ts.Type = ts.Type> {
   isNumber(): boolean;
   /** Gets if this is a BigInt. */
   isBigInt(): boolean;
+  /** Gets if this is the `symbol` type. */
+  isESSymbol(): boolean;
+  /** Gets if this is a `unique symbol` type. */
+  isUniqueESSymbol(): this is Type<ts.UniqueESSymbolType>;
   /** Gets if this is a literal type. */
   isLiteral(): boolean;
   /** Gets if this is a boolean literal type. */
@@ -10364,6 +12450,8 @@ export declare class Type<TType extends ts.Type = ts.Type> {
   isNumberLiteral(): this is Type<ts.NumberLiteralType>;
   /** Gets if this is a string literal type. */
   isStringLiteral(): this is Type<ts.StringLiteralType>;
+  /** Gets if this is a callable type. */
+  isCallable(): boolean;
   /** Gets if this is a class type. */
   isClass(): this is Type<ts.InterfaceType>;
   /** Gets if this is a class or interface type. */
@@ -10374,10 +12462,16 @@ export declare class Type<TType extends ts.Type = ts.Type> {
   isInterface(): this is Type<ts.InterfaceType>;
   /** Gets if this is an object type. */
   isObject(): this is Type<ts.ObjectType>;
+  /** Gets if this is the non-primitive `object` type. */
+  isNonPrimitive(): boolean;
   /** Gets if this is a type parameter. */
   isTypeParameter(): this is TypeParameter;
   /** Gets if this is a tuple type. */
   isTuple(): this is Type<ts.TupleType>;
+  /** Gets if this is a readonly tuple type. */
+  isReadonlyTuple(): boolean;
+  /** Gets if this is a tuple type with any rest (`...T[]`) or variadic (`...T`) elements. */
+  hasTupleRestElement(): boolean;
   /** Gets if this is a union type. */
   isUnion(): this is Type<ts.UnionType>;
   /** Gets if this is an intersection type. */
@@ -10411,6 +12505,50 @@ export declare class TypeParameter extends Type<ts.TypeParameter> {
   getDefaultOrThrow(message?: string | (() => string)): Type;
   /** Gets the default type or undefined if it doesn't exist. */
   getDefault(): Type | undefined;
+}
+
+export declare class TypePredicate {
+  #private;
+  private constructor();
+  /** Gets the underlying compiler type predicate. */
+  get compilerObject(): ts.TypePredicate;
+  /** Gets the kind of the type predicate. */
+  getKind(): TypePredicateKind;
+  /** Gets the parameter name if this is an identifier type predicate. */
+  getParameterName(): string | undefined;
+  /**
+   * Gets the parameter name or throws if this is not an identifier type predicate.
+   * @param message - Optional error message.
+   */
+  getParameterNameOrThrow(message?: string | (() => string)): string;
+  /** Gets the parameter index if this is an identifier type predicate. */
+  getParameterIndex(): number | undefined;
+  /**
+   * Gets the parameter index or throws if this is not an identifier type predicate.
+   * @param message - Optional error message.
+   */
+  getParameterIndexOrThrow(message?: string | (() => string)): number;
+  /** Gets the narrowed type of the type predicate if it exists. */
+  getType(): Type | undefined;
+  /**
+   * Gets the narrowed type of the type predicate or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getTypeOrThrow(message?: string | (() => string)): Type;
+  /**
+   * Gets the text of the type predicate.
+   * @param enclosingNode - Enclosing node.
+   * @param flags - Format flags for the type predicate text.
+   */
+  getText(enclosingNode?: Node, flags?: TypeFormatFlags): string;
+  /** Gets whether this is a `this is T` type predicate. */
+  isThisTypePredicate(): boolean;
+  /** Gets whether this is an `x is T` identifier type predicate. */
+  isIdentifierTypePredicate(): boolean;
+  /** Gets whether this is an `asserts this` or `asserts this is T` type predicate. */
+  isAssertsThisTypePredicate(): boolean;
+  /** Gets whether this is an `asserts x` or `asserts x is T` type predicate. */
+  isAssertsIdentifierTypePredicate(): boolean;
 }
 
 /** Kinds of indentation */
@@ -10488,13 +12626,15 @@ export declare class ManipulationSettingsContainer extends SettingsContainer<Man
   set(settings: Partial<ManipulationSettings>): void;
 }
 
-export type StatementStructures = ClassDeclarationStructure | EnumDeclarationStructure | FunctionDeclarationStructure | InterfaceDeclarationStructure | ModuleDeclarationStructure | TypeAliasDeclarationStructure | ImportDeclarationStructure | ExportDeclarationStructure | ExportAssignmentStructure | VariableStatementStructure;
+export type StatementStructures = ClassDeclarationStructure | EnumDeclarationStructure | FunctionDeclarationStructure | InterfaceDeclarationStructure | ModuleDeclarationStructure | TypeAliasDeclarationStructure | ImportDeclarationStructure | ImportEqualsDeclarationStructure | ExportDeclarationStructure | ExportAssignmentStructure | VariableStatementStructure;
 export type ClassMemberStructures = ConstructorDeclarationStructure | GetAccessorDeclarationStructure | SetAccessorDeclarationStructure | MethodDeclarationStructure | PropertyDeclarationStructure | ClassStaticBlockDeclarationStructure | IndexSignatureDeclarationStructure;
 export type TypeElementMemberStructures = CallSignatureDeclarationStructure | ConstructSignatureDeclarationStructure | IndexSignatureDeclarationStructure | MethodSignatureStructure | PropertySignatureStructure;
 export type InterfaceMemberStructures = TypeElementMemberStructures;
 export type ObjectLiteralExpressionPropertyStructures = PropertyAssignmentStructure | ShorthandPropertyAssignmentStructure | SpreadAssignmentStructure | GetAccessorDeclarationStructure | SetAccessorDeclarationStructure | MethodDeclarationStructure;
-export type JsxStructures = JsxAttributeStructure | JsxSpreadAttributeStructure | JsxElementStructure | JsxSelfClosingElementStructure;
-export type Structures = ImportAttributeStructure | StatementStructures | ClassMemberStructures | EnumMemberStructure | InterfaceMemberStructures | ObjectLiteralExpressionPropertyStructures | JsxStructures | FunctionDeclarationOverloadStructure | MethodDeclarationOverloadStructure | ConstructorDeclarationOverloadStructure | ParameterDeclarationStructure | TypeParameterDeclarationStructure | SourceFileStructure | ExportSpecifierStructure | ImportSpecifierStructure | VariableDeclarationStructure | JSDocStructure | JSDocTagStructure | DecoratorStructure;
+export type CaseOrDefaultClauseStructures = CaseClauseStructure | DefaultClauseStructure;
+export type JsxChildStructure = string | WriterFunction | OptionalKind<JsxElementStructure> | JsxSelfClosingElementStructure | JsxFragmentStructure;
+export type JsxStructures = JsxAttributeStructure | JsxSpreadAttributeStructure | JsxElementStructure | JsxSelfClosingElementStructure | JsxFragmentStructure;
+export type Structures = BindingElementStructure | ImportAttributeStructure | StatementStructures | CaseOrDefaultClauseStructures | ClassMemberStructures | EnumMemberStructure | InterfaceMemberStructures | ObjectLiteralExpressionPropertyStructures | JsxStructures | FunctionDeclarationOverloadStructure | MethodDeclarationOverloadStructure | ConstructorDeclarationOverloadStructure | ParameterDeclarationStructure | TypeParameterDeclarationStructure | SourceFileStructure | ExportSpecifierStructure | ImportSpecifierStructure | VariableDeclarationStructure | JSDocStructure | JSDocTagStructure | DecoratorStructure;
 
 export interface AbstractableNodeStructure {
   isAbstract?: boolean;
@@ -10630,6 +12770,16 @@ export interface TypeParameteredNodeStructure {
   typeParameters?: (OptionalKind<TypeParameterDeclarationStructure> | string)[];
 }
 
+export interface BindingElementStructure extends Structure, BindingElementSpecificStructure, BindingNamedNodeStructure, InitializerExpressionableNodeStructure {
+}
+
+interface BindingElementSpecificStructure extends KindedStructure<StructureKind.BindingElement> {
+  /** Property name when renaming or nesting in an object binding pattern (ex. `a` in `{ a: b }`). */
+  propertyName?: string;
+  /** Whether this is a rest binding element (ex. `...rest`). */
+  isRest?: boolean;
+}
+
 export interface ClassLikeDeclarationBaseStructure extends NameableNodeStructure, ClassLikeDeclarationBaseSpecificStructure, ImplementsClauseableNodeStructure, DecoratableNodeStructure, TypeParameteredNodeStructure, JSDocableNodeStructure, AbstractableNodeStructure {
 }
 
@@ -10674,7 +12824,7 @@ export interface ConstructorDeclarationOverloadStructure extends Structure, Cons
 interface ConstructorDeclarationOverloadSpecificStructure extends KindedStructure<StructureKind.ConstructorOverload> {
 }
 
-export interface GetAccessorDeclarationStructure extends Structure, GetAccessorDeclarationSpecificStructure, PropertyNamedNodeStructure, StaticableNodeStructure, DecoratableNodeStructure, AbstractableNodeStructure, ScopedNodeStructure, FunctionLikeDeclarationStructure {
+export interface GetAccessorDeclarationStructure extends Structure, GetAccessorDeclarationSpecificStructure, PropertyNamedNodeStructure, StaticableNodeStructure, DecoratableNodeStructure, AbstractableNodeStructure, ScopedNodeStructure, FunctionLikeDeclarationStructure, OverrideableNodeStructure {
 }
 
 interface GetAccessorDeclarationSpecificStructure extends KindedStructure<StructureKind.GetAccessor> {
@@ -10700,7 +12850,7 @@ interface PropertyDeclarationSpecificStructure extends KindedStructure<Structure
   hasAccessorKeyword?: boolean;
 }
 
-export interface SetAccessorDeclarationStructure extends Structure, SetAccessorDeclarationSpecificStructure, PropertyNamedNodeStructure, StaticableNodeStructure, DecoratableNodeStructure, AbstractableNodeStructure, ScopedNodeStructure, FunctionLikeDeclarationStructure {
+export interface SetAccessorDeclarationStructure extends Structure, SetAccessorDeclarationSpecificStructure, PropertyNamedNodeStructure, StaticableNodeStructure, DecoratableNodeStructure, AbstractableNodeStructure, ScopedNodeStructure, FunctionLikeDeclarationStructure, OverrideableNodeStructure {
 }
 
 interface SetAccessorDeclarationSpecificStructure extends KindedStructure<StructureKind.SetAccessor> {
@@ -10821,7 +12971,7 @@ export interface IndexSignatureDeclarationStructure extends Structure, IndexSign
 
 interface IndexSignatureDeclarationSpecificStructure extends KindedStructure<StructureKind.IndexSignature> {
   keyName?: string;
-  keyType?: string;
+  keyType?: string | WriterFunction;
 }
 
 export interface InterfaceDeclarationStructure extends Structure, NamedNodeStructure, InterfaceDeclarationSpecificStructure, ExtendsClauseableNodeStructure, TypeParameteredNodeStructure, JSDocableNodeStructure, AmbientableNodeStructure, ExportableNodeStructure, TypeElementMemberedNodeStructure {
@@ -10863,9 +13013,18 @@ export interface JsxElementStructure extends Structure, JsxElementSpecificStruct
 
 interface JsxElementSpecificStructure extends KindedStructure<StructureKind.JsxElement> {
   name: string;
+  typeArguments?: string[];
   attributes?: (OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure)[];
-  children?: (OptionalKind<JsxElementStructure> | JsxSelfClosingElementStructure)[];
-  bodyText?: string;
+  children?: JsxChildStructure[];
+  bodyText?: string | WriterFunction;
+}
+
+export interface JsxFragmentStructure extends Structure, JsxFragmentSpecificStructure {
+}
+
+interface JsxFragmentSpecificStructure extends KindedStructure<StructureKind.JsxFragment> {
+  children?: JsxChildStructure[];
+  bodyText?: string | WriterFunction;
 }
 
 export interface JsxNamespacedNameStructure {
@@ -10877,6 +13036,7 @@ export interface JsxSelfClosingElementStructure extends Structure, JsxTagNamedNo
 }
 
 interface JsxSelfClosingElementSpecificStructure extends KindedStructure<StructureKind.JsxSelfClosingElement> {
+  typeArguments?: string[];
 }
 
 export interface JsxSpreadAttributeStructure extends Structure, JsxSpreadAttributeSpecificStructure {
@@ -10927,11 +13087,20 @@ export interface ImportDeclarationStructure extends Structure, ImportDeclaration
 
 interface ImportDeclarationSpecificStructure extends KindedStructure<StructureKind.ImportDeclaration> {
   isTypeOnly?: boolean;
+  isDeferred?: boolean;
   defaultImport?: string;
   namespaceImport?: string;
   namedImports?: (OptionalKind<ImportSpecifierStructure> | string | WriterFunction)[] | WriterFunction;
   moduleSpecifier: string;
   attributes?: OptionalKind<ImportAttributeStructure>[] | undefined;
+}
+
+export interface ImportEqualsDeclarationStructure extends Structure, ImportEqualsDeclarationSpecificStructure, NamedNodeStructure, JSDocableNodeStructure, ExportableNodeStructure {
+}
+
+interface ImportEqualsDeclarationSpecificStructure extends KindedStructure<StructureKind.ImportEquals> {
+  isTypeOnly?: boolean;
+  moduleReference: string | WriterFunction;
 }
 
 export interface ImportSpecifierStructure extends Structure, ImportSpecifierSpecificStructure {
@@ -10960,6 +13129,18 @@ export interface SourceFileStructure extends Structure, SourceFileSpecificStruct
 
 interface SourceFileSpecificStructure {
   kind: StructureKind.SourceFile;
+}
+
+export interface CaseClauseStructure extends Structure, CaseClauseSpecificStructure, ExpressionedNodeStructure, JSDocableNodeStructure, StatementedNodeStructure {
+}
+
+interface CaseClauseSpecificStructure extends KindedStructure<StructureKind.CaseClause> {
+}
+
+export interface DefaultClauseStructure extends Structure, DefaultClauseSpecificStructure, StatementedNodeStructure {
+}
+
+interface DefaultClauseSpecificStructure extends KindedStructure<StructureKind.DefaultClause> {
 }
 
 export interface StatementedNodeStructure {
@@ -10995,6 +13176,12 @@ export declare const Structure: {
       readonly hasName: <T extends Structure>(structure: T) => structure is T & {
           name: string;
       };
+      /** Gets if the provided structure is a BindingElementStructure. */
+      readonly isBindingElement: (structure: unknown) => structure is BindingElementStructure;
+      /** Gets if the provided structure is a BindingNamedNodeStructure. */
+      readonly isBindingNamed: <T>(structure: T) => structure is T & BindingNamedNodeStructure;
+      /** Gets if the provided structure is a InitializerExpressionableNodeStructure. */
+      readonly isInitializerExpressionable: <T>(structure: T) => structure is T & InitializerExpressionableNodeStructure;
       /** Gets if the provided structure is a CallSignatureDeclarationStructure. */
       readonly isCallSignature: (structure: unknown) => structure is CallSignatureDeclarationStructure;
       /** Gets if the provided structure is a JSDocableNodeStructure. */
@@ -11007,6 +13194,12 @@ export declare const Structure: {
       readonly isReturnTyped: <T>(structure: T) => structure is T & ReturnTypedNodeStructure;
       /** Gets if the provided structure is a TypeParameteredNodeStructure. */
       readonly isTypeParametered: <T>(structure: T) => structure is T & TypeParameteredNodeStructure;
+      /** Gets if the provided structure is a CaseClauseStructure. */
+      readonly isCaseClause: (structure: unknown) => structure is CaseClauseStructure;
+      /** Gets if the provided structure is a ExpressionedNodeStructure. */
+      readonly isExpressioned: <T>(structure: T) => structure is T & ExpressionedNodeStructure;
+      /** Gets if the provided structure is a StatementedNodeStructure. */
+      readonly isStatemented: <T>(structure: T) => structure is T & StatementedNodeStructure;
       /** Gets if the provided structure is a ClassDeclarationStructure. */
       readonly isClass: (structure: unknown) => structure is ClassDeclarationStructure;
       /** Gets if the provided structure is a ClassLikeDeclarationBaseStructure. */
@@ -11025,8 +13218,6 @@ export declare const Structure: {
       readonly isExportable: <T>(structure: T) => structure is T & ExportableNodeStructure;
       /** Gets if the provided structure is a ClassStaticBlockDeclarationStructure. */
       readonly isClassStaticBlock: (structure: unknown) => structure is ClassStaticBlockDeclarationStructure;
-      /** Gets if the provided structure is a StatementedNodeStructure. */
-      readonly isStatemented: <T>(structure: T) => structure is T & StatementedNodeStructure;
       /** Gets if the provided structure is a ConstructorDeclarationOverloadStructure. */
       readonly isConstructorDeclarationOverload: (structure: unknown) => structure is ConstructorDeclarationOverloadStructure;
       /** Gets if the provided structure is a ScopedNodeStructure. */
@@ -11039,6 +13230,8 @@ export declare const Structure: {
       readonly isConstructSignature: (structure: unknown) => structure is ConstructSignatureDeclarationStructure;
       /** Gets if the provided structure is a DecoratorStructure. */
       readonly isDecorator: (structure: unknown) => structure is DecoratorStructure;
+      /** Gets if the provided structure is a DefaultClauseStructure. */
+      readonly isDefaultClause: (structure: unknown) => structure is DefaultClauseStructure;
       /** Gets if the provided structure is a EnumDeclarationStructure. */
       readonly isEnum: (structure: unknown) => structure is EnumDeclarationStructure;
       /** Gets if the provided structure is a NamedNodeStructure. */
@@ -11047,8 +13240,6 @@ export declare const Structure: {
       readonly isEnumMember: (structure: unknown) => structure is EnumMemberStructure;
       /** Gets if the provided structure is a PropertyNamedNodeStructure. */
       readonly isPropertyNamed: <T>(structure: T) => structure is T & PropertyNamedNodeStructure;
-      /** Gets if the provided structure is a InitializerExpressionableNodeStructure. */
-      readonly isInitializerExpressionable: <T>(structure: T) => structure is T & InitializerExpressionableNodeStructure;
       /** Gets if the provided structure is a ExportAssignmentStructure. */
       readonly isExportAssignment: (structure: unknown) => structure is ExportAssignmentStructure;
       /** Gets if the provided structure is a ExportDeclarationStructure. */
@@ -11067,12 +13258,16 @@ export declare const Structure: {
       readonly isGetAccessor: (structure: unknown) => structure is GetAccessorDeclarationStructure;
       /** Gets if the provided structure is a StaticableNodeStructure. */
       readonly isStaticable: <T>(structure: T) => structure is T & StaticableNodeStructure;
+      /** Gets if the provided structure is a OverrideableNodeStructure. */
+      readonly isOverrideable: <T>(structure: T) => structure is T & OverrideableNodeStructure;
       /** Gets if the provided structure is a ImportAttributeStructure. */
       readonly isImportAttribute: (structure: unknown) => structure is ImportAttributeStructure;
       /** Gets if the provided structure is a ImportAttributeNamedNodeStructure. */
       readonly isImportAttributeNamed: <T>(structure: T) => structure is T & ImportAttributeNamedNodeStructure;
       /** Gets if the provided structure is a ImportDeclarationStructure. */
       readonly isImportDeclaration: (structure: unknown) => structure is ImportDeclarationStructure;
+      /** Gets if the provided structure is a ImportEqualsDeclarationStructure. */
+      readonly isImportEquals: (structure: unknown) => structure is ImportEqualsDeclarationStructure;
       /** Gets if the provided structure is a ImportSpecifierStructure. */
       readonly isImportSpecifier: (structure: unknown) => structure is ImportSpecifierStructure;
       /** Gets if the provided structure is a IndexSignatureDeclarationStructure. */
@@ -11093,6 +13288,8 @@ export declare const Structure: {
       readonly isJsxAttribute: (structure: unknown) => structure is JsxAttributeStructure;
       /** Gets if the provided structure is a JsxElementStructure. */
       readonly isJsxElement: (structure: unknown) => structure is JsxElementStructure;
+      /** Gets if the provided structure is a JsxFragmentStructure. */
+      readonly isJsxFragment: (structure: unknown) => structure is JsxFragmentStructure;
       /** Gets if the provided structure is a JsxSelfClosingElementStructure. */
       readonly isJsxSelfClosingElement: (structure: unknown) => structure is JsxSelfClosingElementStructure;
       /** Gets if the provided structure is a JsxTagNamedNodeStructure. */
@@ -11105,8 +13302,6 @@ export declare const Structure: {
       readonly isMethodDeclarationOverload: (structure: unknown) => structure is MethodDeclarationOverloadStructure;
       /** Gets if the provided structure is a QuestionTokenableNodeStructure. */
       readonly isQuestionTokenable: <T>(structure: T) => structure is T & QuestionTokenableNodeStructure;
-      /** Gets if the provided structure is a OverrideableNodeStructure. */
-      readonly isOverrideable: <T>(structure: T) => structure is T & OverrideableNodeStructure;
       /** Gets if the provided structure is a MethodDeclarationStructure. */
       readonly isMethod: (structure: unknown) => structure is MethodDeclarationStructure;
       /** Gets if the provided structure is a MethodSignatureStructure. */
@@ -11117,8 +13312,6 @@ export declare const Structure: {
       readonly isModuleNamed: <T>(structure: T) => structure is T & ModuleNamedNodeStructure;
       /** Gets if the provided structure is a ParameterDeclarationStructure. */
       readonly isParameter: (structure: unknown) => structure is ParameterDeclarationStructure;
-      /** Gets if the provided structure is a BindingNamedNodeStructure. */
-      readonly isBindingNamed: <T>(structure: T) => structure is T & BindingNamedNodeStructure;
       /** Gets if the provided structure is a TypedNodeStructure. */
       readonly isTyped: <T>(structure: T) => structure is T & TypedNodeStructure;
       /** Gets if the provided structure is a ScopeableNodeStructure. */
@@ -11139,8 +13332,6 @@ export declare const Structure: {
       readonly isSourceFile: (structure: unknown) => structure is SourceFileStructure;
       /** Gets if the provided structure is a SpreadAssignmentStructure. */
       readonly isSpreadAssignment: (structure: unknown) => structure is SpreadAssignmentStructure;
-      /** Gets if the provided structure is a ExpressionedNodeStructure. */
-      readonly isExpressioned: <T>(structure: T) => structure is T & ExpressionedNodeStructure;
       /** Gets if the provided structure is a TypeAliasDeclarationStructure. */
       readonly isTypeAlias: (structure: unknown) => structure is TypeAliasDeclarationStructure;
       /** Gets if the provided structure is a TypeParameterDeclarationStructure. */
@@ -11197,7 +13388,12 @@ export declare enum StructureKind {
   TypeAlias = 38,
   TypeParameter = 39,
   VariableDeclaration = 40,
-  VariableStatement = 41
+  VariableStatement = 41,
+  BindingElement = 42,
+  CaseClause = 43,
+  DefaultClause = 44,
+  JsxFragment = 45,
+  ImportEquals = 46
 }
 
 export interface TypeAliasDeclarationStructure extends Structure, TypeAliasDeclarationSpecificStructure, NamedNodeStructure, TypedNodeStructure, TypeParameteredNodeStructure, JSDocableNodeStructure, AmbientableNodeStructure, ExportableNodeStructure {
@@ -11234,8 +13430,8 @@ export declare function forEachStructureChild<TStructure>(structures: ReadonlyAr
  * @param callback - Callback to do on each child of the provided structure. Returning a truthy value will return that value in the main function call.
  */
 export declare function forEachStructureChild<TStructure>(structure: Structures, callback: (child: Structures) => TStructure | void): TStructure | undefined;
-import { CompilerOptions, DiagnosticCategory, EditorSettings, EmitHint, LanguageVariant, ModuleKind, ModuleResolutionKind, NewLineKind, NodeFlags, ObjectFlags, ScriptKind, ScriptTarget, SymbolFlags, SyntaxKind, TypeFlags, TypeFormatFlags } from "@ts-morph/common";
-export { ts, CompilerOptions, DiagnosticCategory, EditorSettings, EmitHint, LanguageVariant, ModuleKind, ModuleResolutionKind, NewLineKind, NodeFlags, ObjectFlags, ScriptKind, ScriptTarget, SymbolFlags, SyntaxKind, TypeFlags, TypeFormatFlags };
+import { CompilerOptions, DiagnosticCategory, EditorSettings, ElementFlags, EmitHint, IndexKind, LanguageVariant, ModuleKind, ModuleResolutionKind, NewLineKind, NodeFlags, ObjectFlags, ResolutionMode, ScriptKind, ScriptTarget, SymbolFlags, SyntaxKind, TypeFlags, TypeFormatFlags, TypePredicateKind } from "@ts-morph/common";
+export { ts, CompilerOptions, DiagnosticCategory, EditorSettings, ElementFlags, EmitHint, IndexKind, LanguageVariant, ModuleKind, ModuleResolutionKind, NewLineKind, NodeFlags, ObjectFlags, ResolutionMode, ScriptKind, ScriptTarget, SymbolFlags, SyntaxKind, TypeFlags, TypeFormatFlags, TypePredicateKind };
 
 /** Code writer that assists with formatting and visualizing blocks of JavaScript or TypeScript code. */
 export declare class CodeBlockWriter {
