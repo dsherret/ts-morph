@@ -938,6 +938,23 @@ describe("ImportDeclaration", () => {
     });
   });
 
+  describe(nameof<ImportDeclaration>("getAttributesOrThrow"), () => {
+    it("should get the import attributes when they exist", () => {
+      const { firstChild } = getInfoFromText<ImportDeclaration>(`import {} from "./test" with { type: "json" };`);
+      expect(firstChild.getAttributesOrThrow().getText()).to.equal(`with { type: "json" }`);
+    });
+
+    it("should throw when import attributes don't exist", () => {
+      const { firstChild } = getInfoFromText<ImportDeclaration>(`import {} from "./test";`);
+      expect(() => firstChild.getAttributesOrThrow())
+        .to.throw(errors.InvalidOperationError, "Expected to find import attributes.");
+      expect(() => firstChild.getAttributesOrThrow("Custom message."))
+        .to.throw(errors.InvalidOperationError, "Custom message.");
+      expect(() => firstChild.getAttributesOrThrow(() => "Custom lazy message."))
+        .to.throw(errors.InvalidOperationError, "Custom lazy message.");
+    });
+  });
+
   describe(nameof<ImportDeclaration>("set"), () => {
     function doTest(text: string, structure: Partial<ImportDeclarationStructure>, expectedText: string) {
       const { firstChild, sourceFile } = getInfoFromText<ImportDeclaration>(text);

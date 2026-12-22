@@ -220,6 +220,23 @@ describe("ExportDeclaration", () => {
     });
   });
 
+  describe(nameof<ExportDeclaration>("getModuleSpecifierOrThrow"), () => {
+    it("should get the module specifier when it exists", () => {
+      const { firstChild } = getInfoFromText<ExportDeclaration>("export * from './test'");
+      expect(firstChild.getModuleSpecifierOrThrow().getText()).to.equal("'./test'");
+    });
+
+    it("should throw when it doesn't exist", () => {
+      const { firstChild } = getInfoFromText<ExportDeclaration>(`export {name}`);
+      expect(() => firstChild.getModuleSpecifierOrThrow())
+        .to.throw(errors.InvalidOperationError, "Expected to find a module specifier.");
+      expect(() => firstChild.getModuleSpecifierOrThrow("Custom message."))
+        .to.throw(errors.InvalidOperationError, "Custom message.");
+      expect(() => firstChild.getModuleSpecifierOrThrow(() => "Custom lazy message."))
+        .to.throw(errors.InvalidOperationError, "Custom lazy message.");
+    });
+  });
+
   describe(nameof<ExportDeclaration>("getModuleSpecifierValue"), () => {
     function doTest(text: string, expected: string | undefined) {
       const { firstChild } = getInfoFromText<ExportDeclaration>(text);
@@ -236,6 +253,24 @@ describe("ExportDeclaration", () => {
 
     it("should return undefined when it doesn't exist", () => {
       doTest(`export {name}`, undefined);
+    });
+  });
+
+  describe(nameof<ExportDeclaration>("getModuleSpecifierValueOrThrow"), () => {
+    it("should get the module specifier value when it exists", () => {
+      expect(getInfoFromText<ExportDeclaration>("export * from './test'").firstChild.getModuleSpecifierValueOrThrow()).to.equal("./test");
+      expect(getInfoFromText<ExportDeclaration>(`export {name} from "./test"`).firstChild.getModuleSpecifierValueOrThrow()).to.equal("./test");
+      expect(getInfoFromText<ExportDeclaration>(`export * from ""`).firstChild.getModuleSpecifierValueOrThrow()).to.equal("");
+    });
+
+    it("should throw when it doesn't exist", () => {
+      const { firstChild } = getInfoFromText<ExportDeclaration>(`export {name}`);
+      expect(() => firstChild.getModuleSpecifierValueOrThrow())
+        .to.throw(errors.InvalidOperationError, "Expected to find a module specifier.");
+      expect(() => firstChild.getModuleSpecifierValueOrThrow("Custom message."))
+        .to.throw(errors.InvalidOperationError, "Custom message.");
+      expect(() => firstChild.getModuleSpecifierValueOrThrow(() => "Custom lazy message."))
+        .to.throw(errors.InvalidOperationError, "Custom lazy message.");
     });
   });
 
@@ -766,6 +801,23 @@ describe("ExportDeclaration", () => {
         [{ name: "type", value: `"value"` }, { name: "other", value: `"test"` }],
         `export {} from "./test" with {\n    type: "value",\n    other: "test"\n};`,
       );
+    });
+  });
+
+  describe(nameof<ExportDeclaration>("getAttributesOrThrow"), () => {
+    it("should get the import attributes when they exist", () => {
+      const { firstChild } = getInfoFromText<ExportDeclaration>(`export {} from "./test" with { type: "json" };`);
+      expect(firstChild.getAttributesOrThrow().getText()).to.equal(`with { type: "json" }`);
+    });
+
+    it("should throw when import attributes don't exist", () => {
+      const { firstChild } = getInfoFromText<ExportDeclaration>(`export {} from "./test";`);
+      expect(() => firstChild.getAttributesOrThrow())
+        .to.throw(errors.InvalidOperationError, "Expected to find import attributes.");
+      expect(() => firstChild.getAttributesOrThrow("Custom message."))
+        .to.throw(errors.InvalidOperationError, "Custom message.");
+      expect(() => firstChild.getAttributesOrThrow(() => "Custom lazy message."))
+        .to.throw(errors.InvalidOperationError, "Custom lazy message.");
     });
   });
 

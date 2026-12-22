@@ -52,7 +52,7 @@ export class Type<TType extends ts.Type = ts.Type> {
    * Gets the alias symbol if it exists, or throws.
    */
   getAliasSymbolOrThrow(message?: string | (() => string)): Symbol {
-    return errors.throwIfNullOrUndefined(this.getAliasSymbol(), "Expected to find an alias symbol.");
+    return errors.throwIfNullOrUndefined(this.getAliasSymbol(), message ?? "Expected to find an alias symbol.");
   }
 
   /**
@@ -75,6 +75,14 @@ export class Type<TType extends ts.Type = ts.Type> {
    */
   getAwaitedType(): Type | undefined {
     return this._context.typeChecker.getAwaitedType(this);
+  }
+
+  /**
+   * Gets the awaited type or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getAwaitedTypeOrThrow(message?: string | (() => string)): Type {
+    return this._context.typeChecker.getAwaitedTypeOrThrow(this, message);
   }
 
   /**
@@ -214,12 +222,35 @@ export class Type<TType extends ts.Type = ts.Type> {
   }
 
   /**
+   * Gets an apparent property or throws if it does not exist.
+   * @param name - By a name.
+   * @param message - Optional error message.
+   */
+  getApparentPropertyOrThrow(name: string, message?: string | (() => string)): Symbol;
+  /**
+   * Gets an apparent property or throws if it does not exist.
+   * @param findFunction - Function for searching for an apparent property.
+   * @param message - Optional error message.
+   */
+  getApparentPropertyOrThrow(findFunction: (declaration: Symbol) => boolean, message?: string | (() => string)): Symbol;
+  /** @internal */
+  getApparentPropertyOrThrow(nameOrFindFunction: string | ((declaration: Symbol) => boolean), message?: string | (() => string)): Symbol;
+  getApparentPropertyOrThrow(nameOrFindFunction: string | ((declaration: Symbol) => boolean), message?: string | (() => string)): Symbol {
+    return errors.throwIfNullOrUndefined(
+      this.getApparentProperty(nameOrFindFunction),
+      message ?? (() => getNotFoundErrorMessageForNameOrFindFunction("apparent symbol property", nameOrFindFunction)),
+    );
+  }
+
+  /**
    * Gets an apparent property.
    * @param name - By a name.
    * @param findFunction - Function for searching for an apparent property.
    */
   getApparentProperty(name: string): Symbol | undefined;
   getApparentProperty(findFunction: (declaration: Symbol) => boolean): Symbol | undefined;
+  /** @internal */
+  getApparentProperty(nameOrFindFunction: string | ((declaration: Symbol) => boolean)): Symbol | undefined;
   getApparentProperty(nameOrFindFunction: string | ((declaration: Symbol) => boolean)): Symbol | undefined {
     return getSymbolByNameOrFindFunction(this.getApparentProperties(), nameOrFindFunction);
   }
@@ -269,6 +300,15 @@ export class Type<TType extends ts.Type = ts.Type> {
    */
   getIndexTypeOfType(kind: IndexKind): Type | undefined {
     return this._context.typeChecker.getIndexTypeOfType(this, kind);
+  }
+
+  /**
+   * Gets the index type for the specified index kind or throws if it does not exist.
+   * @param kind - Index kind.
+   * @param message - Optional error message.
+   */
+  getIndexTypeOfTypeOrThrow(kind: IndexKind, message?: string | (() => string)): Type {
+    return this._context.typeChecker.getIndexTypeOfTypeOrThrow(this, kind, message);
   }
 
   /**

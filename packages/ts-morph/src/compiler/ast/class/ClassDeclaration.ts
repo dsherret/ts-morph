@@ -168,19 +168,25 @@ export class ClassDeclaration extends ClassDeclarationBase<ts.ClassDeclaration> 
 
 function getExtractedClassDetails(classDec: ClassDeclaration, isStatic: boolean) {
   const constructors = classDec.getConstructors().map(c => c.getOverloads().length > 0 ? c.getOverloads() : [c]).flat();
-  const properties = classDec.getProperties().filter(p => p.isStatic() === isStatic && p.getScope() === Scope.Public);
+  const properties = classDec.getProperties().filter(isExtractableMember);
   const methods = classDec.getMethods()
-    .filter(p => p.isStatic() === isStatic && p.getScope() === Scope.Public)
+    .filter(isExtractableMember)
     .map(m => m.getOverloads().length > 0 ? m.getOverloads() : [m]).flat();
 
   return { constructors, properties, methods, accessors: getAccessors() };
+
+  function isExtractableMember(member: PropertyDeclaration | MethodDeclaration | GetAccessorDeclaration | SetAccessorDeclaration) {
+    return member.isStatic() === isStatic
+      && member.getScope() === Scope.Public
+      && !Node.isPrivateIdentifier(member.getNameNode());
+  }
 
   function getAccessors() {
     type GetOrSetArray = (GetAccessorDeclaration | SetAccessorDeclaration)[];
     const result = new KeyValueCache<string, GetOrSetArray>();
 
     for (const accessor of [...classDec.getGetAccessors(), ...classDec.getSetAccessors()]) {
-      if (accessor.isStatic() === isStatic && accessor.getScope() === Scope.Public)
+      if (isExtractableMember(accessor))
         result.getOrCreate<GetOrSetArray>(accessor.getName(), () => []).push(accessor);
     }
 

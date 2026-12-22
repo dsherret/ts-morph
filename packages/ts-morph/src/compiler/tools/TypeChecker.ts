@@ -232,6 +232,15 @@ export class TypeChecker {
   }
 
   /**
+   * Gets the awaited type of a type or throws if it does not exist.
+   * @param type - Type to get the awaited type of.
+   * @param message - Optional error message.
+   */
+  getAwaitedTypeOrThrow(type: Type, message?: string | (() => string)): Type {
+    return errors.throwIfNullOrUndefined(this.getAwaitedType(type), message ?? "Expected to find an awaited type.");
+  }
+
+  /**
    * Gets the fully qualified name of a symbol, that is its name qualified by each of its parents.
    * @param symbol - Symbol to get the fully qualified name of.
    */
@@ -287,6 +296,19 @@ export class TypeChecker {
   getIndexTypeOfType(type: Type, kind: IndexKind): Type | undefined {
     const indexType = this.compilerObject.getIndexTypeOfType(type.compilerType, kind);
     return indexType == null ? undefined : this.#context.compilerFactory.getType(indexType);
+  }
+
+  /**
+   * Gets the index type of a type for the specified index kind or throws if it does not exist.
+   * @param type - Type.
+   * @param kind - Index kind.
+   * @param message - Optional error message.
+   */
+  getIndexTypeOfTypeOrThrow(type: Type, kind: IndexKind, message?: string | (() => string)): Type {
+    return errors.throwIfNullOrUndefined(
+      this.getIndexTypeOfType(type, kind),
+      message ?? (() => `Expected to find a ${IndexKind[kind]?.toLowerCase() ?? kind} index type.`),
+    );
   }
 
   /**

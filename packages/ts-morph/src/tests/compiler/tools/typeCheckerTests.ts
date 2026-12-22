@@ -497,6 +497,58 @@ describe("TypeChecker", () => {
     });
   });
 
+  describe(nameof<TypeChecker>("getIndexTypeOfTypeOrThrow"), () => {
+    it("should get the index type when it exists", () => {
+      const { sourceFile, project } = getInfoFromText("interface Indexed { [k: string]: number; [k: number]: boolean; }");
+      const type = sourceFile.getInterfaceOrThrow("Indexed").getType();
+      const typeChecker = project.getTypeChecker();
+
+      expect(typeChecker.getIndexTypeOfTypeOrThrow(type, IndexKind.String).getText()).to.equal("number");
+      expect(typeChecker.getIndexTypeOfTypeOrThrow(type, IndexKind.Number).getText()).to.equal("boolean");
+    });
+
+    it("should throw when no matching index type exists", () => {
+      const { sourceFile, project } = getInfoFromText("interface Empty {}");
+      const type = sourceFile.getInterfaceOrThrow("Empty").getType();
+      const typeChecker = project.getTypeChecker();
+
+      expect(() => typeChecker.getIndexTypeOfTypeOrThrow(type, IndexKind.String))
+        .to.throw(errors.InvalidOperationError, "Expected to find a string index type.");
+      expect(() => typeChecker.getIndexTypeOfTypeOrThrow(type, IndexKind.Number))
+        .to.throw(errors.InvalidOperationError, "Expected to find a number index type.");
+      expect(() => typeChecker.getIndexTypeOfTypeOrThrow(type, IndexKind.String, "Custom message."))
+        .to.throw(errors.InvalidOperationError, "Custom message.");
+      expect(() => typeChecker.getIndexTypeOfTypeOrThrow(type, IndexKind.Number, () => "Custom lazy message."))
+        .to.throw(errors.InvalidOperationError, "Custom lazy message.");
+    });
+  });
+
+  describe(nameof<TypeChecker>("getAwaitedTypeOrThrow"), () => {
+    it("should get the awaited type when it exists", () => {
+      const { sourceFile, project } = getInfoFromText("declare const p: Promise<string>; declare const n: number;", { includeLibDts: true });
+      const typeChecker = project.getTypeChecker();
+
+      expect(typeChecker.getAwaitedTypeOrThrow(sourceFile.getVariableDeclarationOrThrow("p").getType()).getText()).to.equal("string");
+      expect(typeChecker.getAwaitedTypeOrThrow(sourceFile.getVariableDeclarationOrThrow("n").getType()).getText()).to.equal("number");
+    });
+
+    it("should throw when the awaited type does not exist", () => {
+      const { sourceFile, project } = getInfoFromText(
+        "interface CircularThenable { then(onfulfilled: (value: CircularThenable) => void): void; } declare const c: CircularThenable;",
+        { includeLibDts: true },
+      );
+      const typeChecker = project.getTypeChecker();
+      const circularType = sourceFile.getVariableDeclarationOrThrow("c").getType();
+
+      expect(() => typeChecker.getAwaitedTypeOrThrow(circularType))
+        .to.throw(errors.InvalidOperationError, "Expected to find an awaited type.");
+      expect(() => typeChecker.getAwaitedTypeOrThrow(circularType, "Custom message."))
+        .to.throw(errors.InvalidOperationError, "Custom message.");
+      expect(() => typeChecker.getAwaitedTypeOrThrow(circularType, () => "Custom lazy message."))
+        .to.throw(errors.InvalidOperationError, "Custom lazy message.");
+    });
+  });
+
   describe(nameof<TypeChecker>("runWithCancellationToken"), () => {
     it("should pass the type checker to the callback and return its result", () => {
       const { sourceFile, project } = getInfoFromText("const x = 1;");
