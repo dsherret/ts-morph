@@ -6,6 +6,7 @@ import {
   Node,
   ObjectLiteralExpression,
   PropertyAssignment,
+  QuoteKind,
   SetAccessorDeclaration,
   ShorthandPropertyAssignment,
   SpreadAssignment,
@@ -770,6 +771,69 @@ describe("ObjectLiteralExpression", () => {
       ].join("\n"));
       expect(objectLiteralExpression.getProperties()).to.deep.equal(sorted);
       expect(sorted.map(p => p.getOrder())).to.deep.equal([0, 1, 2, 3]);
+    });
+  });
+
+  describe("property name quoting", () => {
+    it("should automatically quote invalid property names and preserve valid ones across all member types", () => {
+      const { sourceFile, objectLiteralExpression, project } = getObjectLiteralExpression("const o = {\n};");
+      objectLiteralExpression.addProperties([
+        { kind: StructureKind.PropertyAssignment, name: "quote-key", initializer: "1" },
+        { kind: StructureKind.PropertyAssignment, name: "#fff", initializer: "'white'" },
+        { kind: StructureKind.PropertyAssignment, name: "[Symbol.toStringTag]", initializer: "'Obj'" },
+        { kind: StructureKind.PropertyAssignment, name: "default", initializer: "2" },
+        { kind: StructureKind.PropertyAssignment, name: "0", initializer: "3" },
+        { kind: StructureKind.PropertyAssignment, name: "'already-quoted'", initializer: "4" },
+        { kind: StructureKind.Method, name: "method-1" },
+        { kind: StructureKind.Method, name: "#notPrivate" },
+        { kind: StructureKind.Method, name: "[Symbol.iterator]", isGenerator: true },
+        { kind: StructureKind.GetAccessor, name: "get-1" },
+        { kind: StructureKind.GetAccessor, name: "#get" },
+        { kind: StructureKind.SetAccessor, name: "set-1" },
+        { kind: StructureKind.SetAccessor, name: "#set" },
+      ]);
+
+      expect(sourceFile.getFullText()).to.equal(
+        `const o = {\n`
+          + `    "quote-key": 1,\n`
+          + `    "#fff": 'white',\n`
+          + `    [Symbol.toStringTag]: 'Obj',\n`
+          + `    default: 2,\n`
+          + `    0: 3,\n`
+          + `    'already-quoted': 4,\n`
+          + `    "method-1"() {\n    },\n`
+          + `    "#notPrivate"() {\n    },\n`
+          + `    *[Symbol.iterator]() {\n    },\n`
+          + `    get "get-1"() {\n    },\n`
+          + `    get "#get"() {\n    },\n`
+          + `    set "set-1"() {\n    },\n`
+          + `    set "#set"() {\n    }\n`
+          + `};`,
+      );
+      expect(project.getProgram().getSyntacticDiagnostics(sourceFile)).to.deep.equal([]);
+
+      // round-trip structure of a quoted property assignment without double-quoting
+      const firstProp = objectLiteralExpression.getProperties()[0] as PropertyAssignment;
+      const cloned = objectLiteralExpression.addPropertyAssignment(firstProp.getStructure());
+      expect(cloned.getText()).to.equal(`"quote-key": 1`);
+    });
+
+    it("should respect manipulationSettings quoteKind when quoting property names", () => {
+      const { sourceFile, objectLiteralExpression, project } = getObjectLiteralExpression("const o = {\n};");
+      project.manipulationSettings.set({ quoteKind: QuoteKind.Single });
+      objectLiteralExpression.addPropertyAssignment({ name: "quote-key", initializer: "1" });
+      objectLiteralExpression.addMethod({ name: "#hash" });
+      objectLiteralExpression.addGetAccessor({ name: "a b" });
+      objectLiteralExpression.addSetAccessor({ name: "c d" });
+
+      expect(sourceFile.getFullText()).to.equal(
+        `const o = {\n`
+          + `    'quote-key': 1,\n`
+          + `    '#hash'() {\n    },\n`
+          + `    get 'a b'() {\n    },\n`
+          + `    set 'c d'() {\n    }\n`
+          + `};`,
+      );
     });
   });
 });

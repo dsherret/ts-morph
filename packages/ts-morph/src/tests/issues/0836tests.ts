@@ -42,4 +42,26 @@ describe("tests for issue #837", () => {
         + "}\n",
     );
   });
+
+  it("should quote malformed quoted strings, private identifiers, and bracketed names", () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    const sourceFile = project.createSourceFile("src/myEnum.ts", ``);
+    sourceFile.addEnum({
+      name: "E",
+      members: [
+        { name: "'a' + 'b'", value: 1 },
+        { name: "\"", value: 2 },
+        { name: "#foo", value: 3 },
+        { name: "[foo]", value: 4 },
+      ],
+    });
+    expect(sourceFile.getFullText()).to.equal(
+      "enum E {\n"
+        + "    \"'a' + 'b'\" = 1,\n"
+        + "    \"\\\"\" = 2,\n"
+        + "    \"#foo\" = 3,\n"
+        + "    \"[foo]\" = 4\n"
+        + "}\n",
+    );
+  });
 });

@@ -645,6 +645,7 @@ export function TypeElementMemberedNode<T extends Constructor<TypeElementMembere
         createStructurePrinter: () =>
           this._context.structurePrinterFactory.forGetAccessorDeclaration({
             isAmbient: true,
+            allowPrivateIdentifier: false,
           }),
       });
     }
@@ -692,6 +693,7 @@ export function TypeElementMemberedNode<T extends Constructor<TypeElementMembere
         createStructurePrinter: () =>
           this._context.structurePrinterFactory.forSetAccessorDeclaration({
             isAmbient: true,
+            allowPrivateIdentifier: false,
           }),
       });
     }
