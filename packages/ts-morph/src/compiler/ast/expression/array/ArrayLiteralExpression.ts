@@ -50,7 +50,7 @@ export class ArrayLiteralExpression extends PrimaryExpression<ts.ArrayLiteralExp
   insertElements(index: number, textsOrWriterFunction: ReadonlyArray<string | WriterFunction> | WriterFunction, options: { useNewLines?: boolean } = {}) {
     const elements = this.getElements();
     index = verifyAndGetIndex(index, elements.length);
-    const useNewLines = getUseNewLines(this);
+    const useNewLines = getUseNewLines(this, elements, options);
 
     const writer = useNewLines ? this._getWriterWithChildIndentation() : this._getWriterWithQueuedChildIndentation();
     const stringStructurePrinter = new StringStructurePrinter();
@@ -74,25 +74,6 @@ export class ArrayLiteralExpression extends PrimaryExpression<ts.ArrayLiteralExp
 
       const newElements = node.getElements();
       return getNodesToReturn(elements, newElements, index, false);
-    }
-
-    function getUseNewLines(node: ArrayLiteralExpression) {
-      if (options.useNewLines != null)
-        return options.useNewLines;
-      if (elements.length > 1)
-        return allElementsOnDifferentLines();
-      return node.getStartLineNumber() !== node.getEndLineNumber();
-
-      function allElementsOnDifferentLines() {
-        let previousLine = elements[0].getStartLineNumber();
-        for (let i = 1; i < elements.length; i++) {
-          const currentLine = elements[i].getStartLineNumber();
-          if (previousLine === currentLine)
-            return false;
-          previousLine = currentLine;
-        }
-        return true;
-      }
     }
   }
 
@@ -118,4 +99,24 @@ export class ArrayLiteralExpression extends PrimaryExpression<ts.ArrayLiteralExp
       return elements[verifyAndGetIndex(index, elements.length - 1)];
     }
   }
+}
+
+function getUseNewLines(node: ArrayLiteralExpression, elements: Expression[], options: { useNewLines?: boolean }) {
+  if (options.useNewLines != null)
+    return options.useNewLines;
+  if (elements.length === 0)
+    return node.getStartLineNumber() !== node.getEndLineNumber();
+  if (elements.length === 1) {
+    return elements[0].getStartLineNumber() !== node.getStartLineNumber()
+      || elements[0].getEndLineNumber() !== node.getEndLineNumber();
+  }
+
+  let previousEndLine = elements[0].getEndLineNumber();
+  for (let i = 1; i < elements.length; i++) {
+    const currentStartLine = elements[i].getStartLineNumber();
+    if (previousEndLine === currentStartLine)
+      return false;
+    previousEndLine = elements[i].getEndLineNumber();
+  }
+  return true;
 }

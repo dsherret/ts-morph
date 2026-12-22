@@ -68,8 +68,69 @@ describe("ArrayLiteralExpression", () => {
       doTest("var t = [\n    1,\n    4,\n    5\n]", 1, ["2", "3"], `var t = [\n    1,\n    2,\n    3,\n    4,\n    5\n]`);
     });
 
+    it("should insert on the same line when multi-line elements share a line between end and next start", () => {
+      doTest(
+        "const arr = [{\n    a: 1,\n}, {\n    b: 2,\n}];",
+        2,
+        ["{ c: 3 }"],
+        "const arr = [{\n    a: 1,\n}, {\n    b: 2,\n}, { c: 3 }];",
+      );
+      doTest(
+        "const arr = [{\n    a: 1,\n}, {\n    b: 2,\n}];",
+        1,
+        ["{ x: 0 }"],
+        "const arr = [{\n    a: 1,\n}, { x: 0 }, {\n    b: 2,\n}];",
+      );
+      doTest(
+        "const arr = [\n    {\n        a: 1,\n    },\n    {\n        b: 2,\n    }, {\n        c: 3,\n    }\n];",
+        3,
+        ["{ d: 4 }"],
+        "const arr = [\n    {\n        a: 1,\n    },\n    {\n        b: 2,\n    }, {\n        c: 3,\n    }, { d: 4 }];",
+      );
+    });
+
+    it("should insert on new lines when multi-line elements are on separate lines", () => {
+      doTest(
+        "const arr = [\n    {\n        a: 1,\n    },\n    {\n        b: 2,\n    }\n];",
+        2,
+        ["{ c: 3 }"],
+        "const arr = [\n    {\n        a: 1,\n    },\n    {\n        b: 2,\n    },\n    { c: 3 }\n];",
+      );
+    });
+
+    it("should preserve inline style for a single multi-line element on the same bracket lines", () => {
+      doTest(
+        "const arr = [{\n    a: 1,\n}];",
+        1,
+        ["{ b: 2 }"],
+        "const arr = [{\n    a: 1,\n}, { b: 2 }];",
+      );
+    });
+
+    it("should insert on new lines for a single multi-line element on inner lines or before a newline closing bracket", () => {
+      doTest(
+        "const arr = [\n    {\n        a: 1,\n    }\n];",
+        1,
+        ["{ b: 2 }"],
+        "const arr = [\n    {\n        a: 1,\n    },\n    { b: 2 }\n];",
+      );
+      doTest(
+        "const arr = [1 // c\n];",
+        1,
+        ["2"],
+        "const arr = [1, // c\n    2\n];",
+      );
+    });
+
     it("should insert on new lines when specifying to", () => {
       doTest("var t = [1, 3, 4]", 1, ["2"], `var t = [1,\n    2,\n    3, 4]`, { useNewLines: true });
+      doTest(
+        "const arr = [{\n    a: 1,\n}, {\n    b: 2,\n}];",
+        2,
+        ["{ c: 3 }"],
+        "const arr = [{\n    a: 1,\n}, {\n    b: 2,\n},\n    { c: 3 }\n];",
+        { useNewLines: true },
+      );
     });
 
     it("should insert first element on new lines specifying to", () => {
