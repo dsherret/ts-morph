@@ -1416,6 +1416,70 @@ describe("ObjectLiteralExpression", () => {
     });
   });
 
+  describe("inserting properties using getOrder", () => {
+    it("should insert before and after properties in a single-line object literal", () => {
+      const { sourceFile, objectLiteralExpression } = getObjectLiteralExpression("const t = { a: 1, b: 2, c: 3 };");
+      const propB = objectLiteralExpression.getPropertyOrThrow("b");
+      // getChildIndex includes comma tokens whereas getOrder excludes them
+      expect(propB.getChildIndex()).to.equal(2);
+      expect(propB.getOrder()).to.equal(1);
+
+      objectLiteralExpression.insertPropertyAssignment(propB.getOrder(), { name: "beforeB", initializer: "0" });
+      expect(sourceFile.getFullText()).to.equal("const t = { a: 1, beforeB: 0, b: 2, c: 3 };");
+
+      objectLiteralExpression.insertPropertyAssignment(propB.getOrder() + 1, { name: "afterB", initializer: "9" });
+      expect(sourceFile.getFullText()).to.equal("const t = { a: 1, beforeB: 0, b: 2, afterB: 9, c: 3 };");
+    });
+
+    it("should insert before and after properties and comments in a multi-line object literal", () => {
+      const { sourceFile, objectLiteralExpression, project } = getObjectLiteralExpression([
+        "const t = {",
+        "    a: 1,",
+        "    // section",
+        "    b,",
+        "    ...rest,",
+        "    m() {},",
+        "    get g() { return 1; },",
+        "    set s(v: number) {},",
+        "};",
+      ].join("\n"));
+      project.manipulationSettings.set({ useTrailingCommas: true });
+
+      const [, comment, propB, , , , setter] = objectLiteralExpression.getPropertiesWithComments();
+      expect(comment.getOrder()).to.equal(1);
+      expect(propB.getOrder()).to.equal(2);
+      expect(setter.getOrder()).to.equal(6);
+
+      objectLiteralExpression.insertProperty(comment.getOrder(), { kind: StructureKind.PropertyAssignment, name: "beforeComment", initializer: "0" });
+      objectLiteralExpression.insertProperty(comment.getOrder() + 1, { kind: StructureKind.PropertyAssignment, name: "afterComment", initializer: "2" });
+      objectLiteralExpression.insertProperty(setter.getOrder() + 1, { kind: StructureKind.PropertyAssignment, name: "last", initializer: "3" });
+
+      expect(sourceFile.getFullText()).to.equal([
+        "const t = {",
+        "    a: 1,",
+        "    beforeComment: 0,",
+        "    // section",
+        "    afterComment: 2,",
+        "    b,",
+        "    ...rest,",
+        "    m() {},",
+        "    get g() { return 1; },",
+        "    set s(v: number) {},",
+        "    last: 3,",
+        "};",
+      ].join("\n"));
+      expect(project.getProgram().getSyntacticDiagnostics(sourceFile)).to.deep.equal([]);
+    });
+
+    it("should insert after a trailing comment when there is no trailing comma", () => {
+      const { sourceFile, objectLiteralExpression } = getObjectLiteralExpression("const t = {\n    a: 1\n    // end\n};");
+      const comment = objectLiteralExpression.getPropertiesWithComments()[1];
+      expect(comment.getOrder()).to.equal(1);
+      objectLiteralExpression.insertPropertyAssignment(comment.getOrder() + 1, { name: "b", initializer: "2" });
+      expect(sourceFile.getFullText()).to.equal("const t = {\n    a: 1,\n    // end\n    b: 2\n};");
+    });
+  });
+
   describe("property name quoting", () => {
     it("should automatically quote invalid property names and preserve valid ones across all member types", () => {
       const { sourceFile, objectLiteralExpression, project } = getObjectLiteralExpression("const o = {\n};");

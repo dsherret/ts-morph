@@ -203,6 +203,20 @@ describe("EnumDeclaration", () => {
     it("should insert a member", () => {
       doTest("enum MyEnum {\n    member2\n}\n", 0, { name: "member1" }, "enum MyEnum {\n    member1,\n    member2\n}\n");
     });
+
+    it("should insert before and after an existing member or comment using getOrder", () => {
+      const { firstChild, sourceFile } = getInfoFromText<EnumDeclaration>("enum MyEnum {\n    A,\n    // note\n    B\n}\n");
+      const [memberA, comment, memberB] = firstChild.getMembersWithComments();
+      expect(memberA.getOrder()).to.equal(0);
+      expect(comment.getOrder()).to.equal(1);
+      expect(memberB.getOrder()).to.equal(2);
+
+      firstChild.insertMember(comment.getOrder() + 1, { name: "BeforeB" });
+      expect(sourceFile.getFullText()).to.equal("enum MyEnum {\n    A,\n    // note\n    BeforeB,\n    B\n}\n");
+
+      firstChild.insertMember(memberB.getOrder() + 1, { name: "AfterB" });
+      expect(sourceFile.getFullText()).to.equal("enum MyEnum {\n    A,\n    // note\n    BeforeB,\n    B,\n    AfterB\n}\n");
+    });
   });
 
   const appendWithCommentsTestCases = [

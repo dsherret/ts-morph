@@ -618,4 +618,43 @@ describe("Node", () => {
         assert<IsExact<typeof syntheticExpr, Expression<ts.SyntheticExpression>>>(true);
     });
   });
+
+  describe(nameof(Node, "isChildOrderable"), () => {
+    it("should return true for all comment container elements and omitted expressions", () => {
+      const { sourceFile } = getInfoFromText([
+        "// stmt",
+        "class C {",
+        "    // class",
+        "}",
+        "interface I {",
+        "    // iface",
+        "}",
+        "const o = {",
+        "    // obj",
+        "};",
+        "enum E {",
+        "    // enum",
+        "}",
+        "const [, a] = arr;",
+      ].join("\n"));
+
+      const commentStmt = sourceFile.getStatementsWithComments()[0];
+      const commentClass = sourceFile.getClassOrThrow("C").getMembersWithComments()[0];
+      const commentType = sourceFile.getInterfaceOrThrow("I").getMembersWithComments()[0];
+      const commentObj = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ObjectLiteralExpression).getPropertiesWithComments()[0];
+      const commentEnum = sourceFile.getEnumOrThrow("E").getMembersWithComments()[0];
+      const omitted = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ArrayBindingPattern).getElements()[0];
+
+      expect(Node.isChildOrderable(commentStmt)).to.be.true;
+      expect(Node.isChildOrderable(commentClass)).to.be.true;
+      expect(Node.isChildOrderable(commentType)).to.be.true;
+      expect(Node.isChildOrderable(commentObj)).to.be.true;
+      expect(Node.isChildOrderable(commentEnum)).to.be.true;
+      expect(Node.isChildOrderable(omitted)).to.be.true;
+
+      expect(Node.isChildOrderable(undefined)).to.be.false;
+      expect(Node.isChildOrderable(sourceFile)).to.be.false;
+      expect(Node.isChildOrderable(sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.CommaToken))).to.be.false;
+    });
+  });
 });

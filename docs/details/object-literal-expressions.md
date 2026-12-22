@@ -50,6 +50,18 @@ const propertyAssignment = objectLiteralExpression.addPropertyAssignment({
 });
 ```
 
+Use `.getOrder()` on an existing property (or comment element from `getPropertiesWithComments()`) to get its 0-based insertion index without counting commas:
+
+```ts
+const existingProp = objectLiteralExpression.getPropertyOrThrow("propertyAssignment");
+
+// insert before `existingProp` (use `existingProp.getOrder() + 1` to insert after)
+objectLiteralExpression.insertPropertyAssignment(existingProp.getOrder(), {
+  name: "otherProperty",
+  initializer: "10",
+});
+```
+
 ### Shorthand Property Assignments
 
 Add a shorthand property assignment via the `insertShorthandPropertyAssignment`, `insertShorthandPropertyAssignments`,

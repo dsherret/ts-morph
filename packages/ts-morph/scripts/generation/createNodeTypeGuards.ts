@@ -75,9 +75,12 @@ export function createNodeTypeGuards(inspector: TsMorphInspector, tsInspector: T
             throw new Error(`For some reason ${method.name} had no syntax kinds.`);
 
           // keyword types do not have TypeNode wrapper subclasses,
-          // and VoidKeyword also appears as the operator token of a VoidExpression
+          // and VoidKeyword also appears as the operator token of a VoidExpression;
+          // all comment container nodes implement ChildOrderableNode
           const fallback = method.name === "TypeNode"
             ? "node != null && ts.isTypeNode(node.compilerNode) && node.compilerNode.parent?.kind !== SyntaxKind.VoidExpression"
+            : method.name === "ChildOrderableNode"
+            ? "Node.isCommentNode(node)"
             : undefined;
           writeSyntaxKinds(writer, method.syntaxKinds, fallback);
         },

@@ -1485,7 +1485,9 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   }
 
   /**
-   * Gets the child index of this node relative to the parent.
+   * Gets the child index of this node relative to the parent (including tokens such as commas).
+   *
+   * Note: For an insertion index that excludes separator tokens like commas, use `#getOrder` on child-orderable nodes instead.
    */
   getChildIndex(): number {
     const parent = this.getParentSyntaxList() || this.getParentOrThrow();
@@ -2742,6 +2744,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       case SyntaxKind.ModuleDeclaration:
       case SyntaxKind.NamespaceExportDeclaration:
       case SyntaxKind.NotEmittedStatement:
+      case SyntaxKind.OmittedExpression:
       case SyntaxKind.Parameter:
       case SyntaxKind.PropertyAssignment:
       case SyntaxKind.PropertyDeclaration:
@@ -2762,7 +2765,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       case SyntaxKind.WithStatement:
         return true;
       default:
-        return false;
+        return Node.isCommentNode(node);
     }
   }
 
