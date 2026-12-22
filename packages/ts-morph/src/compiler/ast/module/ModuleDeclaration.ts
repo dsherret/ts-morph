@@ -17,9 +17,9 @@ import {
 import { renameNode } from "../base/helpers";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
-import { Node } from "../common";
 import { StringLiteral } from "../literal";
 import { Identifier } from "../name";
+import { getCompilerNodeText } from "../name/helpers/compilerNodeNameHelpers";
 import { Statement, StatementedNode } from "../statement";
 import { ModuleChildableNode } from "./ModuleChildableNode";
 import { ModuleDeclarationKind } from "./ModuleDeclarationKind";
@@ -48,10 +48,18 @@ export class ModuleDeclaration extends ModuleDeclarationBase<ts.ModuleDeclaratio
    * Gets the full name of the namespace.
    */
   getName() {
-    const nameNodesOrStringLit = this.getNameNodes();
-    if (nameNodesOrStringLit instanceof Array)
-      return nameNodesOrStringLit.map(n => n.getText()).join(".");
-    return nameNodesOrStringLit.getText();
+    const sourceFile = this._sourceFile.compilerNode;
+    const firstName = this.compilerNode.name;
+    if (firstName.kind === SyntaxKind.StringLiteral || this.compilerNode.body?.kind !== SyntaxKind.ModuleDeclaration)
+      return getCompilerNodeText(firstName, sourceFile);
+
+    let result = getCompilerNodeText(firstName, sourceFile);
+    let current: ts.ModuleBody | ts.JSDocNamespaceDeclaration | undefined = this.compilerNode.body;
+    while (current != null && current.kind === SyntaxKind.ModuleDeclaration) {
+      result += "." + getCompilerNodeText(current.name, sourceFile);
+      current = current.body;
+    }
+    return result;
   }
 
   /**
@@ -75,7 +83,7 @@ export class ModuleDeclaration extends ModuleDeclarationBase<ts.ModuleDeclaratio
     const start = moduleName instanceof Array ? moduleName[0].getStart() : moduleName.getStart();
     const end = moduleName instanceof Array ? moduleName[moduleName.length - 1].getEnd() : moduleName.getEnd();
 
-    if (this._sourceFile.getFullText().slice(start, end) === newName)
+    if (end - start === newName.length && this._sourceFile.getFullText().startsWith(newName, start))
       return this;
 
     const usesDotNotation = (moduleName instanceof Array && moduleName.length > 1) || (!isQuoted && newName.includes("."));
@@ -128,18 +136,16 @@ export class ModuleDeclaration extends ModuleDeclarationBase<ts.ModuleDeclaratio
    * Gets the name nodes or the string literal.
    */
   getNameNodes(): Identifier[] | StringLiteral {
-    const name = this.getNameNode();
-    if (Node.isStringLiteral(name))
-      return name;
-    else {
-      const nodes: Identifier[] = [];
-      let current: ModuleDeclaration | undefined = this;
-      do {
-        nodes.push(this._getNodeFromCompilerNode(current.compilerNode.name as ts.Identifier));
-        current = current.getFirstChildByKind(SyntaxKind.ModuleDeclaration);
-      } while (current != null);
-      return nodes;
+    if (this.compilerNode.name.kind === SyntaxKind.StringLiteral)
+      return this._getNodeFromCompilerNode(this.compilerNode.name);
+
+    const nodes: Identifier[] = [this._getNodeFromCompilerNode(this.compilerNode.name as ts.Identifier)];
+    let current: ts.ModuleBody | ts.JSDocNamespaceDeclaration | undefined = this.compilerNode.body;
+    while (current != null && current.kind === SyntaxKind.ModuleDeclaration) {
+      nodes.push(this._getNodeFromCompilerNode(current.name as ts.Identifier));
+      current = current.body;
     }
+    return nodes;
   }
 
   /**
@@ -233,7 +239,7 @@ export class ModuleDeclaration extends ModuleDeclarationBase<ts.ModuleDeclaratio
     if (structure.name != null && structure.declarationKind !== ModuleDeclarationKind.Global)
       this.setName(structure.name);
 
-    callBaseSet(ModuleDeclarationBase.prototype, this, { ...structure, name: undefined });
+    callBaseSet(ModuleDeclarationBase.prototype, this, structure.name != null ? { ...structure, name: undefined } : structure);
 
     if (structure.declarationKind != null)
       this.setDeclarationKind(structure.declarationKind);
@@ -253,10 +259,10 @@ export class ModuleDeclaration extends ModuleDeclarationBase<ts.ModuleDeclaratio
 
   /** @internal */
   _getInnerBody() {
-    let node = this.getBody();
-    while (node != null && Node.isBodyable(node) && (node.compilerNode as ts.Node as ts.Block).statements == null)
-      node = node.getBody();
-    return node;
+    let body: ts.ModuleBody | ts.JSDocNamespaceDeclaration | undefined = this.compilerNode.body;
+    while (body != null && body.kind === SyntaxKind.ModuleDeclaration)
+      body = body.body;
+    return this._getNodeFromCompilerNodeIfExists(body);
   }
 }
 

@@ -1,4 +1,4 @@
-import { errors, SyntaxKind } from "@ts-morph/common";
+import { errors, SyntaxKind, ts } from "@ts-morph/common";
 import { getNodesToReturn, insertIntoCommaSeparatedNodes, insertIntoParentTextRange, verifyAndGetIndex } from "../../../manipulation";
 import { CommaSeparatedStructuresPrinter, StringStructurePrinter } from "../../../structurePrinters";
 import { ExtendsClauseableNodeStructure } from "../../../structures";
@@ -51,14 +51,19 @@ export interface ExtendsClauseableNode {
 export function ExtendsClauseableNode<T extends Constructor<ExtendsClauseableNodeExtensionType>>(Base: T): Constructor<ExtendsClauseableNode> & T {
   return class extends Base implements ExtendsClauseableNode {
     getExtends(): HeritageClauseTypeNode[] {
-      const extendsClause = this.getHeritageClauseByKind(SyntaxKind.ExtendsKeyword);
-      return extendsClause?.getTypeNodes() ?? [];
+      const types = getExtendsCompilerTypes(this.compilerNode);
+      if (types == null || types.length === 0)
+        return [];
+      const result = new Array<HeritageClauseTypeNode>(types.length);
+      for (let i = 0; i < types.length; i++)
+        result[i] = this._getNodeFromCompilerNode(types[i]) as HeritageClauseTypeNode;
+      return result;
     }
 
     addExtends(texts: ReadonlyArray<string | WriterFunction> | WriterFunction): HeritageClauseTypeNode[];
     addExtends(text: string): HeritageClauseTypeNode;
     addExtends(text: string | ReadonlyArray<string | WriterFunction> | WriterFunction): HeritageClauseTypeNode[] | HeritageClauseTypeNode {
-      return this.insertExtends(this.getExtends().length, text as any);
+      return this.insertExtends(getExtendsCompilerTypes(this.compilerNode)?.length ?? 0, text as any);
     }
 
     insertExtends(index: number, texts: ReadonlyArray<string | WriterFunction> | WriterFunction): HeritageClauseTypeNode[];
@@ -135,9 +140,27 @@ export function ExtendsClauseableNode<T extends Constructor<ExtendsClauseableNod
     }
 
     getStructure() {
+      const types = getExtendsCompilerTypes(this.compilerNode);
+      const sourceFile = this._sourceFile.compilerNode;
+      const extendsTexts: string[] = types == null || types.length === 0 ? [] : new Array(types.length);
+      if (types != null) {
+        for (let i = 0; i < types.length; i++)
+          extendsTexts[i] = types[i].getText(sourceFile);
+      }
       return callBaseGetStructure<ExtendsClauseableNodeStructure>(Base.prototype, this, {
-        extends: this.getExtends().map(e => e.getText()),
+        extends: extendsTexts,
       });
     }
   };
+}
+
+function getExtendsCompilerTypes(node: ts.Node) {
+  const heritageClauses = (node as ts.Node & { heritageClauses?: ts.NodeArray<ts.HeritageClause> }).heritageClauses;
+  if (heritageClauses != null) {
+    for (let i = 0; i < heritageClauses.length; i++) {
+      if (heritageClauses[i].token === SyntaxKind.ExtendsKeyword)
+        return heritageClauses[i].types;
+    }
+  }
+  return undefined;
 }

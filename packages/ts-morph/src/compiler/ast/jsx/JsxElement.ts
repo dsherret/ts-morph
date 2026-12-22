@@ -8,6 +8,7 @@ import { getBodyTextWithoutLeadingIndentation } from "../base/helpers";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { PrimaryExpression } from "../expression";
+import { compilerNodeTextEquals, getCompilerNodeText } from "../name/helpers/compilerNodeNameHelpers";
 import {
   addJsxChild,
   addJsxChildren,
@@ -30,7 +31,7 @@ export class JsxElement extends JsxElementBase<ts.JsxElement> {
    * Gets the tag name of the JSX element.
    */
   getTagName(): string {
-    return this.getOpeningElement().getTagName();
+    return getCompilerNodeText(this.compilerNode.openingElement.tagName, this._sourceFile.compilerNode);
   }
 
   /**
@@ -39,8 +40,13 @@ export class JsxElement extends JsxElementBase<ts.JsxElement> {
    */
   setTagName(name: string): this {
     errors.throwIfWhitespaceOrNotString(name, "name");
-    if (this.getOpeningElement().getTagName() === name && this.getClosingElement().getTagName() === name)
+    const sourceFile = this._sourceFile.compilerNode;
+    if (
+      compilerNodeTextEquals(this.compilerNode.openingElement.tagName, name, sourceFile)
+      && compilerNodeTextEquals(this.compilerNode.closingElement.tagName, name, sourceFile)
+    ) {
       return this;
+    }
     replaceJsxElementTagName(this, name);
     return this;
   }
@@ -237,13 +243,16 @@ export class JsxElement extends JsxElementBase<ts.JsxElement> {
    * Gets the structure equivalent to this node.
    */
   getStructure(): JsxElementStructure {
-    const openingElement = this.getOpeningElement();
-    const typeArguments = openingElement.getTypeArguments();
+    const compilerOpening = this.compilerNode.openingElement;
+    const sourceFile = this._sourceFile.compilerNode;
+    const compilerTypeArgs = compilerOpening.typeArguments;
     const structure = callBaseGetStructure<JsxElementSpecificStructure>(JsxElementBase.prototype, this, {
       kind: StructureKind.JsxElement,
-      name: openingElement.getTagName(),
-      typeArguments: typeArguments.length > 0 ? typeArguments.map(t => t.getText()) : undefined,
-      attributes: openingElement.getAttributes().map(a => a.getStructure()),
+      name: getCompilerNodeText(compilerOpening.tagName, sourceFile),
+      typeArguments: compilerTypeArgs != null && compilerTypeArgs.length > 0
+        ? compilerTypeArgs.map(t => getCompilerNodeText(t, sourceFile))
+        : undefined,
+      attributes: compilerOpening.attributes.properties.map(a => this._getNodeFromCompilerNode(a).getStructure()),
       children: undefined,
       bodyText: this.getBodyText(),
     });

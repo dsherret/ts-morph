@@ -40,45 +40,34 @@ interface CopyDirectoryOperation extends OperationBase<"copy"> {
 class Directory {
   readonly operations: Operation[] = [];
   readonly inboundOperations: (MoveDirectoryOperation | CopyDirectoryOperation)[] = [];
-  readonly #queuedDeleteFiles = new Set<StandardizedFilePath>();
+  #queuedDeleteFiles: Set<StandardizedFilePath> | undefined;
 
   #isDeleted = false;
   #wasEverDeleted = false;
   #parent: Directory | undefined;
-  readonly #childDirs = new SortedKeyValueArray<StandardizedFilePath, Directory>(item => item.path, LocaleStringComparer.instance);
+  #childDirs: SortedKeyValueArray<StandardizedFilePath, Directory> | undefined;
 
   constructor(public readonly path: StandardizedFilePath) {
   }
 
   getExternalOperations() {
-    return [
-      ...this.getAncestors().map(a => getMoveCopyOrDeleteOperations(a)).flat().filter(o => isAncestorAffectedOperation(this, o)),
-      ...[this, ...this.getDescendants()].map(d => getMoveOrCopyOperations(d)).flat().filter(o => !isInternalOperation(this, o)),
-    ];
+    const result: MoveCopyOrDeleteOperation[] = [];
 
-    function isInternalOperation(thisDir: Directory, operation: MoveDirectoryOperation | CopyDirectoryOperation) {
-      return operation.oldDir.isDescendantOrEqual(thisDir) && operation.newDir.isDescendantOrEqual(thisDir);
-    }
-
-    function isAncestorAffectedOperation(thisDir: Directory, operation: MoveCopyOrDeleteOperation) {
-      switch (operation.kind) {
-        case "move":
-        case "copy":
-          return thisDir.isDescendantOrEqual(operation.oldDir) || thisDir.isDescendantOrEqual(operation.newDir);
-        case "deleteDir":
-          return thisDir.isDescendantOrEqual(operation.dir);
-        default:
-          return errors.throwNotImplementedForNeverValueError(operation);
+    let ancestor = this.#parent;
+    while (ancestor != null) {
+      const ops = ancestor.operations;
+      for (let i = 0; i < ops.length; i++) {
+        const op = ops[i];
+        if ((op.kind === "move" || op.kind === "copy") && (this.isDescendantOrEqual(op.oldDir) || this.isDescendantOrEqual(op.newDir)))
+          result.push(op);
+        else if (op.kind === "deleteDir" && this.isDescendantOrEqual(op.dir))
+          result.push(op);
       }
+      ancestor = ancestor.#parent;
     }
 
-    function getMoveOrCopyOperations(dir: Directory) {
-      return dir.operations.filter(o => o.kind === "move" || o.kind === "copy") as MoveOrCopyOperation[];
-    }
-
-    function getMoveCopyOrDeleteOperations(dir: Directory) {
-      return dir.operations.filter(o => o.kind === "move" || o.kind === "deleteDir" || o.kind === "copy") as MoveCopyOrDeleteOperation[];
-    }
+    this.#collectExternalDescendantOperations(this, result);
+    return result;
   }
 
   isDescendantOrEqual(directory: Directory) {
@@ -94,11 +83,11 @@ class Directory {
   }
 
   getWasEverDeleted() {
-    if (this.#wasEverDeleted)
-      return true;
-    for (const ancestor of this.getAncestorsIterator()) {
-      if (ancestor.#wasEverDeleted)
+    let current: Directory | undefined = this;
+    while (current != null) {
+      if (current.#wasEverDeleted)
         return true;
+      current = current.#parent;
     }
     return false;
   }
@@ -109,8 +98,10 @@ class Directory {
 
     if (isDeleted) {
       this.#wasEverDeleted = true;
-      for (const child of this.#childDirs.entries())
-        child.setIsDeleted(true);
+      if (this.#childDirs != null) {
+        for (const child of this.#childDirs.entries())
+          child.setIsDeleted(true);
+      }
     } else {
       if (this.#parent != null)
         this.#parent.setIsDeleted(false);
@@ -128,6 +119,8 @@ class Directory {
       throw new errors.InvalidOperationError("For some reason, a parent was being set when the directory already had a parent. Please open an issue.");
 
     this.#parent = parent;
+    if (parent.#childDirs == null)
+      parent.#childDirs = new SortedKeyValueArray<StandardizedFilePath, Directory>(getDirectoryPath, LocaleStringComparer.instance);
     parent.#childDirs.set(this);
     if (parent.#isDeleted && !this.#isDeleted)
       parent.setIsDeleted(false);
@@ -138,74 +131,104 @@ class Directory {
     if (parent == null)
       return;
 
-    parent.#childDirs.removeByValue(this);
+    parent.#childDirs?.removeByValue(this);
     this.#parent = undefined;
   }
 
-  getAncestors() {
-    return Array.from(this.getAncestorsIterator());
-  }
-
-  *getAncestorsIterator() {
-    let parent = this.#parent;
-    while (parent != null) {
-      yield parent;
-      parent = parent.#parent;
-    }
-  }
-
-  *getChildrenEntriesIterator(): Iterable<DirEntry> {
+  addChildrenEntriesToMap(uniqueDirPaths: Map<StandardizedFilePath, DirEntry>) {
+    if (this.#childDirs == null)
+      return;
     for (const childDir of this.#childDirs.entries()) {
       if (!childDir.getIsDeleted()) {
-        yield {
+        uniqueDirPaths.set(childDir.path, {
           path: childDir.path,
           isDirectory: true,
           isFile: false,
           isSymlink: false,
-        };
+        });
       }
     }
   }
 
-  getDescendants() {
-    const descendants: Directory[] = [];
-    for (const child of this.#childDirs.entries()) {
-      descendants.push(child);
-      descendants.push(...child.getDescendants());
+  forEachSelfAndDescendant(action: (dir: Directory) => void) {
+    action(this);
+    if (this.#childDirs != null) {
+      for (const child of this.#childDirs.entries())
+        child.forEachSelfAndDescendant(action);
     }
-    return descendants;
   }
 
   queueFileDelete(operation: DeleteFileOperation) {
     this.operations.push(operation);
+    if (this.#queuedDeleteFiles == null)
+      this.#queuedDeleteFiles = new Set();
     this.#queuedDeleteFiles.add(operation.filePath);
   }
 
   isFileQueuedForDelete(filePath: StandardizedFilePath) {
-    return this.#queuedDeleteFiles.has(filePath);
+    return this.#queuedDeleteFiles != null && this.#queuedDeleteFiles.has(filePath);
   }
 
   dequeueFileDelete(filePath: StandardizedFilePath) {
-    if (!this.#queuedDeleteFiles.delete(filePath))
+    if (this.#queuedDeleteFiles == null || !this.#queuedDeleteFiles.delete(filePath))
       return;
-    this.#removeMatchingOperations(operation => operation.kind === "deleteFile" && operation.filePath === filePath);
+    const ops = this.operations;
+    let writeIndex = 0;
+    for (let i = 0; i < ops.length; i++) {
+      const op = ops[i];
+      if (!(op.kind === "deleteFile" && op.filePath === filePath))
+        ops[writeIndex++] = op;
+    }
+    ops.length = writeIndex;
   }
 
   dequeueDirDelete(dirPath: StandardizedFilePath) {
-    this.#removeMatchingOperations(operation => operation.kind === "deleteDir" && operation.dir.path === dirPath);
+    const ops = this.operations;
+    let writeIndex = 0;
+    for (let i = 0; i < ops.length; i++) {
+      const op = ops[i];
+      if (!(op.kind === "deleteDir" && op.dir.path === dirPath))
+        ops[writeIndex++] = op;
+    }
+    ops.length = writeIndex;
   }
 
   dequeueMkdir(dirPath: StandardizedFilePath) {
-    this.#removeMatchingOperations(operation => operation.kind === "mkdir" && operation.dir.path === dirPath);
+    const ops = this.operations;
+    let writeIndex = 0;
+    for (let i = 0; i < ops.length; i++) {
+      const op = ops[i];
+      if (!(op.kind === "mkdir" && op.dir.path === dirPath))
+        ops[writeIndex++] = op;
+    }
+    ops.length = writeIndex;
   }
 
   isRootDir() {
     return FileUtils.isRootDirPath(this.path);
   }
 
-  #removeMatchingOperations(operationMatches: (operation: Operation) => boolean) {
-    ArrayUtils.removeAll(this.operations, operationMatches);
+  #collectExternalDescendantOperations(rootDir: Directory, result: MoveCopyOrDeleteOperation[]) {
+    const ops = this.operations;
+    for (let i = 0; i < ops.length; i++) {
+      const op = ops[i];
+      if (
+        (op.kind === "move" || op.kind === "copy")
+        && !(op.oldDir.isDescendantOrEqual(rootDir) && op.newDir.isDescendantOrEqual(rootDir))
+      ) {
+        result.push(op);
+      }
+    }
+
+    if (this.#childDirs != null) {
+      for (const child of this.#childDirs.entries())
+        child.#collectExternalDescendantOperations(rootDir, result);
+    }
   }
+}
+
+function getDirectoryPath(dir: Directory) {
+  return dir.path;
 }
 
 export interface DirEntry {
@@ -339,20 +362,31 @@ export class TransactionalFileSystem {
   }
 
   #getAndClearOperationsForDir(dir: Directory) {
-    const operations: Operation[] = getAndClearParentMkDirOperations(dir.getParent(), dir);
-    for (const currentDir of [dir, ...dir.getDescendants()])
-      operations.push(...currentDir.operations);
-    ArrayUtils.sortByProperty(operations, item => item.index);
+    const operations: Operation[] = [];
+    let childDir = dir;
+    let parentDir = dir.getParent();
+    while (parentDir != null) {
+      const parentOps = parentDir.operations;
+      let writeIndex = 0;
+      for (let i = 0; i < parentOps.length; i++) {
+        const op = parentOps[i];
+        if (op.kind === "mkdir" && op.dir === childDir)
+          operations.push(op);
+        else
+          parentOps[writeIndex++] = op;
+      }
+      parentOps.length = writeIndex;
+      childDir = parentDir;
+      parentDir = parentDir.getParent();
+    }
+
+    dir.forEachSelfAndDescendant(currentDir => {
+      if (currentDir.operations.length > 0)
+        operations.push(...currentDir.operations);
+    });
+    ArrayUtils.sortByProperty(operations, getOperationIndex);
     this.#removeDirAndSubDirs(dir);
     return operations;
-
-    function getAndClearParentMkDirOperations(parentDir: Directory | undefined, childDir: Directory): Operation[] {
-      if (parentDir == null)
-        return [];
-
-      const parentOperations = ArrayUtils.removeAll(parentDir.operations, operation => operation.kind === "mkdir" && operation.dir === childDir);
-      return [...parentOperations, ...getAndClearParentMkDirOperations(parentDir.getParent(), parentDir)];
-    }
   }
 
   async #executeOperation(operation: Operation) {
@@ -401,9 +435,11 @@ export class TransactionalFileSystem {
 
   #getAndClearOperations() {
     const operations: Operation[] = [];
-    for (const dir of this.#directories.getValues())
-      operations.push(...dir.operations);
-    ArrayUtils.sortByProperty(operations, item => item.index);
+    for (const dir of this.#directories.getValues()) {
+      if (dir.operations.length > 0)
+        operations.push(...dir.operations);
+    }
+    ArrayUtils.sortByProperty(operations, getOperationIndex);
     this.#directories.clear();
     return operations;
   }
@@ -659,10 +695,8 @@ export class TransactionalFileSystem {
 
     const isTrackedDir = nearestDir != null && nearestDir.path === dirPath;
     const uniqueDirPaths = new Map<StandardizedFilePath, DirEntry>();
-    if (isTrackedDir) {
-      for (const entry of nearestDir.getChildrenEntriesIterator())
-        uniqueDirPaths.set(entry.path, entry);
-    }
+    if (isTrackedDir)
+      nearestDir.addChildrenEntriesToMap(uniqueDirPaths);
     try {
       for (const runtimeDirEntry of this.#fileSystem.readDirSync(dirPath)) {
         const standardizedChildDirOrFilePath = this.getStandardizedAbsolutePath(runtimeDirEntry.name);
@@ -680,14 +714,18 @@ export class TransactionalFileSystem {
       if (!isTrackedDir || !FileUtils.isNotExistsError(err))
         throw err;
     }
-    return ArrayUtils.sortByProperty(Array.from(uniqueDirPaths.values()), e => e.path);
+    return ArrayUtils.sortByProperty(Array.from(uniqueDirPaths.values()), getDirEntryPath);
   }
 
   async glob(patterns: ReadonlyArray<string>) {
     const filePaths = await this.#fileSystem.glob(patterns);
-    return filePaths
-      .map(filePath => this.getStandardizedAbsolutePath(filePath))
-      .filter(filePath => !this.#isPathQueuedForDeletion(filePath));
+    const result: StandardizedFilePath[] = [];
+    for (let i = 0; i < filePaths.length; i++) {
+      const standardizedFilePath = this.getStandardizedAbsolutePath(filePaths[i]);
+      if (!this.#isPathQueuedForDeletion(standardizedFilePath))
+        result.push(standardizedFilePath);
+    }
+    return result;
   }
 
   *globSync(patterns: ReadonlyArray<string>) {
@@ -708,7 +746,13 @@ export class TransactionalFileSystem {
   }
 
   getDirectories(dirPath: StandardizedFilePath) {
-    return this.readDirSync(dirPath).filter(entry => entry.isDirectory).map(d => d.path);
+    const entries = this.readDirSync(dirPath);
+    const result: StandardizedFilePath[] = [];
+    for (let i = 0; i < entries.length; i++) {
+      if (entries[i].isDirectory)
+        result.push(entries[i].path);
+    }
+    return result;
   }
 
   realpathSync(path: StandardizedFilePath) {
@@ -776,8 +820,9 @@ export class TransactionalFileSystem {
   #removeDirAndSubDirs(dir: Directory) {
     const originalParent = dir.getParent();
     dir.removeParent();
-    for (const dirToRemove of [dir, ...dir.getDescendants()])
+    dir.forEachSelfAndDescendant(dirToRemove => {
       this.#directories.removeByKey(dirToRemove.path);
+    });
     if (originalParent != null) {
       originalParent.dequeueDirDelete(dir.path);
       originalParent.dequeueMkdir(dir.path);
@@ -785,8 +830,9 @@ export class TransactionalFileSystem {
   }
 
   #addBackDirAndSubDirs(dir: Directory) {
-    for (const dirToAdd of [dir, ...dir.getDescendants()])
+    dir.forEachSelfAndDescendant(dirToAdd => {
       this.#directories.set(dirToAdd.path, dirToAdd);
+    });
     if (!dir.isRootDir())
       dir.setParent(this.#getOrCreateParentDirectory(dir.path));
   }
@@ -824,8 +870,8 @@ export class TransactionalFileSystem {
     if (dir != null)
       return dir;
 
-    const getOrCreateDir = (creatingDirPath: StandardizedFilePath) => this.#directories.getOrCreate(creatingDirPath, () => new Directory(creatingDirPath));
-    dir = getOrCreateDir(dirPath);
+    dir = new Directory(dirPath);
+    this.#directories.set(dirPath, dir);
     let currentDirPath = dirPath;
     let currentDir = dir;
 
@@ -835,8 +881,12 @@ export class TransactionalFileSystem {
       // would become its own parent and every ancestor walk would never end
       if (nextDirPath === currentDirPath)
         return dir;
-      const hadNextDir = this.#directories.has(nextDirPath);
-      const nextDir = getOrCreateDir(nextDirPath);
+      let nextDir = this.#directories.get(nextDirPath);
+      const hadNextDir = nextDir != null;
+      if (nextDir == null) {
+        nextDir = new Directory(nextDirPath);
+        this.#directories.set(nextDirPath, nextDir);
+      }
 
       currentDir.setParent(nextDir);
 
@@ -898,13 +948,29 @@ export class TransactionalFileSystem {
   }
 
   #removeMkDirOperationsForDir(dir: Directory) {
-    const parentDir = dir.getParent();
-
-    if (parentDir != null) {
-      ArrayUtils.removeAll(parentDir.operations, operation => operation.kind === "mkdir" && operation.dir === dir);
-      this.#removeMkDirOperationsForDir(parentDir);
+    let currentDir = dir;
+    let parentDir = dir.getParent();
+    while (parentDir != null) {
+      const ops = parentDir.operations;
+      let writeIndex = 0;
+      for (let i = 0; i < ops.length; i++) {
+        const op = ops[i];
+        if (!(op.kind === "mkdir" && op.dir === currentDir))
+          ops[writeIndex++] = op;
+      }
+      ops.length = writeIndex;
+      currentDir = parentDir;
+      parentDir = parentDir.getParent();
     }
   }
+}
+
+function getOperationIndex(operation: Operation) {
+  return operation.index;
+}
+
+function getDirEntryPath(entry: DirEntry) {
+  return entry.path;
 }
 
 /** Maintains the file or dir path casing by using the first file path found for case insensistive file systems. */

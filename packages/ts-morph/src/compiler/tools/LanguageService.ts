@@ -128,8 +128,12 @@ export class LanguageService {
     // the node asking is what a container name is qualified against, so it is
     // resolved once here rather than per definition
     const askingNode = sourceFile.getDescendantAtPos(pos);
-    return this.#toSignatureDefinitions(askingNode, results)
-      .map(span => this.#context.compilerFactory.getDefinitionInfo(this.#toDefinitionInfo(span, askingNode)));
+    const spans = this.#toSignatureDefinitions(askingNode, results);
+    const { compilerFactory } = this.#context;
+    const mapped = new Array<DefinitionInfo>(spans.length);
+    for (let i = 0; i < spans.length; i++)
+      mapped[i] = compilerFactory.getDefinitionInfo(this.#toDefinitionInfo(spans[i], askingNode));
+    return mapped;
   }
 
   /**
@@ -201,16 +205,21 @@ export class LanguageService {
    */
   getImplementationsAtPosition(sourceFile: SourceFile, pos: number): ImplementationLocation[] {
     const results = this.compilerObject.getImplementations(sourceFile.getFilePath(), pos);
-    return results.map(location =>
-      new ImplementationLocation(
+    if (results.length === 0)
+      return [];
+    const mapped = new Array<ImplementationLocation>(results.length);
+    for (let i = 0; i < results.length; i++) {
+      const location = results[i];
+      mapped[i] = new ImplementationLocation(
         this.#context,
         {
           ...toDocumentSpan(location),
           displayParts: (location.displayParts ?? []).map(part => ({ text: part.text, kind: part.kind })),
         },
         () => this.#getImplementationKind(location),
-      )
-    );
+      );
+    }
+    return mapped;
   }
 
   /**
@@ -227,6 +236,8 @@ export class LanguageService {
    */
   findReferencesAsNodes(node: Node) {
     const referencedSymbols = this.#findReferencedSymbolsAtPosition(node._sourceFile, node.getStart());
+    if (referencedSymbols.length === 0)
+      return [];
     const originFilePath = node._sourceFile.getFilePath();
     const originStart = node.getStart();
     const results: Node[] = [];
@@ -264,8 +275,14 @@ export class LanguageService {
    * @param pos - Position to find the reference at.
    */
   findReferencesAtPosition(sourceFile: SourceFile, pos: number) {
-    return this.#findReferencedSymbolsAtPosition(sourceFile, pos)
-      .map(referencedSymbol => this.#context.compilerFactory.getReferencedSymbol(referencedSymbol));
+    const results = this.#findReferencedSymbolsAtPosition(sourceFile, pos);
+    if (results.length === 0)
+      return [];
+    const { compilerFactory } = this.#context;
+    const mapped = new Array<ReturnType<typeof compilerFactory.getReferencedSymbol>>(results.length);
+    for (let i = 0; i < results.length; i++)
+      mapped[i] = compilerFactory.getReferencedSymbol(results[i]);
+    return mapped;
   }
 
   /** @internal */
@@ -487,9 +504,11 @@ export class LanguageService {
     message?: string | (() => string),
   ): CompletionInfo {
     const parsed = parseCompletionsOrThrowArgs(optionsOrMessage, message);
-    return errors.throwIfNullOrUndefined(
-      this.getCompletionsAtPosition(filePathOrSourceFile, position, parsed.options),
-      parsed.message ?? (() => `Expected to find completions at position ${position}.`),
+    const result = this.getCompletionsAtPosition(filePathOrSourceFile, position, parsed.options);
+    if (result != null)
+      return result;
+    throw new errors.InvalidOperationError(
+      typeof parsed.message === "function" ? parsed.message() : parsed.message ?? `Expected to find completions at position ${position}.`,
     );
   }
 
@@ -534,7 +553,13 @@ export class LanguageService {
   getSuggestionDiagnostics(filePathOrSourceFile: SourceFile | string): Diagnostic[] {
     const filePath = this.#getFilePathFromFilePathOrSourceFile(filePathOrSourceFile);
     const suggestionDiagnostics = this.#program.compilerObject.getSuggestionDiagnostics(filePath);
-    return suggestionDiagnostics.map(d => this.#context.compilerFactory.getDiagnostic(d));
+    if (suggestionDiagnostics.length === 0)
+      return [];
+    const { compilerFactory } = this.#context;
+    const mapped = new Array<Diagnostic>(suggestionDiagnostics.length);
+    for (let i = 0; i < suggestionDiagnostics.length; i++)
+      mapped[i] = compilerFactory.getDiagnostic(suggestionDiagnostics[i]);
+    return mapped;
   }
 
   /**
@@ -546,7 +571,12 @@ export class LanguageService {
   getFormattingEditsForRange(filePath: string, range: [number, number], formatSettings: FormatCodeSettings) {
     const filled = this.#fillSettings(formatSettings);
     const edits = this.compilerObject.formatDocumentRange(filePath, range[0], range[1], toCompilerFormatSettings(filled));
-    return edits.map(e => new TextChange(toTextChange(e)));
+    if (edits.length === 0)
+      return [];
+    const mapped = new Array<TextChange>(edits.length);
+    for (let i = 0; i < edits.length; i++)
+      mapped[i] = new TextChange(toTextChange(edits[i]));
+    return mapped;
   }
 
   /**
@@ -558,7 +588,12 @@ export class LanguageService {
     const standardizedFilePath = this.#context.fileSystemWrapper.getStandardizedAbsolutePath(filePath);
     const filled = this.#fillSettings(formatSettings);
     const edits = this.compilerObject.formatDocument(standardizedFilePath, toCompilerFormatSettings(filled));
-    return edits.map(e => new TextChange(toTextChange(e)));
+    if (edits.length === 0)
+      return [];
+    const mapped = new Array<TextChange>(edits.length);
+    for (let i = 0; i < edits.length; i++)
+      mapped[i] = new TextChange(toTextChange(edits[i]));
+    return mapped;
   }
 
   /**
@@ -709,14 +744,19 @@ export class LanguageService {
       quotePreference: this.#getQuotePreference(),
       formatOptions: toCompilerFormatSettings(this.#fillSettings(formatSettings)),
     });
-    return fixes.map(fix =>
-      new CodeFixAction(this.#context, {
+    if (fixes.length === 0)
+      return [];
+    const mapped = new Array<CodeFixAction>(fixes.length);
+    for (let i = 0; i < fixes.length; i++) {
+      const fix = fixes[i];
+      mapped[i] = new CodeFixAction(this.#context, {
         description: fix.description,
         changes: (fix.changes ?? []).map(toFileTextChanges),
         fixId: fix.fixId,
         fixAllDescription: fix.fixAllDescription,
-      })
-    );
+      });
+    }
+    return mapped;
   }
 
   /**
@@ -1901,23 +1941,24 @@ function findPrecedingLocalExportDeclaration(
 }
 
 function isInsideMultiLineComment(text: string, searchPos: number, position: number) {
-  return hasContainingMultiLineComment(ts.getTrailingCommentRanges(text, searchPos))
-    || hasContainingMultiLineComment(ts.getLeadingCommentRanges(text, searchPos));
+  return hasContainingMultiLineComment(ts.getTrailingCommentRanges(text, searchPos), text.length, position)
+    || hasContainingMultiLineComment(ts.getLeadingCommentRanges(text, searchPos), text.length, position);
+}
 
-  function hasContainingMultiLineComment(ranges: ts.CommentRange[] | undefined) {
-    if (ranges == null)
-      return false;
-    for (const range of ranges) {
-      if (
-        range.kind === SyntaxKind.MultiLineCommentTrivia
-        && range.pos < position
-        && (position < range.end || (position === range.end && position === text.length))
-      ) {
-        return true;
-      }
-    }
+function hasContainingMultiLineComment(ranges: ts.CommentRange[] | undefined, textLength: number, position: number) {
+  if (ranges == null)
     return false;
+  for (let i = 0; i < ranges.length; i++) {
+    const range = ranges[i];
+    if (
+      range.kind === SyntaxKind.MultiLineCommentTrivia
+      && range.pos < position
+      && (position < range.end || (position === range.end && position === textLength))
+    ) {
+      return true;
+    }
   }
+  return false;
 }
 
 function getLineIndentationColumn(sourceFile: ts.SourceFile, pos: number, settings: EditorSettings) {

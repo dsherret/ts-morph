@@ -9,12 +9,13 @@ import {
   StructureKind,
 } from "../../../structures";
 import { WriterFunction } from "../../../types";
-import { getNodeByNameOrFindFunction, getNotFoundErrorMessageForNameOrFindFunction, ModuleUtils, WriterUtils } from "../../../utils";
+import { getNotFoundErrorMessageForNameOrFindFunction, ModuleUtils, WriterUtils } from "../../../utils";
 import { JSDocableNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
 import { StringLiteral } from "../literal";
+import { getCompilerNodeText } from "../name/helpers/compilerNodeNameHelpers";
 import { Statement } from "../statement";
 import { ExportSpecifier } from "./ExportSpecifier";
 import { ImportAttributes } from "./ImportAttributes";
@@ -51,8 +52,8 @@ export class ExportDeclaration extends ExportDeclarationBase<ts.ExportDeclaratio
 
   /** Gets the namespace export or returns undefined if it doesn't exist. (ex. `* as ns`, but not `*`). */
   getNamespaceExport() {
-    const exportClause = this.getNodeProperty("exportClause");
-    return exportClause != null && Node.isNamespaceExport(exportClause) ? exportClause : undefined;
+    const exportClause = this.compilerNode.exportClause;
+    return exportClause != null && ts.isNamespaceExport(exportClause) ? this._getNodeFromCompilerNode(exportClause) : undefined;
   }
 
   /** Gets the namespace export or throws if it doesn't exist. (ex. `* as ns`, but not `*`) */
@@ -161,8 +162,12 @@ export class ExportDeclaration extends ExportDeclarationBase<ts.ExportDeclaratio
    * Gets the module specifier value or undefined if it doesn't exist.
    */
   getModuleSpecifierValue() {
-    const moduleSpecifier = this.getModuleSpecifier();
-    return moduleSpecifier?.getLiteralValue();
+    const moduleSpecifier = this.compilerNode.moduleSpecifier;
+    if (moduleSpecifier == null)
+      return undefined;
+    if (!ts.isStringLiteral(moduleSpecifier))
+      throw new errors.InvalidOperationError("Expected the module specifier to be a string literal.");
+    return moduleSpecifier.text;
   }
 
   /**
@@ -183,9 +188,10 @@ export class ExportDeclaration extends ExportDeclarationBase<ts.ExportDeclaratio
    * Gets the source file referenced in the module specifier.
    */
   getModuleSpecifierSourceFile() {
-    const stringLiteral = this.getLastChildByKind(SyntaxKind.StringLiteral);
-    if (stringLiteral == null)
+    const moduleSpecifier = this.compilerNode.moduleSpecifier;
+    if (moduleSpecifier == null || !ts.isStringLiteral(moduleSpecifier))
       return undefined;
+    const stringLiteral = this._getNodeFromCompilerNode(moduleSpecifier);
     const symbol = stringLiteral.getSymbol();
     if (symbol != null)
       return ModuleUtils.getReferencedSourceFileFromSymbol(symbol);
@@ -224,7 +230,7 @@ export class ExportDeclaration extends ExportDeclarationBase<ts.ExportDeclaratio
    * Gets if the module specifier exists
    */
   hasModuleSpecifier() {
-    return this.getLastChildByKind(SyntaxKind.StringLiteral) != null;
+    return this.compilerNode.moduleSpecifier?.kind === SyntaxKind.StringLiteral;
   }
 
   /**
@@ -254,7 +260,9 @@ export class ExportDeclaration extends ExportDeclarationBase<ts.ExportDeclaratio
    * @param namedExports - Structures, names, or writer function to write the named exports.
    */
   addNamedExports(namedExports: ReadonlyArray<OptionalKind<ExportSpecifierStructure> | string | WriterFunction> | WriterFunction) {
-    return this.insertNamedExports(this.getNamedExports().length, namedExports);
+    const exportClause = this.compilerNode.exportClause;
+    const count = exportClause != null && ts.isNamedExports(exportClause) ? exportClause.elements.length : 0;
+    return this.insertNamedExports(count, namedExports);
   }
 
   /**
@@ -332,7 +340,26 @@ export class ExportDeclaration extends ExportDeclarationBase<ts.ExportDeclaratio
   /** @internal */
   getNamedExport(nameOrFindFunction: string | ((exportSpecifier: ExportSpecifier) => boolean)): ExportSpecifier | undefined;
   getNamedExport(nameOrFindFunction: string | ((exportSpecifier: ExportSpecifier) => boolean)): ExportSpecifier | undefined {
-    return getNodeByNameOrFindFunction(this.getNamedExports(), nameOrFindFunction);
+    const namedExports = this.compilerNode.exportClause;
+    if (namedExports == null || ts.isNamespaceExport(namedExports))
+      return undefined;
+
+    const elements = namedExports.elements;
+    if (typeof nameOrFindFunction === "string") {
+      for (let i = 0; i < elements.length; i++) {
+        const element = elements[i];
+        if ((element.propertyName ?? element.name).text === nameOrFindFunction)
+          return this._getNodeFromCompilerNode(element);
+      }
+      return undefined;
+    }
+
+    for (let i = 0; i < elements.length; i++) {
+      const node = this._getNodeFromCompilerNode(elements[i]);
+      if (nameOrFindFunction(node))
+        return node;
+    }
+    return undefined;
   }
 
   /**
@@ -462,15 +489,17 @@ export class ExportDeclaration extends ExportDeclarationBase<ts.ExportDeclaratio
    * Gets the structure equivalent to this node.
    */
   getStructure(): ExportDeclarationStructure {
-    const moduleSpecifier = this.getModuleSpecifier();
-    const attributes = this.getAttributes();
+    const exportClause = this.compilerNode.exportClause;
+    const attributes = this.compilerNode.attributes;
     return callBaseGetStructure<ExportDeclarationSpecificStructure>(ExportDeclarationBase.prototype, this, {
       kind: StructureKind.ExportDeclaration,
       isTypeOnly: this.isTypeOnly(),
-      moduleSpecifier: moduleSpecifier?.getLiteralText(),
+      moduleSpecifier: this.getModuleSpecifierValue(),
       namedExports: this.getNamedExports().map(node => node.getStructure()),
-      namespaceExport: this.getNamespaceExport()?.getNameNode().getText(),
-      attributes: attributes ? attributes.getElements().map(e => e.getStructure()) : undefined,
+      namespaceExport: exportClause != null && ts.isNamespaceExport(exportClause)
+        ? getCompilerNodeText(exportClause.name, this._sourceFile.compilerNode)
+        : undefined,
+      attributes: attributes ? attributes.attributes.map(e => this._getNodeFromCompilerNode(e).getStructure()) : undefined,
     });
   }
 }
@@ -480,7 +509,7 @@ function setEmptyNamedExport(node: ExportDeclaration) {
   let replaceNode: Node;
 
   if (exportClause != null) {
-    if (Node.isNamedExports(exportClause) && node.getNamedExports().length === 0)
+    if (Node.isNamedExports(exportClause) && exportClause.compilerNode.elements.length === 0)
       return;
     replaceNode = exportClause;
   } else {

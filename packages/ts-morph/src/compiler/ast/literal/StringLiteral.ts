@@ -1,5 +1,6 @@
 import { StringUtils, ts } from "@ts-morph/common";
 import { replaceNodeText } from "../../../manipulation";
+import { CharCodes } from "../../../utils";
 import { LiteralExpression } from "../expression";
 import { QuoteKind } from "./QuoteKind";
 
@@ -32,6 +33,9 @@ export class StringLiteral extends StringLiteralBase<ts.StringLiteral> {
    * Gets the quote kind.
    */
   getQuoteKind() {
-    return this.getText()[0] === "'" ? QuoteKind.Single : QuoteKind.Double;
+    const start = this.getStart();
+    return this.getEnd() > start && this._sourceFile.getFullText().charCodeAt(start) === CharCodes.SINGLE_QUOTE
+      ? QuoteKind.Single
+      : QuoteKind.Double;
   }
 }

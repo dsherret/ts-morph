@@ -1,8 +1,7 @@
-import { errors, SymbolFlags, SyntaxKind } from "@ts-morph/common";
+import { errors, SymbolFlags, SyntaxKind, ts } from "@ts-morph/common";
 import { Constructor } from "../../../../types";
 import { Symbol } from "../../../symbols";
 import { Node } from "../../common";
-import { ModifierableNode } from "../ModifierableNode";
 
 export type ExportGetableNodeExtensionType = Node;
 
@@ -48,7 +47,11 @@ export interface ExportGetableNode {
 export function ExportGetableNode<T extends Constructor<ExportGetableNodeExtensionType>>(Base: T): Constructor<ExportGetableNode> & T {
   return class extends Base implements ExportGetableNode {
     hasExportKeyword() {
-      return this.getExportKeyword() != null;
+      if (this.compilerNode.kind === SyntaxKind.VariableDeclaration)
+        return hasVariableStatementModifier(this, SyntaxKind.ExportKeyword);
+      if (!Node.isModifierable(this))
+        return throwForNotModifierableNode();
+      return this.hasModifier(SyntaxKind.ExportKeyword);
     }
 
     getExportKeyword(): Node | undefined {
@@ -66,7 +69,11 @@ export function ExportGetableNode<T extends Constructor<ExportGetableNodeExtensi
     }
 
     hasDefaultKeyword() {
-      return this.getDefaultKeyword() != null;
+      if (this.compilerNode.kind === SyntaxKind.VariableDeclaration)
+        return hasVariableStatementModifier(this, SyntaxKind.DefaultKeyword);
+      if (!Node.isModifierable(this))
+        return throwForNotModifierableNode();
+      return this.hasModifier(SyntaxKind.DefaultKeyword);
     }
 
     getDefaultKeyword(): Node | undefined {
@@ -134,6 +141,20 @@ function exportSymbolReferences(exportSymbol: Symbol, targetSymbol: Symbol) {
   if (!exportSymbol.hasFlags(SymbolFlags.Alias))
     return false;
   return exportSymbol.getImmediatelyAliasedSymbol() === targetSymbol || exportSymbol.getAliasedSymbol() === targetSymbol;
+}
+
+function hasVariableStatementModifier(node: Node, kind: SyntaxKind) {
+  const grandParent = node.compilerNode.parent?.parent ?? node.getParentOrThrow().getParentOrThrow().compilerNode;
+  if (grandParent.kind !== SyntaxKind.VariableStatement)
+    return false;
+  const modifiers = (grandParent as ts.VariableStatement).modifiers;
+  if (modifiers == null)
+    return false;
+  for (let i = 0; i < modifiers.length; i++) {
+    if (modifiers[i].kind === kind)
+      return true;
+  }
+  return false;
 }
 
 function throwForNotModifierableNode(): never {

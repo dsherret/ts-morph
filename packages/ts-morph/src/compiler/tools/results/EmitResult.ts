@@ -1,5 +1,6 @@
-import { Memoize, ts } from "@ts-morph/common";
+import { ts } from "@ts-morph/common";
 import { ProjectContext } from "../../../ProjectContext";
+import { Diagnostic } from "./Diagnostic";
 
 /**
  * Result of an emit.
@@ -9,6 +10,8 @@ export class EmitResult {
   protected readonly _context: ProjectContext;
   /** @internal */
   protected readonly _compilerObject: ts.EmitResult;
+  /** @internal */
+  readonly #diagnostics: Diagnostic[];
 
   /**
    * @private
@@ -18,7 +21,11 @@ export class EmitResult {
     this._compilerObject = compilerObject;
 
     // memoize because diagnostics have dependencies that need to be memoized
-    this.getDiagnostics();
+    const compilerDiagnostics = compilerObject.diagnostics;
+    const diagnostics = new Array<Diagnostic>(compilerDiagnostics.length);
+    for (let i = 0; i < compilerDiagnostics.length; i++)
+      diagnostics[i] = context.compilerFactory.getDiagnostic(compilerDiagnostics[i]);
+    this.#diagnostics = diagnostics;
   }
 
   /**
@@ -41,9 +48,8 @@ export class EmitResult {
    * If the `noEmitOnError` compiler option is true, this will also include the program's semantic, syntactic, global, options, and if enabled declaration diagnostics.
    * @remarks If you are looking for non-declaration emit diagnostics, then call `Project#getPreEmitDiagnostics()` or get specific diagnostics available from the program.
    */
-  @Memoize
   getDiagnostics() {
-    return this.compilerObject.diagnostics.map(d => this._context.compilerFactory.getDiagnostic(d));
+    return this.#diagnostics;
   }
 
   /*

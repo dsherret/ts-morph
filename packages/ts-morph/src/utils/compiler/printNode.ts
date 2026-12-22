@@ -55,34 +55,26 @@ export function printNode(node: ts.Node, options?: PrintNodeOptions): string;
 export function printNode(node: ts.Node, sourceFile: ts.SourceFile, options?: PrintNodeOptions): string;
 export function printNode(node: ts.Node, sourceFileOrOptions?: PrintNodeOptions | ts.SourceFile, secondOverloadOptions?: PrintNodeOptions) {
   const isFirstOverload = sourceFileOrOptions == null || (sourceFileOrOptions as ts.SourceFile).kind !== SyntaxKind.SourceFile;
-  const options = (isFirstOverload ? sourceFileOrOptions as PrintNodeOptions : secondOverloadOptions) ?? {};
+  const options = isFirstOverload ? sourceFileOrOptions as PrintNodeOptions | undefined : secondOverloadOptions;
   const givenSourceFile = isFirstOverload ? undefined : sourceFileOrOptions as ts.SourceFile;
   // a caller who names no file gets the one the node was parsed from, which is
   // what supplies its comments and original token text
   const sourceFile = givenSourceFile ?? getParsedSourceFile(node);
+  const fileName = givenSourceFile != null
+    ? givenSourceFile.fileName
+    : options?.scriptKind == null && sourceFile != null
+    ? sourceFile.fileName
+    : printFileName(options?.scriptKind);
 
   return ts.printNode(node, {
     sourceText: sourceFile?.text,
-    fileName: fileName(),
-    removeComments: options.removeComments,
-    newLine: options.newLineKind,
-    preserveSourceNewlines: options.preserveSourceNewlines,
-    neverAsciiEscape: options.neverAsciiEscape,
-    terminateUnterminatedLiterals: options.terminateUnterminatedLiterals,
+    fileName,
+    removeComments: options?.removeComments,
+    newLine: options?.newLineKind,
+    preserveSourceNewlines: options?.preserveSourceNewlines,
+    neverAsciiEscape: options?.neverAsciiEscape,
+    terminateUnterminatedLiterals: options?.terminateUnterminatedLiterals,
   });
-
-  /**
-   * The name the source text is read back under. A file the caller supplied names
-   * itself, and otherwise an explicit script kind decides — it would have nothing
-   * left to say if the file the node happens to come from spoke for it.
-   */
-  function fileName() {
-    if (givenSourceFile != null)
-      return givenSourceFile.fileName;
-    if (options.scriptKind == null && sourceFile != null)
-      return sourceFile.fileName;
-    return printFileName(options.scriptKind);
-  }
 }
 
 /** The file a node was parsed from, or `undefined` for one the factory built. */

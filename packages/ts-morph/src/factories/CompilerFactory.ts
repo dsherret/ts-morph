@@ -7,7 +7,6 @@ import {
   getLibFolderPath,
   getNormalizedCompilerOptions,
   isCompilerOwnedPath,
-  KeyValueCache,
   RemoveSourceFileOptions,
   ScriptKind,
   StandardizedFilePath,
@@ -16,7 +15,6 @@ import {
   toModuleNameResolver,
   ts,
   TypeFlags,
-  WeakCache,
 } from "@ts-morph/common";
 import {
   CommentClassElement,
@@ -64,20 +62,20 @@ import { kindToWrapperMappings } from "./kindToWrapperMappings";
 export class CompilerFactory {
   readonly #context: ProjectContext;
   readonly #sourceFileCacheByFilePath = new Map<StandardizedFilePath, SourceFile>();
-  readonly #diagnosticCache = new WeakCache<ts.Diagnostic, Diagnostic>();
-  readonly #definitionInfoCache = new WeakCache<ts.DefinitionInfo, DefinitionInfo>();
-  readonly #documentSpanCache = new WeakCache<ts.DocumentSpan, DocumentSpan>();
-  readonly #diagnosticMessageChainCache = new WeakCache<ts.Diagnostic, DiagnosticMessageChain>();
-  readonly #indexInfoCache = new WeakCache<ts.IndexInfo, IndexInfo>();
-  readonly #jsDocTagInfoCache = new WeakCache<ts.JSDocTagInfo, JSDocTagInfo>();
-  readonly #signatureCache = new WeakCache<ts.Signature, Signature>();
-  readonly #symbolCache = new WeakCache<ts.Symbol, Symbol>();
-  readonly #referencedSymbolEntryCache = new WeakCache<ts.ReferencedSymbolEntry, ReferencedSymbolEntry>();
-  readonly #referencedSymbolCache = new WeakCache<ts.ReferencedSymbol, ReferencedSymbol>();
-  readonly #referencedSymbolDefinitionInfoCache = new WeakCache<ts.ReferencedSymbolDefinitionInfo, ReferencedSymbolDefinitionInfo>();
-  readonly #typeCache = new WeakCache<ts.Type, Type>();
-  readonly #typeParameterCache = new WeakCache<ts.TypeParameter, TypeParameter>();
-  readonly #typePredicateCache = new WeakCache<ts.TypePredicate, TypePredicate>();
+  #diagnosticCache: WeakMap<ts.Diagnostic, Diagnostic> | undefined;
+  #definitionInfoCache: WeakMap<ts.DefinitionInfo, DefinitionInfo> | undefined;
+  #documentSpanCache: WeakMap<ts.DocumentSpan, DocumentSpan> | undefined;
+  #diagnosticMessageChainCache: WeakMap<ts.Diagnostic, DiagnosticMessageChain> | undefined;
+  #indexInfoCache: WeakMap<ts.IndexInfo, IndexInfo> | undefined;
+  #jsDocTagInfoCache: WeakMap<ts.JSDocTagInfo, JSDocTagInfo> | undefined;
+  #signatureCache: WeakMap<ts.Signature, Signature> | undefined;
+  #symbolCache: WeakMap<ts.Symbol, Symbol> | undefined;
+  #referencedSymbolEntryCache: WeakMap<ts.ReferencedSymbolEntry, ReferencedSymbolEntry> | undefined;
+  #referencedSymbolCache: WeakMap<ts.ReferencedSymbol, ReferencedSymbol> | undefined;
+  #referencedSymbolDefinitionInfoCache: WeakMap<ts.ReferencedSymbolDefinitionInfo, ReferencedSymbolDefinitionInfo> | undefined;
+  #typeCache: WeakMap<ts.Type, Type> | undefined;
+  #typeParameterCache: WeakMap<ts.TypeParameter, TypeParameter> | undefined;
+  #typePredicateCache: WeakMap<ts.TypePredicate, TypePredicate> | undefined;
   readonly #nodeCache = new ForgetfulNodeCache();
   readonly #forgottenSourceFiles = new WeakSet<ts.SourceFile>();
   readonly #directoryCache: DirectoryCache;
@@ -88,6 +86,7 @@ export class CompilerFactory {
   #deferredSourceFilesAdded: SourceFile[] | undefined;
   #isDisposed = false;
   readonly #onCompilerOptionsModified: () => void;
+  #rememberNodesFunc: ((...nodes: Node[]) => void) | undefined;
 
   readonly documentRegistry: DocumentRegistry;
 
@@ -136,7 +135,7 @@ export class CompilerFactory {
    */
   *getSourceFilesByDirectoryDepth() {
     for (const dir of this.getDirectoriesByDepth())
-      yield* dir.getSourceFiles();
+      yield* dir._getSourceFilesIterator();
   }
 
   /**
@@ -287,7 +286,8 @@ export class CompilerFactory {
     filePath = this.#context.fileSystemWrapper.getStandardizedAbsolutePath(filePath);
     const existingSourceFile = this.addOrGetSourceFileFromFilePath(filePath, options);
     if (existingSourceFile != null) {
-      existingSourceFile.getChildren().forEach(c => c.forget());
+      for (const child of existingSourceFile.getChildren())
+        child.forget();
       this.replaceCompilerNode(existingSourceFile, this.createCompilerSourceFileFromText(filePath, sourceText, options.scriptKind));
       return existingSourceFile;
     }
@@ -713,49 +713,15 @@ export class CompilerFactory {
     if (compilerNode.kind === SyntaxKind.SourceFile)
       return this.getSourceFile(compilerNode as any as ts.SourceFile, { markInProject: false }) as Node as CompilerNodeToWrappedType<NodeType>;
 
-    return this.#nodeCache.getOrCreate<Node<NodeType>>(compilerNode, () => {
-      const node = createNode.call(this);
-      initializeNode.call(this, node);
-      return node;
-    }) as Node as CompilerNodeToWrappedType<NodeType>;
+    const cachedNode = this.#nodeCache.get(compilerNode);
+    if (cachedNode != null)
+      return cachedNode as CompilerNodeToWrappedType<NodeType>;
 
-    function createNode(this: CompilerFactory): Node<NodeType> {
-      // todo: improve kind to wrapper mappings to handle this scenario
-      if (isCommentNode(compilerNode)) {
-        if (CommentNodeParser.isCommentStatement(compilerNode))
-          return new CommentStatement(this.#context, compilerNode, sourceFile) as any as Node<NodeType>;
-        if (CommentNodeParser.isCommentClassElement(compilerNode))
-          return new CommentClassElement(this.#context, compilerNode, sourceFile) as any as Node<NodeType>;
-        if (CommentNodeParser.isCommentTypeElement(compilerNode))
-          return new CommentTypeElement(this.#context, compilerNode, sourceFile) as any as Node<NodeType>;
-        if (CommentNodeParser.isCommentObjectLiteralElement(compilerNode))
-          return new CommentObjectLiteralElement(this.#context, compilerNode, sourceFile) as any as Node<NodeType>;
-        if (CommentNodeParser.isCommentEnumMember(compilerNode))
-          return new CommentEnumMember(this.#context, compilerNode, sourceFile) as any as Node<NodeType>;
-        return errors.throwNotImplementedForNeverValueError(compilerNode);
-      }
-
-      const ctor = kindToWrapperMappings[compilerNode.kind] || Node as any;
-      return new ctor(this.#context, compilerNode, sourceFile) as Node<NodeType>;
-    }
-
-    function initializeNode(this: CompilerFactory, node: Node<NodeType>) {
-      // ensure the parent is created and increment its wrapped child count
-      if (compilerNode.parent != null) {
-        const parentNode = this.getNodeFromCompilerNode(compilerNode.parent, sourceFile);
-        parentNode._wrappedChildCount++;
-      }
-      const parentSyntaxList = node._getParentSyntaxListIfWrapped();
-      if (parentSyntaxList != null)
-        parentSyntaxList._wrappedChildCount++;
-
-      if (compilerNode.kind === SyntaxKind.SyntaxList) {
-        let count = 0;
-        for (const _ of node._getChildrenInCacheIterator())
-          count++;
-        node._wrappedChildCount = count;
-      }
-    }
+    const node = this.#createNode(compilerNode, sourceFile);
+    this.#initializeNode(compilerNode, node, sourceFile);
+    this.#nodeCache.set(compilerNode, node);
+    this.#nodeCache.trackNode(node);
+    return node as CompilerNodeToWrappedType<NodeType>;
   }
 
   /**
@@ -864,17 +830,19 @@ export class CompilerFactory {
   getSourceFile(compilerSourceFile: ts.SourceFile, options: { markInProject: boolean }): SourceFile {
     let wasAdded = false;
     // check the file path cache first in case this source file object is for an old manipulation (see issue 1164)
-    const sourceFile = this.#sourceFileCacheByFilePath.get(compilerSourceFile.fileName as string as StandardizedFilePath)
-      ?? this.#nodeCache.getOrCreate<SourceFile>(compilerSourceFile, () => {
-        const createdSourceFile = new SourceFile(this.#context, compilerSourceFile);
+    let sourceFile = this.#sourceFileCacheByFilePath.get(compilerSourceFile.fileName as string as StandardizedFilePath)
+      ?? this.#nodeCache.get(compilerSourceFile) as SourceFile | undefined;
+    if (sourceFile == null) {
+      sourceFile = new SourceFile(this.#context, compilerSourceFile);
 
-        if (!options.markInProject)
-          this.#context.inProjectCoordinator.setSourceFileNotInProject(createdSourceFile);
+      if (!options.markInProject)
+        this.#context.inProjectCoordinator.setSourceFileNotInProject(sourceFile);
 
-        this.#addSourceFileToCache(createdSourceFile);
-        wasAdded = true;
-        return createdSourceFile;
-      });
+      this.#addSourceFileToCache(sourceFile);
+      this.#nodeCache.set(compilerSourceFile, sourceFile);
+      this.#nodeCache.trackNode(sourceFile);
+      wasAdded = true;
+    }
 
     if (options.markInProject) {
       sourceFile._markAsInProject();
@@ -972,7 +940,12 @@ export class CompilerFactory {
   getType<TType extends ts.Type>(type: TType): Type<TType> {
     if ((type.flags & TypeFlags.TypeParameter) === TypeFlags.TypeParameter)
       return this.getTypeParameter(type as any as ts.TypeParameter) as any as Type<TType>;
-    return this.#typeCache.getOrCreate(type, () => new Type<TType>(this.#context, type));
+    let item = this.#typeCache?.get(type) as Type<TType> | undefined;
+    if (item == null) {
+      item = new Type<TType>(this.#context, type);
+      (this.#typeCache ??= new WeakMap()).set(type, item);
+    }
+    return item;
   }
 
   /**
@@ -980,7 +953,12 @@ export class CompilerFactory {
    * @param typeParameter - Compiler type parameter
    */
   getTypeParameter(typeParameter: ts.TypeParameter): TypeParameter {
-    return this.#typeParameterCache.getOrCreate(typeParameter, () => new TypeParameter(this.#context, typeParameter));
+    let item = this.#typeParameterCache?.get(typeParameter);
+    if (item == null) {
+      item = new TypeParameter(this.#context, typeParameter);
+      (this.#typeParameterCache ??= new WeakMap()).set(typeParameter, item);
+    }
+    return item;
   }
 
   /**
@@ -988,7 +966,12 @@ export class CompilerFactory {
    * @param typePredicate - Compiler type predicate.
    */
   getTypePredicate(typePredicate: ts.TypePredicate): TypePredicate {
-    return this.#typePredicateCache.getOrCreate(typePredicate, () => new TypePredicate(this.#context, typePredicate));
+    let item = this.#typePredicateCache?.get(typePredicate);
+    if (item == null) {
+      item = new TypePredicate(this.#context, typePredicate);
+      (this.#typePredicateCache ??= new WeakMap()).set(typePredicate, item);
+    }
+    return item;
   }
 
   /**
@@ -996,7 +979,12 @@ export class CompilerFactory {
    * @param indexInfo - Compiler index info.
    */
   getIndexInfo(indexInfo: ts.IndexInfo): IndexInfo {
-    return this.#indexInfoCache.getOrCreate(indexInfo, () => new IndexInfo(this.#context, indexInfo));
+    let item = this.#indexInfoCache?.get(indexInfo);
+    if (item == null) {
+      item = new IndexInfo(this.#context, indexInfo);
+      (this.#indexInfoCache ??= new WeakMap()).set(indexInfo, item);
+    }
+    return item;
   }
 
   /**
@@ -1004,7 +992,12 @@ export class CompilerFactory {
    * @param signature - Compiler signature.
    */
   getSignature(signature: ts.Signature): Signature {
-    return this.#signatureCache.getOrCreate(signature, () => new Signature(this.#context, signature));
+    let item = this.#signatureCache?.get(signature);
+    if (item == null) {
+      item = new Signature(this.#context, signature);
+      (this.#signatureCache ??= new WeakMap()).set(signature, item);
+    }
+    return item;
   }
 
   /**
@@ -1012,7 +1005,12 @@ export class CompilerFactory {
    * @param symbol - Compiler symbol.
    */
   getSymbol(symbol: ts.Symbol): Symbol {
-    return this.#symbolCache.getOrCreate(symbol, () => new Symbol(this.#context, symbol));
+    let item = this.#symbolCache?.get(symbol);
+    if (item == null) {
+      item = new Symbol(this.#context, symbol);
+      (this.#symbolCache ??= new WeakMap()).set(symbol, item);
+    }
+    return item;
   }
 
   /**
@@ -1020,7 +1018,12 @@ export class CompilerFactory {
    * @param compilerObject - Compiler definition info.
    */
   getDefinitionInfo(compilerObject: ts.DefinitionInfo): DefinitionInfo {
-    return this.#definitionInfoCache.getOrCreate(compilerObject, () => new DefinitionInfo(this.#context, compilerObject));
+    let item = this.#definitionInfoCache?.get(compilerObject);
+    if (item == null) {
+      item = new DefinitionInfo(this.#context, compilerObject);
+      (this.#definitionInfoCache ??= new WeakMap()).set(compilerObject, item);
+    }
+    return item;
   }
 
   /**
@@ -1028,7 +1031,12 @@ export class CompilerFactory {
    * @param compilerObject - Compiler document span.
    */
   getDocumentSpan(compilerObject: ts.DocumentSpan): DocumentSpan {
-    return this.#documentSpanCache.getOrCreate(compilerObject, () => new DocumentSpan(this.#context, compilerObject));
+    let item = this.#documentSpanCache?.get(compilerObject);
+    if (item == null) {
+      item = new DocumentSpan(this.#context, compilerObject);
+      (this.#documentSpanCache ??= new WeakMap()).set(compilerObject, item);
+    }
+    return item;
   }
 
   /**
@@ -1036,7 +1044,12 @@ export class CompilerFactory {
    * @param compilerObject - Compiler referenced entry.
    */
   getReferencedSymbolEntry(compilerObject: ts.ReferencedSymbolEntry): ReferencedSymbolEntry {
-    return this.#referencedSymbolEntryCache.getOrCreate(compilerObject, () => new ReferencedSymbolEntry(this.#context, compilerObject));
+    let item = this.#referencedSymbolEntryCache?.get(compilerObject);
+    if (item == null) {
+      item = new ReferencedSymbolEntry(this.#context, compilerObject);
+      (this.#referencedSymbolEntryCache ??= new WeakMap()).set(compilerObject, item);
+    }
+    return item;
   }
 
   /**
@@ -1044,7 +1057,12 @@ export class CompilerFactory {
    * @param compilerObject - Compiler referenced symbol.
    */
   getReferencedSymbol(compilerObject: ts.ReferencedSymbol): ReferencedSymbol {
-    return this.#referencedSymbolCache.getOrCreate(compilerObject, () => new ReferencedSymbol(this.#context, compilerObject));
+    let item = this.#referencedSymbolCache?.get(compilerObject);
+    if (item == null) {
+      item = new ReferencedSymbol(this.#context, compilerObject);
+      (this.#referencedSymbolCache ??= new WeakMap()).set(compilerObject, item);
+    }
+    return item;
   }
 
   /**
@@ -1052,7 +1070,12 @@ export class CompilerFactory {
    * @param compilerObject - Compiler referenced symbol definition info.
    */
   getReferencedSymbolDefinitionInfo(compilerObject: ts.ReferencedSymbolDefinitionInfo): ReferencedSymbolDefinitionInfo {
-    return this.#referencedSymbolDefinitionInfoCache.getOrCreate(compilerObject, () => new ReferencedSymbolDefinitionInfo(this.#context, compilerObject));
+    let item = this.#referencedSymbolDefinitionInfoCache?.get(compilerObject);
+    if (item == null) {
+      item = new ReferencedSymbolDefinitionInfo(this.#context, compilerObject);
+      (this.#referencedSymbolDefinitionInfoCache ??= new WeakMap()).set(compilerObject, item);
+    }
+    return item;
   }
 
   /**
@@ -1060,16 +1083,16 @@ export class CompilerFactory {
    * @param diagnostic - Compiler diagnostic.
    */
   getDiagnostic(diagnostic: ts.Diagnostic): Diagnostic {
-    return this.#diagnosticCache.getOrCreate(diagnostic, () => {
-      if (
-        diagnostic.fileName != null
-        && diagnostic.pos >= 0
-        && this.containsSourceFileAtPath(this.#context.fileSystemWrapper.getStandardizedAbsolutePath(diagnostic.fileName))
-      ) {
-        return new DiagnosticWithLocation(this.#context, diagnostic as ts.DiagnosticWithLocation);
-      }
-      return new Diagnostic(this.#context, diagnostic);
-    });
+    let item = this.#diagnosticCache?.get(diagnostic);
+    if (item == null) {
+      item = diagnostic.fileName != null
+          && diagnostic.pos >= 0
+          && this.containsSourceFileAtPath(this.#context.fileSystemWrapper.getStandardizedAbsolutePath(diagnostic.fileName))
+        ? new DiagnosticWithLocation(this.#context, diagnostic as ts.DiagnosticWithLocation)
+        : new Diagnostic(this.#context, diagnostic);
+      (this.#diagnosticCache ??= new WeakMap()).set(diagnostic, item);
+    }
+    return item;
   }
 
   /**
@@ -1077,7 +1100,12 @@ export class CompilerFactory {
    * @param diagnostic - Compiler diagnostic.
    */
   getDiagnosticWithLocation(diagnostic: ts.DiagnosticWithLocation): DiagnosticWithLocation {
-    return this.#diagnosticCache.getOrCreate(diagnostic, () => new DiagnosticWithLocation(this.#context, diagnostic));
+    let item = this.#diagnosticCache?.get(diagnostic) as DiagnosticWithLocation | undefined;
+    if (item == null) {
+      item = new DiagnosticWithLocation(this.#context, diagnostic);
+      (this.#diagnosticCache ??= new WeakMap()).set(diagnostic, item);
+    }
+    return item;
   }
 
   /**
@@ -1085,7 +1113,12 @@ export class CompilerFactory {
    * @param diagnosticMessageChain - Compiler diagnostic message chain.
    */
   getDiagnosticMessageChain(compilerObject: ts.Diagnostic): DiagnosticMessageChain {
-    return this.#diagnosticMessageChainCache.getOrCreate(compilerObject, () => new DiagnosticMessageChain(compilerObject));
+    let item = this.#diagnosticMessageChainCache?.get(compilerObject);
+    if (item == null) {
+      item = new DiagnosticMessageChain(compilerObject);
+      (this.#diagnosticMessageChainCache ??= new WeakMap()).set(compilerObject, item);
+    }
+    return item;
   }
 
   /**
@@ -1093,7 +1126,12 @@ export class CompilerFactory {
    * @param jsDocTagInfo - Compiler object.
    */
   getJSDocTagInfo(jsDocTagInfo: ts.JSDocTagInfo): JSDocTagInfo {
-    return this.#jsDocTagInfoCache.getOrCreate(jsDocTagInfo, () => new JSDocTagInfo(jsDocTagInfo));
+    let item = this.#jsDocTagInfoCache?.get(jsDocTagInfo);
+    if (item == null) {
+      item = new JSDocTagInfo(jsDocTagInfo);
+      (this.#jsDocTagInfoCache ??= new WeakMap()).set(jsDocTagInfo, item);
+    }
+    return item;
   }
 
   /**
@@ -1201,10 +1239,11 @@ export class CompilerFactory {
     let wasPromise = false;
     let result: T | Promise<T>;
     try {
-      result = block((...nodes) => {
-        for (const node of nodes)
-          this.#nodeCache.rememberNode(node);
-      });
+      const rememberNodes = this.#rememberNodesFunc ??= (...nodes: Node[]) => {
+        for (let i = 0; i < nodes.length; i++)
+          this.#nodeCache.rememberNode(nodes[i]);
+      };
+      result = block(rememberNodes);
 
       if (Node.isNode(result))
         this.#nodeCache.rememberNode(result);
@@ -1229,10 +1268,6 @@ export class CompilerFactory {
         this.#nodeCache.forgetLastPoint();
     }
     return result;
-
-    function isPromise<TValue>(value: unknown): value is Promise<TValue> {
-      return value != null && typeof (value as any).then === "function";
-    }
   }
 
   /**
@@ -1254,6 +1289,44 @@ export class CompilerFactory {
     this.#sourceFileCacheByFilePath.clear();
     this.#directoryCache.clear();
     this.documentRegistry.dispose();
+  }
+
+  #createNode<NodeType extends ts.Node>(compilerNode: NodeType, sourceFile: SourceFile | undefined): Node<NodeType> {
+    // todo: improve kind to wrapper mappings to handle this scenario
+    if (isCommentNode(compilerNode)) {
+      if (CommentNodeParser.isCommentStatement(compilerNode))
+        return new CommentStatement(this.#context, compilerNode, sourceFile) as any as Node<NodeType>;
+      if (CommentNodeParser.isCommentClassElement(compilerNode))
+        return new CommentClassElement(this.#context, compilerNode, sourceFile) as any as Node<NodeType>;
+      if (CommentNodeParser.isCommentTypeElement(compilerNode))
+        return new CommentTypeElement(this.#context, compilerNode, sourceFile) as any as Node<NodeType>;
+      if (CommentNodeParser.isCommentObjectLiteralElement(compilerNode))
+        return new CommentObjectLiteralElement(this.#context, compilerNode, sourceFile) as any as Node<NodeType>;
+      if (CommentNodeParser.isCommentEnumMember(compilerNode))
+        return new CommentEnumMember(this.#context, compilerNode, sourceFile) as any as Node<NodeType>;
+      return errors.throwNotImplementedForNeverValueError(compilerNode);
+    }
+
+    const ctor = kindToWrapperMappings[compilerNode.kind] || Node as any;
+    return new ctor(this.#context, compilerNode, sourceFile) as Node<NodeType>;
+  }
+
+  #initializeNode<NodeType extends ts.Node>(compilerNode: NodeType, node: Node<NodeType>, sourceFile: SourceFile | undefined) {
+    // ensure the parent is created and increment its wrapped child count
+    if (compilerNode.parent != null) {
+      const parentNode = this.getNodeFromCompilerNode(compilerNode.parent, sourceFile);
+      parentNode._wrappedChildCount++;
+    }
+    const parentSyntaxList = node._getParentSyntaxListIfWrapped();
+    if (parentSyntaxList != null)
+      parentSyntaxList._wrappedChildCount++;
+
+    if (compilerNode.kind === SyntaxKind.SyntaxList) {
+      let count = 0;
+      for (const _ of node._getChildrenInCacheIterator())
+        count++;
+      node._wrappedChildCount = count;
+    }
   }
 }
 
@@ -1307,6 +1380,10 @@ function isReconstructedChild(node: ts.Node, sourceFile: ts.SourceFile): boolean
       return true;
   }
   return false;
+}
+
+function isPromise<TValue>(value: unknown): value is Promise<TValue> {
+  return value != null && typeof (value as any).then === "function";
 }
 
 function findMatchingCompilerNode(sourceFile: ts.SourceFile, target: ts.Node): ts.Node | undefined {

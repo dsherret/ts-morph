@@ -50,7 +50,12 @@ export function JSDocableNode<T extends Constructor<JSDocableNodeExtensionType>>
     getJsDocs(): JSDoc[] {
       // tsgo types `jsDoc` as plain nodes on every node, but only JS doc nodes are ever stored there
       const nodes = this.compilerNode.jsDoc as readonly ts.JSDoc[] | undefined;
-      return nodes?.map(n => this._getNodeFromCompilerNode(n)) ?? [];
+      if (nodes == null || nodes.length === 0)
+        return [];
+      const result = new Array<JSDoc>(nodes.length);
+      for (let i = 0; i < nodes.length; i++)
+        result[i] = this._getNodeFromCompilerNode(nodes[i]);
+      return result;
     }
 
     addJsDoc(structure: OptionalKind<JSDocStructure> | string | WriterFunction) {
@@ -115,8 +120,16 @@ export function JSDocableNode<T extends Constructor<JSDocableNodeExtensionType>>
     }
 
     getStructure() {
+      const compilerJsDocs = this.compilerNode.jsDoc as readonly ts.JSDoc[] | undefined;
+      const docs: JSDocStructure[] = compilerJsDocs == null || compilerJsDocs.length === 0
+        ? []
+        : new Array(compilerJsDocs.length);
+      if (compilerJsDocs != null) {
+        for (let i = 0; i < compilerJsDocs.length; i++)
+          docs[i] = this._getNodeFromCompilerNode(compilerJsDocs[i]).getStructure();
+      }
       return callBaseGetStructure<JSDocableNodeStructure>(Base.prototype, this, {
-        docs: this.getJsDocs().map(jsdoc => jsdoc.getStructure()),
+        docs,
       });
     }
   };
@@ -125,18 +138,23 @@ export function JSDocableNode<T extends Constructor<JSDocableNodeExtensionType>>
 function getInlineIndentationLevel(node: Node, fullText: string, pos: number) {
   const indentationLevel = node.getIndentationLevel();
   const lineStart = StringUtils.getLineStartFromPos(fullText, pos);
+  const sourceFile = node._sourceFile.compilerNode;
 
   // find the outermost ancestor starting on the same line so we get the line's child indentation
   // without double-indenting through inline intermediate parents (ex. VariableDeclaration in `const fn = ...`)
-  let lineContainer: Node | undefined;
-  let parent = node.getParent();
-  while (parent != null && !Node.isSourceFile(parent) && parent.getStartLinePos() === lineStart) {
+  let lineContainer: ts.Node | undefined;
+  let parent = node.compilerNode.parent;
+  while (
+    parent != null
+    && parent.kind !== ts.SyntaxKind.SourceFile
+    && StringUtils.getLineStartFromPos(fullText, parent.getStart(sourceFile)) === lineStart
+  ) {
     lineContainer = parent;
-    parent = parent.getParent();
+    parent = parent.parent;
   }
 
   if (lineContainer != null)
-    return Math.max(indentationLevel, lineContainer.getChildIndentationLevel());
+    return Math.max(indentationLevel, node._getNodeFromCompilerNode(lineContainer).getChildIndentationLevel());
 
   return indentationLevel;
 }

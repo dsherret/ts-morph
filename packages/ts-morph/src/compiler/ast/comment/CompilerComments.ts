@@ -9,6 +9,8 @@ export enum CommentNodeKind {
   EnumMember,
 }
 
+const emptyArray = Object.freeze([]) as unknown as ts.Node[];
+
 export abstract class CompilerCommentNode implements ts.Node {
   #fullStart: number;
   #start: number;
@@ -61,7 +63,7 @@ export abstract class CompilerCommentNode implements ts.Node {
 
   // @code-fence-allow(getChildren): this is an implementation, so it's ok.
   getChildren(sourceFile?: ts.SourceFile | undefined): ts.Node[] {
-    return [];
+    return emptyArray;
   }
 
   // a comment has no children, so this ends immediately

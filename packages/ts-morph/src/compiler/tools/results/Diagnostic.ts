@@ -1,4 +1,4 @@
-import { DiagnosticCategory, Memoize, StringUtils, ts } from "@ts-morph/common";
+import { DiagnosticCategory, StringUtils, ts } from "@ts-morph/common";
 import { ProjectContext } from "../../../ProjectContext";
 import { SourceFile } from "../../ast";
 import { DiagnosticMessageChain } from "./DiagnosticMessageChain";
@@ -11,14 +11,13 @@ export class Diagnostic<TCompilerObject extends ts.Diagnostic = ts.Diagnostic> {
   readonly _context: ProjectContext | undefined;
   /** @internal */
   readonly _compilerObject: TCompilerObject;
+  /** @internal */
+  #sourceFile: SourceFile | null | undefined;
 
   /** @private */
   constructor(context: ProjectContext | undefined, compilerObject: TCompilerObject) {
     this._context = context;
     this._compilerObject = compilerObject;
-
-    // memoize
-    this.getSourceFile();
   }
 
   /**
@@ -37,14 +36,16 @@ export class Diagnostic<TCompilerObject extends ts.Diagnostic = ts.Diagnostic> {
    * added — a lib file, an implicit dependency — has no wrapper to return and
    * yields undefined.
    */
-  @Memoize
   getSourceFile(): SourceFile | undefined {
-    if (this._context == null)
-      return undefined;
-    const fileName = this.compilerObject.fileName;
-    return fileName == null ? undefined : this._context.compilerFactory.getSourceFileFromCacheFromFilePath(
-      this._context.fileSystemWrapper.getStandardizedAbsolutePath(fileName),
-    );
+    if (this.#sourceFile === undefined) {
+      const fileName = this._context == null ? undefined : this.compilerObject.fileName;
+      this.#sourceFile = fileName == null
+        ? null
+        : (this._context!.compilerFactory.getSourceFileFromCacheFromFilePath(
+          this._context!.fileSystemWrapper.getStandardizedAbsolutePath(fileName),
+        ) ?? null);
+    }
+    return this.#sourceFile ?? undefined;
   }
 
   /**

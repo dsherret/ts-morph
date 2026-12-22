@@ -12,7 +12,7 @@ export function getClassMemberFormatting(parent: Node, member: Node) {
 }
 
 function hasBody(node: Node) {
-  if (Node.isBodyable(node) && node.getBody() != null)
+  if (Node.isBodyable(node) && node.hasBody())
     return true;
   if (Node.isBodied(node))
     return true;

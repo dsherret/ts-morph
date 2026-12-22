@@ -45,7 +45,14 @@ export function CommonIdentifierBase<T extends Constructor<CommonIdentifierBaseE
     }
 
     getDefinitionNodes(): Node[] {
-      return this.getDefinitions().map(d => d.getDeclarationNode()).filter(d => d != null) as Node[];
+      const definitions = this.getDefinitions();
+      const result: Node[] = [];
+      for (let i = 0; i < definitions.length; i++) {
+        const declarationNode = definitions[i].getDeclarationNode();
+        if (declarationNode != null)
+          result.push(declarationNode);
+      }
+      return result;
     }
 
     getDefinitionNodeByKind<TKind extends SyntaxKind>(kind: TKind): KindToNodeMappings[TKind] | undefined {

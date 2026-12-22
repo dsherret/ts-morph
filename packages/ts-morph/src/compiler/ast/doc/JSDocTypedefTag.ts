@@ -1,4 +1,5 @@
 import { errors, ts } from "@ts-morph/common";
+import { getCompilerNodeText } from "../name/helpers/compilerNodeNameHelpers";
 import { JSDocTag } from "./JSDocTag";
 
 /**
@@ -9,7 +10,8 @@ export class JSDocTypedefTag extends JSDocTag<ts.JSDocTypedefTag> {
    * Gets the name of the JS doc typedef tag if it exists.
    */
   getName() {
-    return this.getNameNode()?.getText();
+    const name = this.compilerNode.name;
+    return name != null ? getCompilerNodeText(name, this._sourceFile.compilerNode) : undefined;
   }
 
   /**
@@ -42,7 +44,11 @@ export class JSDocTypedefTag extends JSDocTag<ts.JSDocTypedefTag> {
    * Gets the full name of the JS doc typedef tag if it exists.
    */
   getFullName() {
-    return this.getFullNameNode()?.getText();
+    const fullName = this.compilerNode.name;
+    if (fullName == null)
+      return undefined;
+    const text = getCompilerNodeText(fullName, this._sourceFile.compilerNode);
+    return text.length === 0 ? undefined : text;
   }
 
   /**

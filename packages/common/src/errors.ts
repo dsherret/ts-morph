@@ -127,6 +127,11 @@ export namespace errors {
    */
   export function throwIfWhitespaceOrNotString(value: string, argName: string) {
     throwIfNotString(value, argName);
+    if (value.length > 0) {
+      const firstChar = value.charCodeAt(0);
+      if (firstChar > 32 && firstChar < 127)
+        return;
+    }
     if (value.trim().length === 0)
       throw new ArgumentNullOrWhitespaceError(argName);
   }

@@ -11,10 +11,13 @@ export class VariableDeclarationStructurePrinter extends NodePrinter<OptionalKin
   }
 
   protected printTextInternal(writer: CodeBlockWriter, structure: OptionalKind<VariableDeclarationStructure>) {
-    this.factory.forJSDoc().printDocs(writer, structure.docs);
+    if (structure.docs != null && structure.docs.length > 0)
+      this.factory.forJSDoc().printDocs(writer, structure.docs);
     writer.write(structure.name);
     writer.conditionalWrite(structure.hasExclamationToken, "!");
-    this.factory.forTypedNode(":").printText(writer, structure);
-    this.factory.forInitializerExpressionableNode().printText(writer, structure);
+    if (structure.type != null)
+      this.factory.forTypedNode(":").printText(writer, structure);
+    if (structure.initializer != null)
+      this.factory.forInitializerExpressionableNode().printText(writer, structure);
   }
 }

@@ -5,6 +5,7 @@ import { CharCodes, getTextFromStringOrWriter } from "../../../utils";
 import { DotDotDotTokenableNode } from "../base";
 import { Node } from "../common";
 import { Expression, ExpressionableNode } from "../expression";
+import { isWhitespaceInRange } from "../general/helpers/whitespaceHelpers";
 
 const createBase = <T extends typeof Expression>(ctor: T) => ExpressionableNode(DotDotDotTokenableNode(ctor));
 export const JsxExpressionBase = createBase(Expression);
@@ -71,9 +72,8 @@ export class JsxExpression extends JsxExpressionBase<ts.JsxExpression> {
     const closeBrace = this.getLastChildByKindOrThrow(SyntaxKind.CloseBraceToken);
     const innerStart = openBrace.getEnd();
     const innerEnd = closeBrace.getStart();
-    const innerText = this._sourceFile.getFullText().slice(innerStart, innerEnd);
 
-    if (StringUtils.isNullOrWhitespace(innerText)) {
+    if (isWhitespaceInRange(this._sourceFile.getFullText(), innerStart, innerEnd)) {
       insertIntoParentTextRange({
         insertPos: innerStart,
         parent: this,
@@ -107,8 +107,8 @@ export class JsxExpression extends JsxExpressionBase<ts.JsxExpression> {
 
     const firstStart = children[0].getStart();
     const lastEnd = expression.getEnd();
-    const hasLeadingComments = !StringUtils.isNullOrWhitespace(fullText.slice(openBrace.getEnd(), firstStart));
-    const hasTrailingComments = !StringUtils.isNullOrWhitespace(fullText.slice(lastEnd, closeBrace.getStart()));
+    const hasLeadingComments = !isWhitespaceInRange(fullText, openBrace.getEnd(), firstStart);
+    const hasTrailingComments = !isWhitespaceInRange(fullText, lastEnd, closeBrace.getStart());
 
     let customRemovalPos: number;
     let customRemovalEnd: number;

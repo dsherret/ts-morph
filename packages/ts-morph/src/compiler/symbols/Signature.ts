@@ -4,7 +4,7 @@ import { toSymbolDisplayParts } from "../../utils";
 import { wrapStaleHandleErrors } from "../../utils/compiler/wrapStaleHandleErrors";
 import { JSDocTagInfo, Node } from "../ast";
 import { SymbolDisplayPart } from "../tools/results";
-import { Type, TypePredicate } from "../types";
+import { Type, TypeParameter, TypePredicate } from "../types";
 import { Symbol } from "./Symbol";
 
 export class Signature {
@@ -35,7 +35,14 @@ export class Signature {
    * Gets the type parameters.
    */
   getTypeParameters() {
-    return this.compilerSignature.getTypeParameters().map(t => this.#context.compilerFactory.getTypeParameter(t));
+    const typeParameters = this.compilerSignature.getTypeParameters();
+    if (typeParameters.length === 0)
+      return [];
+    const { compilerFactory } = this.#context;
+    const result = new Array<TypeParameter>(typeParameters.length);
+    for (let i = 0; i < typeParameters.length; i++)
+      result[i] = compilerFactory.getTypeParameter(typeParameters[i]);
+    return result;
   }
 
   /**
@@ -49,7 +56,14 @@ export class Signature {
    * Gets the parameters.
    */
   getParameters(): Symbol[] {
-    return this.compilerSignature.getParameters().map(p => this.#context.compilerFactory.getSymbol(p));
+    const parameters = this.compilerSignature.getParameters();
+    if (parameters.length === 0)
+      return [];
+    const { compilerFactory } = this.#context;
+    const result = new Array<Symbol>(parameters.length);
+    for (let i = 0; i < parameters.length; i++)
+      result[i] = compilerFactory.getSymbol(parameters[i]);
+    return result;
   }
 
   /**
@@ -103,16 +117,26 @@ export class Signature {
    * Gets the documentation comments.
    */
   getDocumentationComments(): SymbolDisplayPart[] {
-    return toSymbolDisplayParts(this.compilerSignature.getDocumentationComment(this.#context.typeChecker.compilerObject))
-      .map(part => new SymbolDisplayPart(part));
+    const docs = toSymbolDisplayParts(this.compilerSignature.getDocumentationComment(this.#context.typeChecker.compilerObject));
+    if (docs.length === 0)
+      return [];
+    const result = new Array<SymbolDisplayPart>(docs.length);
+    for (let i = 0; i < docs.length; i++)
+      result[i] = new SymbolDisplayPart(docs[i]);
+    return result;
   }
 
   /**
    * Gets the JS doc tags.
    */
   getJsDocTags(): JSDocTagInfo[] {
-    return this.compilerSignature.getJsDocTags(this.#context.typeChecker.compilerObject)
-      .map(info => new JSDocTagInfo(info));
+    const tags = this.compilerSignature.getJsDocTags(this.#context.typeChecker.compilerObject);
+    if (tags.length === 0)
+      return [];
+    const result = new Array<JSDocTagInfo>(tags.length);
+    for (let i = 0; i < tags.length; i++)
+      result[i] = new JSDocTagInfo(tags[i]);
+    return result;
   }
 
   /**

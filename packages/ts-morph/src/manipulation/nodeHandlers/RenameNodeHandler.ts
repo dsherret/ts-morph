@@ -32,34 +32,17 @@ export class RenameNodeHandler extends StraightReplacementNodeHandler {
       currentNodeKind === SyntaxKind.ExportSpecifier && newNodeKind === SyntaxKind.ExportSpecifier
       && (currentNode.compilerNode as ts.ExportSpecifier).propertyName == null && (newNode as ts.ExportSpecifier).propertyName != null
     ) {
-      handleImportOrExportSpecifier(this.compilerFactory);
+      handleImportOrExportSpecifier(this.compilerFactory, currentNode as ExportSpecifier, newNode as ts.ExportSpecifier);
       return;
     } else if (
       currentNodeKind === SyntaxKind.ImportSpecifier && newNodeKind === SyntaxKind.ImportSpecifier
       && (currentNode.compilerNode as ts.ImportSpecifier).propertyName == null && (newNode as ts.ImportSpecifier).propertyName != null
     ) {
-      handleImportOrExportSpecifier(this.compilerFactory);
+      handleImportOrExportSpecifier(this.compilerFactory, currentNode as ImportSpecifier, newNode as ts.ImportSpecifier);
       return;
     }
 
     super.handleNode(currentNode, newNode, newSourceFile);
-    return;
-
-    function handleImportOrExportSpecifier(compilerFactory: CompilerFactory) {
-      function getNameText(node: ts.ModuleExportName) {
-        return node.text;
-      }
-
-      // move the name to the property name. Ex. { a } -> { b as a } or { a } -> { a as b }
-      const currentName = (currentNode as ImportSpecifier | ExportSpecifier).getNameNode();
-      const newSpecifier = newNode as ts.ImportSpecifier | ts.ExportSpecifier;
-      const newPropertyName = newSpecifier.propertyName!;
-      const newName = newSpecifier.name;
-      const newIdentifier = getNameText(newPropertyName) === getNameText(currentName.compilerNode) ? newName : newPropertyName;
-
-      compilerFactory.replaceCompilerNode(currentName, newIdentifier);
-      compilerFactory.replaceCompilerNode(currentNode, newNode);
-    }
   }
 
   #handleBindingElement(currentNode: Node, newBinding: ts.BindingElement, newSourceFile: ts.SourceFile) {
@@ -68,9 +51,16 @@ export class RenameNodeHandler extends StraightReplacementNodeHandler {
       throw new Error("Error replacing tree: Unexpected dot-dot-dot token on binding element.");
 
     if (currentNode._hasWrappedChildren()) {
-      const [currentChildren, newChildren] = this.helper.getChildrenFast(currentNode, newBinding, newSourceFile);
+      const currentSourceFile = currentNode._sourceFile.compilerNode;
+      const hasParsedTokens = ExtendedParser.hasParsedTokens(currentBinding);
+      const currentChildren = hasParsedTokens
+        ? ExtendedParser.getCompilerChildren(currentBinding, currentSourceFile)
+        : ExtendedParser.getCompilerForEachChildrenWithJsDoc(currentBinding, currentSourceFile);
+      const newChildren = hasParsedTokens
+        ? ExtendedParser.getCompilerChildren(newBinding, newSourceFile)
+        : ExtendedParser.getCompilerForEachChildrenWithJsDoc(newBinding, newSourceFile);
       // adding a propertyName inserts [propertyName, ColonToken] when tokens are parsed, or [propertyName] otherwise
-      const offset = ExtendedParser.hasParsedTokens(currentBinding) ? 2 : 1;
+      const offset = hasParsedTokens ? 2 : 1;
       if (
         newChildren.length !== currentChildren.length + offset
         || currentChildren[0] !== currentBinding.name
@@ -82,9 +72,28 @@ export class RenameNodeHandler extends StraightReplacementNodeHandler {
       }
 
       for (let i = 0; i < currentChildren.length; i++)
-        this.helper.handleForValues(this, currentChildren[i], newChildren[i + offset], newSourceFile);
+        this.helper.handleForValues(this, currentChildren[i], newChildren[i + offset], newSourceFile, currentSourceFile);
     }
 
     this.compilerFactory.replaceCompilerNode(currentNode, newBinding);
   }
+}
+
+function handleImportOrExportSpecifier(
+  compilerFactory: CompilerFactory,
+  currentNode: ImportSpecifier | ExportSpecifier,
+  newSpecifier: ts.ImportSpecifier | ts.ExportSpecifier,
+) {
+  // move the name to the property name. Ex. { a } -> { b as a } or { a } -> { a as b }
+  const currentName = currentNode.getNameNode();
+  const newPropertyName = newSpecifier.propertyName!;
+  const newName = newSpecifier.name;
+  const newIdentifier = getNameText(newPropertyName) === getNameText(currentName.compilerNode) ? newName : newPropertyName;
+
+  compilerFactory.replaceCompilerNode(currentName, newIdentifier);
+  compilerFactory.replaceCompilerNode(currentNode, newSpecifier);
+}
+
+function getNameText(node: ts.ModuleExportName) {
+  return node.text;
 }

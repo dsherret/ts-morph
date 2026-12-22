@@ -25,9 +25,10 @@ export class ImportSpecifier extends ImportSpecifierBase<ts.ImportSpecifier> {
    */
   remove() {
     const importClause = this.getFirstAncestorByKindOrThrow(SyntaxKind.ImportClause);
-    const namedImports = importClause.getNamedImports();
+    const namedBindings = importClause.compilerNode.namedBindings;
+    const namedImportsCount = namedBindings != null && ts.isNamedImports(namedBindings) ? namedBindings.elements.length : 0;
 
-    if (namedImports.length > 1 || importClause.getNamespaceImport() == null && importClause.getDefaultImport() == null) {
+    if (namedImportsCount > 1 || importClause.compilerNode.name == null && !(namedBindings != null && ts.isNamespaceImport(namedBindings))) {
       removeCommaSeparatedChild(this);
       return;
     }

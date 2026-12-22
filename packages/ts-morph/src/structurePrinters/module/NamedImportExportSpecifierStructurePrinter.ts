@@ -3,7 +3,7 @@ import { CodeBlockWriter } from "../../codeBlockWriter";
 import { StructurePrinterFactory } from "../../factories";
 import { ExportSpecifierStructure, ImportSpecifierStructure, OptionalKind, StructureKind } from "../../structures";
 import { WriterFunction } from "../../types";
-import { WriterUtils } from "../../utils";
+import { isAsciiIdentifier, WriterUtils } from "../../utils";
 import { CommaSeparatedStructuresPrinter } from "../formatting";
 import { NodePrinter } from "../NodePrinter";
 
@@ -13,25 +13,46 @@ export type NamedImportExportSpecifierStructureToTextItem =
   | OptionalKind<ExportSpecifierStructure>
   | string;
 
+const EMPTY_OPTIONS = {} as const;
+
 export class NamedImportExportSpecifierStructurePrinter extends NodePrinter<NamedImportExportSpecifierStructureToTextItem> {
   readonly #multipleWriter = new CommaSeparatedStructuresPrinter(this);
   readonly #options: { allowStringLiteralAlias?: boolean };
 
   constructor(factory: StructurePrinterFactory, options?: { allowStringLiteralAlias?: boolean }) {
     super(factory);
-    this.#options = options ?? {};
+    this.#options = options ?? EMPTY_OPTIONS;
   }
 
   printTextsWithBraces(writer: CodeBlockWriter, structures: ReadonlyArray<NamedImportExportSpecifierStructureToTextItem> | WriterFunction) {
-    const formatSettings = this.factory.getFormatCodeSettings();
+    const insertSpace = this.factory.getFormatCodeSettings().insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces;
+    if (Array.isArray(structures) && structures.length > 0 && this.#areAllSimpleSpecifiers(structures)) {
+      writer.write("{");
+      if (insertSpace)
+        writer.space();
+      for (let i = 0; i < structures.length; i++) {
+        if (i > 0)
+          writer.write(", ");
+        const structure = structures[i];
+        if (typeof structure === "string")
+          writer.write(structure);
+        else
+          this.#writeSpecifier(writer, structure as OptionalKind<ImportSpecifierStructure> | OptionalKind<ExportSpecifierStructure>);
+      }
+      if (insertSpace)
+        writer.space();
+      writer.write("}");
+      return;
+    }
+
     writer.write("{");
     const specifierWriter = this.getNewWriter(writer);
     this.printTexts(specifierWriter, structures);
     const specifierText = specifierWriter.toString();
-    if (formatSettings.insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces && !StringUtils.startsWithNewLine(specifierText))
+    if (insertSpace && !StringUtils.startsWithNewLine(specifierText))
       writer.space();
     writer.write(specifierText);
-    if (formatSettings.insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces && !StringUtils.endsWithNewLine(specifierText))
+    if (insertSpace && !StringUtils.endsWithNewLine(specifierText))
       writer.space();
     writer.write("}");
   }
@@ -44,27 +65,82 @@ export class NamedImportExportSpecifierStructurePrinter extends NodePrinter<Name
   }
 
   protected printTextInternal(writer: CodeBlockWriter, structure: NamedImportExportSpecifierStructureToTextItem) {
-    const specifierWriter = this.getNewWriterWithQueuedChildIndentation(writer);
-    if (typeof structure === "string")
+    if (typeof structure === "string") {
+      if (!structure.includes("\n")) {
+        writer.write(structure);
+        return;
+      }
+      const specifierWriter = this.getNewWriterWithQueuedChildIndentation(writer);
       specifierWriter.write(structure);
-    else if (structure instanceof Function)
-      structure(specifierWriter);
-    else {
-      if ("docs" in structure)
-        this.factory.forJSDoc().printDocs(specifierWriter, structure.docs);
-      if (structure.isTypeOnly)
-        specifierWriter.write("type ");
-      WriterUtils.writeModuleExportName(specifierWriter, structure.name);
+      writer.write(specifierWriter.toString());
+      return;
+    }
 
-      if (!StringUtils.isNullOrWhitespace(structure.alias)) {
-        specifierWriter.write(" as ");
-        const allowStringLiteralAlias = this.#options.allowStringLiteralAlias ?? structure.kind !== StructureKind.ImportSpecifier;
-        if (allowStringLiteralAlias)
-          WriterUtils.writeModuleExportName(specifierWriter, structure.alias!);
-        else
-          specifierWriter.write(structure.alias!);
+    if (structure instanceof Function) {
+      const specifierWriter = this.getNewWriterWithQueuedChildIndentation(writer);
+      structure(specifierWriter);
+      writer.write(specifierWriter.toString());
+      return;
+    }
+
+    const docs = "docs" in structure ? structure.docs : undefined;
+    const hasDocs = docs != null && docs.length > 0;
+    if (!hasDocs && !structure.name.includes("\n") && (structure.alias == null || !structure.alias.includes("\n"))) {
+      this.#writeSpecifier(writer, structure);
+      return;
+    }
+
+    const specifierWriter = this.getNewWriterWithQueuedChildIndentation(writer);
+    if (hasDocs)
+      this.factory.forJSDoc().printDocs(specifierWriter, docs);
+    this.#writeSpecifier(specifierWriter, structure);
+    writer.write(specifierWriter.toString());
+  }
+
+  #areAllSimpleSpecifiers(structures: ReadonlyArray<NamedImportExportSpecifierStructureToTextItem>): boolean {
+    for (let i = 0; i < structures.length; i++) {
+      const item = structures[i];
+      if (typeof item === "string") {
+        if (!isAsciiIdentifier(item))
+          return false;
+        continue;
+      }
+      if (item instanceof Function || item == null)
+        return false;
+      if (item.leadingTrivia != null || item.trailingTrivia != null)
+        return false;
+      if ("docs" in item && item.docs != null && item.docs.length > 0)
+        return false;
+      if (item.name.includes("\n") || item.name.includes("\r"))
+        return false;
+      if (!StringUtils.isNullOrWhitespace(item.alias)) {
+        const allowStringLiteralAlias = this.#options.allowStringLiteralAlias ?? item.kind !== StructureKind.ImportSpecifier;
+        if (allowStringLiteralAlias) {
+          if (item.alias!.includes("\n") || item.alias!.includes("\r"))
+            return false;
+        } else if (!isAsciiIdentifier(item.alias!)) {
+          return false;
+        }
       }
     }
-    writer.write(specifierWriter.toString());
+    return true;
+  }
+
+  #writeSpecifier(
+    writer: CodeBlockWriter,
+    structure: OptionalKind<ImportSpecifierStructure> | OptionalKind<ExportSpecifierStructure>,
+  ) {
+    if (structure.isTypeOnly)
+      writer.write("type ");
+    WriterUtils.writeModuleExportName(writer, structure.name);
+
+    if (!StringUtils.isNullOrWhitespace(structure.alias)) {
+      writer.write(" as ");
+      const allowStringLiteralAlias = this.#options.allowStringLiteralAlias ?? structure.kind !== StructureKind.ImportSpecifier;
+      if (allowStringLiteralAlias)
+        WriterUtils.writeModuleExportName(writer, structure.alias!);
+      else
+        writer.write(structure.alias!);
+    }
   }
 }

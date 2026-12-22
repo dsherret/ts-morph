@@ -1,5 +1,6 @@
-import { ts } from "@ts-morph/common";
+import { errors, ts } from "@ts-morph/common";
 import { Node } from "../../compiler";
+import { ExtendedParser } from "../../compiler/ast/utils";
 import { CompilerFactory } from "../../factories";
 import { NodeHandler } from "./NodeHandler";
 import { NodeHandlerHelper } from "./NodeHandlerHelper";
@@ -21,53 +22,76 @@ export class DefaultParentHandler implements NodeHandler {
   readonly #helper: NodeHandlerHelper;
   readonly #childCount: number;
   readonly #isFirstChild: (currentNode: ts.Node, newNode: ts.Node) => boolean;
-  readonly #replacingNodes?: Set<ts.Node>;
+  readonly #replacingNodes: ts.Node[] | undefined;
   readonly #customMappings?: (newParentNode: ts.Node) => { currentNode: Node; newNode: ts.Node }[];
 
   constructor(compilerFactory: CompilerFactory, opts: DefaultParentHandlerOptions) {
-    this.#straightReplacementNodeHandler = new StraightReplacementNodeHandler(compilerFactory);
     this.#helper = new NodeHandlerHelper(compilerFactory);
+    this.#straightReplacementNodeHandler = new StraightReplacementNodeHandler(compilerFactory, this.#helper);
     this.#childCount = opts.childCount;
     this.#isFirstChild = opts.isFirstChild;
-    this.#replacingNodes = opts.replacingNodes == null ? undefined : new Set(opts.replacingNodes.map(n => n.compilerNode));
+    this.#replacingNodes = toCompilerNodes(opts.replacingNodes);
     this.#customMappings = opts.customMappings;
     this.#compilerFactory = compilerFactory;
   }
 
   handleNode(currentNode: Node, newNode: ts.Node, newSourceFile: ts.SourceFile) {
-    const [currentChildren, newChildren] = this.#helper.getCompilerChildrenAsIterators(currentNode, newNode, newSourceFile);
+    const currentSourceFile = currentNode._sourceFile.compilerNode;
+    const currentChildren = ExtendedParser.getCompilerChildren(currentNode.compilerNode, currentSourceFile);
+    const newChildren = ExtendedParser.getCompilerChildren(newNode, newSourceFile);
+    const currentLen = currentChildren.length;
+    const newLen = newChildren.length;
+    let currentIndex = 0;
+    let newIndex = 0;
     let count = this.#childCount;
 
     // handle any custom mappings
     this.#handleCustomMappings(newNode);
 
     // get the first child
-    while (!currentChildren.done && !newChildren.done && !this.#isFirstChild(currentChildren.peek, newChildren.peek))
-      this.#helper.handleForValues(this.#straightReplacementNodeHandler, currentChildren.next(), newChildren.next(), newSourceFile);
+    while (currentIndex < currentLen && newIndex < newLen && !this.#isFirstChild(currentChildren[currentIndex], newChildren[newIndex])) {
+      this.#helper.handleForValues(
+        this.#straightReplacementNodeHandler,
+        currentChildren[currentIndex++],
+        newChildren[newIndex++],
+        newSourceFile,
+        currentSourceFile,
+      );
+    }
 
     // try replacing any nodes
-    while (!currentChildren.done && this.#tryReplaceNode(currentChildren.peek))
-      currentChildren.next();
+    while (currentIndex < currentLen && this.#tryReplaceNode(currentChildren[currentIndex], currentSourceFile))
+      currentIndex++;
 
     // add or remove the items
     if (count > 0) {
-      while (count > 0) {
-        newChildren.next();
-        count--;
-      }
+      if (newIndex + count > newLen)
+        throw new errors.InvalidOperationError("Cannot get the next when at the end of the iterator.");
+      newIndex += count;
     } else if (count < 0) {
       while (count < 0) {
-        this.#helper.forgetNodeIfNecessary(currentChildren.next());
+        if (currentIndex >= currentLen)
+          throw new errors.InvalidOperationError("Cannot get the next when at the end of the iterator.");
+        this.#helper.forgetNodeIfNecessary(currentChildren[currentIndex++], currentSourceFile);
         count++;
       }
     }
 
     // handle the rest
-    while (!currentChildren.done)
-      this.#helper.handleForValues(this.#straightReplacementNodeHandler, currentChildren.next(), newChildren.next(), newSourceFile);
+    while (currentIndex < currentLen) {
+      if (newIndex >= newLen)
+        throw new errors.InvalidOperationError("Cannot get the next when at the end of the iterator.");
+      this.#helper.handleForValues(
+        this.#straightReplacementNodeHandler,
+        currentChildren[currentIndex++],
+        newChildren[newIndex++],
+        newSourceFile,
+        currentSourceFile,
+      );
+    }
 
-    // ensure the new children iterator is done too
-    if (!newChildren.done)
+    // ensure all new children were handled too
+    if (newIndex < newLen)
       throw new Error("Error replacing tree: Should not have children left over.");
 
     this.#compilerFactory.replaceCompilerNode(currentNode, newNode);
@@ -82,12 +106,26 @@ export class DefaultParentHandler implements NodeHandler {
       this.#compilerFactory.replaceCompilerNode(mapping.currentNode, mapping.newNode);
   }
 
-  #tryReplaceNode(currentCompilerNode: ts.Node) {
-    if (this.#replacingNodes == null || !this.#replacingNodes.delete(currentCompilerNode))
+  #tryReplaceNode(currentCompilerNode: ts.Node, currentSourceFile: ts.SourceFile) {
+    if (this.#replacingNodes == null || this.#replacingNodes.length === 0)
+      return false;
+    const index = this.#replacingNodes.indexOf(currentCompilerNode);
+
+    if (index === -1)
       return false;
 
-    this.#helper.forgetNodeIfNecessary(currentCompilerNode);
+    this.#replacingNodes.splice(index, 1);
+    this.#helper.forgetNodeIfNecessary(currentCompilerNode, currentSourceFile);
 
     return true;
   }
+}
+
+function toCompilerNodes(nodes: Node[] | undefined) {
+  if (nodes == null || nodes.length === 0)
+    return undefined;
+  const result = new Array<ts.Node>(nodes.length);
+  for (let i = 0; i < nodes.length; i++)
+    result[i] = nodes[i].compilerNode;
+  return result;
 }

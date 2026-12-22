@@ -11,9 +11,11 @@ export class CallSignatureDeclarationStructurePrinter extends NodePrinter<Option
   }
 
   protected printTextInternal(writer: CodeBlockWriter, structure: OptionalKind<CallSignatureDeclarationStructure>) {
-    this.factory.forJSDoc().printDocs(writer, structure.docs);
+    if (structure.docs != null && structure.docs.length > 0)
+      this.factory.forJSDoc().printDocs(writer, structure.docs);
 
-    this.factory.forTypeParameterDeclaration().printTextsWithBrackets(writer, structure.typeParameters);
+    if (structure.typeParameters != null && structure.typeParameters.length > 0)
+      this.factory.forTypeParameterDeclaration().printTextsWithBrackets(writer, structure.typeParameters);
     this.factory.forParameterDeclaration().printTextsWithParenthesis(writer, structure.parameters);
     this.factory.forReturnTypedNode(true).printText(writer, structure);
     writer.write(";");

@@ -33,7 +33,7 @@ function allowsPrivateIdentifier(node: Node) {
   if (kind === SyntaxKind.PropertyDeclaration)
     return true;
   if (kind === SyntaxKind.MethodDeclaration || kind === SyntaxKind.GetAccessor || kind === SyntaxKind.SetAccessor) {
-    const parentKind = node.getParent()?.getKind();
+    const parentKind = node.compilerNode.parent?.kind;
     return parentKind === SyntaxKind.ClassDeclaration || parentKind === SyntaxKind.ClassExpression;
   }
   return false;

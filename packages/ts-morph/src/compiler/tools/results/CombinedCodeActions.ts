@@ -1,4 +1,4 @@
-import { Memoize, ts } from "@ts-morph/common";
+import { ts } from "@ts-morph/common";
 import { ProjectContext } from "../../../ProjectContext";
 import { ApplyFileTextChangesOptions, FileTextChanges } from "./FileTextChanges";
 
@@ -13,6 +13,8 @@ export class CombinedCodeActions {
   readonly #context: ProjectContext;
   /** @internal */
   readonly #compilerObject: ts.CombinedCodeActions;
+  /** @internal */
+  #changes: FileTextChanges[] | undefined;
 
   /** @private */
   constructor(context: ProjectContext, compilerObject: ts.CombinedCodeActions) {
@@ -26,9 +28,15 @@ export class CombinedCodeActions {
   }
 
   /** Text changes to apply to each file. */
-  @Memoize
   getChanges() {
-    return this.compilerObject.changes.map(change => new FileTextChanges(this.#context, change));
+    if (this.#changes == null) {
+      const changes = this.compilerObject.changes;
+      const result = new Array<FileTextChanges>(changes.length);
+      for (let i = 0; i < changes.length; i++)
+        result[i] = new FileTextChanges(this.#context, changes[i]);
+      this.#changes = result;
+    }
+    return this.#changes;
   }
 
   /**

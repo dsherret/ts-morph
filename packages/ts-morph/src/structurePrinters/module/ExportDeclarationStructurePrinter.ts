@@ -19,7 +19,8 @@ export class ExportDeclarationStructurePrinter extends NodePrinter<OptionalKind<
     if (hasNamedImport && structure.namespaceExport != null)
       throw new errors.InvalidOperationError("An export declaration cannot have both a namespace export and a named export.");
 
-    this.factory.forJSDoc().printDocs(writer, structure.docs);
+    if (structure.docs != null && structure.docs.length > 0)
+      this.factory.forJSDoc().printDocs(writer, structure.docs);
     writer.write("export");
 
     if (structure.isTypeOnly)

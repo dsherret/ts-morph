@@ -76,7 +76,14 @@ export class TypeChecker {
    * Gets the ambient module symbols (ex. modules in the @types folder or node_modules).
    */
   getAmbientModules(): Symbol[] {
-    return this.compilerObject.getAmbientModules().map(s => this.#context.compilerFactory.getSymbol(s));
+    const symbols = this.compilerObject.getAmbientModules();
+    if (symbols.length === 0)
+      return [];
+    const { compilerFactory } = this.#context;
+    const result = new Array<Symbol>(symbols.length);
+    for (let i = 0; i < symbols.length; i++)
+      result[i] = compilerFactory.getSymbol(symbols[i]);
+    return result;
   }
 
   /**
@@ -205,8 +212,14 @@ export class TypeChecker {
     // what is in scope is a question about a position, so a rebuilt node is asked
     // about as the node that encloses it
     const location = getStoredNode(node.compilerNode) ?? node.compilerNode;
-    return this.compilerObject.getSymbolsInScope(location, meaning)
-      .map(s => this.#context.compilerFactory.getSymbol(s));
+    const symbols = this.compilerObject.getSymbolsInScope(location, meaning);
+    if (symbols.length === 0)
+      return [];
+    const { compilerFactory } = this.#context;
+    const result = new Array<Symbol>(symbols.length);
+    for (let i = 0; i < symbols.length; i++)
+      result[i] = compilerFactory.getSymbol(symbols[i]);
+    return result;
   }
 
   /**
@@ -265,7 +278,14 @@ export class TypeChecker {
    * @param symbol - Symbol to get the root symbols of.
    */
   getRootSymbols(symbol: Symbol): Symbol[] {
-    return this.compilerObject.getRootSymbols(symbol.compilerSymbol).map(s => this.#context.compilerFactory.getSymbol(s));
+    const symbols = this.compilerObject.getRootSymbols(symbol.compilerSymbol);
+    if (symbols.length === 0)
+      return [];
+    const { compilerFactory } = this.#context;
+    const result = new Array<Symbol>(symbols.length);
+    for (let i = 0; i < symbols.length; i++)
+      result[i] = compilerFactory.getSymbol(symbols[i]);
+    return result;
   }
 
   /**
@@ -273,7 +293,14 @@ export class TypeChecker {
    * @param type - Type.
    */
   getPropertiesOfType(type: Type) {
-    return this.compilerObject.getPropertiesOfType(type.compilerType).map(p => this.#context.compilerFactory.getSymbol(p));
+    const properties = this.compilerObject.getPropertiesOfType(type.compilerType);
+    if (properties.length === 0)
+      return [];
+    const { compilerFactory } = this.#context;
+    const result = new Array<Symbol>(properties.length);
+    for (let i = 0; i < properties.length; i++)
+      result[i] = compilerFactory.getSymbol(properties[i]);
+    return result;
   }
 
   /**
@@ -297,9 +324,11 @@ export class TypeChecker {
    * @param message - Optional error message.
    */
   getPrivateIdentifierPropertyOfTypeOrThrow(leftType: Type, name: string, location: Node, message?: string | (() => string)): Symbol {
-    return errors.throwIfNullOrUndefined(
-      this.getPrivateIdentifierPropertyOfType(leftType, name, location),
-      message ?? (() => `Expected to find private identifier property '${name}'.`),
+    const symbol = this.getPrivateIdentifierPropertyOfType(leftType, name, location);
+    if (symbol != null)
+      return symbol;
+    throw new errors.InvalidOperationError(
+      typeof message === "function" ? message() : message ?? `Expected to find private identifier property '${name}'.`,
     );
   }
 
@@ -308,8 +337,14 @@ export class TypeChecker {
    * @param type - Type.
    */
   getIndexInfosOfType(type: Type): IndexInfo[] {
-    return this.compilerObject.getIndexInfosOfType(type.compilerType)
-      .map(info => this.#context.compilerFactory.getIndexInfo(info));
+    const indexInfos = this.compilerObject.getIndexInfosOfType(type.compilerType);
+    if (indexInfos.length === 0)
+      return [];
+    const { compilerFactory } = this.#context;
+    const result = new Array<IndexInfo>(indexInfos.length);
+    for (let i = 0; i < indexInfos.length; i++)
+      result[i] = compilerFactory.getIndexInfo(indexInfos[i]);
+    return result;
   }
 
   /**
@@ -329,9 +364,11 @@ export class TypeChecker {
    * @param message - Optional error message.
    */
   getIndexInfoOfTypeOrThrow(type: Type, kind: IndexKind, message?: string | (() => string)): IndexInfo {
-    return errors.throwIfNullOrUndefined(
-      this.getIndexInfoOfType(type, kind),
-      message ?? (() => `Expected to find a ${IndexKind[kind]?.toLowerCase() ?? kind} index info.`),
+    const indexInfo = this.getIndexInfoOfType(type, kind);
+    if (indexInfo != null)
+      return indexInfo;
+    throw new errors.InvalidOperationError(
+      typeof message === "function" ? message() : message ?? `Expected to find a ${IndexKind[kind]?.toLowerCase() ?? kind} index info.`,
     );
   }
 
@@ -352,9 +389,11 @@ export class TypeChecker {
    * @param message - Optional error message.
    */
   getIndexTypeOfTypeOrThrow(type: Type, kind: IndexKind, message?: string | (() => string)): Type {
-    return errors.throwIfNullOrUndefined(
-      this.getIndexTypeOfType(type, kind),
-      message ?? (() => `Expected to find a ${IndexKind[kind]?.toLowerCase() ?? kind} index type.`),
+    const indexType = this.getIndexTypeOfType(type, kind);
+    if (indexType != null)
+      return indexType;
+    throw new errors.InvalidOperationError(
+      typeof message === "function" ? message() : message ?? `Expected to find a ${IndexKind[kind]?.toLowerCase() ?? kind} index type.`,
     );
   }
 
@@ -456,7 +495,13 @@ export class TypeChecker {
    */
   getExportsOfModule(moduleSymbol: Symbol) {
     const symbols = this.compilerObject.getExportsOfModule(moduleSymbol.compilerSymbol);
-    return (symbols || []).map(s => this.#context.compilerFactory.getSymbol(s));
+    if (symbols == null || symbols.length === 0)
+      return [];
+    const { compilerFactory } = this.#context;
+    const result = new Array<Symbol>(symbols.length);
+    for (let i = 0; i < symbols.length; i++)
+      result[i] = compilerFactory.getSymbol(symbols[i]);
+    return result;
   }
 
   /**
@@ -524,7 +569,13 @@ export class TypeChecker {
    */
   getTypeArgumentsForResolvedSignature(signature: Signature): Type[] {
     const typeArguments = this.compilerObject.getTypeArgumentsForResolvedSignature(signature.compilerSignature);
-    return typeArguments == null ? [] : typeArguments.map(arg => this.#context.compilerFactory.getType(arg));
+    if (typeArguments == null || typeArguments.length === 0)
+      return [];
+    const { compilerFactory } = this.#context;
+    const result = new Array<Type>(typeArguments.length);
+    for (let i = 0; i < typeArguments.length; i++)
+      result[i] = compilerFactory.getType(typeArguments[i]);
+    return result;
   }
 
   /**
@@ -590,8 +641,14 @@ export class TypeChecker {
    * @param typeReference - Type reference.
    */
   getTypeArguments(typeReference: Type) {
-    return this.compilerObject.getTypeArguments(typeReference.compilerType as ts.TypeReference)
-      .map(arg => this.#context.compilerFactory.getType(arg));
+    const typeArgs = this.compilerObject.getTypeArguments(typeReference.compilerType as ts.TypeReference);
+    if (typeArgs.length === 0)
+      return [];
+    const { compilerFactory } = this.#context;
+    const result = new Array<Type>(typeArgs.length);
+    for (let i = 0; i < typeArgs.length; i++)
+      result[i] = compilerFactory.getType(typeArgs[i]);
+    return result;
   }
 
   /** Checks if a type is assignable to another type. */

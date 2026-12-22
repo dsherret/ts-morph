@@ -52,7 +52,7 @@ function NameableNodeInternal<T extends Constructor<NameableNodeExtensionType>>(
     }
 
     getName() {
-      return this.getNameNode()?.getText() ?? undefined; // huh? why was this necessary? bug in optional chaining?
+      return this.compilerNode.name?.text;
     }
 
     getNameOrThrow(message?: string | (() => string)) {

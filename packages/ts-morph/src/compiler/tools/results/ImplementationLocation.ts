@@ -1,4 +1,4 @@
-import { Memoize, ts } from "@ts-morph/common";
+import { ts } from "@ts-morph/common";
 import { ProjectContext } from "../../../ProjectContext";
 import { DocumentSpan } from "./DocumentSpan";
 import { SymbolDisplayPart } from "./SymbolDisplayPart";
@@ -10,6 +10,8 @@ export class ImplementationLocation extends DocumentSpan<ts.ImplementationLocati
   // resolving the kind means finding the node and asking the checker, which is
   // skipped for callers that only read spans
   readonly #getKind: () => ts.ScriptElementKind;
+  #kind: ts.ScriptElementKind | undefined;
+  #displayParts: SymbolDisplayPart[] | undefined;
 
   /**
    * @private
@@ -22,16 +24,21 @@ export class ImplementationLocation extends DocumentSpan<ts.ImplementationLocati
   /**
    * Gets what kind of element the implementation is.
    */
-  @Memoize
   getKind(): ts.ScriptElementKind {
-    return this.#getKind();
+    return this.#kind ??= this.#getKind();
   }
 
   /**
    * Gets the display parts describing the implementation.
    */
-  @Memoize
   getDisplayParts(): SymbolDisplayPart[] {
-    return this.compilerObject.displayParts.map(p => new SymbolDisplayPart(p));
+    if (this.#displayParts == null) {
+      const parts = this.compilerObject.displayParts;
+      const result = new Array<SymbolDisplayPart>(parts.length);
+      for (let i = 0; i < parts.length; i++)
+        result[i] = new SymbolDisplayPart(parts[i]);
+      this.#displayParts = result;
+    }
+    return this.#displayParts;
   }
 }

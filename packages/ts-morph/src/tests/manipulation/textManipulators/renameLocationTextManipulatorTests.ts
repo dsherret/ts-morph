@@ -66,6 +66,14 @@ describe("RenameLocationTextManipulator", () => {
 
     expect(manipulator.getNewText("foobar")).to.equal("fooXbar");
   });
+
+  it("should ignore a single out-of-bounds rename location", () => {
+    const manipulator = new RenameLocationTextManipulator([
+      createRenameLocation(4, 5),
+    ], "X");
+
+    expect(manipulator.getNewText("foobar")).to.equal("foobar");
+  });
 });
 
 function createRenameLocation(start: number, length: number, opts?: { prefixText?: string; suffixText?: string }): RenameLocation {

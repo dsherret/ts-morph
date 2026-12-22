@@ -6,6 +6,7 @@ import { TypeArgumentedNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { PrimaryExpression } from "../expression";
+import { getCompilerNodeText } from "../name/helpers/compilerNodeNameHelpers";
 import { JsxAttributedNode, JsxTagNamedNode } from "./base";
 import type { JsxElement } from "./JsxElement";
 
@@ -25,7 +26,7 @@ export class JsxSelfClosingElement extends JsxSelfClosingElementBase<ts.JsxSelfC
     const slashToken = greaterThanToken.getPreviousSiblingIfKindOrThrow(SyntaxKind.SlashToken);
     const textBeforeSlash = trimTrailingInlineSpaces(fullText.slice(this.getStart(), slashToken.getStart()));
     const textAfterSlash = fullText.slice(slashToken.getEnd(), greaterThanToken.getStart());
-    const tagName = this.getTagNameNode().getText();
+    const tagName = this.getTagName();
     const newText = `${textBeforeSlash}${textAfterSlash}></${tagName}>`;
 
     insertIntoParentTextRange({
@@ -69,10 +70,13 @@ export class JsxSelfClosingElement extends JsxSelfClosingElementBase<ts.JsxSelfC
    * Gets the structure equivalent to this node.
    */
   getStructure(): JsxSelfClosingElementStructure {
-    const typeArguments = this.getTypeArguments();
+    const compilerTypeArgs = this.compilerNode.typeArguments;
+    const sourceFile = this._sourceFile.compilerNode;
     return callBaseGetStructure<JsxSelfClosingElementSpecificStructure>(JsxSelfClosingElementBase.prototype, this, {
       kind: StructureKind.JsxSelfClosingElement,
-      typeArguments: typeArguments.length > 0 ? typeArguments.map(t => t.getText()) : undefined,
+      typeArguments: compilerTypeArgs != null && compilerTypeArgs.length > 0
+        ? compilerTypeArgs.map(t => getCompilerNodeText(t, sourceFile))
+        : undefined,
     });
   }
 }

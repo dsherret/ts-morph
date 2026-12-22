@@ -16,6 +16,8 @@ import { SourceFile } from "../ast/module";
 import { Diagnostic, EmitResult, MemoryEmitResult, MemoryEmitResultFile } from "./results";
 import { TypeChecker } from "./TypeChecker";
 
+const MARK_NOT_IN_PROJECT_OPTIONS = { markInProject: false } as const;
+
 /**
  * Options for emitting from a Program.
  */
@@ -137,15 +139,20 @@ export class Program {
    */
   getSourceFiles(): SourceFile[] {
     const compilerProgram = this.compilerObject;
+    const fileNames = compilerProgram.getSourceFileNames();
+    if (fileNames.length === 0)
+      return [];
+    const { compilerFactory } = this.#context;
     const files: SourceFile[] = [];
-    for (const fileName of compilerProgram.getSourceFileNames()) {
-      const existing = this.#context.compilerFactory.getSourceFileFromCacheFromFilePath(fileName as string as StandardizedFilePath);
+    for (let i = 0; i < fileNames.length; i++) {
+      const fileName = fileNames[i];
+      const existing = compilerFactory.getSourceFileFromCacheFromFilePath(fileName as string as StandardizedFilePath);
       if (existing != null) {
         files.push(existing);
       } else {
         const sf = compilerProgram.getSourceFile(fileName);
         if (sf != null)
-          files.push(this.#context.compilerFactory.getSourceFile(sf, { markInProject: false }));
+          files.push(compilerFactory.getSourceFile(sf, MARK_NOT_IN_PROJECT_OPTIONS));
       }
     }
     return files;
@@ -375,8 +382,7 @@ export class Program {
    */
   getSyntacticDiagnostics(sourceFile?: SourceFile, cancellationToken?: ts.CancellationToken): Diagnostic[] {
     cancellationToken?.throwIfCancellationRequested();
-    const compilerDiagnostics = this.compilerObject.getSyntacticDiagnostics(sourceFile?.getFilePath());
-    return compilerDiagnostics.map(d => this.#context.compilerFactory.getDiagnostic(d));
+    return this.#mapDiagnostics(this.compilerObject.getSyntacticDiagnostics(sourceFile?.getFilePath()));
   }
 
   /**
@@ -386,8 +392,7 @@ export class Program {
    */
   getSemanticDiagnostics(sourceFile?: SourceFile, cancellationToken?: ts.CancellationToken): Diagnostic[] {
     cancellationToken?.throwIfCancellationRequested();
-    const compilerDiagnostics = this.compilerObject.getSemanticDiagnostics(sourceFile?.getFilePath());
-    return compilerDiagnostics.map(d => this.#context.compilerFactory.getDiagnostic(d));
+    return this.#mapDiagnostics(this.compilerObject.getSemanticDiagnostics(sourceFile?.getFilePath()));
   }
 
   /**
@@ -397,8 +402,7 @@ export class Program {
    */
   getDeclarationDiagnostics(sourceFile?: SourceFile, cancellationToken?: ts.CancellationToken): Diagnostic[] {
     cancellationToken?.throwIfCancellationRequested();
-    const compilerDiagnostics = this.compilerObject.getDeclarationDiagnostics(sourceFile?.getFilePath());
-    return compilerDiagnostics.map(d => this.#context.compilerFactory.getDiagnostic(d));
+    return this.#mapDiagnostics(this.compilerObject.getDeclarationDiagnostics(sourceFile?.getFilePath()));
   }
 
   /**
@@ -412,8 +416,7 @@ export class Program {
    */
   getGlobalDiagnostics(cancellationToken?: ts.CancellationToken): Diagnostic[] {
     cancellationToken?.throwIfCancellationRequested();
-    const compilerDiagnostics = ts.getCheckerGlobalDiagnostics(this.compilerObject);
-    return compilerDiagnostics.map(d => this.#context.compilerFactory.getDiagnostic(d));
+    return this.#mapDiagnostics(ts.getCheckerGlobalDiagnostics(this.compilerObject));
   }
 
   /**
@@ -422,8 +425,7 @@ export class Program {
    */
   getOptionsDiagnostics(cancellationToken?: ts.CancellationToken): Diagnostic[] {
     cancellationToken?.throwIfCancellationRequested();
-    const compilerDiagnostics = this.compilerObject.getProgramDiagnostics();
-    return compilerDiagnostics.map(d => this.#context.compilerFactory.getDiagnostic(d));
+    return this.#mapDiagnostics(this.compilerObject.getProgramDiagnostics());
   }
 
   /**
@@ -434,7 +436,7 @@ export class Program {
    * opens its project from, which the user never wrote.
    */
   getConfigFileParsingDiagnostics(): Diagnostic[] {
-    return this.#configFileParsingDiagnostics.map(d => this.#context.compilerFactory.getDiagnostic(d));
+    return this.#mapDiagnostics(this.#configFileParsingDiagnostics);
   }
 
   /**
@@ -473,6 +475,17 @@ export class Program {
    */
   isSourceFileDefaultLibrary(sourceFile: SourceFile): boolean {
     return this.compilerObject.isSourceFileDefaultLibrary(sourceFile.compilerNode);
+  }
+
+  /** @internal */
+  #mapDiagnostics(compilerDiagnostics: readonly ts.Diagnostic[]): Diagnostic[] {
+    if (compilerDiagnostics.length === 0)
+      return [];
+    const { compilerFactory } = this.#context;
+    const result = new Array<Diagnostic>(compilerDiagnostics.length);
+    for (let i = 0; i < compilerDiagnostics.length; i++)
+      result[i] = compilerFactory.getDiagnostic(compilerDiagnostics[i]);
+    return result;
   }
 }
 

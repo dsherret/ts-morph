@@ -1,4 +1,4 @@
-import { ArrayUtils, nameof, ts } from "@ts-morph/common";
+import { nameof, SyntaxKind, ts } from "@ts-morph/common";
 import { ScopeableNodeStructure } from "../../../structures";
 import { Constructor } from "../../../types";
 import { callBaseGetStructure } from "../callBaseGetStructure";
@@ -42,16 +42,16 @@ export function ScopeableNode<T extends Constructor<ScopeableNodeExtensionType>>
       return this;
     }
 
-    // todo: make public
-    private getScopeKeyword() {
-      return this.getModifiers().find(m => {
-        const text = m.getText();
-        return text === "public" || text === "protected" || text === "private";
-      });
-    }
-
     hasScopeKeyword() {
-      return this.getScopeKeyword() != null;
+      const modifiers = (this.compilerNode as ts.Node & { modifiers?: ts.NodeArray<ts.ModifierLike> }).modifiers;
+      if (modifiers == null)
+        return false;
+      for (let i = 0; i < modifiers.length; i++) {
+        const kind = modifiers[i].kind;
+        if (kind === SyntaxKind.PublicKeyword || kind === SyntaxKind.ProtectedKeyword || kind === SyntaxKind.PrivateKeyword)
+          return true;
+      }
+      return false;
     }
 
     set(structure: Partial<ScopeableNodeStructure>) {

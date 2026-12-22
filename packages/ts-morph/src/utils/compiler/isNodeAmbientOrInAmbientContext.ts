@@ -1,19 +1,23 @@
-import { ts } from "@ts-morph/common";
+import { SyntaxKind, ts } from "@ts-morph/common";
 import { Node } from "../../compiler";
 
 export function isNodeAmbientOrInAmbientContext(node: Node) {
-  if (checkNodeIsAmbient(node) || node._sourceFile.isDeclarationFile())
+  let current: ts.Node | undefined = node.compilerNode;
+  if (isCompilerNodeAmbient(current) || node._sourceFile.isDeclarationFile())
     return true;
 
-  for (const ancestor of node._getAncestorsIterator(false)) {
-    if (checkNodeIsAmbient(ancestor))
+  current = current.parent;
+  while (current != null) {
+    if (isCompilerNodeAmbient(current))
       return true;
+    current = current.parent;
   }
 
   return false;
 }
 
-function checkNodeIsAmbient(node: Node) {
-  const isThisAmbient = (node.getCombinedModifierFlags() & ts.ModifierFlags.Ambient) === ts.ModifierFlags.Ambient;
-  return isThisAmbient || Node.isInterfaceDeclaration(node) || Node.isTypeAliasDeclaration(node);
+function isCompilerNodeAmbient(node: ts.Node) {
+  return node.kind === SyntaxKind.InterfaceDeclaration
+    || node.kind === SyntaxKind.TypeAliasDeclaration
+    || (ts.getCombinedModifierFlags(node as ts.Declaration) & ts.ModifierFlags.Ambient) === ts.ModifierFlags.Ambient;
 }

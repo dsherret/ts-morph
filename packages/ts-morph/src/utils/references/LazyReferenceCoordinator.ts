@@ -95,18 +95,19 @@ export class LazyReferenceCoordinator {
 
       if (this.#addedFilePaths.length > 0 && this.#unresolvedIndexBySourceFile.size > 0) {
         const addedPaths = this.#addedFilePaths.slice();
-        const checkedByFile = new Map(this.#perFileCheckedIndex);
+        const checkedByFile = this.#perFileCheckedIndex.size > 0 ? new Map(this.#perFileCheckedIndex) : EMPTY_CHECKED_MAP;
         this.#addedFilePaths.length = 0;
         this.#perFileCheckedIndex.clear();
 
         const candidates = this.#collectUnresolvedCandidatesForPaths(addedPaths, checkedByFile);
         if (candidates.size > 0) {
-          const packageJsonCache = new Map<StandardizedFilePath, PackageJsonExportsInfo | undefined>();
+          let packageJsonCache: Map<StandardizedFilePath, PackageJsonExportsInfo | undefined> | undefined;
           for (const [sourceFile, matchingPaths] of candidates) {
             if (sourceFile.wasForgotten()) {
               this.unregisterUnresolvedSourceFile(sourceFile);
               continue;
             }
+            packageJsonCache ??= new Map();
             this.#resolveUnresolvedForSourceFile(sourceFile, matchingPaths, packageJsonCache);
           }
         }
@@ -190,7 +191,7 @@ export class LazyReferenceCoordinator {
     if (this.#dirtySourceFiles.has(info.sourceFile) || info.sourceFile.wasForgotten())
       return;
 
-    if (this.#doesMovedSourceFileNeedRefresh(info, dirCheckCache ?? new Map()))
+    if (this.#doesMovedSourceFileNeedRefresh(info, dirCheckCache))
       this.addDirtySourceFile(info.sourceFile);
     else if (info.oldDirPath !== info.sourceFile.getDirectoryPath() && this.#unresolvedIndexBySourceFile.has(info.sourceFile))
       this.#reindexUnresolvedSourceFile(info.sourceFile);
@@ -204,9 +205,9 @@ export class LazyReferenceCoordinator {
   }
 
   finalizeMovedSourceFiles(infos: ReadonlyArray<MovedSourceFileInfo>) {
-    const dirCheckCache = new Map<StandardizedFilePath, boolean>();
-    for (const info of infos)
-      this.finalizeMovedSourceFile(info, dirCheckCache);
+    const dirCheckCache = infos.length > 1 ? new Map<StandardizedFilePath, boolean>() : undefined;
+    for (let i = 0; i < infos.length; i++)
+      this.finalizeMovedSourceFile(infos[i], dirCheckCache);
   }
 
   dispose() {
@@ -258,9 +259,9 @@ export class LazyReferenceCoordinator {
       alwaysCheck: false,
     };
 
-    const fileStemSet = new Set<string>();
-    const targetDirSet = new Set<string>();
-    const classicStemSet = new Set<string>();
+    let fileStemSet: Set<string> | undefined;
+    let targetDirSet: Set<string> | undefined;
+    let classicStemSet: Set<string> | undefined;
 
     if (this.#context.hasCustomResolutionHost() || this.#context.hasProjectReferences())
       entry.alwaysCheck = true;
@@ -279,14 +280,15 @@ export class LazyReferenceCoordinator {
           (compilerOptions as { pathsBasePath?: string }).pathsBasePath ?? fileSystemWrapper.getCurrentDirectory(),
         )
         : undefined;
-      const packageJsonCache = new Map<StandardizedFilePath, PackageJsonExportsInfo | undefined>();
+      let packageJsonCache: Map<StandardizedFilePath, PackageJsonExportsInfo | undefined> | undefined;
 
       const addTargetPathKeys = (targetBasePath: StandardizedFilePath) => {
         const targetBaseLower = targetBasePath.toLowerCase();
-        targetDirSet.add(targetBaseLower);
-        fileStemSet.add(getFileStemKey(targetBasePath));
+        (targetDirSet ??= new Set()).add(targetBaseLower);
+        const stems = fileStemSet ??= new Set();
+        stems.add(getFileStemKey(targetBasePath));
         if (compilerOptions.moduleSuffixes != null && compilerOptions.moduleSuffixes.length > 0)
-          addModuleSuffixFileStemKeys(fileStemSet, targetBasePath, compilerOptions.moduleSuffixes);
+          addModuleSuffixFileStemKeys(stems, targetBasePath, compilerOptions.moduleSuffixes);
       };
 
       for (const literal of unresolvedLiterals) {
@@ -317,6 +319,7 @@ export class LazyReferenceCoordinator {
         }
 
         if (isModernNodeOrBundler && compilerOptions.resolvePackageJsonExports !== false) {
+          packageJsonCache ??= new Map();
           const pkgInfo = this.#getNearestPackageJsonExportsInfo(importerDirPath, packageJsonCache);
           if (pkgInfo != null && pkgInfo.hasExports && pkgInfo.name != null && getPackageNameFromSpecifier(literalText) === pkgInfo.name)
             entry.alwaysCheck = true;
@@ -328,21 +331,27 @@ export class LazyReferenceCoordinator {
         }
 
         if (isClassic)
-          classicStemSet.add(getFirstSegmentLower(getSpecifierBaseName(literalText)));
+          (classicStemSet ??= new Set()).add(getFirstSegmentLower(getSpecifierBaseName(literalText)));
       }
     }
 
-    for (const key of fileStemSet) {
-      entry.fileStemKeys.push(key);
-      addToBucketMap(this.#unresolvedByFileStem, key, sourceFile);
+    if (fileStemSet != null) {
+      for (const key of fileStemSet) {
+        entry.fileStemKeys.push(key);
+        addToBucketMap(this.#unresolvedByFileStem, key, sourceFile);
+      }
     }
-    for (const key of targetDirSet) {
-      entry.targetDirKeys.push(key);
-      addToBucketMap(this.#unresolvedByTargetDir, key, sourceFile);
+    if (targetDirSet != null) {
+      for (const key of targetDirSet) {
+        entry.targetDirKeys.push(key);
+        addToBucketMap(this.#unresolvedByTargetDir, key, sourceFile);
+      }
     }
-    for (const key of classicStemSet) {
-      entry.classicStemKeys.push(key);
-      addToBucketMap(this.#unresolvedByClassicStem, key, sourceFile);
+    if (classicStemSet != null) {
+      for (const key of classicStemSet) {
+        entry.classicStemKeys.push(key);
+        addToBucketMap(this.#unresolvedByClassicStem, key, sourceFile);
+      }
     }
     if (entry.hasNodeModules)
       this.#unresolvedNodeModules.add(sourceFile);
@@ -492,13 +501,19 @@ export class LazyReferenceCoordinator {
     // re-index if some unresolved literals were resolved or a package.json changed export mappings
     if (this.#unresolvedIndexBySourceFile.has(sourceFile)) {
       const isCaseSensitive = this.#context.fileSystemWrapper.getFileSystem().isCaseSensitive?.() ?? true;
-      const hasPackageJson = addedPaths.some(p => isPackageJsonFilePath(p, isCaseSensitive));
+      let hasPackageJson = false;
+      for (let i = 0; i < addedPaths.length; i++) {
+        if (isPackageJsonFilePath(addedPaths[i], isCaseSensitive)) {
+          hasPackageJson = true;
+          break;
+        }
+      }
       if (hasPackageJson || referenceContainer.getUnresolvedLiterals().length !== previousUnresolvedCount)
         this.#reindexUnresolvedSourceFile(sourceFile);
     }
   }
 
-  #doesMovedSourceFileNeedRefresh(info: MovedSourceFileInfo, dirCheckCache: Map<StandardizedFilePath, boolean>) {
+  #doesMovedSourceFileNeedRefresh(info: MovedSourceFileInfo, dirCheckCache: Map<StandardizedFilePath, boolean> | undefined) {
     const { sourceFile, oldFilePath, oldDirPath, oldExt, oldImpliedNodeFormat } = info;
     const newFilePath = sourceFile.getFilePath();
     const newDirPath = sourceFile.getDirectoryPath();
@@ -549,7 +564,7 @@ export class LazyReferenceCoordinator {
   #hasNodeModulesOrPackageJsonBetween(
     oldDirPath: StandardizedFilePath,
     newDirPath: StandardizedFilePath,
-    dirCheckCache: Map<StandardizedFilePath, boolean>,
+    dirCheckCache: Map<StandardizedFilePath, boolean> | undefined,
   ) {
     for (const dirPath of getChangedAncestorDirectories(oldDirPath, newDirPath)) {
       if (this.#hasNodeModulesOrPackageJson(dirPath, dirCheckCache))
@@ -558,8 +573,8 @@ export class LazyReferenceCoordinator {
     return false;
   }
 
-  #hasNodeModulesOrPackageJson(dirPath: StandardizedFilePath, dirCheckCache: Map<StandardizedFilePath, boolean>) {
-    const cached = dirCheckCache.get(dirPath);
+  #hasNodeModulesOrPackageJson(dirPath: StandardizedFilePath, dirCheckCache: Map<StandardizedFilePath, boolean> | undefined) {
+    const cached = dirCheckCache?.get(dirPath);
     if (cached != null)
       return cached;
 
@@ -570,7 +585,7 @@ export class LazyReferenceCoordinator {
       || fileSystemWrapper.directoryExistsSync(nodeModulesPath)
       || compilerFactory.containsSourceFileAtPath(packageJsonPath)
       || fileSystemWrapper.fileExistsSync(packageJsonPath);
-    dirCheckCache.set(dirPath, result);
+    dirCheckCache?.set(dirPath, result);
     return result;
   }
 
@@ -779,7 +794,7 @@ function matchesTargetBasePath(
 
   const suffixesLower = moduleSuffixes != null && moduleSuffixes.length > 0
     ? moduleSuffixes.map(s => s.toLowerCase())
-    : [""];
+    : EMPTY_SUFFIX_ARRAY;
 
   for (const suffix of suffixesLower) {
     if (suffix.length > 0) {
@@ -823,24 +838,35 @@ function matchesTargetBasePath(
   return false;
 }
 
+const EMPTY_CHECKED_MAP: ReadonlyMap<SourceFile, number> = new Map();
+const EMPTY_SUFFIX_ARRAY: ReadonlyArray<string> = [""];
+const MAPPED_JS_EXTENSIONS: ReadonlyArray<string> = [".ts", ".tsx", ".d.ts", ".js", ".jsx"];
+const MAPPED_JSX_EXTENSIONS: ReadonlyArray<string> = [".tsx", ".ts", ".d.ts", ".jsx"];
+const MAPPED_MJS_EXTENSIONS: ReadonlyArray<string> = [".mts", ".d.mts", ".mjs"];
+const MAPPED_CJS_EXTENSIONS: ReadonlyArray<string> = [".cts", ".d.cts", ".cjs"];
+const MAPPED_TS_EXTENSIONS: ReadonlyArray<string> = [".ts", ".d.ts"];
+const MAPPED_TSX_EXTENSIONS: ReadonlyArray<string> = [".tsx", ".d.ts"];
+const MAPPED_MTS_EXTENSIONS: ReadonlyArray<string> = [".mts", ".d.mts"];
+const MAPPED_CTS_EXTENSIONS: ReadonlyArray<string> = [".cts", ".d.cts"];
+
 function getMappedModuleExtensions(ext: string): ReadonlyArray<string> | undefined {
   switch (ext) {
     case "js":
-      return [".ts", ".tsx", ".d.ts", ".js", ".jsx"];
+      return MAPPED_JS_EXTENSIONS;
     case "jsx":
-      return [".tsx", ".ts", ".d.ts", ".jsx"];
+      return MAPPED_JSX_EXTENSIONS;
     case "mjs":
-      return [".mts", ".d.mts", ".mjs"];
+      return MAPPED_MJS_EXTENSIONS;
     case "cjs":
-      return [".cts", ".d.cts", ".cjs"];
+      return MAPPED_CJS_EXTENSIONS;
     case "ts":
-      return [".ts", ".d.ts"];
+      return MAPPED_TS_EXTENSIONS;
     case "tsx":
-      return [".tsx", ".d.ts"];
+      return MAPPED_TSX_EXTENSIONS;
     case "mts":
-      return [".mts", ".d.mts"];
+      return MAPPED_MTS_EXTENSIONS;
     case "cts":
-      return [".cts", ".d.cts"];
+      return MAPPED_CTS_EXTENSIONS;
     default:
       return undefined;
   }

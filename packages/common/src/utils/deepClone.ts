@@ -3,26 +3,31 @@
  * @remarks If this has a circular reference it will go forever so be careful.
  */
 export function deepClone<T extends object>(objToClone: T): T {
-  return clone(objToClone) as T;
+  return cloneObject(objToClone) as T;
+}
 
-  function clone(obj: object) {
-    const newObj = Object.create(obj.constructor.prototype) as object;
+function cloneObject(obj: object) {
+  const newObj = Object.create(obj.constructor.prototype) as Record<string, unknown>;
 
-    for (const propName of Object.keys(obj))
-      (newObj as any)[propName] = cloneItem((obj as any)[propName]);
-
-    return newObj;
+  for (const propName in obj) {
+    if (Object.prototype.hasOwnProperty.call(obj, propName))
+      newObj[propName] = cloneItem((obj as Record<string, unknown>)[propName]);
   }
 
-  function cloneArray(array: unknown[]): unknown[] {
-    return array.map(cloneItem);
-  }
+  return newObj;
+}
 
-  function cloneItem(item: unknown) {
-    if (item instanceof Array)
-      return cloneArray(item);
-    else if (typeof item === "object")
-      return item === null ? item : clone(item);
-    return item;
-  }
+function cloneArray(array: unknown[]): unknown[] {
+  const result = new Array<unknown>(array.length);
+  for (let i = 0; i < array.length; i++)
+    result[i] = cloneItem(array[i]);
+  return result;
+}
+
+function cloneItem(item: unknown) {
+  if (item instanceof Array)
+    return cloneArray(item);
+  else if (typeof item === "object")
+    return item === null ? item : cloneObject(item);
+  return item;
 }

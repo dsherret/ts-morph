@@ -1,5 +1,6 @@
-import { StringUtils, ts } from "@ts-morph/common";
+import { errors, StringUtils, ts } from "@ts-morph/common";
 import { Node } from "../../compiler";
+import { ExtendedParser } from "../../compiler/ast/utils";
 import { CompilerFactory } from "../../factories";
 import { CharCodes } from "../../utils";
 import { getPreviousMatchingPos } from "../textSeek";
@@ -26,17 +27,18 @@ export class RangeParentHandler implements NodeHandler {
   readonly #start: number;
   readonly #end: number;
   readonly #replacingLength: number | undefined;
-  readonly #replacingNodes: Set<ts.Node> | undefined;
+  readonly #replacingNodes: ts.Node[] | undefined;
   readonly #customMappings?: (newParentNode: ts.Node, newSourceFile: ts.SourceFile) => { currentNode: Node; newNode: ts.Node }[];
   readonly #recurseAncestors: ReadonlySet<ts.Node> | undefined;
+  #nestedHandler: NodeHandler | undefined;
 
   constructor(compilerFactory: CompilerFactory, opts: RangeParentHandlerOptions) {
-    this.#straightReplacementNodeHandler = new StraightReplacementNodeHandler(compilerFactory);
     this.#helper = new NodeHandlerHelper(compilerFactory);
+    this.#straightReplacementNodeHandler = new StraightReplacementNodeHandler(compilerFactory, this.#helper);
     this.#start = opts.start;
     this.#end = opts.end;
     this.#replacingLength = opts.replacingLength;
-    this.#replacingNodes = opts.replacingNodes == null ? undefined : new Set(opts.replacingNodes.map(n => n.compilerNode));
+    this.#replacingNodes = toCompilerNodes(opts.replacingNodes);
     this.#customMappings = opts.customMappings;
     this.#recurseAncestors = opts.recurseAncestors;
     this.#compilerFactory = compilerFactory;
@@ -49,7 +51,12 @@ export class RangeParentHandler implements NodeHandler {
   #handleNode(currentNode: Node, newNode: ts.Node, newSourceFile: ts.SourceFile, isRoot: boolean) {
     // todo: decide whether to use forEachChild or forEachKind here (might be hard with custom mappings)
     const currentSourceFile = currentNode._sourceFile.compilerNode;
-    const [currentNodeChildren, newNodeChildren] = this.#helper.getCompilerChildrenAsIterators(currentNode, newNode, newSourceFile);
+    const currentChildren = ExtendedParser.getCompilerChildren(currentNode.compilerNode, currentSourceFile);
+    const newChildren = ExtendedParser.getCompilerChildren(newNode, newSourceFile);
+    const currentLen = currentChildren.length;
+    const newLen = newChildren.length;
+    let currentIndex = 0;
+    let newIndex = 0;
 
     // handle any custom mappings
     if (isRoot)
@@ -57,15 +64,15 @@ export class RangeParentHandler implements NodeHandler {
 
     // straight-replace unaffected leading children strictly before the edited range
     while (
-      !currentNodeChildren.done
-      && !newNodeChildren.done
-      && currentNodeChildren.peek.kind === newNodeChildren.peek.kind
-      && !this.#recurseAncestors?.has(currentNodeChildren.peek)
-      && getRealStart(newNodeChildren.peek, newSourceFile) < this.#start
-      && getRealEnd(newNodeChildren.peek, newSourceFile) <= this.#start
-      && getRealEnd(currentNodeChildren.peek, currentSourceFile) <= this.#start
+      currentIndex < currentLen
+      && newIndex < newLen
+      && currentChildren[currentIndex].kind === newChildren[newIndex].kind
+      && !this.#recurseAncestors?.has(currentChildren[currentIndex])
+      && getRealStart(newChildren[newIndex], newSourceFile) < this.#start
+      && getRealEnd(newChildren[newIndex], newSourceFile) <= this.#start
+      && getRealEnd(currentChildren[currentIndex], currentSourceFile) <= this.#start
     ) {
-      this.#straightReplace(currentNodeChildren.next(), newNodeChildren.next(), newSourceFile);
+      this.#straightReplace(currentChildren[currentIndex++], newChildren[newIndex++], currentSourceFile, newSourceFile);
     }
 
     // collect affected new and old children, expanding bounds when edits merge adjacent siblings (ex. JsxText)
@@ -73,15 +80,15 @@ export class RangeParentHandler implements NodeHandler {
     const delta = this.#end - replacingEnd;
     let newRangeEnd = this.#end;
     let oldRangeEnd = replacingEnd;
-    const newNodes: ts.Node[] = [];
-    const oldNodes: ts.Node[] = [];
+    const oldStartIndex = currentIndex;
+    const newStartIndex = newIndex;
 
     let advanced = true;
     while (advanced) {
       advanced = false;
 
-      while (!newNodeChildren.done) {
-        const peek = newNodeChildren.peek;
+      while (newIndex < newLen) {
+        const peek = newChildren[newIndex];
         const peekStart = getRealStart(peek, newSourceFile);
         const peekEnd = getRealEnd(peek, newSourceFile);
         const isInNewRange = this.#replacingLength != null
@@ -90,7 +97,7 @@ export class RangeParentHandler implements NodeHandler {
         if (!isInNewRange)
           break;
 
-        newNodes.push(newNodeChildren.next());
+        newIndex++;
         advanced = true;
         if (peekEnd > newRangeEnd) {
           newRangeEnd = peekEnd;
@@ -98,8 +105,8 @@ export class RangeParentHandler implements NodeHandler {
         }
       }
 
-      while (!currentNodeChildren.done) {
-        const peek = currentNodeChildren.peek;
+      while (currentIndex < currentLen) {
+        const peek = currentChildren[currentIndex];
         const peekStart = getRealStart(peek, currentSourceFile);
         const peekEnd = getRealEnd(peek, currentSourceFile);
         const isInOldRange = this.#replacingLength != null
@@ -108,7 +115,7 @@ export class RangeParentHandler implements NodeHandler {
         if (!isInOldRange)
           break;
 
-        oldNodes.push(currentNodeChildren.next());
+        currentIndex++;
         advanced = true;
         if (peekEnd > oldRangeEnd) {
           oldRangeEnd = peekEnd;
@@ -117,41 +124,68 @@ export class RangeParentHandler implements NodeHandler {
       }
     }
 
-    if (oldNodes.length > 0) {
+    const oldCount = currentIndex - oldStartIndex;
+    const newCount = newIndex - newStartIndex;
+    if (oldCount > 0) {
       // if the new node kinds and the old node kinds are the same, then don't forget the existing nodes
-      if (oldNodes.length === newNodes.length && oldNodes.every((node, i) => node.kind === newNodes[i].kind)) {
-        for (let i = 0; i < oldNodes.length; i++) {
-          if (this.#tryReplaceNode(oldNodes[i]))
+      let kindsMatch = oldCount === newCount;
+      if (kindsMatch) {
+        for (let i = 0; i < oldCount; i++) {
+          if (currentChildren[oldStartIndex + i].kind !== newChildren[newStartIndex + i].kind) {
+            kindsMatch = false;
+            break;
+          }
+        }
+      }
+
+      if (kindsMatch) {
+        for (let i = 0; i < oldCount; i++) {
+          const oldChild = currentChildren[oldStartIndex + i];
+          const newChild = newChildren[newStartIndex + i];
+          if (this.#tryReplaceNode(oldChild, currentSourceFile))
             continue;
-          if (this.#recurseAncestors?.has(oldNodes[i])) {
+          if (this.#recurseAncestors?.has(oldChild)) {
             this.#helper.handleForValues(
-              { handleNode: (currentChild, newChild, sf) => this.#handleNode(currentChild, newChild, sf, false) },
-              oldNodes[i],
-              newNodes[i],
+              this.#getNestedHandler(),
+              oldChild,
+              newChild,
               newSourceFile,
+              currentSourceFile,
             );
             continue;
           }
-          const node = this.#compilerFactory.getExistingNodeFromCompilerNode(oldNodes[i]);
+          const node = this.#compilerFactory.getExistingNodeFromCompilerNode(oldChild);
           if (node != null) {
             node.forgetDescendants();
-            this.#compilerFactory.replaceCompilerNode(oldNodes[i], newNodes[i]);
+            this.#compilerFactory.replaceCompilerNode(node, newChild);
+          } else if (oldChild.kind === ts.SyntaxKind.SyntaxList) {
+            this.#helper.forgetUnwrappedSyntaxList(oldChild as ts.SyntaxList, currentSourceFile);
           }
         }
       } else {
-        oldNodes.forEach(node => this.#helper.forgetNodeIfNecessary(node));
+        for (let i = 0; i < oldCount; i++)
+          this.#helper.forgetNodeIfNecessary(currentChildren[oldStartIndex + i], currentSourceFile);
       }
     }
 
     // handle the rest
-    while (!currentNodeChildren.done)
-      this.#straightReplace(currentNodeChildren.next(), newNodeChildren.next(), newSourceFile);
+    while (currentIndex < currentLen) {
+      if (newIndex >= newLen)
+        throw new errors.InvalidOperationError("Cannot get the next when at the end of the iterator.");
+      this.#straightReplace(currentChildren[currentIndex++], newChildren[newIndex++], currentSourceFile, newSourceFile);
+    }
 
-    // ensure the new children iterator is done too
-    if (!newNodeChildren.done)
+    // ensure all new children were handled too
+    if (newIndex < newLen)
       throw new Error("Error replacing tree: Should not have children left over.");
 
     this.#compilerFactory.replaceCompilerNode(currentNode, newNode);
+  }
+
+  #getNestedHandler() {
+    return this.#nestedHandler ?? (this.#nestedHandler = {
+      handleNode: (currentChild, newChild, sf) => this.#handleNode(currentChild, newChild, sf, false),
+    });
   }
 
   #handleCustomMappings(newParentNode: ts.Node, newSourceFile: ts.SourceFile) {
@@ -163,16 +197,21 @@ export class RangeParentHandler implements NodeHandler {
       mapping.currentNode._context.compilerFactory.replaceCompilerNode(mapping.currentNode, mapping.newNode);
   }
 
-  #straightReplace(currentNode: ts.Node, nextNode: ts.Node, newSourceFile: ts.SourceFile) {
-    if (!this.#tryReplaceNode(currentNode))
-      this.#helper.handleForValues(this.#straightReplacementNodeHandler, currentNode, nextNode, newSourceFile);
+  #straightReplace(currentNode: ts.Node, nextNode: ts.Node, currentSourceFile: ts.SourceFile, newSourceFile: ts.SourceFile) {
+    if (!this.#tryReplaceNode(currentNode, currentSourceFile))
+      this.#helper.handleForValues(this.#straightReplacementNodeHandler, currentNode, nextNode, newSourceFile, currentSourceFile);
   }
 
-  #tryReplaceNode(currentCompilerNode: ts.Node) {
-    if (this.#replacingNodes == null || !this.#replacingNodes.delete(currentCompilerNode))
+  #tryReplaceNode(currentCompilerNode: ts.Node, currentSourceFile: ts.SourceFile) {
+    if (this.#replacingNodes == null || this.#replacingNodes.length === 0)
+      return false;
+    const index = this.#replacingNodes.indexOf(currentCompilerNode);
+
+    if (index === -1)
       return false;
 
-    this.#helper.forgetNodeIfNecessary(currentCompilerNode);
+    this.#replacingNodes.splice(index, 1);
+    this.#helper.forgetNodeIfNecessary(currentCompilerNode, currentSourceFile);
 
     return true;
   }
@@ -187,13 +226,21 @@ function getRealStart(node: ts.Node, sourceFile: ts.SourceFile) {
 
 // this is sadly necessary due to TS issue #35455 where a JSDocTag node's end will not actually be the end
 export function getRealEnd(node: ts.Node, sourceFile: ts.SourceFile) {
-  if (node.kind >= ts.SyntaxKind.FirstJSDocNode && node.kind <= ts.SyntaxKind.LastJSDocNode) {
-    return getPreviousMatchingPos(
-      sourceFile.text,
-      node.end,
-      charCode => charCode !== CharCodes.ASTERISK && !StringUtils.isWhitespaceCharCode(charCode),
-    );
-  }
+  if (node.kind >= ts.SyntaxKind.FirstJSDocNode && node.kind <= ts.SyntaxKind.LastJSDocNode)
+    return getPreviousMatchingPos(sourceFile.text, node.end, isNotAsteriskOrWhitespace);
 
   return node.end;
+}
+
+function isNotAsteriskOrWhitespace(charCode: number) {
+  return charCode !== CharCodes.ASTERISK && !StringUtils.isWhitespaceCharCode(charCode);
+}
+
+function toCompilerNodes(nodes: Node[] | undefined) {
+  if (nodes == null || nodes.length === 0)
+    return undefined;
+  const result = new Array<ts.Node>(nodes.length);
+  for (let i = 0; i < nodes.length; i++)
+    result[i] = nodes[i].compilerNode;
+  return result;
 }

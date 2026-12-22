@@ -41,8 +41,10 @@ export class InMemoryFileSystemHost implements FileSystemHost {
     const standardizedPath = FileUtils.getStandardizedAbsolutePath(this, path);
     if (this.#directories.has(standardizedPath)) {
       // remove descendant dirs
-      for (const descendantDirPath of getDescendantDirectories(this.#directories.keys(), standardizedPath))
-        this.#directories.delete(descendantDirPath);
+      for (const dirPath of this.#directories.keys()) {
+        if (FileUtils.pathStartsWith(dirPath, standardizedPath))
+          this.#directories.delete(dirPath);
+      }
       // remove this dir
       this.#directories.delete(standardizedPath);
       return;
@@ -61,29 +63,27 @@ export class InMemoryFileSystemHost implements FileSystemHost {
     if (dir == null)
       throw new errors.DirectoryNotFoundError(standardizedDirPath);
 
-    return [
-      ...getDirectories(this.#directories.keys()),
-      ...Array.from(dir.files.keys()).map(name => ({
+    const result: RuntimeDirEntry[] = [];
+    for (const path of this.#directories.keys()) {
+      const parentDir = FileUtils.getDirPath(path);
+      if (parentDir === standardizedDirPath && parentDir !== path) {
+        result.push({
+          name: path,
+          isDirectory: true,
+          isFile: false,
+          isSymlink: false,
+        });
+      }
+    }
+    for (const name of dir.files.keys()) {
+      result.push({
         name,
         isDirectory: false,
         isFile: true,
         isSymlink: false,
-      })),
-    ];
-
-    function* getDirectories(dirPaths: IterableIterator<StandardizedFilePath>): Iterable<RuntimeDirEntry> {
-      for (const path of dirPaths) {
-        const parentDir = FileUtils.getDirPath(path);
-        if (parentDir === standardizedDirPath && parentDir !== path) {
-          yield {
-            name: path,
-            isDirectory: true,
-            isFile: false,
-            isSymlink: false,
-          };
-        }
-      }
+      });
     }
+    return result;
   }
 
   /** @inheritdoc */
@@ -153,16 +153,14 @@ export class InMemoryFileSystemHost implements FileSystemHost {
       this.deleteSync(standardizedSrcPath);
       this.writeFileSync(standardizedDestPath, fileText);
     } else if (this.#directories.has(standardizedSrcPath)) {
-      const moveDirectory = (from: StandardizedFilePath, to: StandardizedFilePath) => {
-        this.#copyDirInternal(from, to);
-        this.#directories.delete(from);
-      };
-      moveDirectory(standardizedSrcPath, standardizedDestPath);
+      this.#moveDirInternal(standardizedSrcPath, standardizedDestPath);
 
       // move descendant dirs
-      for (const descendantDirPath of getDescendantDirectories(this.#directories.keys(), standardizedSrcPath)) {
-        const relativePath = FileUtils.getRelativePathTo(standardizedSrcPath, descendantDirPath);
-        moveDirectory(descendantDirPath, FileUtils.pathJoin(standardizedDestPath, relativePath) as StandardizedFilePath);
+      for (const dirPath of this.#directories.keys()) {
+        if (FileUtils.pathStartsWith(dirPath, standardizedSrcPath)) {
+          const relativePath = FileUtils.getRelativePathTo(standardizedSrcPath, dirPath);
+          this.#moveDirInternal(dirPath, FileUtils.pathJoin(standardizedDestPath, relativePath) as StandardizedFilePath);
+        }
       }
     } else {
       throw new errors.PathNotFoundError(standardizedSrcPath);
@@ -186,13 +184,20 @@ export class InMemoryFileSystemHost implements FileSystemHost {
       this.#copyDirInternal(standardizedSrcPath, standardizedDestPath);
 
       // copy descendant dirs
-      for (const descendantDirPath of getDescendantDirectories(this.#directories.keys(), standardizedSrcPath)) {
-        const relativePath = FileUtils.getRelativePathTo(standardizedSrcPath, descendantDirPath);
-        this.#copyDirInternal(descendantDirPath, FileUtils.pathJoin(standardizedDestPath, relativePath) as StandardizedFilePath);
+      for (const dirPath of this.#directories.keys()) {
+        if (FileUtils.pathStartsWith(dirPath, standardizedSrcPath)) {
+          const relativePath = FileUtils.getRelativePathTo(standardizedSrcPath, dirPath);
+          this.#copyDirInternal(dirPath, FileUtils.pathJoin(standardizedDestPath, relativePath) as StandardizedFilePath);
+        }
       }
     } else {
       throw new errors.PathNotFoundError(standardizedSrcPath);
     }
+  }
+
+  #moveDirInternal(from: StandardizedFilePath, to: StandardizedFilePath) {
+    this.#copyDirInternal(from, to);
+    this.#directories.delete(from);
   }
 
   #copyDirInternal(from: StandardizedFilePath, to: StandardizedFilePath) {
@@ -252,13 +257,12 @@ export class InMemoryFileSystemHost implements FileSystemHost {
 
   /** @inheritdoc */
   globSync(patterns: ReadonlyArray<string>): string[] {
-    const allFilePaths = Array.from(getAllFilePaths(this.#directories.values()));
-    return matchGlobs(allFilePaths, patterns, this.getCurrentDirectory());
-
-    function* getAllFilePaths(directories: IterableIterator<VirtualDirectory>) {
-      for (const dir of directories)
-        yield* dir.files.keys();
+    const allFilePaths: string[] = [];
+    for (const dir of this.#directories.values()) {
+      for (const filePath of dir.files.keys())
+        allFilePaths.push(filePath);
     }
+    return matchGlobs(allFilePaths, patterns, this.getCurrentDirectory());
   }
 
   #getOrCreateDir(dirPath: StandardizedFilePath) {
@@ -273,12 +277,5 @@ export class InMemoryFileSystemHost implements FileSystemHost {
     }
 
     return dir;
-  }
-}
-
-function* getDescendantDirectories(directoryPaths: IterableIterator<StandardizedFilePath>, dirPath: StandardizedFilePath) {
-  for (const path of directoryPaths) {
-    if (FileUtils.pathStartsWith(path, dirPath))
-      yield path;
   }
 }

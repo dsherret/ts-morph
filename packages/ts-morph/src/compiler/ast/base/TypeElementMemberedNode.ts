@@ -1,10 +1,6 @@
 import { errors, SyntaxKind, ts } from "@ts-morph/common";
 import { CodeBlockWriter } from "../../../codeBlockWriter";
-import {
-  getEndIndexFromArray,
-  insertIntoBracesOrSourceFileWithGetChildren,
-  insertIntoBracesOrSourceFileWithGetChildrenWithComments,
-} from "../../../manipulation";
+import { insertIntoBracesOrSourceFileWithGetChildren, insertIntoBracesOrSourceFileWithGetChildrenWithComments } from "../../../manipulation";
 import {
   CallSignatureDeclarationStructure,
   ConstructSignatureDeclarationStructure,
@@ -19,7 +15,7 @@ import {
   TypeElementMemberStructures,
 } from "../../../structures";
 import { Constructor, WriterFunction } from "../../../types";
-import { getNodeByNameOrFindFunction, getNotFoundErrorMessageForNameOrFindFunction } from "../../../utils";
+import { getNotFoundErrorMessageForNameOrFindFunction } from "../../../utils";
 import { TypeElementTypes } from "../aliases";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
@@ -392,7 +388,7 @@ export function TypeElementMemberedNode<T extends Constructor<TypeElementMembere
       | TypeElementTypes
       | CommentTypeElement
     )[] {
-      return this.insertMembers(getEndIndexFromArray(this.getMembersWithComments()), members);
+      return this.insertMembers(getEndMemberIndex(this), members);
     }
 
     insertMember(index: number, member: string | WriterFunction | TypeElementMemberStructures): TypeElementTypes | CommentTypeElement {
@@ -427,7 +423,7 @@ export function TypeElementMemberedNode<T extends Constructor<TypeElementMembere
     }
 
     addConstructSignatures(structures: ReadonlyArray<OptionalKind<ConstructSignatureDeclarationStructure>>) {
-      return this.insertConstructSignatures(getEndIndexFromArray(this.getMembersWithComments()), structures);
+      return this.insertConstructSignatures(getEndMemberIndex(this), structures);
     }
 
     insertConstructSignature(index: number, structure: OptionalKind<ConstructSignatureDeclarationStructure>) {
@@ -448,7 +444,7 @@ export function TypeElementMemberedNode<T extends Constructor<TypeElementMembere
     }
 
     getConstructSignature(findFunction: (member: ConstructSignatureDeclaration) => boolean) {
-      return this.getConstructSignatures().find(findFunction);
+      return findMemberByKind(this, SyntaxKind.ConstructSignature, findFunction);
     }
 
     getConstructSignatureOrThrow(findFunction: (member: ConstructSignatureDeclaration) => boolean, message?: string | (() => string)) {
@@ -459,9 +455,8 @@ export function TypeElementMemberedNode<T extends Constructor<TypeElementMembere
       );
     }
 
-    getConstructSignatures() {
-      return this.compilerNode.members.filter(m => m.kind === SyntaxKind.ConstructSignature)
-        .map(m => this._getNodeFromCompilerNode(m as ts.ConstructSignatureDeclaration));
+    getConstructSignatures(): ConstructSignatureDeclaration[] {
+      return getMembersByKind(this, SyntaxKind.ConstructSignature);
     }
 
     addCallSignature(structure: OptionalKind<CallSignatureDeclarationStructure>) {
@@ -469,7 +464,7 @@ export function TypeElementMemberedNode<T extends Constructor<TypeElementMembere
     }
 
     addCallSignatures(structures: ReadonlyArray<OptionalKind<CallSignatureDeclarationStructure>>) {
-      return this.insertCallSignatures(getEndIndexFromArray(this.getMembersWithComments()), structures);
+      return this.insertCallSignatures(getEndMemberIndex(this), structures);
     }
 
     insertCallSignature(index: number, structure: OptionalKind<CallSignatureDeclarationStructure>) {
@@ -487,7 +482,7 @@ export function TypeElementMemberedNode<T extends Constructor<TypeElementMembere
     }
 
     getCallSignature(findFunction: (member: CallSignatureDeclaration) => boolean) {
-      return this.getCallSignatures().find(findFunction);
+      return findMemberByKind(this, SyntaxKind.CallSignature, findFunction);
     }
 
     getCallSignatureOrThrow(findFunction: (member: CallSignatureDeclaration) => boolean, message?: string | (() => string)) {
@@ -498,9 +493,8 @@ export function TypeElementMemberedNode<T extends Constructor<TypeElementMembere
       );
     }
 
-    getCallSignatures() {
-      return this.compilerNode.members.filter(m => m.kind === SyntaxKind.CallSignature)
-        .map(m => this._getNodeFromCompilerNode(m as ts.CallSignatureDeclaration));
+    getCallSignatures(): CallSignatureDeclaration[] {
+      return getMembersByKind(this, SyntaxKind.CallSignature);
     }
 
     addIndexSignature(structure: OptionalKind<IndexSignatureDeclarationStructure>) {
@@ -508,7 +502,7 @@ export function TypeElementMemberedNode<T extends Constructor<TypeElementMembere
     }
 
     addIndexSignatures(structures: ReadonlyArray<OptionalKind<IndexSignatureDeclarationStructure>>) {
-      return this.insertIndexSignatures(getEndIndexFromArray(this.getMembersWithComments()), structures);
+      return this.insertIndexSignatures(getEndMemberIndex(this), structures);
     }
 
     insertIndexSignature(index: number, structure: OptionalKind<IndexSignatureDeclarationStructure>) {
@@ -526,7 +520,7 @@ export function TypeElementMemberedNode<T extends Constructor<TypeElementMembere
     }
 
     getIndexSignature(findFunction: (member: IndexSignatureDeclaration) => boolean) {
-      return this.getIndexSignatures().find(findFunction);
+      return findMemberByKind(this, SyntaxKind.IndexSignature, findFunction);
     }
 
     getIndexSignatureOrThrow(findFunction: (member: IndexSignatureDeclaration) => boolean, message?: string | (() => string)) {
@@ -537,9 +531,8 @@ export function TypeElementMemberedNode<T extends Constructor<TypeElementMembere
       );
     }
 
-    getIndexSignatures() {
-      return this.compilerNode.members.filter(m => m.kind === SyntaxKind.IndexSignature)
-        .map(m => this._getNodeFromCompilerNode(m as ts.IndexSignatureDeclaration));
+    getIndexSignatures(): IndexSignatureDeclaration[] {
+      return getMembersByKind(this, SyntaxKind.IndexSignature);
     }
 
     addMethod(structure: OptionalKind<MethodSignatureStructure>) {
@@ -547,7 +540,7 @@ export function TypeElementMemberedNode<T extends Constructor<TypeElementMembere
     }
 
     addMethods(structures: ReadonlyArray<OptionalKind<MethodSignatureStructure>>) {
-      return this.insertMethods(getEndIndexFromArray(this.getMembersWithComments()), structures);
+      return this.insertMethods(getEndMemberIndex(this), structures);
     }
 
     insertMethod(index: number, structure: OptionalKind<MethodSignatureStructure>) {
@@ -564,20 +557,19 @@ export function TypeElementMemberedNode<T extends Constructor<TypeElementMembere
       });
     }
 
-    getMethod(nameOrFindFunction: string | ((member: MethodSignature) => boolean)) {
-      return getNodeByNameOrFindFunction(this.getMethods(), nameOrFindFunction);
+    getMethod(nameOrFindFunction: string | ((member: MethodSignature) => boolean)): MethodSignature | undefined {
+      return findNamedMemberByKind(this, SyntaxKind.MethodSignature, nameOrFindFunction);
     }
 
-    getMethodOrThrow(nameOrFindFunction: string | ((member: MethodSignature) => boolean)) {
-      return errors.throwIfNullOrUndefined(
-        this.getMethod(nameOrFindFunction),
-        () => getNotFoundErrorMessageForNameOrFindFunction("interface method signature", nameOrFindFunction),
-      );
+    getMethodOrThrow(nameOrFindFunction: string | ((member: MethodSignature) => boolean)): MethodSignature {
+      const method = this.getMethod(nameOrFindFunction);
+      if (method != null)
+        return method;
+      throw new errors.InvalidOperationError(getNotFoundErrorMessageForNameOrFindFunction("interface method signature", nameOrFindFunction));
     }
 
-    getMethods() {
-      return this.compilerNode.members.filter(m => m.kind === SyntaxKind.MethodSignature)
-        .map(m => this._getNodeFromCompilerNode(m as ts.MethodSignature));
+    getMethods(): MethodSignature[] {
+      return getMembersByKind(this, SyntaxKind.MethodSignature);
     }
 
     addProperty(structure: OptionalKind<PropertySignatureStructure>) {
@@ -585,7 +577,7 @@ export function TypeElementMemberedNode<T extends Constructor<TypeElementMembere
     }
 
     addProperties(structures: ReadonlyArray<OptionalKind<PropertySignatureStructure>>) {
-      return this.insertProperties(getEndIndexFromArray(this.getMembersWithComments()), structures);
+      return this.insertProperties(getEndMemberIndex(this), structures);
     }
 
     insertProperty(index: number, structure: OptionalKind<PropertySignatureStructure>) {
@@ -603,19 +595,18 @@ export function TypeElementMemberedNode<T extends Constructor<TypeElementMembere
     }
 
     getProperty(nameOrFindFunction: string | ((member: PropertySignature) => boolean)): PropertySignature | undefined {
-      return getNodeByNameOrFindFunction(this.getProperties(), nameOrFindFunction);
+      return findNamedMemberByKind(this, SyntaxKind.PropertySignature, nameOrFindFunction);
     }
 
     getPropertyOrThrow(nameOrFindFunction: string | ((member: PropertySignature) => boolean)): PropertySignature {
-      return errors.throwIfNullOrUndefined(
-        this.getProperty(nameOrFindFunction),
-        () => getNotFoundErrorMessageForNameOrFindFunction("interface property signature", nameOrFindFunction),
-      );
+      const prop = this.getProperty(nameOrFindFunction);
+      if (prop != null)
+        return prop;
+      throw new errors.InvalidOperationError(getNotFoundErrorMessageForNameOrFindFunction("interface property signature", nameOrFindFunction));
     }
 
-    getProperties() {
-      return this.compilerNode.members.filter(m => m.kind === SyntaxKind.PropertySignature)
-        .map(m => this._getNodeFromCompilerNode(m as ts.PropertySignature));
+    getProperties(): PropertySignature[] {
+      return getMembersByKind(this, SyntaxKind.PropertySignature);
     }
 
     addGetAccessor(structure: OptionalKind<GetAccessorDeclarationStructure>): GetAccessorDeclaration {
@@ -626,7 +617,7 @@ export function TypeElementMemberedNode<T extends Constructor<TypeElementMembere
       const result = [];
       for (const structure of structures) {
         const setAccessor = this.getSetAccessor(structure.name);
-        const index = setAccessor == null ? getEndIndexFromArray(this.getMembersWithComments()) : setAccessor.getChildIndex();
+        const index = setAccessor == null ? getEndMemberIndex(this) : setAccessor.getChildIndex();
         result.push(this.insertGetAccessor(index, structure));
       }
       return result;
@@ -651,19 +642,18 @@ export function TypeElementMemberedNode<T extends Constructor<TypeElementMembere
     }
 
     getGetAccessor(nameOrFindFunction: string | ((member: GetAccessorDeclaration) => boolean)): GetAccessorDeclaration | undefined {
-      return getNodeByNameOrFindFunction(this.getGetAccessors(), nameOrFindFunction);
+      return findNamedMemberByKind(this, SyntaxKind.GetAccessor, nameOrFindFunction);
     }
 
     getGetAccessorOrThrow(nameOrFindFunction: string | ((member: GetAccessorDeclaration) => boolean)): GetAccessorDeclaration {
-      return errors.throwIfNullOrUndefined(
-        this.getGetAccessor(nameOrFindFunction),
-        () => getNotFoundErrorMessageForNameOrFindFunction("interface get accessor", nameOrFindFunction),
-      );
+      const accessor = this.getGetAccessor(nameOrFindFunction);
+      if (accessor != null)
+        return accessor;
+      throw new errors.InvalidOperationError(getNotFoundErrorMessageForNameOrFindFunction("interface get accessor", nameOrFindFunction));
     }
 
-    getGetAccessors() {
-      return this.compilerNode.members.filter(m => m.kind === SyntaxKind.GetAccessor)
-        .map(m => this._getNodeFromCompilerNode(m as ts.GetAccessorDeclaration));
+    getGetAccessors(): GetAccessorDeclaration[] {
+      return getMembersByKind(this, SyntaxKind.GetAccessor);
     }
 
     addSetAccessor(structure: OptionalKind<SetAccessorDeclarationStructure>): SetAccessorDeclaration {
@@ -674,7 +664,7 @@ export function TypeElementMemberedNode<T extends Constructor<TypeElementMembere
       const result = [];
       for (const structure of structures) {
         const getAccessor = this.getGetAccessor(structure.name);
-        const index = getAccessor == null ? getEndIndexFromArray(this.getMembersWithComments()) : getAccessor.getChildIndex() + 1;
+        const index = getAccessor == null ? getEndMemberIndex(this) : getAccessor.getChildIndex() + 1;
         result.push(this.insertSetAccessor(index, structure));
       }
       return result;
@@ -699,29 +689,39 @@ export function TypeElementMemberedNode<T extends Constructor<TypeElementMembere
     }
 
     getSetAccessor(nameOrFindFunction: string | ((member: SetAccessorDeclaration) => boolean)): SetAccessorDeclaration | undefined {
-      return getNodeByNameOrFindFunction(this.getSetAccessors(), nameOrFindFunction);
+      return findNamedMemberByKind(this, SyntaxKind.SetAccessor, nameOrFindFunction);
     }
 
     getSetAccessorOrThrow(nameOrFindFunction: string | ((member: SetAccessorDeclaration) => boolean)): SetAccessorDeclaration {
-      return errors.throwIfNullOrUndefined(
-        this.getSetAccessor(nameOrFindFunction),
-        () => getNotFoundErrorMessageForNameOrFindFunction("interface set accessor", nameOrFindFunction),
-      );
+      const accessor = this.getSetAccessor(nameOrFindFunction);
+      if (accessor != null)
+        return accessor;
+      throw new errors.InvalidOperationError(getNotFoundErrorMessageForNameOrFindFunction("interface set accessor", nameOrFindFunction));
     }
 
-    getSetAccessors() {
-      return this.compilerNode.members.filter(m => m.kind === SyntaxKind.SetAccessor)
-        .map(m => this._getNodeFromCompilerNode(m as ts.SetAccessorDeclaration));
+    getSetAccessors(): SetAccessorDeclaration[] {
+      return getMembersByKind(this, SyntaxKind.SetAccessor);
     }
 
-    getMembers() {
-      return this.compilerNode.members.map(m => this._getNodeFromCompilerNode(m)) as TypeElementTypes[];
+    getMembers(): TypeElementTypes[] {
+      const members = this.compilerNode.members;
+      if (members.length === 0)
+        return [];
+      const result = new Array<TypeElementTypes>(members.length);
+      for (let i = 0; i < members.length; i++)
+        result[i] = this._getNodeFromCompilerNode(members[i]) as TypeElementTypes;
+      return result;
     }
 
-    getMembersWithComments() {
+    getMembersWithComments(): (TypeElementTypes | CommentTypeElement)[] {
       const compilerNode = this.compilerNode as (ts.InterfaceDeclaration | ts.TypeLiteralNode);
-      return ExtendedParser.getContainerArray(compilerNode, this._sourceFile.compilerNode)
-        .map(m => this._getNodeFromCompilerNode(m)) as (TypeElementTypes | CommentTypeElement)[];
+      const members = ExtendedParser.getContainerArray(compilerNode, this._sourceFile.compilerNode);
+      if (members.length === 0)
+        return [];
+      const result = new Array<TypeElementTypes | CommentTypeElement>(members.length);
+      for (let i = 0; i < members.length; i++)
+        result[i] = this._getNodeFromCompilerNode(members[i]) as TypeElementTypes | CommentTypeElement;
+      return result;
     }
 
     set(structure: Partial<TypeElementMemberedNodeStructure>) {
@@ -760,17 +760,112 @@ export function TypeElementMemberedNode<T extends Constructor<TypeElementMembere
     }
 
     getStructure() {
+      const callSignatures: CallSignatureDeclarationStructure[] = [];
+      const constructSignatures: ConstructSignatureDeclarationStructure[] = [];
+      const getAccessors: GetAccessorDeclarationStructure[] = [];
+      const indexSignatures: IndexSignatureDeclarationStructure[] = [];
+      const methods: MethodSignatureStructure[] = [];
+      const properties: PropertySignatureStructure[] = [];
+      const setAccessors: SetAccessorDeclarationStructure[] = [];
+
+      const members = this.compilerNode.members;
+      for (let i = 0; i < members.length; i++) {
+        const member = members[i];
+        switch (member.kind) {
+          case SyntaxKind.CallSignature:
+            callSignatures.push(this._getNodeFromCompilerNode(member as ts.CallSignatureDeclaration).getStructure());
+            break;
+          case SyntaxKind.ConstructSignature:
+            constructSignatures.push(this._getNodeFromCompilerNode(member as ts.ConstructSignatureDeclaration).getStructure());
+            break;
+          case SyntaxKind.GetAccessor:
+            getAccessors.push(this._getNodeFromCompilerNode(member as ts.GetAccessorDeclaration).getStructure());
+            break;
+          case SyntaxKind.IndexSignature:
+            indexSignatures.push(this._getNodeFromCompilerNode(member as ts.IndexSignatureDeclaration).getStructure());
+            break;
+          case SyntaxKind.MethodSignature:
+            methods.push(this._getNodeFromCompilerNode(member as ts.MethodSignature).getStructure());
+            break;
+          case SyntaxKind.PropertySignature:
+            properties.push(this._getNodeFromCompilerNode(member as ts.PropertySignature).getStructure());
+            break;
+          case SyntaxKind.SetAccessor:
+            setAccessors.push(this._getNodeFromCompilerNode(member as ts.SetAccessorDeclaration).getStructure());
+            break;
+        }
+      }
+
       return callBaseGetStructure<TypeElementMemberedNodeStructure>(Base.prototype, this, {
-        callSignatures: this.getCallSignatures().map(node => node.getStructure()),
-        constructSignatures: this.getConstructSignatures().map(node => node.getStructure()),
-        getAccessors: this.getGetAccessors().map(node => node.getStructure()),
-        indexSignatures: this.getIndexSignatures().map(node => node.getStructure()),
-        methods: this.getMethods().map(node => node.getStructure()),
-        properties: this.getProperties().map(node => node.getStructure()),
-        setAccessors: this.getSetAccessors().map(node => node.getStructure()),
+        callSignatures,
+        constructSignatures,
+        getAccessors,
+        indexSignatures,
+        methods,
+        properties,
+        setAccessors,
       });
     }
   };
+}
+
+function getEndMemberIndex(node: TypeElementMemberedNodeExtensionType) {
+  const compilerNode = node.compilerNode as (ts.InterfaceDeclaration | ts.TypeLiteralNode);
+  return ExtendedParser.getContainerArray(compilerNode, node._sourceFile.compilerNode).length;
+}
+
+function getMembersByKind<TNode extends Node>(node: TypeElementMemberedNodeExtensionType, kind: SyntaxKind): TNode[] {
+  const members = node.compilerNode.members;
+  if (members.length === 0)
+    return [];
+  const result: TNode[] = [];
+  for (let i = 0; i < members.length; i++) {
+    if (members[i].kind === kind)
+      result.push(node._getNodeFromCompilerNode(members[i]) as unknown as TNode);
+  }
+  return result;
+}
+
+function findMemberByKind<TNode extends Node>(
+  node: TypeElementMemberedNodeExtensionType,
+  kind: SyntaxKind,
+  findFunction: (member: TNode) => boolean,
+): TNode | undefined {
+  const members = node.compilerNode.members;
+  for (let i = 0; i < members.length; i++) {
+    if (members[i].kind !== kind)
+      continue;
+    const wrapped = node._getNodeFromCompilerNode(members[i]) as unknown as TNode;
+    if (findFunction(wrapped))
+      return wrapped;
+  }
+  return undefined;
+}
+
+function findNamedMemberByKind<TNode extends Node>(
+  node: TypeElementMemberedNodeExtensionType,
+  kind: SyntaxKind,
+  nameOrFindFunction: string | ((member: TNode) => boolean),
+): TNode | undefined {
+  const members = node.compilerNode.members;
+  if (typeof nameOrFindFunction === "string") {
+    const sourceFile = node._sourceFile.compilerNode;
+    for (let i = 0; i < members.length; i++) {
+      const member = members[i];
+      if (member.kind !== kind)
+        continue;
+      const nameNode = (member as { name?: ts.PropertyName }).name;
+      if (
+        nameNode != null
+        && (ts.isIdentifier(nameNode) || ts.isPrivateIdentifier(nameNode) ? nameNode.text : nameNode.getText(sourceFile)) === nameOrFindFunction
+      ) {
+        return node._getNodeFromCompilerNode(member) as unknown as TNode;
+      }
+    }
+    return undefined;
+  }
+
+  return findMemberByKind(node, kind, nameOrFindFunction);
 }
 
 function insertChildren<TNode extends Node, TStructure extends Structure>(opts: {

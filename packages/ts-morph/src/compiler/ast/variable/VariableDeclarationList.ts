@@ -93,7 +93,7 @@ export class VariableDeclarationList extends VariableDeclarationListBase<ts.Vari
    * @param structures - Structures representing the variable declarations to add.
    */
   addDeclarations(structures: ReadonlyArray<OptionalKind<VariableDeclarationStructure>>) {
-    return this.insertDeclarations(this.getDeclarations().length, structures);
+    return this.insertDeclarations(this.compilerNode.declarations.length, structures);
   }
 
   /**

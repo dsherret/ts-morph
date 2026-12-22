@@ -45,15 +45,15 @@ export class StatementStructurePrinter extends Printer<StatementStructuresArrayI
     switch (statement.kind) {
       case StructureKind.Function:
         if (!this.#options.isAmbient)
-          ensureBlankLine();
+          ensureBlankLine(writer);
         this.#factory.forFunctionDeclaration(this.#options).printText(writer, statement);
         break;
       case StructureKind.Class:
-        ensureBlankLine();
+        ensureBlankLine(writer);
         this.#factory.forClassDeclaration(this.#options).printText(writer, statement);
         break;
       case StructureKind.Interface:
-        ensureBlankLine();
+        ensureBlankLine(writer);
         this.#factory.forInterfaceDeclaration().printText(writer, statement);
         break;
       case StructureKind.TypeAlias:
@@ -69,11 +69,11 @@ export class StatementStructurePrinter extends Printer<StatementStructuresArrayI
         this.#factory.forImportEqualsDeclaration().printText(writer, statement);
         break;
       case StructureKind.Module:
-        ensureBlankLine();
+        ensureBlankLine(writer);
         this.#factory.forModuleDeclaration(this.#options).printText(writer, statement);
         break;
       case StructureKind.Enum:
-        ensureBlankLine();
+        ensureBlankLine(writer);
         this.#factory.forEnumDeclaration().printText(writer, statement);
         break;
       case StructureKind.ExportDeclaration:
@@ -85,10 +85,10 @@ export class StatementStructurePrinter extends Printer<StatementStructuresArrayI
       default:
         errors.throwNotImplementedForNeverValueError(statement);
     }
-
-    function ensureBlankLine() {
-      if (!writer.isAtStartOfFirstLineOfBlock())
-        writer.blankLineIfLastNot();
-    }
   }
+}
+
+function ensureBlankLine(writer: CodeBlockWriter) {
+  if (!writer.isAtStartOfFirstLineOfBlock())
+    writer.blankLineIfLastNot();
 }

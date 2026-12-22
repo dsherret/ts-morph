@@ -15,10 +15,7 @@ export class ModuleUtils {
    * An arbitrary extension declaration file (ex. `styles.d.css.ts`) becomes the file it describes (ex. `styles.css`).
    */
   static removeFileExtension(path: string) {
-    return path.replace(
-      /\.d\.([^/.]+)\.ts$|\.d\.[cm]?ts$|\.[^/.]+$/i,
-      (_match, arbitraryExtension: string | undefined) => arbitraryExtension == null ? "" : "." + arbitraryExtension,
-    );
+    return path.replace(removeFileExtensionRegex, replaceFileExtension);
   }
 
   /**
@@ -27,16 +24,16 @@ export class ModuleUtils {
    */
   static getModuleFileExtension(filePath: StandardizedFilePath) {
     const baseName = FileUtils.getBaseName(filePath);
-    const match = /\.d\.[^/.]+\.[cm]?ts$|\.d\.[cm]?ts$|\.[^/.]+$/i.exec(baseName);
+    const match = moduleFileExtensionRegex.exec(baseName);
     return match != null && match.index > 0 ? match[0].toLowerCase() : "";
   }
 
   /** Gets the extension a module specifier should use to import the file or undefined when it's not a known module extension. */
   static getModuleSpecifierExtension(filePath: string, compilerOptions: CompilerOptions) {
     // the specifier for an arbitrary extension declaration file already ends with the extension it describes
-    if (/\.d\.[^/.]+\.ts$/i.test(filePath))
+    if (arbitraryExtensionDeclRegex.test(filePath))
       return undefined;
-    const extension = /\.d\.[cm]?ts$|\.[^/.]+$/i.exec(filePath)?.[0].toLowerCase();
+    const extension = moduleSpecifierExtensionRegex.exec(filePath)?.[0].toLowerCase();
     switch (extension) {
       case ".ts":
       case ".d.ts":
@@ -93,4 +90,13 @@ export class ModuleUtils {
       return { options: undefined, message: optionsOrMessage };
     return { options: optionsOrMessage, message };
   }
+}
+
+const removeFileExtensionRegex = /\.d\.([^/.]+)\.ts$|\.d\.[cm]?ts$|\.[^/.]+$/i;
+const moduleFileExtensionRegex = /\.d\.[^/.]+\.[cm]?ts$|\.d\.[cm]?ts$|\.[^/.]+$/i;
+const arbitraryExtensionDeclRegex = /\.d\.[^/.]+\.ts$/i;
+const moduleSpecifierExtensionRegex = /\.d\.[cm]?ts$|\.[^/.]+$/i;
+
+function replaceFileExtension(_match: string, arbitraryExtension: string | undefined) {
+  return arbitraryExtension == null ? "" : "." + arbitraryExtension;
 }

@@ -1,7 +1,6 @@
 import { errors, ts } from "@ts-morph/common";
 import { WriterFunction } from "../../../types";
 import { JSDocableNode } from "../base";
-import { Node } from "../common";
 import { ExpressionedNode } from "../expression";
 import { addElseIfStatement, removeIfStatementBlock, setIfElseStatement, setIfThenStatement } from "./helpers/ifStatementHelpers";
 import { Statement } from "./Statement";
@@ -34,8 +33,8 @@ export class IfStatement extends IfStatementBase<ts.IfStatement> {
    * Gets whether this if statement is an else-if clause of a parent if statement.
    */
   isElseIf(): boolean {
-    const parent = this.getParent();
-    return Node.isIfStatement(parent) && parent.compilerNode.elseStatement === this.compilerNode;
+    const parent = this.compilerNode.parent;
+    return parent != null && ts.isIfStatement(parent) && parent.elseStatement === this.compilerNode;
   }
 
   /**
@@ -43,10 +42,10 @@ export class IfStatement extends IfStatementBase<ts.IfStatement> {
    */
   getElseIfStatements(): IfStatement[] {
     const result: IfStatement[] = [];
-    let current = this.getElseStatement();
-    while (Node.isIfStatement(current)) {
-      result.push(current);
-      current = current.getElseStatement();
+    let current = this.compilerNode.elseStatement;
+    while (current != null && ts.isIfStatement(current)) {
+      result.push(this._getNodeFromCompilerNode(current));
+      current = current.elseStatement;
     }
     return result;
   }

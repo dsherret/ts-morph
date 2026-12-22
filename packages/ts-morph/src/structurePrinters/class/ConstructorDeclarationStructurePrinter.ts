@@ -29,34 +29,27 @@ export class ConstructorDeclarationStructurePrinter extends NodePrinter<Optional
   }
 
   protected printTextInternal(writer: CodeBlockWriter, structure: OptionalKind<ConstructorDeclarationStructure>) {
-    this.#printOverloads(writer, getOverloadStructures());
+    const overloads = structure.overloads;
+    if (overloads != null && overloads.length > 0) {
+      // all the overloads need to have the same scope as the implementation
+      const defaults = { scope: structure.scope };
+      for (let i = 0; i < overloads.length; i++) {
+        this.printOverload(writer, withStructureDefaults(overloads[i], defaults));
+        writer.newLine();
+      }
+    }
     this.#printHeader(writer, structure);
     if (this.#options.isAmbient)
       writer.write(";");
     else {
-      writer.space().inlineBlock(() => {
-        this.factory.forStatementedNode(this.#options).printText(writer, structure);
-      });
-    }
-
-    function getOverloadStructures() {
-      // all the overloads need to have the same scope as the implementation
-      const overloads = structure.overloads;
-      if (overloads == null || overloads.length === 0)
-        return;
-
-      const defaults = { scope: structure.scope };
-      return overloads.map(overload => withStructureDefaults(overload, defaults));
-    }
-  }
-
-  #printOverloads(writer: CodeBlockWriter, structures: ReadonlyArray<OptionalKind<ConstructorDeclarationOverloadStructure>> | undefined) {
-    if (structures == null || structures.length === 0)
-      return;
-
-    for (const structure of structures) {
-      this.printOverload(writer, structure);
-      writer.newLine();
+      const statements = structure.statements;
+      if (statements == null || (Array.isArray(statements) && statements.length === 0))
+        writer.space().inlineBlock();
+      else {
+        writer.space().inlineBlock(() => {
+          this.factory.forStatementedNode(this.#options).printText(writer, structure);
+        });
+      }
     }
   }
 
@@ -68,10 +61,12 @@ export class ConstructorDeclarationStructurePrinter extends NodePrinter<Optional
   }
 
   #printHeader(writer: CodeBlockWriter, structure: OptionalKind<ConstructorDeclarationStructure | ConstructorDeclarationOverloadStructure>) {
-    this.factory.forJSDoc().printDocs(writer, structure.docs);
+    if (structure.docs != null && structure.docs.length > 0)
+      this.factory.forJSDoc().printDocs(writer, structure.docs);
     this.factory.forModifierableNode().printText(writer, structure);
     writer.write("constructor");
-    this.factory.forTypeParameterDeclaration().printTextsWithBrackets(writer, structure.typeParameters);
+    if (structure.typeParameters != null && structure.typeParameters.length > 0)
+      this.factory.forTypeParameterDeclaration().printTextsWithBrackets(writer, structure.typeParameters);
     this.factory.forParameterDeclaration().printTextsWithParenthesis(writer, structure.parameters);
   }
 }

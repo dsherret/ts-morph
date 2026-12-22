@@ -1,6 +1,10 @@
 import { ts } from "@ts-morph/common";
 const scanner = ts.createScanner(true);
 const triviaScanner = ts.createScanner(false);
+// A stack to track nested template literals and their inner brace expressions
+// otherwise, the scanner will interpret text in template literals as actual tokens,
+// e.g. the /* in `${p}/*` will be interpreted as a comment, not inside the template literal
+const templateStack: ts.SyntaxKind[] = [];
 
 /**
  * Appends a comma to the text taking into account the various language aspects.
@@ -27,11 +31,6 @@ export function getAppendCommaPos(text: string) {
     if (token === ts.SyntaxKind.EndOfFile)
       return -1;
 
-    // A stack to track nested template literals and their inner brace expressions
-    // otherwise, the scanner will interpret text in template literals as actual tokens,
-    // e.g. the /* in `${p}/*` will be interpreted as a comment, not inside the template literal
-    const templateStack: ts.SyntaxKind[] = [];
-
     while (token !== ts.SyntaxKind.EndOfFile) {
       switch (token) {
         case ts.SyntaxKind.TemplateHead:
@@ -43,7 +42,7 @@ export function getAppendCommaPos(text: string) {
           break;
         case ts.SyntaxKind.CloseBraceToken: {
           if (templateStack.length > 0) {
-            const lastTemplateStackToken = templateStack.at(-1);
+            const lastTemplateStackToken = templateStack[templateStack.length - 1];
             if (lastTemplateStackToken === ts.SyntaxKind.TemplateHead) {
               // Re-scan the template token to skip the inner text
               token = scanner.reScanTemplateToken(false);
@@ -66,6 +65,7 @@ export function getAppendCommaPos(text: string) {
     // ensure the scanner doesn't hold onto the text so the string
     // gets garbage collected
     scanner.setText(undefined);
+    templateStack.length = 0;
   }
 }
 
@@ -93,7 +93,6 @@ export function endsWithSingleLineComment(text: string) {
   try {
     let token = triviaScanner.scan();
     let lastToken = token;
-    const templateStack: ts.SyntaxKind[] = [];
 
     while (token !== ts.SyntaxKind.EndOfFile) {
       switch (token) {
@@ -106,7 +105,7 @@ export function endsWithSingleLineComment(text: string) {
           break;
         case ts.SyntaxKind.CloseBraceToken: {
           if (templateStack.length > 0) {
-            const lastTemplateStackToken = templateStack.at(-1);
+            const lastTemplateStackToken = templateStack[templateStack.length - 1];
             if (lastTemplateStackToken === ts.SyntaxKind.TemplateHead) {
               token = triviaScanner.reScanTemplateToken(false);
               if (token === ts.SyntaxKind.TemplateTail)
@@ -125,5 +124,6 @@ export function endsWithSingleLineComment(text: string) {
     return lastToken === ts.SyntaxKind.SingleLineCommentTrivia;
   } finally {
     triviaScanner.setText(undefined);
+    templateStack.length = 0;
   }
 }

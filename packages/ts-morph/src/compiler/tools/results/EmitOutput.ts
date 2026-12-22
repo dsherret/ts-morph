@@ -1,5 +1,6 @@
-import { Memoize, ts } from "@ts-morph/common";
+import { ts } from "@ts-morph/common";
 import { ProjectContext } from "../../../ProjectContext";
+import { Diagnostic } from "./Diagnostic";
 import { OutputFile } from "./OutputFile";
 
 /**
@@ -10,6 +11,10 @@ export class EmitOutput {
   readonly #context: ProjectContext;
   /** @internal */
   readonly #compilerObject: ts.EmitOutput;
+  /** @internal */
+  #diagnostics: Diagnostic[] | undefined;
+  /** @internal */
+  #outputFiles: OutputFile[] | undefined;
 
   /**
    * @private
@@ -27,9 +32,16 @@ export class EmitOutput {
   }
 
   /** Gets the diagnostics. */
-  @Memoize
   getDiagnostics() {
-    return this.compilerObject.diagnostics.map(d => this.#context.compilerFactory.getDiagnostic(d));
+    if (this.#diagnostics == null) {
+      const diagnostics = this.compilerObject.diagnostics;
+      const result = new Array<Diagnostic>(diagnostics.length);
+      const { compilerFactory } = this.#context;
+      for (let i = 0; i < diagnostics.length; i++)
+        result[i] = compilerFactory.getDiagnostic(diagnostics[i]);
+      this.#diagnostics = result;
+    }
+    return this.#diagnostics;
   }
 
   /**
@@ -42,9 +54,14 @@ export class EmitOutput {
   /**
    * Gets the output files.
    */
-  @Memoize
   getOutputFiles() {
-    // tsgo keys output files by their path rather than storing it on the file.
-    return [...this.compilerObject.outputFiles].map(([filePath, file]) => new OutputFile(this.#context, filePath, file));
+    if (this.#outputFiles == null) {
+      // tsgo keys output files by their path rather than storing it on the file.
+      const result: OutputFile[] = [];
+      for (const [filePath, file] of this.compilerObject.outputFiles)
+        result.push(new OutputFile(this.#context, filePath, file));
+      this.#outputFiles = result;
+    }
+    return this.#outputFiles;
   }
 }

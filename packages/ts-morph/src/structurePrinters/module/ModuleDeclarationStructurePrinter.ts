@@ -1,11 +1,13 @@
-import { errors, nameof, ObjectUtils, StringUtils } from "@ts-morph/common";
+import { errors, nameof, StringUtils } from "@ts-morph/common";
 import { CodeBlockWriter } from "../../codeBlockWriter";
 import { ModuleDeclarationKind } from "../../compiler";
 import { StructurePrinterFactory } from "../../factories";
 import { ModuleDeclarationStructure, OptionalKind } from "../../structures";
-import { setValueIfUndefined } from "../../utils";
 import { BlankLineFormattingStructuresPrinter } from "../formatting";
 import { NodePrinter } from "../NodePrinter";
+
+const AMBIENT_OPTIONS = { isAmbient: true } as const;
+const NON_AMBIENT_OPTIONS = { isAmbient: false } as const;
 
 export class ModuleDeclarationStructurePrinter extends NodePrinter<OptionalKind<ModuleDeclarationStructure>> {
   readonly #options: { isAmbient: boolean };
@@ -21,44 +23,44 @@ export class ModuleDeclarationStructurePrinter extends NodePrinter<OptionalKind<
   }
 
   protected printTextInternal(writer: CodeBlockWriter, structure: OptionalKind<ModuleDeclarationStructure>) {
-    structure = this.#validateAndGetStructure(structure);
+    const isQuoted = StringUtils.isQuoted(structure.name.trim());
+    if (isQuoted && structure.declarationKind === ModuleDeclarationKind.Namespace) {
+      throw new errors.InvalidOperationError(
+        `Cannot print a namespace with quotes for namespace with name ${structure.name}. `
+          + `Use ModuleDeclarationKind.Module instead.`,
+      );
+    }
 
-    this.factory.forJSDoc().printDocs(writer, structure.docs);
-    this.factory.forModifierableNode().printText(writer, structure);
-    if (structure.declarationKind == null || structure.declarationKind !== ModuleDeclarationKind.Global)
-      writer.write(`${structure.declarationKind || "namespace"} ${structure.name}`);
+    const hasDeclareKeyword = isQuoted ? (structure.hasDeclareKeyword ?? true) : structure.hasDeclareKeyword;
+    const declarationKind = isQuoted ? (structure.declarationKind ?? ModuleDeclarationKind.Module) : structure.declarationKind;
+
+    if (structure.docs != null && structure.docs.length > 0)
+      this.factory.forJSDoc().printDocs(writer, structure.docs);
+    this.factory.forModifierableNode().printText(
+      writer,
+      hasDeclareKeyword === structure.hasDeclareKeyword ? structure : { ...structure, hasDeclareKeyword },
+    );
+    if (declarationKind == null || declarationKind !== ModuleDeclarationKind.Global)
+      writer.write(`${declarationKind || "namespace"} ${structure.name}`);
     else
       writer.write("global");
 
     if (
-      structure.hasDeclareKeyword && StringUtils.isQuoted(structure.name.trim())
+      hasDeclareKeyword && isQuoted
       && structure.hasOwnProperty(nameof(structure, "statements")) && structure.statements == null
     ) {
       writer.write(";");
     } else {
       writer.write(" ");
-      writer.inlineBlock(() => {
-        this.factory.forStatementedNode({
-          isAmbient: structure.hasDeclareKeyword || this.#options.isAmbient,
-        }).printText(writer, structure);
-      });
-    }
-  }
-
-  #validateAndGetStructure(structure: OptionalKind<ModuleDeclarationStructure>) {
-    if (StringUtils.isQuoted(structure.name.trim())) {
-      if (structure.declarationKind === ModuleDeclarationKind.Namespace) {
-        throw new errors.InvalidOperationError(
-          `Cannot print a namespace with quotes for namespace with name ${structure.name}. `
-            + `Use ModuleDeclarationKind.Module instead.`,
-        );
+      const statements = structure.statements;
+      if (statements == null || (Array.isArray(statements) && statements.length === 0))
+        writer.inlineBlock();
+      else {
+        const statementedNodeOptions = (hasDeclareKeyword || this.#options.isAmbient) ? AMBIENT_OPTIONS : NON_AMBIENT_OPTIONS;
+        writer.inlineBlock(() => {
+          this.factory.forStatementedNode(statementedNodeOptions).printText(writer, structure);
+        });
       }
-
-      structure = ObjectUtils.clone(structure);
-      setValueIfUndefined(structure, "hasDeclareKeyword", true);
-      setValueIfUndefined(structure, "declarationKind", ModuleDeclarationKind.Module);
     }
-
-    return structure;
   }
 }

@@ -1,5 +1,6 @@
 import { errors, ts } from "@ts-morph/common";
 import { getNotFoundErrorMessageForNameOrFindFunction } from "../../../utils";
+import { compilerNodeTextEquals } from "../name/helpers/compilerNodeNameHelpers";
 import type { JSDocParameterTag } from "./JSDocParameterTag";
 import type { JSDocPropertyTag } from "./JSDocPropertyTag";
 import { JSDocType } from "./JSDocType";
@@ -26,13 +27,25 @@ export class JSDocTypeLiteral extends JSDocType<ts.JSDocTypeLiteral> {
   /** @internal */
   getPropertyTag(nameOrFindFunction: string | ((tag: JSDocPropertyTag | JSDocParameterTag) => boolean)): JSDocPropertyTag | JSDocParameterTag | undefined;
   getPropertyTag(nameOrFindFunction: string | ((tag: JSDocPropertyTag | JSDocParameterTag) => boolean)): JSDocPropertyTag | JSDocParameterTag | undefined {
-    const propertyTags = this.getPropertyTags();
-    if (propertyTags == null)
+    const propertyTags = this.compilerNode.jsdocPropertyTags;
+    if (propertyTags == null || propertyTags.length === 0)
       return undefined;
-    const findFunction = typeof nameOrFindFunction === "string"
-      ? (tag: JSDocPropertyTag | JSDocParameterTag) => tag.getName() === nameOrFindFunction
-      : nameOrFindFunction;
-    return propertyTags.find(findFunction);
+
+    if (typeof nameOrFindFunction === "string") {
+      const sourceFile = this._sourceFile.compilerNode;
+      for (let i = 0; i < propertyTags.length; i++) {
+        if (compilerNodeTextEquals((propertyTags[i] as ts.JSDocPropertyLikeTag).name, nameOrFindFunction, sourceFile))
+          return this._getNodeFromCompilerNode(propertyTags[i] as ts.JSDocPropertyTag | ts.JSDocParameterTag);
+      }
+      return undefined;
+    }
+
+    for (let i = 0; i < propertyTags.length; i++) {
+      const tag = this._getNodeFromCompilerNode(propertyTags[i] as ts.JSDocPropertyTag | ts.JSDocParameterTag);
+      if (nameOrFindFunction(tag))
+        return tag;
+    }
+    return undefined;
   }
 
   /**

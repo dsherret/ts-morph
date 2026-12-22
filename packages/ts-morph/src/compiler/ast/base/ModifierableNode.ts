@@ -72,21 +72,32 @@ export interface ModifierableNode {
 export function ModifierableNode<T extends Constructor<ModifierableNodeExtensionType>>(Base: T): Constructor<ModifierableNode> & T {
   return class extends Base implements ModifierableNode {
     getModifiers() {
-      return this.getCompilerModifiers().map(m => this._getNodeFromCompilerNode(m)) as Node<ts.Modifier>[];
+      const modifiers = getCompilerModifiers(this.compilerNode);
+      if (modifiers == null || modifiers.length === 0)
+        return [];
+      const result = new Array<Node<ts.Modifier>>(modifiers.length);
+      for (let i = 0; i < modifiers.length; i++)
+        result[i] = this._getNodeFromCompilerNode(modifiers[i]) as Node<ts.Modifier>;
+      return result;
     }
 
-    getFirstModifierByKindOrThrow<TKind extends SyntaxKind>(kind: TKind, message?: string | (() => string)) {
-      return errors.throwIfNullOrUndefined(
-        this.getFirstModifierByKind(kind),
-        message ?? (() => `Expected a modifier of syntax kind: ${getSyntaxKindName(kind)}`),
+    getFirstModifierByKindOrThrow<TKind extends SyntaxKind>(kind: TKind, message?: string | (() => string)): KindToNodeMappings[TKind] {
+      const modifier = this.getFirstModifierByKind(kind);
+      if (modifier != null)
+        return modifier;
+      throw new errors.InvalidOperationError(
+        typeof message === "function" ? message() : (message ?? `Expected a modifier of syntax kind: ${getSyntaxKindName(kind)}`),
         this,
       );
     }
 
     getFirstModifierByKind<TKind extends SyntaxKind>(kind: TKind): KindToNodeMappings[TKind] | undefined {
-      for (const modifier of this.getCompilerModifiers()) {
-        if (modifier.kind === kind)
-          return this._getNodeFromCompilerNode(modifier) as KindToNodeMappings[TKind];
+      const modifiers = getCompilerModifiers(this.compilerNode);
+      if (modifiers != null) {
+        for (let i = 0; i < modifiers.length; i++) {
+          if (modifiers[i].kind === kind)
+            return this._getNodeFromCompilerNode(modifiers[i]) as KindToNodeMappings[TKind];
+        }
       }
 
       return undefined;
@@ -95,10 +106,32 @@ export function ModifierableNode<T extends Constructor<ModifierableNodeExtension
     hasModifier(kind: SyntaxKind): boolean;
     hasModifier(text: ModifierTexts): boolean;
     hasModifier(textOrKind: ModifierTexts | SyntaxKind) {
-      if (typeof textOrKind === "string")
-        return this.getModifiers().some(m => m.getText() === textOrKind);
-      else
-        return this.getCompilerModifiers().some(m => m.kind === textOrKind);
+      const modifiers = getCompilerModifiers(this.compilerNode);
+      if (modifiers == null || modifiers.length === 0)
+        return false;
+
+      if (typeof textOrKind === "string") {
+        const kind = getModifierSyntaxKindFromText(textOrKind);
+        if (kind != null) {
+          for (let i = 0; i < modifiers.length; i++) {
+            if (modifiers[i].kind === kind)
+              return true;
+          }
+          return false;
+        }
+        const sourceFile = this._sourceFile.compilerNode;
+        for (let i = 0; i < modifiers.length; i++) {
+          if (modifiers[i].getText(sourceFile) === textOrKind)
+            return true;
+        }
+        return false;
+      }
+
+      for (let i = 0; i < modifiers.length; i++) {
+        if (modifiers[i].kind === textOrKind)
+          return true;
+      }
+      return false;
     }
 
     toggleModifier(text: ModifierTexts, value?: boolean) {
@@ -114,19 +147,29 @@ export function ModifierableNode<T extends Constructor<ModifierableNodeExtension
     }
 
     addModifier(text: ModifierTexts): Node<ts.Modifier> {
-      const rawModifiers = this.getModifiers();
-      const modifiers = this.getModifiers().filter(m => m.getKind() !== SyntaxKind.Decorator);
-      const existingModifier = modifiers.find(m => m.getText() === text);
-      if (existingModifier != null)
-        return existingModifier;
+      const rawCompilerModifiers = getCompilerModifiers(this.compilerNode);
+      const targetKind = getModifierSyntaxKindFromText(text);
+      const sourceFile = this._sourceFile.compilerNode;
+      const compilerModifiers: ts.ModifierLike[] = [];
+
+      if (rawCompilerModifiers != null) {
+        for (let i = 0; i < rawCompilerModifiers.length; i++) {
+          const modifier = rawCompilerModifiers[i];
+          if (modifier.kind === SyntaxKind.Decorator)
+            continue;
+          if (targetKind != null ? modifier.kind === targetKind : modifier.getText(sourceFile) === text)
+            return this._getNodeFromCompilerNode(modifier) as Node<ts.Modifier>;
+          compilerModifiers.push(modifier);
+        }
+      }
 
       // get insert position
-      const insertPos = getInsertPos(this);
+      const insertPos = getInsertPos(this, compilerModifiers, sourceFile);
 
       // insert setup
       let startPos: number;
       let newText: string;
-      const isFirstModifier = modifiers.length === 0 || insertPos === modifiers[0].getStart();
+      const isFirstModifier = compilerModifiers.length === 0 || insertPos === compilerModifiers[0].getStart(sourceFile);
       if (isFirstModifier) {
         newText = text + " ";
         startPos = insertPos;
@@ -136,22 +179,33 @@ export function ModifierableNode<T extends Constructor<ModifierableNodeExtension
       }
 
       // insert
+      const hasRawModifiers = rawCompilerModifiers != null && rawCompilerModifiers.length > 0;
       insertIntoParentTextRange({
-        parent: rawModifiers.length === 0 ? this : rawModifiers[0].getParentSyntaxListOrThrow(),
+        parent: !hasRawModifiers ? this : this._getNodeFromCompilerNode(rawCompilerModifiers[0]).getParentSyntaxListOrThrow(),
         insertPos,
         newText,
       });
 
-      return this.getModifiers().find(m => m.getStart() === startPos) as Node<ts.Modifier>;
+      const updatedModifiers = getCompilerModifiers(this.compilerNode);
+      const updatedSourceFile = this._sourceFile.compilerNode;
+      if (updatedModifiers != null) {
+        for (let i = 0; i < updatedModifiers.length; i++) {
+          if (updatedModifiers[i].getStart(updatedSourceFile) === startPos)
+            return this._getNodeFromCompilerNode(updatedModifiers[i]) as Node<ts.Modifier>;
+        }
+      }
+      return undefined as any;
 
-      function getInsertPos(node: ModifierableNode & Node) {
+      function getInsertPos(node: ModifierableNode & Node, modifiers: ts.ModifierLike[], sf: ts.SourceFile) {
         let pos = getInitialInsertPos();
-        for (const addAfterText of getAddAfterModifierTexts(text)) {
+        const addAfterTexts = getAddAfterModifierTexts(text);
+        for (let a = 0; a < addAfterTexts.length; a++) {
+          const addAfterKind = getModifierSyntaxKindFromText(addAfterTexts[a]);
           for (let i = 0; i < modifiers.length; i++) {
             const modifier = modifiers[i];
-            if (modifier.getText() === addAfterText) {
-              if (pos < modifier.getEnd())
-                pos = modifier.getEnd();
+            if (addAfterKind != null ? modifier.kind === addAfterKind : modifier.getText(sf) === addAfterTexts[a]) {
+              if (pos < modifier.end)
+                pos = modifier.end;
               break;
             }
           }
@@ -160,14 +214,16 @@ export function ModifierableNode<T extends Constructor<ModifierableNodeExtension
 
         function getInitialInsertPos() {
           if (modifiers.length > 0)
-            return modifiers[0].getStart();
+            return modifiers[0].getStart(sf);
           if (node.getKind() === SyntaxKind.ArrowFunction)
             return node.getStart();
-          for (const child of node._getChildrenIterator()) {
+          const children = node._getCompilerChildren();
+          for (let i = 0; i < children.length; i++) {
+            const child = children[i];
             // skip over any initial syntax lists (ex. decorators) or js docs
-            if (child.getKind() === SyntaxKind.SyntaxList || ts.isJSDocCommentContainingNode(child.compilerNode))
+            if (child.kind === SyntaxKind.SyntaxList || ts.isJSDocCommentContainingNode(child))
               continue;
-            return child.getStart();
+            return child.getStart(sf);
           }
           return node.getStart();
         }
@@ -175,11 +231,33 @@ export function ModifierableNode<T extends Constructor<ModifierableNodeExtension
     }
 
     removeModifier(text: ModifierTexts) {
-      const modifiers = this.getModifiers();
-      const modifier = modifiers.find(m => m.getText() === text);
-      if (modifier == null)
+      const modifiers = getCompilerModifiers(this.compilerNode);
+      if (modifiers == null || modifiers.length === 0)
         return false;
 
+      const targetKind = getModifierSyntaxKindFromText(text);
+      let compilerModifier: ts.ModifierLike | undefined;
+      if (targetKind != null) {
+        for (let i = 0; i < modifiers.length; i++) {
+          if (modifiers[i].kind === targetKind) {
+            compilerModifier = modifiers[i];
+            break;
+          }
+        }
+      } else {
+        const sourceFile = this._sourceFile.compilerNode;
+        for (let i = 0; i < modifiers.length; i++) {
+          if (modifiers[i].getText(sourceFile) === text) {
+            compilerModifier = modifiers[i];
+            break;
+          }
+        }
+      }
+
+      if (compilerModifier == null)
+        return false;
+
+      const modifier = this._getNodeFromCompilerNode(compilerModifier);
       removeChildren({
         children: [modifiers.length === 1 ? modifier.getParentSyntaxListOrThrow() : modifier],
         removeFollowingSpaces: true,
@@ -187,46 +265,91 @@ export function ModifierableNode<T extends Constructor<ModifierableNodeExtension
 
       return true;
     }
-
-    private getCompilerModifiers(): ts.NodeArray<ts.ModifierLike> {
-      return (this.compilerNode as any).modifiers ?? [];
-    }
   };
 }
+
+function getCompilerModifiers(node: ts.Node): ts.NodeArray<ts.ModifierLike> | undefined {
+  return (node as ts.Node & { modifiers?: ts.NodeArray<ts.ModifierLike> }).modifiers;
+}
+
+function getModifierSyntaxKindFromText(text: string): SyntaxKind | undefined {
+  switch (text) {
+    case "export":
+      return SyntaxKind.ExportKeyword;
+    case "default":
+      return SyntaxKind.DefaultKeyword;
+    case "declare":
+      return SyntaxKind.DeclareKeyword;
+    case "abstract":
+      return SyntaxKind.AbstractKeyword;
+    case "public":
+      return SyntaxKind.PublicKeyword;
+    case "protected":
+      return SyntaxKind.ProtectedKeyword;
+    case "private":
+      return SyntaxKind.PrivateKeyword;
+    case "readonly":
+      return SyntaxKind.ReadonlyKeyword;
+    case "static":
+      return SyntaxKind.StaticKeyword;
+    case "async":
+      return SyntaxKind.AsyncKeyword;
+    case "const":
+      return SyntaxKind.ConstKeyword;
+    case "override":
+      return SyntaxKind.OverrideKeyword;
+    case "in":
+      return SyntaxKind.InKeyword;
+    case "out":
+      return SyntaxKind.OutKeyword;
+    case "accessor":
+      return SyntaxKind.AccessorKeyword;
+    default:
+      return undefined;
+  }
+}
+
+const emptyModifierTexts: readonly ModifierTexts[] = [];
+const afterExport: readonly ModifierTexts[] = ["export"];
+const afterExportDefault: readonly ModifierTexts[] = ["export", "default"];
+const afterVisibility: readonly ModifierTexts[] = ["public", "protected", "private"];
+const afterOverride: readonly ModifierTexts[] = ["public", "private", "protected", "static", "abstract"];
+const afterAbstract: readonly ModifierTexts[] = ["export", "default", "declare", "public", "private", "protected", "static"];
+const afterAsyncOrReadonly: readonly ModifierTexts[] = ["export", "default", "declare", "public", "private", "protected", "static", "override", "abstract"];
+const afterOut: readonly ModifierTexts[] = ["const", "in"];
+const afterIn: readonly ModifierTexts[] = ["const"];
+const afterAccessor: readonly ModifierTexts[] = ["public", "private", "protected", "declare", "override", "static", "abstract", "readonly"];
 
 /**
  * @returns The texts the specified text should appear after.
  */
-function getAddAfterModifierTexts(text: ModifierTexts): ModifierTexts[] {
+function getAddAfterModifierTexts(text: ModifierTexts): readonly ModifierTexts[] {
   switch (text) {
     case "export":
-      return [];
     case "public":
     case "protected":
     case "private":
-      return [];
+      return emptyModifierTexts;
     case "default":
-      return ["export"];
     case "const":
-      return ["export"];
+      return afterExport;
     case "declare":
-      return ["export", "default"];
+      return afterExportDefault;
     case "static":
-      return ["public", "protected", "private"];
+      return afterVisibility;
     case "override":
-      return ["public", "private", "protected", "static", "abstract"];
+      return afterOverride;
     case "abstract":
-      return ["export", "default", "declare", "public", "private", "protected", "static"];
+      return afterAbstract;
     case "async":
-      return ["export", "default", "declare", "public", "private", "protected", "static", "override", "abstract"];
     case "readonly":
-      return ["export", "default", "declare", "public", "private", "protected", "static", "override", "abstract"];
+      return afterAsyncOrReadonly;
     case "out":
-      return ["const", "in"];
+      return afterOut;
     case "in":
-      return ["const"];
+      return afterIn;
     case "accessor":
-      return ["public", "private", "protected", "declare", "override", "static", "abstract", "readonly"];
+      return afterAccessor;
     /* istanbul ignore next */
     default:
       errors.throwNotImplementedForNeverValueError(text);

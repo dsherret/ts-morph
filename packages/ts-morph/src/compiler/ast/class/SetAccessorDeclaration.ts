@@ -12,8 +12,8 @@ import {
 } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
-import { Node } from "../common";
 import { FunctionLikeDeclaration } from "../function";
+import { compilerNodeTextEquals, getCompilerNodeText, hasCompilerModifier } from "../name/helpers/compilerNodeNameHelpers";
 import { AbstractableNode } from "./base";
 import { ClassElement } from "./ClassElement";
 import { GetAccessorDeclaration } from "./GetAccessorDeclaration";
@@ -37,14 +37,35 @@ export class SetAccessorDeclaration extends SetAccessorDeclarationBase<ts.SetAcc
    * Gets the corresponding get accessor if one exists.
    */
   getGetAccessor(): GetAccessorDeclaration | undefined {
-    const thisName = this.getName();
-    const isStatic = this.isStatic();
+    const parent = this.compilerNode.parent ?? this.getParentOrThrow().compilerNode;
+    const sourceFile = this._sourceFile.compilerNode;
+    const thisName = getCompilerNodeText(this.compilerNode.name, sourceFile);
+    const isStatic = hasCompilerModifier(this.compilerNode, SyntaxKind.StaticKeyword);
 
-    return this.getParentOrThrow().forEachChild(sibling => {
-      if (Node.isGetAccessorDeclaration(sibling) && sibling.getName() === thisName && sibling.isStatic() === isStatic)
-        return sibling;
+    const siblings: ts.NodeArray<ts.Node> | undefined = (parent as ts.ClassLikeDeclaration).members
+      ?? (parent.kind === SyntaxKind.ObjectLiteralExpression ? (parent as ts.ObjectLiteralExpression).properties : undefined);
+    if (siblings != null) {
+      for (let i = 0; i < siblings.length; i++) {
+        const sibling = siblings[i];
+        if (
+          sibling.kind === SyntaxKind.GetAccessor
+          && hasCompilerModifier(sibling, SyntaxKind.StaticKeyword) === isStatic
+          && compilerNodeTextEquals((sibling as ts.GetAccessorDeclaration).name, thisName, sourceFile)
+        ) {
+          return this._getNodeFromCompilerNode(sibling as ts.GetAccessorDeclaration);
+        }
+      }
       return undefined;
-    });
+    }
+
+    const found = parent.forEachChild(sibling =>
+      sibling.kind === SyntaxKind.GetAccessor
+        && hasCompilerModifier(sibling, SyntaxKind.StaticKeyword) === isStatic
+        && compilerNodeTextEquals((sibling as ts.GetAccessorDeclaration).name, thisName, sourceFile)
+        ? sibling as ts.GetAccessorDeclaration
+        : undefined
+    );
+    return found != null ? this._getNodeFromCompilerNode(found) : undefined;
   }
 
   /**

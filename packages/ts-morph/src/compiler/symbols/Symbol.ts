@@ -1,4 +1,4 @@
-import { ArrayUtils, errors, SymbolFlags, SyntaxKind, ts } from "@ts-morph/common";
+import { errors, SymbolFlags, SyntaxKind, ts } from "@ts-morph/common";
 import { ProjectContext } from "../../ProjectContext";
 import { toSymbolDisplayParts } from "../../utils";
 import { wrapStaleHandleErrors } from "../../utils/compiler/wrapStaleHandleErrors";
@@ -30,8 +30,18 @@ export class Symbol {
     this.#compilerSymbol = symbol;
 
     // wrap these immediately, but do not memoize because the underlying symbol might be mutated
-    this.getValueDeclaration();
-    this.getDeclarations();
+    const { compilerFactory } = context;
+    const valueDeclaration = symbol.valueDeclaration?.resolve();
+    if (valueDeclaration != null)
+      compilerFactory.getNodeFromCompilerNode(valueDeclaration, compilerFactory.getSourceFileForNode(valueDeclaration));
+    const declarations = symbol.declarations;
+    if (declarations != null) {
+      for (let i = 0; i < declarations.length; i++) {
+        const declaration = declarations[i].resolve();
+        if (declaration != null && declaration !== valueDeclaration)
+          compilerFactory.getNodeFromCompilerNode(declaration, compilerFactory.getSourceFileForNode(declaration));
+      }
+    }
   }
 
   /**
@@ -122,9 +132,11 @@ export class Symbol {
    * Gets the value declaration of a symbol or throws if it doesn't exist.
    */
   getValueDeclarationOrThrow(message?: string | (() => string)): Node {
-    return errors.throwIfNullOrUndefined(
-      this.getValueDeclaration(),
-      message ?? (() => `Expected to find the value declaration of symbol '${this.getName()}'.`),
+    const valueDeclaration = this.getValueDeclaration();
+    if (valueDeclaration != null)
+      return valueDeclaration;
+    throw new errors.InvalidOperationError(
+      typeof message === "function" ? message() : message ?? `Expected to find the value declaration of symbol '${this.getName()}'.`,
     );
   }
 
@@ -135,7 +147,8 @@ export class Symbol {
     const declaration = this.compilerSymbol.valueDeclaration?.resolve();
     if (declaration == null)
       return undefined;
-    return this.#context.compilerFactory.getNodeFromCompilerNode(declaration, this.#context.compilerFactory.getSourceFileForNode(declaration));
+    const { compilerFactory } = this.#context;
+    return compilerFactory.getNodeFromCompilerNode(declaration, compilerFactory.getSourceFileForNode(declaration));
   }
 
   /**
@@ -144,12 +157,15 @@ export class Symbol {
   getDeclarations(): Node[] {
     // A handle resolves to undefined when the file it points at has left the
     // program, which is not a declaration this project can hand back.
-    const factory = this.#context.compilerFactory;
+    const handles = this.compilerSymbol.declarations;
+    if (handles == null || handles.length === 0)
+      return [];
+    const { compilerFactory } = this.#context;
     const declarations: Node[] = [];
-    for (const handle of this.compilerSymbol.declarations ?? []) {
-      const declaration = handle.resolve();
+    for (let i = 0; i < handles.length; i++) {
+      const declaration = handles[i].resolve();
       if (declaration != null)
-        declarations.push(factory.getNodeFromCompilerNode(declaration, factory.getSourceFileForNode(declaration)));
+        declarations.push(compilerFactory.getNodeFromCompilerNode(declaration, compilerFactory.getSourceFileForNode(declaration)));
     }
     return declarations;
   }
@@ -181,7 +197,12 @@ export class Symbol {
    * @param name - Name of the global export.
    */
   getGlobalExportOrThrow(name: string, message?: string | (() => string)): Symbol {
-    return errors.throwIfNullOrUndefined(this.getGlobalExport(name), message ?? (() => `Expected to find global export with name: ${name}`));
+    const symbol = this.getGlobalExport(name);
+    if (symbol != null)
+      return symbol;
+    throw new errors.InvalidOperationError(
+      typeof message === "function" ? message() : message ?? `Expected to find global export with name: ${name}`,
+    );
   }
 
   /**
@@ -198,7 +219,7 @@ export class Symbol {
    * `export as namespace X`.
    */
   getGlobalExports(): Symbol[] {
-    return Array.from(this.compilerSymbol.getGlobalExports().values()).map(symbol => this.#context.compilerFactory.getSymbol(symbol));
+    return this.#getSymbolsFromSymbolTable(this.compilerSymbol.getGlobalExports());
   }
 
   /**
@@ -206,7 +227,12 @@ export class Symbol {
    * @param name - Name of the export.
    */
   getExportOrThrow(name: string, message?: string | (() => string)): Symbol {
-    return errors.throwIfNullOrUndefined(this.getExport(name), message ?? (() => `Expected to find export with name: ${name}`));
+    const symbol = this.getExport(name);
+    if (symbol != null)
+      return symbol;
+    throw new errors.InvalidOperationError(
+      typeof message === "function" ? message() : message ?? `Expected to find export with name: ${name}`,
+    );
   }
 
   /**
@@ -222,7 +248,7 @@ export class Symbol {
    * Gets the exports from the symbol.
    */
   getExports(): Symbol[] {
-    return Array.from(this.compilerSymbol.getExports().values()).map(symbol => this.#context.compilerFactory.getSymbol(symbol));
+    return this.#getSymbolsFromSymbolTable(this.compilerSymbol.getExports());
   }
 
   /**
@@ -230,7 +256,12 @@ export class Symbol {
    * @param name - Name of the export.
    */
   getMemberOrThrow(name: string, message?: string | (() => string)): Symbol {
-    return errors.throwIfNullOrUndefined(this.getMember(name), message ?? `Expected to find member with name: ${name}`);
+    const member = this.getMember(name);
+    if (member != null)
+      return member;
+    throw new errors.InvalidOperationError(
+      typeof message === "function" ? message() : message ?? `Expected to find member with name: ${name}`,
+    );
   }
 
   /**
@@ -246,7 +277,7 @@ export class Symbol {
    * Gets the members of the symbol
    */
   getMembers(): Symbol[] {
-    return Array.from(this.compilerSymbol.getMembers().values()).map(symbol => this.#context.compilerFactory.getSymbol(symbol));
+    return this.#getSymbolsFromSymbolTable(this.compilerSymbol.getMembers());
   }
 
   /**
@@ -268,14 +299,36 @@ export class Symbol {
    * Gets the documentation comment of the symbol.
    */
   getDocumentationComment(): SymbolDisplayPart[] {
-    return toSymbolDisplayParts(this.compilerSymbol.getDocumentationComment(this.#context.typeChecker.compilerObject))
-      .map(part => new SymbolDisplayPart(part));
+    const docs = toSymbolDisplayParts(this.compilerSymbol.getDocumentationComment(this.#context.typeChecker.compilerObject));
+    if (docs.length === 0)
+      return [];
+    const result = new Array<SymbolDisplayPart>(docs.length);
+    for (let i = 0; i < docs.length; i++)
+      result[i] = new SymbolDisplayPart(docs[i]);
+    return result;
   }
 
   /** Gets the JS doc tag infos of the symbol. */
   getJsDocTags() {
-    return this.compilerSymbol.getJsDocTags(this.#context.typeChecker.compilerObject)
-      .map(info => new JSDocTagInfo(info));
+    const tags = this.compilerSymbol.getJsDocTags(this.#context.typeChecker.compilerObject);
+    if (tags.length === 0)
+      return [];
+    const result = new Array<JSDocTagInfo>(tags.length);
+    for (let i = 0; i < tags.length; i++)
+      result[i] = new JSDocTagInfo(tags[i]);
+    return result;
+  }
+
+  /** @internal */
+  #getSymbolsFromSymbolTable(symbolTable: ReadonlyMap<ts.__String, ts.Symbol> | undefined): Symbol[] {
+    if (symbolTable == null || symbolTable.size === 0)
+      return [];
+    const { compilerFactory } = this.#context;
+    const result = new Array<Symbol>(symbolTable.size);
+    let i = 0;
+    for (const symbol of symbolTable.values())
+      result[i++] = compilerFactory.getSymbol(symbol);
+    return result;
   }
 }
 

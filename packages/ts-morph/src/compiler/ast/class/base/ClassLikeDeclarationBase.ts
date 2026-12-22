@@ -1,7 +1,6 @@
 import { ArrayUtils, errors, StringUtils, SyntaxKind, ts } from "@ts-morph/common";
 import { CodeBlockWriter } from "../../../../codeBlockWriter";
 import {
-  getEndIndexFromArray,
   InsertIntoBracesOrSourceFileOptionsWriteInfo,
   insertIntoBracesOrSourceFileWithGetChildren,
   insertIntoBracesOrSourceFileWithGetChildrenWithComments,
@@ -22,7 +21,7 @@ import {
 } from "../../../../structures";
 import { Constructor } from "../../../../types";
 import { WriterFunction } from "../../../../types";
-import { getNodeByNameOrFindFunction, getNotFoundErrorMessageForNameOrFindFunction, isNodeAmbientOrInAmbientContext } from "../../../../utils";
+import { getNotFoundErrorMessageForNameOrFindFunction, isNodeAmbientOrInAmbientContext } from "../../../../utils";
 import { Type } from "../../../types";
 import {
   DecoratableNode,
@@ -37,6 +36,7 @@ import {
 import { Node } from "../../common";
 import { ParameterDeclaration } from "../../function";
 import { IndexSignatureDeclaration } from "../../interface";
+import { bindingNameMatches, compilerNodeTextEquals, hasCompilerModifier, isParameterPropertyCompilerNode } from "../../name/helpers/compilerNodeNameHelpers";
 import { ExpressionWithTypeArguments } from "../../type";
 import { ExtendedParser } from "../../utils";
 import { ClassDeclaration } from "../ClassDeclaration";
@@ -685,21 +685,25 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
     }
 
     getExtends(): ExpressionWithTypeArguments | undefined {
-      const extendsClause = this.getHeritageClauseByKind(SyntaxKind.ExtendsKeyword);
-      if (extendsClause == null)
+      const heritageClauses = this.compilerNode.heritageClauses;
+      if (heritageClauses == null)
         return undefined;
-
-      // a class's `extends` names an expression, so the compiler parses it as one
-      const types = extendsClause.getTypeNodes();
-      return types.length === 0 ? undefined : types[0] as ExpressionWithTypeArguments;
+      for (let i = 0; i < heritageClauses.length; i++) {
+        const clause = heritageClauses[i];
+        if (clause.token === SyntaxKind.ExtendsKeyword) {
+          // a class's `extends` names an expression, so the compiler parses it as one
+          return clause.types.length === 0 ? undefined : this._getNodeFromCompilerNode(clause.types[0]) as ExpressionWithTypeArguments;
+        }
+      }
+      return undefined;
     }
 
     addMembers(members: string | WriterFunction | ReadonlyArray<string | WriterFunction | ClassMemberStructures>) {
-      return this.insertMembers(getEndIndexFromArray(this.getMembersWithComments()), members);
+      return this.insertMembers(getMembersWithCommentsCount(this), members);
     }
 
     addMember(member: string | WriterFunction | ClassMemberStructures) {
-      return this.insertMember(getEndIndexFromArray(this.getMembersWithComments()), member);
+      return this.insertMember(getMembersWithCommentsCount(this), member);
     }
 
     insertMember(index: number, member: string | WriterFunction | ClassMemberStructures) {
@@ -755,11 +759,11 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
     }
 
     addConstructor(structure: OptionalKind<ConstructorDeclarationStructure> = {}) {
-      return this.insertConstructor(getEndIndexFromArray(this.getMembersWithComments()), structure);
+      return this.insertConstructor(getMembersWithCommentsCount(this), structure);
     }
 
     addConstructors(structures: ReadonlyArray<OptionalKind<ConstructorDeclarationStructure>>) {
-      return this.insertConstructors(getEndIndexFromArray(this.getMembersWithComments()), structures);
+      return this.insertConstructors(getMembersWithCommentsCount(this), structures);
     }
 
     insertConstructor(index: number, structure: OptionalKind<ConstructorDeclarationStructure> = {}) {
@@ -788,15 +792,25 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
     }
 
     getConstructors() {
-      return this.getMembers().filter(m => Node.isConstructorDeclaration(m)) as ConstructorDeclaration[];
+      const members = this.compilerNode.members;
+      if (members.length === 0)
+        return [];
+      let isAmbient: boolean | undefined;
+      const result: ConstructorDeclaration[] = [];
+      for (let i = 0; i < members.length; i++) {
+        const m = members[i];
+        if (m.kind === SyntaxKind.Constructor && ((m as ts.ConstructorDeclaration).body != null || (isAmbient ??= isNodeAmbientOrInAmbientContext(this))))
+          result.push(this._getNodeFromCompilerNode(m as ts.ConstructorDeclaration));
+      }
+      return result;
     }
 
     addStaticBlock(structure: OptionalKind<ClassStaticBlockDeclarationStructure> = {}) {
-      return this.insertStaticBlock(getEndIndexFromArray(this.getMembersWithComments()), structure);
+      return this.insertStaticBlock(getMembersWithCommentsCount(this), structure);
     }
 
     addStaticBlocks(structures: ReadonlyArray<OptionalKind<ClassStaticBlockDeclarationStructure>>) {
-      return this.insertStaticBlocks(getEndIndexFromArray(this.getMembersWithComments()), structures);
+      return this.insertStaticBlocks(getMembersWithCommentsCount(this), structures);
     }
 
     insertStaticBlock(index: number, structure: OptionalKind<ClassStaticBlockDeclarationStructure> = {}) {
@@ -825,7 +839,7 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
     }
 
     getStaticBlocks() {
-      return this.getMembers().filter(m => Node.isClassStaticBlockDeclaration(m)) as ClassStaticBlockDeclaration[];
+      return getMembersByKind<ClassStaticBlockDeclaration>(this, SyntaxKind.ClassStaticBlockDeclaration);
     }
 
     addIndexSignature(structure: OptionalKind<IndexSignatureDeclarationStructure>) {
@@ -833,7 +847,7 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
     }
 
     addIndexSignatures(structures: ReadonlyArray<OptionalKind<IndexSignatureDeclarationStructure>>) {
-      return this.insertIndexSignatures(getEndIndexFromArray(this.getMembersWithComments()), structures);
+      return this.insertIndexSignatures(getMembersWithCommentsCount(this), structures);
     }
 
     insertIndexSignature(index: number, structure: OptionalKind<IndexSignatureDeclarationStructure>) {
@@ -860,7 +874,16 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
     }
 
     getIndexSignature(findFunction: (member: IndexSignatureDeclaration) => boolean) {
-      return this.getIndexSignatures().find(findFunction);
+      const members = this.compilerNode.members;
+      for (let i = 0; i < members.length; i++) {
+        const m = members[i];
+        if (m.kind !== SyntaxKind.IndexSignature)
+          continue;
+        const node = this._getNodeFromCompilerNode(m as ts.IndexSignatureDeclaration);
+        if (findFunction(node))
+          return node;
+      }
+      return undefined;
     }
 
     getIndexSignatureOrThrow(findFunction: (member: IndexSignatureDeclaration) => boolean, message?: string | (() => string)) {
@@ -872,7 +895,7 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
     }
 
     getIndexSignatures() {
-      return this.getMembers().filter(m => Node.isIndexSignatureDeclaration(m)) as IndexSignatureDeclaration[];
+      return getMembersByKind<IndexSignatureDeclaration>(this, SyntaxKind.IndexSignature);
     }
 
     addGetAccessor(structure: OptionalKind<GetAccessorDeclarationStructure>) {
@@ -880,7 +903,7 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
     }
 
     addGetAccessors(structures: ReadonlyArray<OptionalKind<GetAccessorDeclarationStructure>>) {
-      return this.insertGetAccessors(getEndIndexFromArray(this.getMembersWithComments()), structures);
+      return this.insertGetAccessors(getMembersWithCommentsCount(this), structures);
     }
 
     insertGetAccessor(index: number, structure: OptionalKind<GetAccessorDeclarationStructure>) {
@@ -915,7 +938,7 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
     }
 
     addSetAccessors(structures: ReadonlyArray<OptionalKind<SetAccessorDeclarationStructure>>) {
-      return this.insertSetAccessors(getEndIndexFromArray(this.getMembersWithComments()), structures);
+      return this.insertSetAccessors(getMembersWithCommentsCount(this), structures);
     }
 
     insertSetAccessor(index: number, structure: OptionalKind<SetAccessorDeclarationStructure>) {
@@ -950,7 +973,7 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
     }
 
     addProperties(structures: ReadonlyArray<OptionalKind<PropertyDeclarationStructure>>) {
-      return this.insertProperties(getEndIndexFromArray(this.getMembersWithComments()), structures);
+      return this.insertProperties(getMembersWithCommentsCount(this), structures);
     }
 
     insertProperty(index: number, structure: OptionalKind<PropertyDeclarationStructure>) {
@@ -981,7 +1004,7 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
     }
 
     addMethods(structures: ReadonlyArray<OptionalKind<MethodDeclarationStructure>>) {
-      return this.insertMethods(getEndIndexFromArray(this.getMembersWithComments()), structures);
+      return this.insertMethods(getMembersWithCommentsCount(this), structures);
     }
 
     insertMethod(index: number, structure: OptionalKind<MethodDeclarationStructure>) {
@@ -1014,7 +1037,7 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
     getInstanceProperty(findFunction: (prop: ClassInstancePropertyTypes) => boolean): ClassInstancePropertyTypes | undefined;
     getInstanceProperty(nameOrFindFunction: string | ((prop: ClassInstancePropertyTypes) => boolean)): ClassInstancePropertyTypes | undefined;
     getInstanceProperty(nameOrFindFunction: string | ((prop: ClassInstancePropertyTypes) => boolean)): ClassInstancePropertyTypes | undefined {
-      return getNodeByNameOrFindFunction(this.getInstanceProperties(), nameOrFindFunction);
+      return findInstanceMember(this, nameOrFindFunction, true) as ClassInstancePropertyTypes | undefined;
     }
 
     getInstancePropertyOrThrow(name: string): ClassInstancePropertyTypes;
@@ -1027,15 +1050,33 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
     }
 
     getInstanceProperties(): ClassInstancePropertyTypes[] {
-      return this.getInstanceMembers()
-        .filter(m => isClassPropertyType(m)) as ClassInstancePropertyTypes[];
+      const members = this.compilerNode.members;
+      if (members.length === 0)
+        return [];
+
+      const result: ClassInstancePropertyTypes[] = [];
+      for (let i = 0; i < members.length; i++) {
+        const m = members[i];
+        if (m.kind === SyntaxKind.Constructor) {
+          if ((m as ts.ConstructorDeclaration).body != null) {
+            const params = (m as ts.ConstructorDeclaration).parameters;
+            for (let j = 0; j < params.length; j++) {
+              if (isParameterPropertyCompilerNode(params[j]))
+                result.push(this._getNodeFromCompilerNode(params[j]));
+            }
+          }
+        } else if (isClassPropertyKind(m.kind) && !hasCompilerModifier(m, SyntaxKind.StaticKeyword)) {
+          result.push(this._getNodeFromCompilerNode(m) as ClassInstancePropertyTypes);
+        }
+      }
+      return result;
     }
 
     getStaticProperty(name: string): ClassStaticPropertyTypes | undefined;
     getStaticProperty(findFunction: (prop: ClassStaticPropertyTypes) => boolean): ClassStaticPropertyTypes | undefined;
     getStaticProperty(nameOrFindFunction: string | ((prop: ClassStaticPropertyTypes) => boolean)): ClassStaticPropertyTypes | undefined;
     getStaticProperty(nameOrFindFunction: string | ((prop: ClassStaticPropertyTypes) => boolean)): ClassStaticPropertyTypes | undefined {
-      return getNodeByNameOrFindFunction(this.getStaticProperties(), nameOrFindFunction);
+      return findStaticMember(this, nameOrFindFunction, true) as ClassStaticPropertyTypes | undefined;
     }
 
     getStaticPropertyOrThrow(name: string): ClassStaticPropertyTypes;
@@ -1048,15 +1089,24 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
     }
 
     getStaticProperties(): ClassStaticPropertyTypes[] {
-      return this.getStaticMembers()
-        .filter(m => isClassPropertyType(m)) as ClassStaticPropertyTypes[];
+      const members = this.compilerNode.members;
+      if (members.length === 0)
+        return [];
+
+      const result: ClassStaticPropertyTypes[] = [];
+      for (let i = 0; i < members.length; i++) {
+        const m = members[i];
+        if (isClassPropertyKind(m.kind) && hasCompilerModifier(m, SyntaxKind.StaticKeyword))
+          result.push(this._getNodeFromCompilerNode(m) as ClassStaticPropertyTypes);
+      }
+      return result;
     }
 
     getProperty(name: string): PropertyDeclaration | undefined;
     getProperty(findFunction: (property: PropertyDeclaration) => boolean): PropertyDeclaration | undefined;
     getProperty(nameOrFindFunction: string | ((property: PropertyDeclaration) => boolean)): PropertyDeclaration | undefined;
     getProperty(nameOrFindFunction: string | ((property: PropertyDeclaration) => boolean)): PropertyDeclaration | undefined {
-      return getNodeByNameOrFindFunction(this.getProperties(), nameOrFindFunction);
+      return findNamedMemberByKind<ts.PropertyDeclaration, PropertyDeclaration>(this, SyntaxKind.PropertyDeclaration, nameOrFindFunction);
     }
 
     getPropertyOrThrow(name: string): PropertyDeclaration;
@@ -1069,15 +1119,14 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
     }
 
     getProperties() {
-      return this.getMembers()
-        .filter(m => Node.isPropertyDeclaration(m)) as PropertyDeclaration[];
+      return getMembersByKind<PropertyDeclaration>(this, SyntaxKind.PropertyDeclaration);
     }
 
     getGetAccessor(name: string): GetAccessorDeclaration | undefined;
     getGetAccessor(findFunction: (getAccessor: GetAccessorDeclaration) => boolean): GetAccessorDeclaration | undefined;
     getGetAccessor(nameOrFindFunction: string | ((getAccessor: GetAccessorDeclaration) => boolean)): GetAccessorDeclaration | undefined;
     getGetAccessor(nameOrFindFunction: string | ((getAccessor: GetAccessorDeclaration) => boolean)): GetAccessorDeclaration | undefined {
-      return getNodeByNameOrFindFunction(this.getGetAccessors(), nameOrFindFunction);
+      return findNamedMemberByKind<ts.GetAccessorDeclaration, GetAccessorDeclaration>(this, SyntaxKind.GetAccessor, nameOrFindFunction);
     }
 
     getGetAccessorOrThrow(name: string): GetAccessorDeclaration;
@@ -1090,15 +1139,14 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
     }
 
     getGetAccessors() {
-      return this.getMembers()
-        .filter(m => Node.isGetAccessorDeclaration(m)) as GetAccessorDeclaration[];
+      return getMembersByKind<GetAccessorDeclaration>(this, SyntaxKind.GetAccessor);
     }
 
     getSetAccessor(name: string): SetAccessorDeclaration | undefined;
     getSetAccessor(findFunction: (setAccessor: SetAccessorDeclaration) => boolean): SetAccessorDeclaration | undefined;
     getSetAccessor(nameOrFindFunction: string | ((setAccessor: SetAccessorDeclaration) => boolean)): SetAccessorDeclaration | undefined;
     getSetAccessor(nameOrFindFunction: string | ((setAccessor: SetAccessorDeclaration) => boolean)): SetAccessorDeclaration | undefined {
-      return getNodeByNameOrFindFunction(this.getSetAccessors(), nameOrFindFunction);
+      return findNamedMemberByKind<ts.SetAccessorDeclaration, SetAccessorDeclaration>(this, SyntaxKind.SetAccessor, nameOrFindFunction);
     }
 
     getSetAccessorOrThrow(name: string): SetAccessorDeclaration;
@@ -1111,15 +1159,14 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
     }
 
     getSetAccessors() {
-      return this.getMembers()
-        .filter(m => Node.isSetAccessorDeclaration(m)) as SetAccessorDeclaration[];
+      return getMembersByKind<SetAccessorDeclaration>(this, SyntaxKind.SetAccessor);
     }
 
     getMethod(name: string): MethodDeclaration | undefined;
     getMethod(findFunction: (method: MethodDeclaration) => boolean): MethodDeclaration | undefined;
     getMethod(nameOrFindFunction: string | ((method: MethodDeclaration) => boolean)): MethodDeclaration | undefined;
     getMethod(nameOrFindFunction: string | ((method: MethodDeclaration) => boolean)): MethodDeclaration | undefined {
-      return getNodeByNameOrFindFunction(this.getMethods(), nameOrFindFunction);
+      return findMethod(this, nameOrFindFunction, undefined);
     }
 
     getMethodOrThrow(name: string): MethodDeclaration;
@@ -1132,15 +1179,14 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
     }
 
     getMethods() {
-      return this.getMembers()
-        .filter(m => Node.isMethodDeclaration(m)) as MethodDeclaration[];
+      return getMethodsFiltered(this, undefined);
     }
 
     getInstanceMethod(name: string): MethodDeclaration | undefined;
     getInstanceMethod(findFunction: (method: MethodDeclaration) => boolean): MethodDeclaration | undefined;
     getInstanceMethod(nameOrFindFunction: string | ((method: MethodDeclaration) => boolean)): MethodDeclaration | undefined;
     getInstanceMethod(nameOrFindFunction: string | ((method: MethodDeclaration) => boolean)): MethodDeclaration | undefined {
-      return getNodeByNameOrFindFunction(this.getInstanceMethods(), nameOrFindFunction);
+      return findMethod(this, nameOrFindFunction, false);
     }
 
     getInstanceMethodOrThrow(name: string): MethodDeclaration;
@@ -1153,14 +1199,14 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
     }
 
     getInstanceMethods(): MethodDeclaration[] {
-      return this.getInstanceMembers().filter(m => m instanceof MethodDeclaration) as MethodDeclaration[];
+      return getMethodsFiltered(this, false);
     }
 
     getStaticMethod(name: string): MethodDeclaration | undefined;
     getStaticMethod(findFunction: (method: MethodDeclaration) => boolean): MethodDeclaration | undefined;
     getStaticMethod(nameOrFindFunction: string | ((method: MethodDeclaration) => boolean)): MethodDeclaration | undefined;
     getStaticMethod(nameOrFindFunction: string | ((method: MethodDeclaration) => boolean)): MethodDeclaration | undefined {
-      return getNodeByNameOrFindFunction(this.getStaticMethods(), nameOrFindFunction);
+      return findMethod(this, nameOrFindFunction, true);
     }
 
     getStaticMethodOrThrow(name: string): MethodDeclaration;
@@ -1173,14 +1219,14 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
     }
 
     getStaticMethods(): MethodDeclaration[] {
-      return this.getStaticMembers().filter(m => m instanceof MethodDeclaration) as MethodDeclaration[];
+      return getMethodsFiltered(this, true);
     }
 
     getInstanceMember(name: string): ClassInstanceMemberTypes | undefined;
     getInstanceMember(findFunction: (member: ClassInstanceMemberTypes) => boolean): ClassInstanceMemberTypes | undefined;
     getInstanceMember(nameOrFindFunction: string | ((member: ClassInstanceMemberTypes) => boolean)): ClassInstanceMemberTypes | undefined;
     getInstanceMember(nameOrFindFunction: string | ((member: ClassInstanceMemberTypes) => boolean)): ClassInstanceMemberTypes | undefined {
-      return getNodeByNameOrFindFunction(this.getInstanceMembers(), nameOrFindFunction);
+      return findInstanceMember(this, nameOrFindFunction, false);
     }
 
     getInstanceMemberOrThrow(name: string): ClassInstanceMemberTypes;
@@ -1193,18 +1239,40 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
     }
 
     getInstanceMembers() {
-      return this.getMembersWithParameterProperties().filter(m => {
-        if (Node.isConstructorDeclaration(m) || Node.isIndexSignatureDeclaration(m))
-          return false;
-        return Node.isParameterDeclaration(m) || !m.isStatic();
-      }) as ClassInstanceMemberTypes[];
+      const members = this.compilerNode.members;
+      if (members.length === 0)
+        return [];
+
+      let isAmbient: boolean | undefined;
+      const result: ClassInstanceMemberTypes[] = [];
+      for (let i = 0; i < members.length; i++) {
+        const m = members[i];
+        if (m.kind === SyntaxKind.Constructor) {
+          if ((m as ts.ConstructorDeclaration).body != null) {
+            const params = (m as ts.ConstructorDeclaration).parameters;
+            for (let j = 0; j < params.length; j++) {
+              if (isParameterPropertyCompilerNode(params[j]))
+                result.push(this._getNodeFromCompilerNode(params[j]));
+            }
+          }
+          continue;
+        }
+        if (m.kind === SyntaxKind.IndexSignature || m.kind === SyntaxKind.ClassStaticBlockDeclaration || !isSupportedClassMemberKind(m.kind))
+          continue;
+        if (hasCompilerModifier(m, SyntaxKind.StaticKeyword))
+          continue;
+        if (isExcludedMethod(m) && !(isAmbient ??= isNodeAmbientOrInAmbientContext(this)))
+          continue;
+        result.push(this._getNodeFromCompilerNode(m) as ClassInstanceMemberTypes);
+      }
+      return result;
     }
 
     getStaticMember(name: string): ClassStaticMemberTypes | undefined;
     getStaticMember(findFunction: (member: ClassStaticMemberTypes) => boolean): ClassStaticMemberTypes | undefined;
     getStaticMember(nameOrFindFunction: string | ((member: ClassStaticMemberTypes) => boolean)): ClassStaticMemberTypes | undefined;
     getStaticMember(nameOrFindFunction: string | ((member: ClassStaticMemberTypes) => boolean)): ClassStaticMemberTypes | undefined {
-      return getNodeByNameOrFindFunction(this.getStaticMembers(), nameOrFindFunction);
+      return findStaticMember(this, nameOrFindFunction, false);
     }
 
     getStaticMemberOrThrow(name: string): ClassStaticMemberTypes;
@@ -1217,46 +1285,100 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
     }
 
     getStaticMembers() {
-      return this.getMembers().filter(m => {
-        if (Node.isConstructorDeclaration(m) || Node.isIndexSignatureDeclaration(m))
-          return false;
-        return !Node.isParameterDeclaration(m) && m.isStatic();
-      }) as ClassStaticMemberTypes[];
+      const members = this.compilerNode.members;
+      if (members.length === 0)
+        return [];
+
+      let isAmbient: boolean | undefined;
+      const result: ClassStaticMemberTypes[] = [];
+      for (let i = 0; i < members.length; i++) {
+        const m = members[i];
+        if (m.kind === SyntaxKind.Constructor || m.kind === SyntaxKind.IndexSignature || !isSupportedClassMemberKind(m.kind))
+          continue;
+        if (m.kind !== SyntaxKind.ClassStaticBlockDeclaration && !hasCompilerModifier(m, SyntaxKind.StaticKeyword))
+          continue;
+        if (isExcludedMethod(m) && !(isAmbient ??= isNodeAmbientOrInAmbientContext(this)))
+          continue;
+        result.push(this._getNodeFromCompilerNode(m) as ClassStaticMemberTypes);
+      }
+      return result;
     }
 
     getMembersWithParameterProperties() {
-      const members: (ClassMemberTypes | ParameterDeclaration)[] = this.getMembers();
-      const implementationCtors = members.filter(c => Node.isConstructorDeclaration(c) && c.isImplementation()) as ConstructorDeclaration[];
-      for (const ctor of implementationCtors) {
-        // insert after the constructor
-        let insertIndex = members.indexOf(ctor) + 1;
-        for (const param of ctor.getParameters()) {
-          if (param.isParameterProperty()) {
-            members.splice(insertIndex, 0, param);
-            insertIndex++;
-          }
-        }
-      }
+      const compilerMembers = this.compilerNode.members;
+      if (compilerMembers.length === 0)
+        return [];
 
-      return members;
+      let isAmbient: boolean | undefined;
+      const result: (ClassMemberTypes | ParameterDeclaration)[] = [];
+      for (let i = 0; i < compilerMembers.length; i++) {
+        const m = compilerMembers[i];
+        if (!isSupportedClassMemberKind(m.kind))
+          continue;
+        if (m.kind === SyntaxKind.Constructor) {
+          const hasBody = (m as ts.ConstructorDeclaration).body != null;
+          if (!hasBody && !(isAmbient ??= isNodeAmbientOrInAmbientContext(this)))
+            continue;
+          result.push(this._getNodeFromCompilerNode(m as ts.ConstructorDeclaration));
+          if (hasBody) {
+            const params = (m as ts.ConstructorDeclaration).parameters;
+            for (let j = 0; j < params.length; j++) {
+              if (isParameterPropertyCompilerNode(params[j]))
+                result.push(this._getNodeFromCompilerNode(params[j]));
+            }
+          }
+          continue;
+        }
+        if (isExcludedMethod(m) && !(isAmbient ??= isNodeAmbientOrInAmbientContext(this)))
+          continue;
+        result.push(this._getNodeFromCompilerNode(m) as ClassMemberTypes);
+      }
+      return result;
     }
 
     getMembers() {
-      return getAllMembers(this, this.compilerNode.members).filter(m => isSupportedClassMember(m)) as ClassMemberTypes[];
+      return getSupportedMembers(this, this.compilerNode.members, false) as ClassMemberTypes[];
     }
 
     getMembersWithComments() {
       const compilerNode = this.compilerNode as ts.ClassExpression | ts.ClassDeclaration;
-      const members = ExtendedParser.getContainerArray(compilerNode, this.getSourceFile().compilerNode);
-      return getAllMembers(this, members)
-        .filter(m => isSupportedClassMember(m) || Node.isCommentClassElement(m)) as (ClassMemberTypes | CommentClassElement)[];
+      const members = ExtendedParser.getContainerArray(compilerNode, this._sourceFile.compilerNode);
+      return getSupportedMembers(this, members, true) as (ClassMemberTypes | CommentClassElement)[];
     }
 
     getMember(name: string): ClassMemberTypes | undefined;
     getMember(findFunction: (member: ClassMemberTypes) => boolean): ClassMemberTypes | undefined;
     getMember(nameOrFindFunction: string | ((member: ClassMemberTypes) => boolean)): ClassMemberTypes | undefined;
     getMember(nameOrFindFunction: string | ((member: ClassMemberTypes) => boolean)): ClassMemberTypes | undefined {
-      return getNodeByNameOrFindFunction(this.getMembers(), nameOrFindFunction);
+      const members = this.compilerNode.members;
+      if (members.length === 0)
+        return undefined;
+
+      const isString = typeof nameOrFindFunction === "string";
+      const sourceFile = this._sourceFile.compilerNode;
+      let isAmbient: boolean | undefined;
+      for (let i = 0; i < members.length; i++) {
+        const m = members[i];
+        if (!isSupportedClassMemberKind(m.kind))
+          continue;
+        if (isString) {
+          if (m.kind === SyntaxKind.Constructor || m.kind === SyntaxKind.ClassStaticBlockDeclaration || m.kind === SyntaxKind.IndexSignature)
+            continue;
+          if (isExcludedMethod(m) && !(isAmbient ??= isNodeAmbientOrInAmbientContext(this)))
+            continue;
+          if (compilerNodeTextEquals((m as { name?: ts.PropertyName }).name!, nameOrFindFunction, sourceFile))
+            return this._getNodeFromCompilerNode(m) as ClassMemberTypes;
+        } else {
+          if (m.kind === SyntaxKind.Constructor && (m as ts.ConstructorDeclaration).body == null && !(isAmbient ??= isNodeAmbientOrInAmbientContext(this)))
+            continue;
+          if (isExcludedMethod(m) && !(isAmbient ??= isNodeAmbientOrInAmbientContext(this)))
+            continue;
+          const node = this._getNodeFromCompilerNode(m) as ClassMemberTypes;
+          if (nameOrFindFunction(node))
+            return node;
+        }
+      }
+      return undefined;
     }
 
     getMemberOrThrow(name: string): ClassMemberTypes;
@@ -1277,16 +1399,26 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
     }
 
     getBaseClass() {
-      const baseTypes = this.getBaseTypes().map(t => t.isIntersection() ? t.getIntersectionTypes() : [t]).flat();
-      const declarations = baseTypes
-        .map(t => t.getSymbol())
-        .filter(s => s != null)
-        .map(s => s!.getDeclarations())
-        .reduce((a, b) => a.concat(b), [])
-        .filter(d => d.getKind() === SyntaxKind.ClassDeclaration);
-      if (declarations.length !== 1)
-        return undefined;
-      return declarations[0] as ClassDeclaration;
+      let baseClass: ClassDeclaration | undefined;
+      const baseTypes = this.getBaseTypes();
+      for (let i = 0; i < baseTypes.length; i++) {
+        const baseType = baseTypes[i];
+        if (baseType.isIntersection()) {
+          const intersectionTypes = baseType.getIntersectionTypes();
+          for (let j = 0; j < intersectionTypes.length; j++) {
+            const match = collectSingleClassDeclaration(intersectionTypes[j], baseClass);
+            if (match === null)
+              return undefined;
+            baseClass = match;
+          }
+        } else {
+          const match = collectSingleClassDeclaration(baseType, baseClass);
+          if (match === null)
+            return undefined;
+          baseClass = match;
+        }
+      }
+      return baseClass;
     }
 
     getDerivedClasses() {
@@ -1309,19 +1441,281 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
   };
 }
 
-function getAllMembers(classDec: Node<ts.ClassLikeDeclarationBase>, compilerMembers: ts.Node[] | ts.NodeArray<ts.Node>) {
-  const isAmbient = isNodeAmbientOrInAmbientContext(classDec);
-  // not sure why this cast is necessary, but localized it to here...
-  const members = (compilerMembers as any as ts.Node[]).map(m => classDec._getNodeFromCompilerNode(m));
+function getSupportedMembers(
+  classDec: Node<ts.ClassLikeDeclarationBase>,
+  compilerMembers: readonly ts.Node[],
+  includeComments: boolean,
+) {
+  if (compilerMembers.length === 0)
+    return [];
 
-  // filter out the method declarations or constructor declarations without a body if not ambient
-  return isAmbient ? members : members.filter(m => {
-    if (!(Node.isConstructorDeclaration(m) || Node.isMethodDeclaration(m)))
-      return true;
-    if (Node.isMethodDeclaration(m) && m.isAbstract())
-      return true;
-    return m.isImplementation();
-  });
+  let isAmbient: boolean | undefined;
+  const result: Node[] = [];
+  for (let i = 0; i < compilerMembers.length; i++) {
+    const m = compilerMembers[i];
+    if (!isSupportedClassMemberKind(m.kind) && (!includeComments || !isCommentClassElementKind(m.kind)))
+      continue;
+    if (m.kind === SyntaxKind.Constructor && (m as ts.ConstructorDeclaration).body == null && !(isAmbient ??= isNodeAmbientOrInAmbientContext(classDec)))
+      continue;
+    if (isExcludedMethod(m) && !(isAmbient ??= isNodeAmbientOrInAmbientContext(classDec)))
+      continue;
+    result.push(classDec._getNodeFromCompilerNode(m));
+  }
+  return result;
+}
+
+function getMembersWithCommentsCount(classDec: Node<ts.ClassLikeDeclarationBase>) {
+  const compilerNode = classDec.compilerNode as ts.ClassExpression | ts.ClassDeclaration;
+  const compilerMembers = ExtendedParser.getContainerArray(compilerNode, classDec._sourceFile.compilerNode);
+  let isAmbient: boolean | undefined;
+  let count = 0;
+  for (let i = 0; i < compilerMembers.length; i++) {
+    const m = compilerMembers[i];
+    if (!isSupportedClassMemberKind(m.kind) && !isCommentClassElementKind(m.kind))
+      continue;
+    if (m.kind === SyntaxKind.Constructor && (m as ts.ConstructorDeclaration).body == null && !(isAmbient ??= isNodeAmbientOrInAmbientContext(classDec)))
+      continue;
+    if (isExcludedMethod(m) && !(isAmbient ??= isNodeAmbientOrInAmbientContext(classDec)))
+      continue;
+    count++;
+  }
+  return count;
+}
+
+function getMembersByKind<TNode extends Node>(classDec: Node<ts.ClassLikeDeclarationBase>, kind: SyntaxKind): TNode[] {
+  const members = classDec.compilerNode.members;
+  if (members.length === 0)
+    return [];
+  const result: TNode[] = [];
+  for (let i = 0; i < members.length; i++) {
+    if (members[i].kind === kind)
+      result.push(classDec._getNodeFromCompilerNode(members[i] as ts.Node) as TNode);
+  }
+  return result;
+}
+
+function findNamedMemberByKind<TCompilerNode extends ts.ClassElement & { name: ts.PropertyName }, TNode extends Node>(
+  classDec: Node<ts.ClassLikeDeclarationBase>,
+  kind: SyntaxKind,
+  nameOrFindFunction: string | ((member: TNode) => boolean),
+): TNode | undefined {
+  const members = classDec.compilerNode.members;
+  if (members.length === 0)
+    return undefined;
+
+  if (typeof nameOrFindFunction === "string") {
+    const sourceFile = classDec._sourceFile.compilerNode;
+    for (let i = 0; i < members.length; i++) {
+      const m = members[i];
+      if (m.kind === kind && compilerNodeTextEquals((m as TCompilerNode).name, nameOrFindFunction, sourceFile))
+        return classDec._getNodeFromCompilerNode(m as ts.Node) as TNode;
+    }
+    return undefined;
+  }
+
+  for (let i = 0; i < members.length; i++) {
+    const m = members[i];
+    if (m.kind !== kind)
+      continue;
+    const node = classDec._getNodeFromCompilerNode(m as ts.Node) as TNode;
+    if (nameOrFindFunction(node))
+      return node;
+  }
+  return undefined;
+}
+
+function getMethodsFiltered(classDec: Node<ts.ClassLikeDeclarationBase>, isStaticFilter: boolean | undefined): MethodDeclaration[] {
+  const members = classDec.compilerNode.members;
+  if (members.length === 0)
+    return [];
+
+  let isAmbient: boolean | undefined;
+  const result: MethodDeclaration[] = [];
+  for (let i = 0; i < members.length; i++) {
+    const m = members[i];
+    if (m.kind !== SyntaxKind.MethodDeclaration)
+      continue;
+    if (isStaticFilter !== undefined && hasCompilerModifier(m, SyntaxKind.StaticKeyword) !== isStaticFilter)
+      continue;
+    if (isExcludedMethod(m) && !(isAmbient ??= isNodeAmbientOrInAmbientContext(classDec)))
+      continue;
+    result.push(classDec._getNodeFromCompilerNode(m as ts.MethodDeclaration));
+  }
+  return result;
+}
+
+function findMethod(
+  classDec: Node<ts.ClassLikeDeclarationBase>,
+  nameOrFindFunction: string | ((method: MethodDeclaration) => boolean),
+  isStaticFilter: boolean | undefined,
+): MethodDeclaration | undefined {
+  const members = classDec.compilerNode.members;
+  if (members.length === 0)
+    return undefined;
+
+  const isString = typeof nameOrFindFunction === "string";
+  const sourceFile = classDec._sourceFile.compilerNode;
+  let isAmbient: boolean | undefined;
+  for (let i = 0; i < members.length; i++) {
+    const m = members[i];
+    if (m.kind !== SyntaxKind.MethodDeclaration)
+      continue;
+    if (isStaticFilter !== undefined && hasCompilerModifier(m, SyntaxKind.StaticKeyword) !== isStaticFilter)
+      continue;
+    if (isExcludedMethod(m) && !(isAmbient ??= isNodeAmbientOrInAmbientContext(classDec)))
+      continue;
+    if (isString) {
+      if (compilerNodeTextEquals((m as ts.MethodDeclaration).name, nameOrFindFunction, sourceFile))
+        return classDec._getNodeFromCompilerNode(m as ts.MethodDeclaration);
+    } else {
+      const node = classDec._getNodeFromCompilerNode(m as ts.MethodDeclaration);
+      if (nameOrFindFunction(node))
+        return node;
+    }
+  }
+  return undefined;
+}
+
+function findInstanceMember(
+  classDec: Node<ts.ClassLikeDeclarationBase>,
+  nameOrFindFunction: string | ((member: any) => boolean),
+  propertiesOnly: boolean,
+): ClassInstanceMemberTypes | undefined {
+  const members = classDec.compilerNode.members;
+  if (members.length === 0)
+    return undefined;
+
+  const isString = typeof nameOrFindFunction === "string";
+  const sourceFile = classDec._sourceFile.compilerNode;
+  let isAmbient: boolean | undefined;
+  for (let i = 0; i < members.length; i++) {
+    const m = members[i];
+    if (m.kind === SyntaxKind.Constructor) {
+      if ((m as ts.ConstructorDeclaration).body != null) {
+        const params = (m as ts.ConstructorDeclaration).parameters;
+        for (let j = 0; j < params.length; j++) {
+          const param = params[j];
+          if (!isParameterPropertyCompilerNode(param))
+            continue;
+          if (isString) {
+            if (bindingNameMatches(param.name, nameOrFindFunction))
+              return classDec._getNodeFromCompilerNode(param);
+          } else {
+            const node = classDec._getNodeFromCompilerNode(param);
+            if (nameOrFindFunction(node))
+              return node;
+          }
+        }
+      }
+      continue;
+    }
+    if (propertiesOnly) {
+      if (!isClassPropertyKind(m.kind))
+        continue;
+    } else if (m.kind === SyntaxKind.IndexSignature || m.kind === SyntaxKind.ClassStaticBlockDeclaration || !isSupportedClassMemberKind(m.kind)) {
+      continue;
+    }
+    if (hasCompilerModifier(m, SyntaxKind.StaticKeyword))
+      continue;
+    if (isExcludedMethod(m) && !(isAmbient ??= isNodeAmbientOrInAmbientContext(classDec)))
+      continue;
+    if (isString) {
+      if (compilerNodeTextEquals((m as { name?: ts.PropertyName }).name!, nameOrFindFunction, sourceFile))
+        return classDec._getNodeFromCompilerNode(m) as ClassInstanceMemberTypes;
+    } else {
+      const node = classDec._getNodeFromCompilerNode(m) as ClassInstanceMemberTypes;
+      if (nameOrFindFunction(node))
+        return node;
+    }
+  }
+  return undefined;
+}
+
+function findStaticMember(
+  classDec: Node<ts.ClassLikeDeclarationBase>,
+  nameOrFindFunction: string | ((member: any) => boolean),
+  propertiesOnly: boolean,
+): ClassStaticMemberTypes | undefined {
+  const members = classDec.compilerNode.members;
+  if (members.length === 0)
+    return undefined;
+
+  const isString = typeof nameOrFindFunction === "string";
+  const sourceFile = classDec._sourceFile.compilerNode;
+  let isAmbient: boolean | undefined;
+  for (let i = 0; i < members.length; i++) {
+    const m = members[i];
+    if (propertiesOnly) {
+      if (!isClassPropertyKind(m.kind))
+        continue;
+    } else if (m.kind === SyntaxKind.Constructor || m.kind === SyntaxKind.IndexSignature || !isSupportedClassMemberKind(m.kind)) {
+      continue;
+    }
+    if (m.kind === SyntaxKind.ClassStaticBlockDeclaration) {
+      if (!isString) {
+        const node = classDec._getNodeFromCompilerNode(m as ts.ClassStaticBlockDeclaration);
+        if (nameOrFindFunction(node))
+          return node;
+      }
+      continue;
+    }
+    if (!hasCompilerModifier(m, SyntaxKind.StaticKeyword))
+      continue;
+    if (isExcludedMethod(m) && !(isAmbient ??= isNodeAmbientOrInAmbientContext(classDec)))
+      continue;
+    if (isString) {
+      if (compilerNodeTextEquals((m as { name?: ts.PropertyName }).name!, nameOrFindFunction, sourceFile))
+        return classDec._getNodeFromCompilerNode(m) as ClassStaticMemberTypes;
+    } else {
+      const node = classDec._getNodeFromCompilerNode(m) as ClassStaticMemberTypes;
+      if (nameOrFindFunction(node))
+        return node;
+    }
+  }
+  return undefined;
+}
+
+// returns null when more than one ClassDeclaration is found
+function collectSingleClassDeclaration(type: Type, current: ClassDeclaration | undefined): ClassDeclaration | undefined | null {
+  const symbol = type.getSymbol();
+  if (symbol == null)
+    return current;
+  const declarations = symbol.getDeclarations();
+  for (let i = 0; i < declarations.length; i++) {
+    const decl = declarations[i];
+    if (decl.getKind() === SyntaxKind.ClassDeclaration) {
+      if (current != null)
+        return null;
+      current = decl as ClassDeclaration;
+    }
+  }
+  return current;
+}
+
+function isExcludedMethod(m: ts.Node) {
+  return m.kind === SyntaxKind.MethodDeclaration
+    && (m as ts.MethodDeclaration).body == null
+    && !hasCompilerModifier(m, SyntaxKind.AbstractKeyword);
+}
+
+function isClassPropertyKind(kind: SyntaxKind) {
+  return kind === SyntaxKind.PropertyDeclaration
+    || kind === SyntaxKind.GetAccessor
+    || kind === SyntaxKind.SetAccessor;
+}
+
+function isSupportedClassMemberKind(kind: SyntaxKind) {
+  return kind === SyntaxKind.MethodDeclaration
+    || kind === SyntaxKind.PropertyDeclaration
+    || kind === SyntaxKind.GetAccessor
+    || kind === SyntaxKind.SetAccessor
+    || kind === SyntaxKind.Constructor
+    || kind === SyntaxKind.ClassStaticBlockDeclaration
+    || kind === SyntaxKind.IndexSignature;
+}
+
+function isCommentClassElementKind(kind: SyntaxKind) {
+  return kind === SyntaxKind.SingleLineCommentTrivia || kind === SyntaxKind.MultiLineCommentTrivia;
 }
 
 function getImmediateDerivedClasses(classDec: ClassLikeDeclarationBaseSpecific & NameableNode) {
@@ -1346,23 +1740,6 @@ function getImmediateDerivedClasses(classDec: ClassLikeDeclarationBaseSpecific &
   }
 
   return classes;
-}
-
-function isClassPropertyType(m: Node) {
-  return Node.isPropertyDeclaration(m)
-    || Node.isSetAccessorDeclaration(m)
-    || Node.isGetAccessorDeclaration(m)
-    || Node.isParameterDeclaration(m);
-}
-
-function isSupportedClassMember(m: Node) {
-  return Node.isMethodDeclaration(m)
-    || Node.isPropertyDeclaration(m)
-    || Node.isGetAccessorDeclaration(m)
-    || Node.isSetAccessorDeclaration(m)
-    || Node.isConstructorDeclaration(m)
-    || Node.isClassStaticBlockDeclaration(m)
-    || Node.isIndexSignatureDeclaration(m);
 }
 
 interface InsertChildrenOptions {

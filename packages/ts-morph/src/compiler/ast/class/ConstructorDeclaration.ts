@@ -1,7 +1,6 @@
 import { SyntaxKind, ts } from "@ts-morph/common";
 import * as getStructureFuncs from "../../../manipulation/helpers/getStructureFunctions";
 import {
-  ConstructorDeclarationOverloadSpecificStructure,
   ConstructorDeclarationOverloadStructure,
   ConstructorDeclarationSpecificStructure,
   ConstructorDeclarationStructure,
@@ -104,30 +103,22 @@ export class ConstructorDeclaration extends ConstructorDeclarationBase<ts.Constr
   getStructure(): ConstructorDeclarationStructure | ConstructorDeclarationOverloadStructure {
     const hasImplementation = this.getImplementation() != null;
     const isOverload = this.isOverload();
-    const basePrototype = isOverload && hasImplementation ? ConstructorDeclarationOverloadBase.prototype : ConstructorDeclarationBase.prototype;
-
-    return callBaseGetStructure<any>(basePrototype, this, getStructure(this)) as ConstructorDeclarationStructure | ConstructorDeclarationOverloadStructure;
-
-    function getStructure(thisNode: ConstructorDeclaration) {
-      // this is not the best typing... unit tests will catch issues though
-      if (hasImplementation && isOverload)
-        return getSpecificOverloadStructure();
-      return getSpecificStructure();
-
-      function getSpecificOverloadStructure(): ConstructorDeclarationOverloadSpecificStructure {
-        return { kind: StructureKind.ConstructorOverload };
-      }
-
-      function getSpecificStructure(): ConstructorDeclarationSpecificStructure {
-        if (!hasImplementation)
-          return { kind: StructureKind.Constructor };
-        else {
-          return {
-            kind: StructureKind.Constructor,
-            overloads: thisNode.getOverloads().map(o => o.getStructure() as ConstructorDeclarationOverloadStructure),
-          };
-        }
-      }
+    if (hasImplementation && isOverload) {
+      return callBaseGetStructure<any>(ConstructorDeclarationOverloadBase.prototype, this, {
+        kind: StructureKind.ConstructorOverload,
+      }) as ConstructorDeclarationOverloadStructure;
     }
+
+    const specificStructure: ConstructorDeclarationSpecificStructure = hasImplementation
+      ? {
+        kind: StructureKind.Constructor,
+        overloads: this.getOverloads().map(o => o.getStructure() as ConstructorDeclarationOverloadStructure),
+      }
+      : { kind: StructureKind.Constructor };
+    return callBaseGetStructure<any>(
+      ConstructorDeclarationBase.prototype,
+      this,
+      specificStructure,
+    ) as ConstructorDeclarationStructure;
   }
 }

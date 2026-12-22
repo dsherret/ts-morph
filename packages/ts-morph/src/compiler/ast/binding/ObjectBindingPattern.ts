@@ -2,8 +2,9 @@ import { ArrayUtils, errors, StringUtils, SyntaxKind, ts } from "@ts-morph/commo
 import { getNodesToReturn, insertIntoCommaSeparatedNodes, verifyAndGetIndex } from "../../../manipulation";
 import { BindingElementStructure, OptionalKind } from "../../../structures";
 import { WriterFunction } from "../../../types";
-import { getNodeByNameOrFindFunction, getNotFoundErrorMessageForNameOrFindFunction } from "../../../utils";
+import { getNotFoundErrorMessageForNameOrFindFunction } from "../../../utils";
 import { Node } from "../common";
+import { bindingNameMatches } from "../name/helpers/compilerNodeNameHelpers";
 import { BindingElement } from "./BindingElement";
 
 export class ObjectBindingPattern extends Node<ts.ObjectBindingPattern> {
@@ -20,7 +21,21 @@ export class ObjectBindingPattern extends Node<ts.ObjectBindingPattern> {
   /** @internal */
   getElement(nameOrFindFunction: string | ((element: BindingElement) => boolean)): BindingElement | undefined;
   getElement(nameOrFindFunction: string | ((element: BindingElement) => boolean)): BindingElement | undefined {
-    return getNodeByNameOrFindFunction(this.getElements(), nameOrFindFunction);
+    const elements = this.compilerNode.elements;
+    if (typeof nameOrFindFunction === "string") {
+      for (let i = 0; i < elements.length; i++) {
+        if (bindingNameMatches(elements[i].name, nameOrFindFunction))
+          return this._getNodeFromCompilerNode(elements[i]);
+      }
+      return undefined;
+    }
+
+    for (let i = 0; i < elements.length; i++) {
+      const node = this._getNodeFromCompilerNode(elements[i]);
+      if (nameOrFindFunction(node))
+        return node;
+    }
+    return undefined;
   }
 
   /**

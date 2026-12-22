@@ -2,6 +2,7 @@ import { errors, ts } from "@ts-morph/common";
 import { Constructor } from "../../../../types";
 import { EntityName } from "../../aliases";
 import { Node } from "../../common";
+import { getCompilerNodeText } from "../../name/helpers/compilerNodeNameHelpers";
 import { JSDocTag } from "../JSDocTag";
 import { JSDocTypeExpression } from "../JSDocTypeExpression";
 
@@ -33,7 +34,7 @@ export function JSDocPropertyLikeTag<T extends Constructor<JSDocPropertyLikeTagE
     }
 
     getName() {
-      return this.getNameNode().getText();
+      return getCompilerNodeText(this.compilerNode.name, this._sourceFile.compilerNode);
     }
 
     getNameNode() {

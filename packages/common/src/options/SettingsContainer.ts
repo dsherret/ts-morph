@@ -62,10 +62,16 @@ export abstract class SettingsContainer<T extends object> {
 }
 
 function cloneSettings<T extends object>(settings: T): T {
-  const clones = new Map<object, unknown>();
+  let clones: Map<object, unknown> | undefined;
   const result = Object.assign({}, settings) as Record<PropertyKey, unknown>;
-  for (const key of Reflect.ownKeys(result))
-    result[key] = cloneValue(result[key], clones);
+  for (const key of Reflect.ownKeys(result)) {
+    const value = result[key];
+    if (isPlainArrayOrObject(value) && Object.isExtensible(value)) {
+      if (clones == null)
+        clones = new Map();
+      result[key] = cloneValue(value, clones);
+    }
+  }
   return result as T;
 }
 

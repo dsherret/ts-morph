@@ -1,4 +1,4 @@
-import { Memoize, ts } from "@ts-morph/common";
+import { ts } from "@ts-morph/common";
 import { ProjectContext } from "../../../ProjectContext";
 import { CompletionEntry } from "./CompletionEntry";
 
@@ -10,6 +10,8 @@ export class CompletionInfo {
   readonly #context: ProjectContext;
   /** @internal */
   readonly #compilerObject: ts.CompletionInfo;
+  /** @internal */
+  #entries: CompletionEntry[] | undefined;
 
   /** @private */
   constructor(context: ProjectContext, compilerObject: ts.CompletionInfo) {
@@ -32,8 +34,14 @@ export class CompletionInfo {
   /**
    * Gets the completion entries.
    */
-  @Memoize
   getEntries(): CompletionEntry[] {
-    return this.compilerObject.entries.map(entry => new CompletionEntry(this.#context, entry));
+    if (this.#entries == null) {
+      const entries = this.compilerObject.entries;
+      const result = new Array<CompletionEntry>(entries.length);
+      for (let i = 0; i < entries.length; i++)
+        result[i] = new CompletionEntry(this.#context, entries[i]);
+      this.#entries = result;
+    }
+    return this.#entries;
   }
 }

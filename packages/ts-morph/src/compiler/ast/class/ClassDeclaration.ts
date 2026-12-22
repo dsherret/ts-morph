@@ -1,16 +1,20 @@
-import { ArrayUtils, KeyValueCache, nameof, StringUtils, ts } from "@ts-morph/common";
+import { KeyValueCache, nameof, StringUtils, SyntaxKind, ts } from "@ts-morph/common";
 import {
   ClassDeclarationSpecificStructure,
   ClassDeclarationStructure,
   ClassLikeDeclarationBaseSpecificStructure,
   ClassStaticBlockDeclarationStructure,
   ConstructorDeclarationStructure,
+  GetAccessorDeclarationStructure,
+  IndexSignatureDeclarationStructure,
   InterfaceDeclarationStructure,
   JSDocStructure,
   MethodDeclarationStructure,
   MethodSignatureStructure,
   ParameterDeclarationStructure,
+  PropertyDeclarationStructure,
   PropertySignatureStructure,
+  SetAccessorDeclarationStructure,
   StructureKind,
 } from "../../../structures";
 import { AmbientableNode, ExportableNode } from "../base";
@@ -19,6 +23,7 @@ import { callBaseSet } from "../callBaseSet";
 import { Node, Scope } from "../common";
 import { ParameterDeclaration } from "../function";
 import { ModuleChildableNode } from "../module";
+import { hasCompilerModifier } from "../name/helpers/compilerNodeNameHelpers";
 import { Statement } from "../statement";
 import { ClassLikeDeclarationBase } from "./base";
 import { ConstructorDeclaration } from "./ConstructorDeclaration";
@@ -83,18 +88,54 @@ export class ClassDeclaration extends ClassDeclarationBase<ts.ClassDeclaration> 
   getStructure(): ClassDeclarationStructure {
     const getExtends = this.getExtends();
     const isAmbient = this.isAmbient();
+    const ctors: ConstructorDeclarationStructure[] = [];
+    const staticBlocks: ClassStaticBlockDeclarationStructure[] = [];
+    const methods: MethodDeclarationStructure[] = [];
+    const properties: PropertyDeclarationStructure[] = [];
+    const getAccessors: GetAccessorDeclarationStructure[] = [];
+    const setAccessors: SetAccessorDeclarationStructure[] = [];
+    const indexSignatures: IndexSignatureDeclarationStructure[] = [];
+
+    const members = this.compilerNode.members;
+    for (let i = 0; i < members.length; i++) {
+      const member = members[i];
+      switch (member.kind) {
+        case SyntaxKind.Constructor:
+          if (isAmbient || (member as ts.ConstructorDeclaration).body != null)
+            ctors.push(this._getNodeFromCompilerNode(member as ts.ConstructorDeclaration).getStructure() as ConstructorDeclarationStructure);
+          break;
+        case SyntaxKind.ClassStaticBlockDeclaration:
+          staticBlocks.push(this._getNodeFromCompilerNode(member as ts.ClassStaticBlockDeclaration).getStructure() as ClassStaticBlockDeclarationStructure);
+          break;
+        case SyntaxKind.MethodDeclaration:
+          if (isAmbient || (member as ts.MethodDeclaration).body != null || hasCompilerModifier(member, SyntaxKind.AbstractKeyword))
+            methods.push(this._getNodeFromCompilerNode(member as ts.MethodDeclaration).getStructure() as MethodDeclarationStructure);
+          break;
+        case SyntaxKind.PropertyDeclaration:
+          properties.push(this._getNodeFromCompilerNode(member as ts.PropertyDeclaration).getStructure());
+          break;
+        case SyntaxKind.GetAccessor:
+          getAccessors.push(this._getNodeFromCompilerNode(member as ts.GetAccessorDeclaration).getStructure());
+          break;
+        case SyntaxKind.SetAccessor:
+          setAccessors.push(this._getNodeFromCompilerNode(member as ts.SetAccessorDeclaration).getStructure());
+          break;
+        case SyntaxKind.IndexSignature:
+          indexSignatures.push(this._getNodeFromCompilerNode(member as ts.IndexSignatureDeclaration).getStructure());
+          break;
+      }
+    }
+
     return callBaseGetStructure<ClassDeclarationSpecificStructure & ClassLikeDeclarationBaseSpecificStructure>(ClassDeclarationBase.prototype, this, {
       kind: StructureKind.Class,
-      ctors: this.getConstructors().filter(ctor => isAmbient || !ctor.isOverload()).map(ctor => ctor.getStructure() as ConstructorDeclarationStructure),
-      staticBlocks: this.getStaticBlocks().map(ctor => ctor.getStructure() as ClassStaticBlockDeclarationStructure),
-      methods: this.getMethods().filter(method => isAmbient || method.isAbstract() || !method.isOverload()).map(method =>
-        method.getStructure() as MethodDeclarationStructure
-      ),
-      properties: this.getProperties().map(property => property.getStructure()),
+      ctors,
+      staticBlocks,
+      methods,
+      properties,
       extends: getExtends ? getExtends.getText() : undefined,
-      getAccessors: this.getGetAccessors().map(getAccessor => getAccessor.getStructure()),
-      setAccessors: this.getSetAccessors().map(accessor => accessor.getStructure()),
-      indexSignatures: this.getIndexSignatures().map(indexSignature => indexSignature.getStructure()),
+      getAccessors,
+      setAccessors,
+      indexSignatures,
     }) as any as ClassDeclarationStructure;
   }
 
@@ -104,34 +145,40 @@ export class ClassDeclaration extends ClassDeclarationBase<ts.ClassDeclaration> 
    */
   extractInterface(name?: string): InterfaceDeclarationStructure {
     const { constructors, properties, methods, accessors } = getExtractedClassDetails(this, false);
-    const parameterProperties = constructors.map(c => c.getParameters().filter(p => p.isParameterProperty()))
-      .flat()
-      .filter(p => p.getName() != null && p.getScope() === Scope.Public);
+    const extractedProperties: PropertySignatureStructure[] = [];
+
+    for (let i = 0; i < constructors.length; i++) {
+      const ctor = constructors[i];
+      const params = ctor.getParameters();
+      for (let j = 0; j < params.length; j++) {
+        const p = params[j];
+        if (!p.isParameterProperty())
+          continue;
+        const paramName = p.getName();
+        if (paramName == null || p.getScope() !== Scope.Public)
+          continue;
+        const jsDocComment = getParamJsDocComment(ctor, paramName);
+        extractedProperties.push({
+          kind: StructureKind.PropertySignature,
+          docs: jsDocComment == null ? [] : [{ kind: StructureKind.JSDoc, description: jsDocComment }] as JSDocStructure[],
+          name: paramName,
+          type: p.getType().getText(p),
+          hasQuestionToken: p.hasQuestionToken(),
+          isReadonly: p.isReadonly(),
+        });
+      }
+    }
+    for (let i = 0; i < properties.length; i++)
+      extractedProperties.push(getExtractedInterfacePropertyStructure(properties[i]));
+    for (let i = 0; i < accessors.length; i++)
+      extractedProperties.push(getExtractedInterfaceAccessorStructure(accessors[i]));
 
     return {
       kind: StructureKind.Interface,
       name: getDefaultExtractedName(name, this),
       docs: this.getJsDocs().map(d => d.getStructure()),
       typeParameters: this.getTypeParameters().map(p => p.getStructure()),
-      properties: [
-        ...parameterProperties.map(p => {
-          const jsDocComment = (p.getParentOrThrow() as ConstructorDeclaration).getJsDocs().map(j => j.getTags())
-            .flat()
-            .filter(Node.isJSDocParameterTag)
-            .filter(t => t.getTagName() === "param" && t.getName() === p.getName() && t.getComment() != null)
-            .map(t => t.getCommentText()!.trim())[0];
-          return {
-            kind: StructureKind.PropertySignature as const,
-            docs: jsDocComment == null ? [] : [{ kind: StructureKind.JSDoc, description: jsDocComment }] as JSDocStructure[],
-            name: p.getName()!,
-            type: p.getType().getText(p),
-            hasQuestionToken: p.hasQuestionToken(),
-            isReadonly: p.isReadonly(),
-          };
-        }),
-        ...properties.map(getExtractedInterfacePropertyStructure),
-        ...accessors.map(getExtractedInterfaceAccessorStructure),
-      ],
+      properties: extractedProperties,
       methods: methods.map(getExtractedInterfaceMethodStructure),
     };
   }
@@ -143,14 +190,16 @@ export class ClassDeclaration extends ClassDeclarationBase<ts.ClassDeclaration> 
   extractStaticInterface(name: string): InterfaceDeclarationStructure {
     const { constructors, properties, methods, accessors } = getExtractedClassDetails(this, true);
     const instanceName = getDefaultExtractedName(undefined, this);
+    const extractedProperties: PropertySignatureStructure[] = [];
+    for (let i = 0; i < properties.length; i++)
+      extractedProperties.push(getExtractedInterfacePropertyStructure(properties[i]));
+    for (let i = 0; i < accessors.length; i++)
+      extractedProperties.push(getExtractedInterfaceAccessorStructure(accessors[i]));
 
     return {
       kind: StructureKind.Interface,
       name,
-      properties: [
-        ...properties.map(getExtractedInterfacePropertyStructure),
-        ...accessors.map(getExtractedInterfaceAccessorStructure),
-      ],
+      properties: extractedProperties,
       methods: methods.map(getExtractedInterfaceMethodStructure),
       constructSignatures: constructors.map(c => ({
         kind: StructureKind.ConstructSignature as StructureKind.ConstructSignature,
@@ -166,26 +215,60 @@ export class ClassDeclaration extends ClassDeclarationBase<ts.ClassDeclaration> 
   }
 }
 
+function getParamJsDocComment(ctor: ConstructorDeclaration, paramName: string): string | undefined {
+  for (const jsDoc of ctor.getJsDocs()) {
+    for (const tag of jsDoc.getTags()) {
+      if (Node.isJSDocParameterTag(tag) && tag.getTagName() === "param" && tag.getName() === paramName && tag.getComment() != null)
+        return tag.getCommentText()!.trim();
+    }
+  }
+  return undefined;
+}
+
 function getExtractedClassDetails(classDec: ClassDeclaration, isStatic: boolean) {
-  const constructors = classDec.getConstructors().map(c => c.getOverloads().length > 0 ? c.getOverloads() : [c]).flat();
-  const properties = classDec.getProperties().filter(isExtractableMember);
-  const methods = classDec.getMethods()
-    .filter(isExtractableMember)
-    .map(m => m.getOverloads().length > 0 ? m.getOverloads() : [m]).flat();
+  const constructors: ConstructorDeclaration[] = [];
+  for (const c of classDec.getConstructors()) {
+    const overloads = c.getOverloads();
+    if (overloads.length > 0)
+      constructors.push(...overloads);
+    else
+      constructors.push(c);
+  }
+
+  const properties: PropertyDeclaration[] = [];
+  for (const prop of classDec.getProperties()) {
+    if (isExtractableMember(prop))
+      properties.push(prop);
+  }
+
+  const methods: MethodDeclaration[] = [];
+  for (const m of classDec.getMethods()) {
+    if (!isExtractableMember(m))
+      continue;
+    const overloads = m.getOverloads();
+    if (overloads.length > 0)
+      methods.push(...overloads);
+    else
+      methods.push(m);
+  }
 
   return { constructors, properties, methods, accessors: getAccessors() };
 
   function isExtractableMember(member: PropertyDeclaration | MethodDeclaration | GetAccessorDeclaration | SetAccessorDeclaration) {
     return member.isStatic() === isStatic
       && member.getScope() === Scope.Public
-      && !Node.isPrivateIdentifier(member.getNameNode());
+      && member.compilerNode.name.kind !== SyntaxKind.PrivateIdentifier;
   }
 
   function getAccessors() {
     type GetOrSetArray = (GetAccessorDeclaration | SetAccessorDeclaration)[];
     const result = new KeyValueCache<string, GetOrSetArray>();
 
-    for (const accessor of [...classDec.getGetAccessors(), ...classDec.getSetAccessors()]) {
+    for (const accessor of classDec.getGetAccessors()) {
+      if (isExtractableMember(accessor))
+        result.getOrCreate<GetOrSetArray>(accessor.getName(), () => []).push(accessor);
+    }
+    for (const accessor of classDec.getSetAccessors()) {
       if (isExtractableMember(accessor))
         result.getOrCreate<GetOrSetArray>(accessor.getName(), () => []).push(accessor);
     }

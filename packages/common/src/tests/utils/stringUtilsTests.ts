@@ -248,6 +248,12 @@ describe("StringUtils", () => {
     it("should escape the quotes and newline", () => {
       doTest(`"testing\n this out"`, `\\"testing\\\n this out\\"`);
     });
+
+    it("should escape \\r\\n newlines and leave plain text unchanged", () => {
+      doTest(`"a\r\nb"`, `\\"a\\\r\nb\\"`);
+      doTest("plain text", "plain text");
+      expect(StringUtils.escapeForWithinString(`'a\r\nb'`, "'")).to.equal(`\\'a\\\r\nb\\'`);
+    });
   });
 
   describe(nameof(StringUtils, "escapeChar"), () => {
@@ -269,6 +275,10 @@ describe("StringUtils", () => {
 
     it("should escape regardless of if the character is already escaped", () => {
       doTest(`"testing \\"this\\" out"`, `"`, `\\"testing \\\\"this\\\\" out\\"`);
+    });
+
+    it("should return the input unchanged when the char is not present", () => {
+      doTest("testing this out", `"`, "testing this out");
     });
   });
 

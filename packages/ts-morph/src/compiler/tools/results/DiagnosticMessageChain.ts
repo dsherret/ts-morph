@@ -37,7 +37,10 @@ export class DiagnosticMessageChain {
     const next = this.compilerObject.messageChain;
     if (next == null)
       return undefined;
-    return next.map(n => new DiagnosticMessageChain(n));
+    const result = new Array<DiagnosticMessageChain>(next.length);
+    for (let i = 0; i < next.length; i++)
+      result[i] = new DiagnosticMessageChain(next[i]);
+    return result;
   }
 
   /**

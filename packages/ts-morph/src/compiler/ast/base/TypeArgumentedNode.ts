@@ -61,9 +61,13 @@ export interface TypeArgumentedNode {
 export function TypeArgumentedNode<T extends Constructor<TypeArgumentedNodeExtensionType>>(Base: T): Constructor<TypeArgumentedNode> & T {
   return class extends Base implements TypeArgumentedNode {
     getTypeArguments() {
-      if (this.compilerNode.typeArguments == null)
+      const typeArguments = this.compilerNode.typeArguments;
+      if (typeArguments == null || typeArguments.length === 0)
         return [];
-      return this.compilerNode.typeArguments.map(a => this._getNodeFromCompilerNode(a));
+      const result = new Array<TypeNode>(typeArguments.length);
+      for (let i = 0; i < typeArguments.length; i++)
+        result[i] = this._getNodeFromCompilerNode(typeArguments[i]);
+      return result;
     }
 
     addTypeArgument(argumentText: string) {
@@ -71,7 +75,7 @@ export function TypeArgumentedNode<T extends Constructor<TypeArgumentedNodeExten
     }
 
     addTypeArguments(argumentTexts: ReadonlyArray<string>) {
-      return this.insertTypeArguments(this.getTypeArguments().length, argumentTexts);
+      return this.insertTypeArguments(this.compilerNode.typeArguments?.length ?? 0, argumentTexts);
     }
 
     insertTypeArgument(index: number, argumentText: string) {
@@ -107,13 +111,15 @@ export function TypeArgumentedNode<T extends Constructor<TypeArgumentedNodeExten
     removeTypeArgument(typeArg: Node): this;
     removeTypeArgument(index: number): this;
     removeTypeArgument(typeArgOrIndex: Node | number) {
-      const typeArguments = this.getTypeArguments();
-      if (typeArguments.length === 0)
+      const compilerTypeArgs = this.compilerNode.typeArguments;
+      if (compilerTypeArgs == null || compilerTypeArgs.length === 0)
         throw new errors.InvalidOperationError("Cannot remove a type argument when none exist.");
-      const typeArgToRemove = typeof typeArgOrIndex === "number" ? getTypeArgFromIndex(typeArgOrIndex) : typeArgOrIndex;
+      const typeArgToRemove = typeof typeArgOrIndex === "number"
+        ? this._getNodeFromCompilerNode(compilerTypeArgs[verifyAndGetIndex(typeArgOrIndex, compilerTypeArgs.length - 1)])
+        : typeArgOrIndex;
 
-      if (typeArguments.length === 1) {
-        const childSyntaxList = typeArguments[0].getParentSyntaxListOrThrow();
+      if (compilerTypeArgs.length === 1) {
+        const childSyntaxList = typeArgToRemove.getParentSyntaxListOrThrow();
         removeChildren({
           children: [
             childSyntaxList.getPreviousSiblingIfKindOrThrow(SyntaxKind.LessThanToken),
@@ -126,10 +132,6 @@ export function TypeArgumentedNode<T extends Constructor<TypeArgumentedNodeExten
       }
 
       return this;
-
-      function getTypeArgFromIndex(index: number) {
-        return typeArguments[verifyAndGetIndex(index, typeArguments.length - 1)];
-      }
     }
   };
 }

@@ -30,11 +30,9 @@ export class Writers {
       const keyNames = Object.keys(obj);
       writer.write("{");
       if (keyNames.length > 0) {
-        if (useNewLines) {
-          writer.indent(() => {
-            writeObject();
-          });
-        } else {
+        if (useNewLines)
+          writer.indent(writeObject);
+        else {
           writer.space();
           writeObject();
           if (!writer.isLastNewLine())
@@ -99,12 +97,12 @@ export class Writers {
 
   /** Gets a writer function for writing a union type (ex. `FirstType | SecondType`). */
   static unionType(firstType: WriterFunctionOrValue, secondType: WriterFunctionOrValue, ...additionalTypes: WriterFunctionOrValue[]) {
-    return getWriteFunctionForUnionOrIntersectionType("|", [firstType, secondType, ...additionalTypes]);
+    return getWriteFunctionForUnionOrIntersectionType(" | ", firstType, secondType, additionalTypes);
   }
 
   /** Gets a writer function for writing an intersection type (ex. `FirstType & SecondType`). */
   static intersectionType(firstType: WriterFunctionOrValue, secondType: WriterFunctionOrValue, ...additionalTypes: WriterFunctionOrValue[]) {
-    return getWriteFunctionForUnionOrIntersectionType("&", [firstType, secondType, ...additionalTypes]);
+    return getWriteFunctionForUnionOrIntersectionType(" & ", firstType, secondType, additionalTypes);
   }
 
   /** Gets a writer function for writing a type assertion (ex. `type as assertionType`). */
@@ -131,9 +129,20 @@ export class Writers {
   }
 }
 
-function getWriteFunctionForUnionOrIntersectionType(separator: "|" | "&", args: WriterFunctionOrValue[]) {
+function getWriteFunctionForUnionOrIntersectionType(
+  separator: " | " | " & ",
+  firstType: WriterFunctionOrValue,
+  secondType: WriterFunctionOrValue,
+  additionalTypes: WriterFunctionOrValue[],
+) {
   return (writer: CodeBlockWriter) => {
-    writeSeparatedByString(writer, ` ${separator} `, args);
+    writeValue(writer, firstType);
+    writer.write(separator);
+    writeValue(writer, secondType);
+    for (let i = 0; i < additionalTypes.length; i++) {
+      writer.write(separator);
+      writeValue(writer, additionalTypes[i]);
+    }
   };
 }
 
@@ -145,13 +154,6 @@ function hasTypeElementMembers(structure: TypeElementMemberedNodeStructure) {
     || !ArrayUtils.isNullOrEmpty(structure.setAccessors)
     || !ArrayUtils.isNullOrEmpty(structure.properties)
     || !ArrayUtils.isNullOrEmpty(structure.methods);
-}
-
-function writeSeparatedByString(writer: CodeBlockWriter, separator: string, values: WriterFunctionOrValue[]) {
-  for (let i = 0; i < values.length; i++) {
-    writer.conditionalWrite(i > 0, separator);
-    writeValue(writer, values[i]);
-  }
 }
 
 function writeValue(writer: CodeBlockWriter, value: WriterFunctionOrValue) {

@@ -22,25 +22,26 @@ export interface PrintStructureOptions {
   insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces?: boolean;
 }
 
+const NOT_AMBIENT_OPTIONS = { isAmbient: false } as const;
+const NO_STRING_LITERAL_ALIAS_OPTIONS = { allowStringLiteralAlias: false } as const;
+const PRINT_STARS_ON_NEW_LINE_OPTIONS = { printStarsOnNewLine: true } as const;
+
+let defaultFactoryWithBraceSpaces: StructurePrinterFactory | undefined;
+let defaultFactoryWithoutBraceSpaces: StructurePrinterFactory | undefined;
+
 /**
  * Prints a structure to a string.
  * @param structure - Structure to print.
  * @param options - Options for formatting the output.
  */
 export function printStructure(structure: Structures, options?: PrintStructureOptions): string {
-  const {
-    indentNumberOfSpaces = 4,
-    useTabs = false,
-    newLine = "\n",
-    useSingleQuote = false,
-    insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces = true,
-  } = options ?? {};
+  const indentNumberOfSpaces = options?.indentNumberOfSpaces ?? 4;
+  const useTabs = options?.useTabs ?? false;
+  const newLine = options?.newLine ?? "\n";
+  const useSingleQuote = options?.useSingleQuote ?? false;
+  const insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces = options?.insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces ?? true;
 
-  const factory = new StructurePrinterFactory(() => ({
-    insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces,
-    convertTabsToSpaces: !useTabs,
-    tabSize: indentNumberOfSpaces,
-  }));
+  const factory = getFactory(indentNumberOfSpaces, useTabs, insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces);
 
   const writer = new CodeBlockWriter({
     indentNumberOfSpaces: useTabs ? undefined : indentNumberOfSpaces,
@@ -54,8 +55,44 @@ export function printStructure(structure: Structures, options?: PrintStructureOp
   return writer.toString();
 }
 
+function getFactory(indentNumberOfSpaces: number, useTabs: boolean, insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces: boolean) {
+  if (indentNumberOfSpaces === 4 && !useTabs) {
+    if (insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces) {
+      if (defaultFactoryWithBraceSpaces == null) {
+        const formatSettings = {
+          insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces: true,
+          convertTabsToSpaces: true,
+          indentSize: 4,
+          tabSize: 4,
+        };
+        defaultFactoryWithBraceSpaces = new StructurePrinterFactory(() => formatSettings);
+      }
+      return defaultFactoryWithBraceSpaces;
+    }
+
+    if (defaultFactoryWithoutBraceSpaces == null) {
+      const formatSettings = {
+        insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces: false,
+        convertTabsToSpaces: true,
+        indentSize: 4,
+        tabSize: 4,
+      };
+      defaultFactoryWithoutBraceSpaces = new StructurePrinterFactory(() => formatSettings);
+    }
+    return defaultFactoryWithoutBraceSpaces;
+  }
+
+  const formatSettings = {
+    insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces,
+    convertTabsToSpaces: !useTabs,
+    indentSize: indentNumberOfSpaces,
+    tabSize: indentNumberOfSpaces,
+  };
+  return new StructurePrinterFactory(() => formatSettings);
+}
+
 function printStructureByKind(writer: CodeBlockWriter, factory: StructurePrinterFactory, structure: Structures) {
-  const notAmbient = { isAmbient: false };
+  const notAmbient = NOT_AMBIENT_OPTIONS;
   switch (structure.kind) {
     // statements
     case StructureKind.Class:
@@ -154,7 +191,7 @@ function printStructureByKind(writer: CodeBlockWriter, factory: StructurePrinter
       factory.forNamedImportExportSpecifier().printText(writer, structure);
       break;
     case StructureKind.ImportSpecifier:
-      factory.forNamedImportExportSpecifier({ allowStringLiteralAlias: false }).printText(writer, structure);
+      factory.forNamedImportExportSpecifier(NO_STRING_LITERAL_ALIAS_OPTIONS).printText(writer, structure);
       break;
     case StructureKind.ImportAttribute:
       factory.forImportAttribute().printText(writer, structure);
@@ -199,7 +236,7 @@ function printStructureByKind(writer: CodeBlockWriter, factory: StructurePrinter
       factory.forJSDoc().printText(writer, structure);
       break;
     case StructureKind.JSDocTag:
-      factory.forJSDocTag({ printStarsOnNewLine: true }).printText(writer, structure);
+      factory.forJSDocTag(PRINT_STARS_ON_NEW_LINE_OPTIONS).printText(writer, structure);
       break;
 
     // jsx

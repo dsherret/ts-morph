@@ -7,6 +7,8 @@
     "setup": "deno install && deno task build",
     "build": "cd packages && deno task --cwd common build && deno task --cwd bootstrap build && deno task --cwd ts-morph build",
     "build:deno": "cd packages && deno task --cwd common build:deno && deno task --cwd bootstrap build:deno && deno task --cwd ts-morph build:deno",
+    "bench": "deno bench -A benchmarks/",
+    "bench:alloc": "deno run -A --v8-flags=--expose-gc,--max-semi-space-size=256 benchmarks/allocations.ts",
     "format": "dprint fmt"
   },
   "repository": {

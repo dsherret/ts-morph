@@ -9,9 +9,9 @@ export class ParameterDeclarationStructurePrinter extends NodePrinter<OptionalKi
 
   printTextsWithParenthesis(writer: CodeBlockWriter, structures: ReadonlyArray<OptionalKind<ParameterDeclarationStructure>> | undefined) {
     writer.write("(");
-    if (structures != null)
-      this.factory.forParameterDeclaration().printTexts(writer, structures);
-    writer.write(`)`);
+    if (structures != null && structures.length > 0)
+      this.printTexts(writer, structures);
+    writer.write(")");
   }
 
   printTexts(writer: CodeBlockWriter, structures: ReadonlyArray<OptionalKind<ParameterDeclarationStructure>> | undefined) {
@@ -30,13 +30,17 @@ export class ParameterDeclarationStructurePrinter extends NodePrinter<OptionalKi
       );
     }
 
-    this.factory.forJSDoc().printDocs(writer, structure.docs);
-    this.factory.forDecorator().printTextsInline(writer, structure.decorators);
+    if (structure.docs != null && structure.docs.length > 0)
+      this.factory.forJSDoc().printDocs(writer, structure.docs);
+    if (structure.decorators != null && structure.decorators.length > 0)
+      this.factory.forDecorator().printTextsInline(writer, structure.decorators);
     this.factory.forModifierableNode().printText(writer, structure);
     writer.conditionalWrite(structure.isRestParameter, "...");
     writer.write(structure.name);
     writer.conditionalWrite(structure.hasQuestionToken, "?");
-    this.factory.forTypedNode(":", structure.hasQuestionToken).printText(writer, structure);
-    this.factory.forInitializerExpressionableNode().printText(writer, structure);
+    if (structure.type != null || structure.hasQuestionToken)
+      this.factory.forTypedNode(":", structure.hasQuestionToken).printText(writer, structure);
+    if (structure.initializer != null)
+      this.factory.forInitializerExpressionableNode().printText(writer, structure);
   }
 }

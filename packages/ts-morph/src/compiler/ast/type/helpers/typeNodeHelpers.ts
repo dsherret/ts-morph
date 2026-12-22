@@ -267,7 +267,7 @@ function mightNeedParentheses(text: string, precedence: TypeNodePrecedenceContex
         || text.includes("infer")
         || text.includes("asserts")
         || text.includes("function")
-        || (text.includes("this") && /\bthis\b[\s/*]/.test(text))
+        || (text.includes("this") && THIS_KEYWORD_FOLLOWED_REGEX.test(text))
         || text.includes("\\");
     case "typeOperator":
       return text.includes("|")
@@ -277,7 +277,7 @@ function mightNeedParentheses(text: string, precedence: TypeNodePrecedenceContex
         || text.includes("infer")
         || text.includes("asserts")
         || text.includes("function")
-        || (text.includes("this") && /\bthis\b[\s/*]/.test(text))
+        || (text.includes("this") && THIS_KEYWORD_FOLLOWED_REGEX.test(text))
         || text.includes("\\");
     case "conditionalCheck":
       return text.includes("=>")
@@ -285,7 +285,7 @@ function mightNeedParentheses(text: string, precedence: TypeNodePrecedenceContex
         || text.includes("infer")
         || text.includes("asserts")
         || text.includes("function")
-        || (text.includes("this") && /\bthis\b[\s/*]/.test(text))
+        || (text.includes("this") && THIS_KEYWORD_FOLLOWED_REGEX.test(text))
         || text.includes("\\");
     case "conditionalExtends":
       return text.includes("?");
@@ -369,13 +369,25 @@ function isPostfixJSDocType(node: ts.JSDocNullableType | ts.JSDocNonNullableType
   return node.type != null && node.type.end < node.end;
 }
 
+const THIS_KEYWORD_FOLLOWED_REGEX = /\bthis\b[\s/*]/;
 const ID_CONTINUE_OR_DOLLAR = /[\p{ID_Continue}$]/u;
+
+function isIdContinueOrDollarCodePoint(codePoint: number): boolean {
+  if (codePoint < 0x80) {
+    return (codePoint >= 0x30 && codePoint <= 0x39)
+      || (codePoint >= 0x41 && codePoint <= 0x5a)
+      || (codePoint >= 0x61 && codePoint <= 0x7a)
+      || codePoint === 0x5f
+      || codePoint === 0x24;
+  }
+  return ID_CONTINUE_OR_DOLLAR.test(String.fromCodePoint(codePoint));
+}
 
 function startsWithIdentifierBoundary(text: string, start: number): boolean {
   if (text.startsWith("\\u", start))
     return true;
   const codePoint = text.codePointAt(start);
-  return codePoint != null && ID_CONTINUE_OR_DOLLAR.test(String.fromCodePoint(codePoint));
+  return codePoint != null && isIdContinueOrDollarCodePoint(codePoint);
 }
 
 function endsWithIdentifierBoundary(text: string, end: number): boolean {
@@ -392,7 +404,7 @@ function endsWithIdentifierBoundary(text: string, end: number): boolean {
   } else {
     codePoint = lastCodeUnit;
   }
-  return ID_CONTINUE_OR_DOLLAR.test(String.fromCodePoint(codePoint));
+  return isIdContinueOrDollarCodePoint(codePoint);
 }
 
 function endsWithBracedUnicodeEscape(text: string, end: number): boolean {

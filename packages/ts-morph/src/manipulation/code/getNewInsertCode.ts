@@ -1,5 +1,6 @@
+import { errors } from "@ts-morph/common";
 import { Node } from "../../compiler";
-import { FormattingKind, getFormattingKindText } from "../formatting";
+import { FormattingKind } from "../formatting";
 
 export interface GetNewInsertCodeOptions<TNode extends Node, TStructure> {
   structures: ReadonlyArray<TStructure>;
@@ -17,22 +18,26 @@ export function getNewInsertCode<TNode extends Node, TStructure>(opts: GetNewIns
   const indentationText = opts.indentationText ?? parent.getChildIndentationText();
   const newLineKind = parent._context.manipulationSettings.getNewLineKindAsString();
 
-  return getFormattingKindTextWithIndent(previousFormattingKind) + getChildCode() + getFormattingKindTextWithIndent(nextFormattingKind);
-
-  function getChildCode() {
-    let code = newCodes[0];
-    for (let i = 1; i < newCodes.length; i++) {
-      const formattingKind = getSeparator(structures[i - 1], structures[i]);
-      code += getFormattingKindTextWithIndent(formattingKind);
-      code += newCodes[i];
-    }
-    return code;
+  let code = getFormattingKindTextWithIndent(previousFormattingKind, newLineKind, indentationText) + newCodes[0];
+  for (let i = 1; i < newCodes.length; i++) {
+    const formattingKind = getSeparator(structures[i - 1], structures[i]);
+    code += getFormattingKindTextWithIndent(formattingKind, newLineKind, indentationText);
+    code += newCodes[i];
   }
+  return code + getFormattingKindTextWithIndent(nextFormattingKind, newLineKind, indentationText);
+}
 
-  function getFormattingKindTextWithIndent(formattingKind: FormattingKind) {
-    let code = getFormattingKindText(formattingKind, { newLineKind });
-    if (formattingKind === FormattingKind.Newline || formattingKind === FormattingKind.Blankline)
-      code += indentationText;
-    return code;
+function getFormattingKindTextWithIndent(formattingKind: FormattingKind, newLineKind: string, indentationText: string) {
+  switch (formattingKind) {
+    case FormattingKind.Space:
+      return " ";
+    case FormattingKind.Newline:
+      return newLineKind + indentationText;
+    case FormattingKind.Blankline:
+      return newLineKind + newLineKind + indentationText;
+    case FormattingKind.None:
+      return "";
+    default:
+      throw new errors.NotImplementedError(`Not implemented formatting kind: ${formattingKind}`);
   }
 }

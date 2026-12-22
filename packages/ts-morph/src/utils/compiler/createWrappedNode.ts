@@ -22,10 +22,10 @@ export interface CreateWrappedNodeOptions {
  * @param node - Node to create a wrapped node from.
  * @param info - Info for creating the wrapped node.
  */
-export function createWrappedNode<T extends ts.Node = ts.Node>(node: T, opts: CreateWrappedNodeOptions = {}): CompilerNodeToWrappedType<T> {
-  const { compilerOptions = {}, sourceFile, typeChecker } = opts;
+export function createWrappedNode<T extends ts.Node = ts.Node>(node: T, opts?: CreateWrappedNodeOptions): CompilerNodeToWrappedType<T> {
   const compilerOptionsContainer = new CompilerOptionsContainer();
-  compilerOptionsContainer.set(compilerOptions);
+  if (opts?.compilerOptions != null)
+    compilerOptionsContainer.set(opts.compilerOptions);
   const projectContext = new ProjectContext({
     project: undefined,
     fileSystemWrapper: new TransactionalFileSystem({
@@ -33,34 +33,30 @@ export function createWrappedNode<T extends ts.Node = ts.Node>(node: T, opts: Cr
     }),
     compilerOptionsContainer,
     createLanguageService: false,
-    typeChecker,
+    typeChecker: opts?.typeChecker,
     configFileParsingDiagnostics: [],
     skipLoadingLibFiles: true,
     libFolderPath: undefined,
     // wrapped nodes never open a compiler program, so skip the 512 MiB heap reserve
     initialHeapSize: 0,
   });
-  const wrappedSourceFile = projectContext.compilerFactory.getSourceFile(getSourceFileNode(), { markInProject: true });
+  const wrappedSourceFile = projectContext.compilerFactory.getSourceFile(opts?.sourceFile ?? getSourceFileFromNode(node), { markInProject: true });
 
   return projectContext.compilerFactory.getNodeFromCompilerNode(node, wrappedSourceFile);
+}
 
-  function getSourceFileNode() {
-    return sourceFile ?? getSourceFileFromNode(node);
-  }
+function getSourceFileFromNode(compilerNode: ts.Node) {
+  if (compilerNode.kind === SyntaxKind.SourceFile)
+    return compilerNode as ts.SourceFile;
+  if (compilerNode.parent == null)
+    throw new errors.InvalidOperationError("Please ensure the node is part of a source file. A node built by the factory has no parent to find one through.");
 
-  function getSourceFileFromNode(compilerNode: ts.Node) {
-    if (compilerNode.kind === SyntaxKind.SourceFile)
-      return compilerNode as ts.SourceFile;
-    if (compilerNode.parent == null)
-      throw new errors.InvalidOperationError("Please ensure the node is part of a source file. A node built by the factory has no parent to find one through.");
+  let parent = compilerNode;
+  while (parent.parent != null)
+    parent = parent.parent;
 
-    let parent = compilerNode;
-    while (parent.parent != null)
-      parent = parent.parent;
+  if (parent.kind !== SyntaxKind.SourceFile)
+    throw new errors.NotImplementedError("For some reason the top parent was not a source file.");
 
-    if (parent.kind !== SyntaxKind.SourceFile)
-      throw new errors.NotImplementedError("For some reason the top parent was not a source file.");
-
-    return parent as ts.SourceFile;
-  }
+  return parent as ts.SourceFile;
 }

@@ -1,4 +1,4 @@
-import { ts } from "@ts-morph/common";
+import { SyntaxKind, ts } from "@ts-morph/common";
 import { Node } from "../../compiler";
 import { FormattingKind } from "../formatting";
 import { getPosAtNextNonBlankLine } from "../textSeek";
@@ -21,16 +21,16 @@ export class ChangingChildOrderTextManipulator<TParentNode extends Node> impleme
 
   getNewText(inputText: string) {
     const { parent, oldIndex, newIndex, getSiblingFormatting } = this.#opts;
-    const children = parent.getChildren();
+    const compilerSourceFile = parent._sourceFile.compilerNode;
+    const compilerChildren = parent._getCompilerChildren();
+    const childCount = compilerChildren.length;
     const newLineKind = parent._context.manipulationSettings.getNewLineKindAsString();
-    const movingNode = children[oldIndex];
-    const fullText = parent._sourceFile.getFullText();
-    const isParentSourceFile = Node.isSourceFile(parent.getParentOrThrow());
+    const fullText = inputText;
+    const isParentSourceFile = parent.compilerNode.parent?.kind === SyntaxKind.SourceFile;
     const movingNodeStart = getPosAtNextNonBlankLine(fullText, getBoundary(oldIndex));
     const movingNodeText = fullText.substring(movingNodeStart, getBoundary(oldIndex + 1));
     const lowerIndex = Math.min(newIndex, oldIndex);
     const upperIndex = Math.max(newIndex, oldIndex);
-    const childrenInNewOrder = getChildrenInNewOrder();
 
     let finalText = "";
     fillPrefixText();
@@ -42,7 +42,7 @@ export class ChangingChildOrderTextManipulator<TParentNode extends Node> impleme
 
     // a declaration's pos can include preceding standalone comments and trailing comments on the previous line
     function getBoundary(index: number) {
-      const basePos = index === 0 ? parent.getPos() : children[index - 1].getEnd();
+      const basePos = index === 0 ? parent.getPos() : compilerChildren[index - 1].end;
       if (index === 0 && isParentSourceFile)
         return basePos;
 
@@ -51,9 +51,11 @@ export class ChangingChildOrderTextManipulator<TParentNode extends Node> impleme
         return basePos;
 
       // exclude comments already owned by the next child (ex. JSDoc on the same line after a standalone comment)
-      const maxPos = children[index]?.getStart(true);
+      const nextChild = compilerChildren[index];
+      const maxPos = nextChild != null ? nextChild.getStart(compilerSourceFile, true) : undefined;
       let end = basePos;
-      for (const comment of trailingComments) {
+      for (let i = 0; i < trailingComments.length; i++) {
+        const comment = trailingComments[i];
         if (maxPos != null && comment.end > maxPos)
           break;
         end = comment.end;
@@ -61,11 +63,10 @@ export class ChangingChildOrderTextManipulator<TParentNode extends Node> impleme
       return end;
     }
 
-    function getChildrenInNewOrder() {
-      const result = [...children];
-      result.splice(oldIndex, 1);
-      result.splice(newIndex, 0, movingNode);
-      return result;
+    function getReorderedChild(index: number) {
+      if (index < 0 || index >= childCount)
+        return undefined;
+      return parent._getNodeFromCompilerNode(compilerChildren[getReorderedIndex(index, oldIndex, newIndex)]);
     }
 
     function fillPrefixText() {
@@ -89,7 +90,7 @@ export class ChangingChildOrderTextManipulator<TParentNode extends Node> impleme
     }
 
     function fillSuffixText() {
-      if (children.length - 1 === upperIndex && !isParentSourceFile)
+      if (childCount - 1 === upperIndex && !isParentSourceFile)
         finalText += newLineKind;
       finalText += fullText.substring(getPosAtNextNonBlankLine(fullText, getBoundary(upperIndex + 1)));
     }
@@ -105,39 +106,30 @@ export class ChangingChildOrderTextManipulator<TParentNode extends Node> impleme
     }
 
     function fillSpacingForRemoval() {
-      if (oldIndex === 0 || oldIndex === children.length - 1)
+      if (oldIndex === 0 || oldIndex === childCount - 1)
         return;
 
-      fillSpacingCommon({
-        previousSibling: childrenInNewOrder[oldIndex - 1],
-        nextSibling: childrenInNewOrder[oldIndex],
-      });
+      fillSpacingCommon(getReorderedChild(oldIndex - 1), getReorderedChild(oldIndex));
     }
 
     function fillSpacingBeforeInsertion() {
       if (newIndex === 0)
         return;
 
-      fillSpacingCommon({
-        previousSibling: childrenInNewOrder[newIndex - 1],
-        nextSibling: childrenInNewOrder[newIndex],
-      });
+      fillSpacingCommon(getReorderedChild(newIndex - 1), getReorderedChild(newIndex));
     }
 
     function fillSpacingAfterInsertion() {
-      fillSpacingCommon({
-        previousSibling: childrenInNewOrder[newIndex],
-        nextSibling: childrenInNewOrder[newIndex + 1],
-      });
+      fillSpacingCommon(getReorderedChild(newIndex), getReorderedChild(newIndex + 1));
     }
 
-    function fillSpacingCommon(spacingOpts: { previousSibling: Node; nextSibling: Node }) {
+    function fillSpacingCommon(previousSibling: Node | undefined, nextSibling: Node | undefined) {
       const spacing = getSpacingBetweenNodes({
         parent,
         getSiblingFormatting,
         newLineKind,
-        previousSibling: spacingOpts.previousSibling,
-        nextSibling: spacingOpts.nextSibling,
+        previousSibling,
+        nextSibling,
       });
 
       const twoNewLines = newLineKind + newLineKind;
@@ -167,4 +159,14 @@ export class ChangingChildOrderTextManipulator<TParentNode extends Node> impleme
   getTextForError(newText: string) {
     return newText;
   }
+}
+
+function getReorderedIndex(index: number, oldIndex: number, newIndex: number) {
+  if (index === newIndex)
+    return oldIndex;
+  if (oldIndex < newIndex)
+    return index >= oldIndex && index < newIndex ? index + 1 : index;
+  if (oldIndex > newIndex)
+    return index > newIndex && index <= oldIndex ? index - 1 : index;
+  return index;
 }

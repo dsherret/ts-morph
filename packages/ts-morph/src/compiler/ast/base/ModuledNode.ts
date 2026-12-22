@@ -8,7 +8,7 @@ import {
   OptionalKind,
 } from "../../../structures";
 import { Constructor } from "../../../types";
-import { getNodeByNameOrFindFunction, getNotFoundErrorMessageForNameOrFindFunction } from "../../../utils";
+import { getNotFoundErrorMessageForNameOrFindFunction } from "../../../utils";
 import { Symbol } from "../../symbols";
 import { ExportedDeclarations } from "../aliases";
 import { Node } from "../common";
@@ -293,14 +293,33 @@ export function ModuledNode<T extends Constructor<ModuledNodeExtensionType>>(Bas
     }
 
     getImportDeclaration(conditionOrModuleSpecifier: string | ((importDeclaration: ImportDeclaration) => boolean)) {
-      return this.getImportDeclarations().find(getCondition());
+      const statements = getCompilerStatements(this.compilerNode);
+      if (statements == null)
+        return undefined;
 
-      function getCondition() {
-        if (typeof conditionOrModuleSpecifier === "string")
-          return (dec: ImportDeclaration) => dec.getModuleSpecifierValue() === conditionOrModuleSpecifier;
-        else
-          return conditionOrModuleSpecifier;
+      if (typeof conditionOrModuleSpecifier === "string") {
+        for (let i = 0; i < statements.length; i++) {
+          const statement = statements[i];
+          if (statement.kind !== SyntaxKind.ImportDeclaration)
+            continue;
+          const specifier = (statement as ts.ImportDeclaration).moduleSpecifier;
+          if (!ts.isStringLiteral(specifier))
+            throw new errors.InvalidOperationError("Expected the module specifier to be a string literal.");
+          if (specifier.text === conditionOrModuleSpecifier)
+            return this._getNodeFromCompilerNode(statement as ts.ImportDeclaration);
+        }
+        return undefined;
       }
+
+      for (let i = 0; i < statements.length; i++) {
+        const statement = statements[i];
+        if (statement.kind !== SyntaxKind.ImportDeclaration)
+          continue;
+        const wrapped = this._getNodeFromCompilerNode(statement as ts.ImportDeclaration);
+        if (conditionOrModuleSpecifier(wrapped))
+          return wrapped;
+      }
+      return undefined;
     }
 
     getImportDeclarationOrThrow(conditionOrModuleSpecifier: string | ((importDeclaration: ImportDeclaration) => boolean), message?: string | (() => string)) {
@@ -312,7 +331,16 @@ export function ModuledNode<T extends Constructor<ModuledNodeExtensionType>>(Bas
     }
 
     getImportDeclarations(): ImportDeclaration[] {
-      return this.getStatements().filter(Node.isImportDeclaration);
+      const statements = getCompilerStatements(this.compilerNode);
+      if (statements == null || statements.length === 0)
+        return [];
+      const result: ImportDeclaration[] = [];
+      for (let i = 0; i < statements.length; i++) {
+        const statement = statements[i];
+        if (statement.kind === SyntaxKind.ImportDeclaration)
+          result.push(this._getNodeFromCompilerNode(statement as ts.ImportDeclaration));
+      }
+      return result;
     }
 
     addImportEqualsDeclaration(structure: OptionalKind<ImportEqualsDeclarationStructure>) {
@@ -372,22 +400,58 @@ export function ModuledNode<T extends Constructor<ModuledNodeExtensionType>>(Bas
     }
 
     getImportEqualsDeclaration(nameOrCondition: string | ((declaration: ImportEqualsDeclaration) => boolean)) {
-      return getNodeByNameOrFindFunction(this.getImportEqualsDeclarations(), nameOrCondition);
+      const statements = getCompilerStatements(this.compilerNode);
+      if (statements == null)
+        return undefined;
+
+      if (typeof nameOrCondition === "string") {
+        for (let i = 0; i < statements.length; i++) {
+          const statement = statements[i];
+          if (statement.kind !== SyntaxKind.ImportEqualsDeclaration)
+            continue;
+          if ((statement as ts.ImportEqualsDeclaration).name.text === nameOrCondition)
+            return this._getNodeFromCompilerNode(statement as ts.ImportEqualsDeclaration);
+        }
+        return undefined;
+      }
+
+      for (let i = 0; i < statements.length; i++) {
+        const statement = statements[i];
+        if (statement.kind !== SyntaxKind.ImportEqualsDeclaration)
+          continue;
+        const wrapped = this._getNodeFromCompilerNode(statement as ts.ImportEqualsDeclaration);
+        if (nameOrCondition(wrapped))
+          return wrapped;
+      }
+      return undefined;
     }
 
     getImportEqualsDeclarationOrThrow(
       nameOrCondition: string | ((declaration: ImportEqualsDeclaration) => boolean),
       message?: string | (() => string),
-    ) {
-      return errors.throwIfNullOrUndefined(
-        this.getImportEqualsDeclaration(nameOrCondition),
-        message ?? (() => getNotFoundErrorMessageForNameOrFindFunction("import equals declaration", nameOrCondition)),
+    ): ImportEqualsDeclaration {
+      const declaration = this.getImportEqualsDeclaration(nameOrCondition);
+      if (declaration != null)
+        return declaration;
+      throw new errors.InvalidOperationError(
+        typeof message === "function"
+          ? message()
+          : (message ?? getNotFoundErrorMessageForNameOrFindFunction("import equals declaration", nameOrCondition)),
         this,
       );
     }
 
     getImportEqualsDeclarations(): ImportEqualsDeclaration[] {
-      return this.getStatements().filter(Node.isImportEqualsDeclaration);
+      const statements = getCompilerStatements(this.compilerNode);
+      if (statements == null || statements.length === 0)
+        return [];
+      const result: ImportEqualsDeclaration[] = [];
+      for (let i = 0; i < statements.length; i++) {
+        const statement = statements[i];
+        if (statement.kind === SyntaxKind.ImportEqualsDeclaration)
+          result.push(this._getNodeFromCompilerNode(statement as ts.ImportEqualsDeclaration));
+      }
+      return result;
     }
 
     addExportDeclaration(structure: OptionalKind<ExportDeclarationStructure>) {
@@ -420,14 +484,35 @@ export function ModuledNode<T extends Constructor<ModuledNodeExtensionType>>(Bas
     }
 
     getExportDeclaration(conditionOrModuleSpecifier: string | ((exportDeclaration: ExportDeclaration) => boolean)) {
-      return this.getExportDeclarations().find(getCondition());
+      const statements = getCompilerStatements(this.compilerNode);
+      if (statements == null)
+        return undefined;
 
-      function getCondition() {
-        if (typeof conditionOrModuleSpecifier === "string")
-          return (dec: ExportDeclaration) => dec.getModuleSpecifierValue() === conditionOrModuleSpecifier;
-        else
-          return conditionOrModuleSpecifier;
+      if (typeof conditionOrModuleSpecifier === "string") {
+        for (let i = 0; i < statements.length; i++) {
+          const statement = statements[i];
+          if (statement.kind !== SyntaxKind.ExportDeclaration)
+            continue;
+          const specifier = (statement as ts.ExportDeclaration).moduleSpecifier;
+          if (specifier == null)
+            continue;
+          if (!ts.isStringLiteral(specifier))
+            throw new errors.InvalidOperationError("Expected the module specifier to be a string literal.");
+          if (specifier.text === conditionOrModuleSpecifier)
+            return this._getNodeFromCompilerNode(statement as ts.ExportDeclaration);
+        }
+        return undefined;
       }
+
+      for (let i = 0; i < statements.length; i++) {
+        const statement = statements[i];
+        if (statement.kind !== SyntaxKind.ExportDeclaration)
+          continue;
+        const wrapped = this._getNodeFromCompilerNode(statement as ts.ExportDeclaration);
+        if (conditionOrModuleSpecifier(wrapped))
+          return wrapped;
+      }
+      return undefined;
     }
 
     getExportDeclarationOrThrow(conditionOrModuleSpecifier: string | ((exportDeclaration: ExportDeclaration) => boolean), message?: string | (() => string)) {
@@ -439,7 +524,16 @@ export function ModuledNode<T extends Constructor<ModuledNodeExtensionType>>(Bas
     }
 
     getExportDeclarations(): ExportDeclaration[] {
-      return this.getStatements().filter(Node.isExportDeclaration);
+      const statements = getCompilerStatements(this.compilerNode);
+      if (statements == null || statements.length === 0)
+        return [];
+      const result: ExportDeclaration[] = [];
+      for (let i = 0; i < statements.length; i++) {
+        const statement = statements[i];
+        if (statement.kind === SyntaxKind.ExportDeclaration)
+          result.push(this._getNodeFromCompilerNode(statement as ts.ExportDeclaration));
+      }
+      return result;
     }
 
     addExportAssignment(structure: OptionalKind<ExportAssignmentStructure>) {
@@ -472,7 +566,19 @@ export function ModuledNode<T extends Constructor<ModuledNodeExtensionType>>(Bas
     }
 
     getExportAssignment(condition: (exportAssignment: ExportAssignment) => boolean): ExportAssignment | undefined {
-      return this.getExportAssignments().find(condition);
+      const statements = getCompilerStatements(this.compilerNode);
+      if (statements == null)
+        return undefined;
+
+      for (let i = 0; i < statements.length; i++) {
+        const statement = statements[i];
+        if (statement.kind !== SyntaxKind.ExportAssignment)
+          continue;
+        const wrapped = this._getNodeFromCompilerNode(statement as ts.ExportAssignment);
+        if (condition(wrapped))
+          return wrapped;
+      }
+      return undefined;
     }
 
     getExportAssignmentOrThrow(condition: (exportAssignment: ExportAssignment) => boolean, message?: string | (() => string)): ExportAssignment {
@@ -484,7 +590,16 @@ export function ModuledNode<T extends Constructor<ModuledNodeExtensionType>>(Bas
     }
 
     getExportAssignments(): ExportAssignment[] {
-      return this.getStatements().filter(Node.isExportAssignment);
+      const statements = getCompilerStatements(this.compilerNode);
+      if (statements == null || statements.length === 0)
+        return [];
+      const result: ExportAssignment[] = [];
+      for (let i = 0; i < statements.length; i++) {
+        const statement = statements[i];
+        if (statement.kind === SyntaxKind.ExportAssignment)
+          result.push(this._getNodeFromCompilerNode(statement as ts.ExportAssignment));
+      }
+      return result;
     }
 
     getDefaultExportSymbol(): Symbol | undefined {
@@ -509,15 +624,20 @@ export function ModuledNode<T extends Constructor<ModuledNodeExtensionType>>(Bas
     getExportedDeclarations(): ReadonlyMap<string, ExportedDeclarations[]> {
       const result = new Map<string, ExportedDeclarations[]>();
 
-      for (const { name, declarations: exportedDeclarations } of getExports(this)) {
-        for (const declaration of exportedDeclarations) {
-          const declarations = Array.from(getDeclarationHandlingImportsAndExports(declaration)) as ExportedDeclarations[];
-          const existingArray = result.get(name);
-          if (existingArray != null)
-            existingArray.push(...declarations);
-          else
-            result.set(name, declarations);
+      const exports = getExports(this);
+      for (let s = 0; s < exports.length; s++) {
+        const { name, declarations: exportedDeclarations } = exports[s];
+        if (exportedDeclarations.length === 0)
+          continue;
+
+        let targetArray = result.get(name);
+        if (targetArray == null) {
+          targetArray = [];
+          result.set(name, targetArray);
         }
+
+        for (let i = 0; i < exportedDeclarations.length; i++)
+          collectDeclarationHandlingImportsAndExports(exportedDeclarations[i], targetArray);
       }
 
       return result;
@@ -535,49 +655,13 @@ export function ModuledNode<T extends Constructor<ModuledNodeExtensionType>>(Bas
         if (Node.isSourceFile(node))
           return node._context.typeChecker._getExportedSymbolsOfFiles([node.getFilePath()])[0];
 
-        return node.getExportSymbols().map(symbol => ({ name: symbol.getName(), declarations: symbol.getDeclarations() }));
-      }
-
-      function* getDeclarationHandlingImportsAndExports(declaration: Node): IterableIterator<Node> {
-        if (Node.isExportSpecifier(declaration)) {
-          for (const d of declaration.getLocalTargetDeclarations())
-            yield* getDeclarationHandlingImportsAndExports(d);
-        } else if (Node.isExportAssignment(declaration)) {
-          const expression = declaration.getExpression();
-          if (expression == null || expression.getKind() !== SyntaxKind.Identifier) {
-            yield expression;
-            return;
-          }
-          yield* getDeclarationsForSymbol(expression.getSymbol());
-        } else if (Node.isImportSpecifier(declaration)) {
-          const identifier = declaration.getNameNode();
-          const symbol = identifier.getSymbol();
-          if (symbol == null)
-            return;
-          yield* getDeclarationsForSymbol(symbol.getAliasedSymbol() || symbol);
-        } else if (Node.isImportClause(declaration)) {
-          const identifier = declaration.getDefaultImport();
-          if (identifier == null)
-            return;
-          const symbol = identifier.getSymbol();
-          if (symbol == null)
-            return;
-          yield* getDeclarationsForSymbol(symbol.getAliasedSymbol() || symbol);
-        } else if (Node.isNamespaceImport(declaration) || Node.isNamespaceExport(declaration)) {
-          const symbol = declaration.getNameNode().getSymbol();
-          if (symbol == null)
-            return;
-          yield* getDeclarationsForSymbol(symbol.getAliasedSymbol() || symbol);
-        } else {
-          yield declaration;
+        const exportSymbols = node.getExportSymbols();
+        const items = new Array<{ name: string; declarations: Node[] }>(exportSymbols.length);
+        for (let i = 0; i < exportSymbols.length; i++) {
+          const symbol = exportSymbols[i];
+          items[i] = { name: symbol.getName(), declarations: symbol.getDeclarations() };
         }
-
-        function* getDeclarationsForSymbol(symbol: Symbol | undefined): IterableIterator<Node> {
-          if (symbol == null)
-            return;
-          for (const d of symbol.getDeclarations())
-            yield* getDeclarationHandlingImportsAndExports(d);
-        }
+        return items;
       }
     }
 
@@ -598,4 +682,56 @@ export function ModuledNode<T extends Constructor<ModuledNodeExtensionType>>(Bas
       return this;
     }
   };
+}
+
+function getCompilerStatements(node: ts.SourceFile | ts.ModuleDeclaration): ts.NodeArray<ts.Statement> | undefined {
+  if (ts.isSourceFile(node))
+    return node.statements;
+  let body: ts.ModuleBody | undefined = node.body;
+  while (body != null && ts.isModuleDeclaration(body))
+    body = body.body;
+  return body != null && ts.isModuleBlock(body) ? body.statements : undefined;
+}
+
+function collectDeclarationHandlingImportsAndExports(declaration: Node, result: ExportedDeclarations[]) {
+  if (Node.isExportSpecifier(declaration)) {
+    const targets = declaration.getLocalTargetDeclarations();
+    for (let i = 0; i < targets.length; i++)
+      collectDeclarationHandlingImportsAndExports(targets[i], result);
+  } else if (Node.isExportAssignment(declaration)) {
+    const expression = declaration.getExpression();
+    if (expression == null || expression.getKind() !== SyntaxKind.Identifier) {
+      result.push(expression as ExportedDeclarations);
+      return;
+    }
+    collectDeclarationsForSymbol(expression.getSymbol(), result);
+  } else if (Node.isImportSpecifier(declaration)) {
+    const symbol = declaration.getNameNode().getSymbol();
+    if (symbol == null)
+      return;
+    collectDeclarationsForSymbol(symbol.getAliasedSymbol() || symbol, result);
+  } else if (Node.isImportClause(declaration)) {
+    const identifier = declaration.getDefaultImport();
+    if (identifier == null)
+      return;
+    const symbol = identifier.getSymbol();
+    if (symbol == null)
+      return;
+    collectDeclarationsForSymbol(symbol.getAliasedSymbol() || symbol, result);
+  } else if (Node.isNamespaceImport(declaration) || Node.isNamespaceExport(declaration)) {
+    const symbol = declaration.getNameNode().getSymbol();
+    if (symbol == null)
+      return;
+    collectDeclarationsForSymbol(symbol.getAliasedSymbol() || symbol, result);
+  } else {
+    result.push(declaration as ExportedDeclarations);
+  }
+}
+
+function collectDeclarationsForSymbol(symbol: Symbol | undefined, result: ExportedDeclarations[]) {
+  if (symbol == null)
+    return;
+  const declarations = symbol.getDeclarations();
+  for (let i = 0; i < declarations.length; i++)
+    collectDeclarationHandlingImportsAndExports(declarations[i], result);
 }

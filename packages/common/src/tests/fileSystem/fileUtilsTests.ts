@@ -86,6 +86,13 @@ describe("FileUtils", () => {
     it("should return false when the end name doesn't exactly match", () => {
       expect(FileUtils.pathStartsWith("V:/dir/test.ts", "V:/dir/test.t")).to.be.false;
     });
+
+    it("should handle backslashes and root paths consistently", () => {
+      expect(FileUtils.pathStartsWith("V:\\dir\\test.ts", "V:/dir")).to.be.true;
+      expect(FileUtils.pathStartsWith("/dir/sub", "dir")).to.be.true;
+      expect(FileUtils.pathStartsWith("/", "/")).to.be.true;
+      expect(FileUtils.pathStartsWith("/", "/dir")).to.be.false;
+    });
   });
 
   describe(nameof(FileUtils, "pathEndsWith"), () => {
@@ -135,6 +142,13 @@ describe("FileUtils", () => {
 
     it("should return false when the directory name doesn't exactly match", () => {
       expect(FileUtils.pathEndsWith("V:/dir/test.ts", "ir/test.ts")).to.be.false;
+    });
+
+    it("should handle backslashes and trailing slashes consistently", () => {
+      expect(FileUtils.pathEndsWith("V:\\dir\\test.ts", "dir/test.ts")).to.be.true;
+      expect(FileUtils.pathEndsWith("/dir/sub/", "sub")).to.be.true;
+      expect(FileUtils.pathEndsWith("/", "/")).to.be.true;
+      expect(FileUtils.pathEndsWith("/dir", "/")).to.be.false;
     });
   });
 

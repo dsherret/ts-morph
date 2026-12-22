@@ -12,18 +12,17 @@ export class InterfaceDeclarationStructurePrinter extends NodePrinter<OptionalKi
   }
 
   protected printTextInternal(writer: CodeBlockWriter, structure: OptionalKind<InterfaceDeclarationStructure>) {
-    this.factory.forJSDoc().printDocs(writer, structure.docs);
+    if (structure.docs != null && structure.docs.length > 0)
+      this.factory.forJSDoc().printDocs(writer, structure.docs);
 
     this.factory.forModifierableNode().printText(writer, structure);
     writer.write(`interface ${structure.name}`);
-    this.factory.forTypeParameterDeclaration().printTextsWithBrackets(writer, structure.typeParameters);
+    if (structure.typeParameters != null && structure.typeParameters.length > 0)
+      this.factory.forTypeParameterDeclaration().printTextsWithBrackets(writer, structure.typeParameters);
     writer.space();
 
     if (structure.extends != null) {
-      const extendsText = structure.extends instanceof Array
-        ? structure.extends.map(i => this.getText(writer, i)).join(", ")
-        : this.getText(writer, structure.extends);
-
+      const extendsText = this.#getExtendsText(writer, structure.extends);
       if (!StringUtils.isNullOrWhitespace(extendsText))
         writer.hangingIndent(() => writer.write(`extends ${extendsText} `));
     }
@@ -31,5 +30,19 @@ export class InterfaceDeclarationStructurePrinter extends NodePrinter<OptionalKi
     writer.inlineBlock(() => {
       this.factory.forTypeElementMemberedNode().printText(writer, structure);
     });
+  }
+
+  #getExtendsText(writer: CodeBlockWriter, extendsClause: NonNullable<InterfaceDeclarationStructure["extends"]>): string {
+    if (!(extendsClause instanceof Array))
+      return this.getText(writer, extendsClause);
+    if (extendsClause.length === 0)
+      return "";
+    if (extendsClause.length === 1)
+      return this.getText(writer, extendsClause[0]);
+
+    let result = this.getText(writer, extendsClause[0]);
+    for (let i = 1; i < extendsClause.length; i++)
+      result += `, ${this.getText(writer, extendsClause[i])}`;
+    return result;
   }
 }

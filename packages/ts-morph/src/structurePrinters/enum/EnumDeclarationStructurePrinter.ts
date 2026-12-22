@@ -11,11 +11,16 @@ export class EnumDeclarationStructurePrinter extends NodePrinter<OptionalKind<En
   }
 
   protected printTextInternal(writer: CodeBlockWriter, structure: OptionalKind<EnumDeclarationStructure>) {
-    this.factory.forJSDoc().printDocs(writer, structure.docs);
+    if (structure.docs != null && structure.docs.length > 0)
+      this.factory.forJSDoc().printDocs(writer, structure.docs);
     this.factory.forModifierableNode().printText(writer, structure);
     writer.conditionalWrite(structure.isConst, "const ");
-    writer.write(`enum ${structure.name} `).inlineBlock(() => {
-      this.factory.forEnumMember().printTexts(writer, structure.members);
-    });
+    if (structure.members == null || structure.members.length === 0)
+      writer.write(`enum ${structure.name} `).inlineBlock();
+    else {
+      writer.write(`enum ${structure.name} `).inlineBlock(() => {
+        this.factory.forEnumMember().printTexts(writer, structure.members);
+      });
+    }
   }
 }

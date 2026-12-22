@@ -4,6 +4,8 @@ import { DefinitionInfo } from "./DefinitionInfo";
 import { SymbolDisplayPart } from "./SymbolDisplayPart";
 
 export class ReferencedSymbolDefinitionInfo extends DefinitionInfo<ts.ReferencedSymbolDefinitionInfo> {
+  #displayParts: SymbolDisplayPart[] | undefined;
+
   /**
    * @private
    */
@@ -17,6 +19,13 @@ export class ReferencedSymbolDefinitionInfo extends DefinitionInfo<ts.Referenced
    * A part's `getKind()` is an LSP classification name.
    */
   getDisplayParts() {
-    return this.compilerObject.displayParts.map(p => new SymbolDisplayPart(p));
+    if (this.#displayParts == null) {
+      const parts = this.compilerObject.displayParts;
+      const result = new Array<SymbolDisplayPart>(parts.length);
+      for (let i = 0; i < parts.length; i++)
+        result[i] = new SymbolDisplayPart(parts[i]);
+      this.#displayParts = result;
+    }
+    return this.#displayParts;
   }
 }

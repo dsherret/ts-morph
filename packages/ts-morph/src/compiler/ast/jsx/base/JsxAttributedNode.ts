@@ -4,11 +4,12 @@ import { SpaceFormattingStructuresPrinter } from "../../../../structurePrinters"
 import { JsxAttributeStructure, JsxSpreadAttributeStructure, OptionalKind } from "../../../../structures";
 import { JsxAttributedNodeStructure } from "../../../../structures";
 import { Constructor } from "../../../../types";
-import { getNodeByNameOrFindFunction, getNotFoundErrorMessageForNameOrFindFunction } from "../../../../utils";
+import { getNotFoundErrorMessageForNameOrFindFunction } from "../../../../utils";
 import { JsxAttributeLike } from "../../aliases";
 import { callBaseGetStructure } from "../../callBaseGetStructure";
 import { callBaseSet } from "../../callBaseSet";
 import { Node } from "../../common";
+import { compilerNodeTextEquals } from "../../name/helpers/compilerNodeNameHelpers";
 import { JsxTagNamedNode } from "./JsxTagNamedNode";
 
 export type JsxAttributedNodeExtensionType = Node<ts.Node & { attributes: ts.JsxAttributes }> & JsxTagNamedNode;
@@ -73,7 +74,23 @@ export function JsxAttributedNode<T extends Constructor<JsxAttributedNodeExtensi
     }
 
     getAttribute(nameOrFindFunction: string | ((attribute: JsxAttributeLike) => boolean)) {
-      return getNodeByNameOrFindFunction(this.getAttributes(), nameOrFindFunction);
+      const properties = this.compilerNode.attributes.properties;
+      if (typeof nameOrFindFunction === "string") {
+        const sourceFile = this._sourceFile.compilerNode;
+        for (let i = 0; i < properties.length; i++) {
+          const prop = properties[i];
+          if (prop.kind === SyntaxKind.JsxAttribute && compilerNodeTextEquals(prop.name, nameOrFindFunction, sourceFile))
+            return this._getNodeFromCompilerNode(prop);
+        }
+        return undefined;
+      }
+
+      for (let i = 0; i < properties.length; i++) {
+        const node = this._getNodeFromCompilerNode(properties[i]);
+        if (nameOrFindFunction(node))
+          return node;
+      }
+      return undefined;
     }
 
     addAttribute(structure: OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure) {
@@ -96,7 +113,7 @@ export function JsxAttributedNode<T extends Constructor<JsxAttributedNodeExtensi
       index = verifyAndGetIndex(index, originalChildrenCount);
 
       const attributesSyntaxList = this.getNodeProperty("attributes").getFirstChildByKindOrThrow(SyntaxKind.SyntaxList);
-      const insertPos = index === 0 ? attributesSyntaxList.getPos() : this.getAttributes()[index - 1].getEnd();
+      const insertPos = index === 0 ? attributesSyntaxList.getPos() : this.compilerNode.attributes.properties[index - 1].end;
       const writer = this._getWriterWithQueuedChildIndentation();
       const structuresPrinter = new SpaceFormattingStructuresPrinter(this._context.structurePrinterFactory.forJsxAttributeDecider());
       structuresPrinter.printText(writer, structures);

@@ -169,13 +169,12 @@ export function addElseIfStatement(
   expression: string | WriterFunction,
   thenStatement: string | WriterFunction,
 ): IfStatement {
-  let lastIf = ifStatement;
-  while (true) {
-    const nextElse = lastIf.getElseStatement();
-    if (!Node.isIfStatement(nextElse))
-      break;
-    lastIf = nextElse;
-  }
+  let lastIfCompilerNode = ifStatement.compilerNode;
+  while (lastIfCompilerNode.elseStatement != null && ts.isIfStatement(lastIfCompilerNode.elseStatement))
+    lastIfCompilerNode = lastIfCompilerNode.elseStatement;
+  const lastIf = lastIfCompilerNode === ifStatement.compilerNode
+    ? ifStatement
+    : ifStatement._getNodeFromCompilerNode(lastIfCompilerNode);
 
   const fullText = ifStatement._sourceFile.getFullText();
   const newLine = ifStatement._context.manipulationSettings.getNewLineKindAsString();
@@ -824,12 +823,10 @@ function dedentSubsequentLines(text: string, extraIndent: string, sourceFile: No
   while (pos <= text.length) {
     const nlIndex = text.indexOf("\n", pos);
     const lineEnd = nlIndex === -1 ? text.length : nlIndex + 1;
-    let line = text.substring(pos, lineEnd);
-
-    if (!isFirstLine && line.startsWith(extraIndent) && !sourceFile.isInStringAtPos(startPos + pos))
-      line = line.slice(extraIndent.length);
-
-    result += line;
+    const subStart = !isFirstLine && text.startsWith(extraIndent, pos) && !sourceFile.isInStringAtPos(startPos + pos)
+      ? pos + extraIndent.length
+      : pos;
+    result += text.substring(subStart, lineEnd);
     if (nlIndex === -1)
       break;
     pos = lineEnd;

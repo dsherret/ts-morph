@@ -32,10 +32,9 @@ export class JsxChildDeciderStructurePrinter extends Printer<JsxChildStructure> 
       this.#factory.forJsxFragment().printText(writer, structure);
     else
       errors.throwNotImplementedForNeverValueError(structure);
-
-    // need to help out the typescript compiler with this function for some reason
-    function isJsxElement(struct: Exclude<JsxChildStructure, string | WriterFunction>): struct is OptionalKind<JsxElementStructure> {
-      return struct.kind == null || struct.kind === StructureKind.JsxElement;
-    }
   }
+}
+
+function isJsxElement(struct: Exclude<JsxChildStructure, string | WriterFunction>): struct is OptionalKind<JsxElementStructure> {
+  return struct.kind == null || struct.kind === StructureKind.JsxElement;
 }

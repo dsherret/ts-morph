@@ -1,4 +1,4 @@
-import { errors, Memoize, ts } from "@ts-morph/common";
+import { errors, ts } from "@ts-morph/common";
 import { ProjectContext } from "../../../ProjectContext";
 import { Symbol } from "../../symbols";
 
@@ -10,6 +10,8 @@ export class CompletionEntry {
   readonly #context: ProjectContext;
   /** @internal */
   readonly #compilerObject: ts.CompletionEntry;
+  /** @internal */
+  #symbol: Symbol | null | undefined;
 
   /** @private */
   constructor(context: ProjectContext, compilerObject: ts.CompletionEntry) {
@@ -122,10 +124,12 @@ export class CompletionEntry {
   /**
    * Gets the symbol for this completion entry when `includeSymbol: true` was specified.
    */
-  @Memoize
   getSymbol(): Symbol | undefined {
-    const symbol = this.compilerObject.symbol;
-    return symbol == null ? undefined : this.#context.compilerFactory.getSymbol(symbol);
+    if (this.#symbol === undefined) {
+      const symbol = this.compilerObject.symbol;
+      this.#symbol = symbol == null ? null : this.#context.compilerFactory.getSymbol(symbol);
+    }
+    return this.#symbol ?? undefined;
   }
 
   /**
