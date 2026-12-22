@@ -1397,9 +1397,11 @@ function isReconstructedChild(node: ts.Node, sourceFile: ts.SourceFile): boolean
   const parent = node.parent;
   if (parent == null)
     return false;
+  // @code-fence-allow(getChildren): Ok, not searching for comments.
   for (const child of parent.getChildren(sourceFile)) {
     if (child === node)
       return true;
+    // @code-fence-allow(getChildren): Ok, not searching for comments.
     if (child.kind === SyntaxKind.SyntaxList && child.getChildren(sourceFile).includes(node))
       return true;
   }
@@ -1416,6 +1418,7 @@ function findMatchingCompilerNode(sourceFile: ts.SourceFile, target: ts.Node): t
     if (current.kind === target.kind && current.pos === target.pos && current.end === target.end)
       return current;
     let next: ts.Node | undefined;
+    // @code-fence-allow(getChildren): Ok, not searching for comments.
     for (const child of current.getChildren(sourceFile)) {
       if (child.pos <= target.pos && child.end >= target.end) {
         if (child.kind === target.kind && child.pos === target.pos && child.end === target.end)

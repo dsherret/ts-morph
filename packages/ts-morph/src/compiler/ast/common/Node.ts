@@ -150,10 +150,11 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * This is useful if you want to improve the performance of manipulation by not tracking this node anymore.
    */
   forget() {
-    if (this.#compilerNode == null)
+    if (this.wasForgotten())
       return;
 
-    this.forgetDescendants();
+    if (this.#compilerNode != null)
+      this.forgetDescendants();
     this._forgetOnlyThis();
   }
 

@@ -10,8 +10,12 @@ export class JSDocTypedefTag extends JSDocTag<ts.JSDocTypedefTag> {
    * Gets the name of the JS doc typedef tag if it exists.
    */
   getName() {
-    const name = this.compilerNode.name;
-    return name != null ? getCompilerNodeText(name, this._sourceFile.compilerNode) : undefined;
+    const fullName = this.compilerNode.name;
+    const leaf = fullName == null ? undefined : getLeafIdentifier(fullName);
+    if (leaf == null)
+      return undefined;
+    const text = getCompilerNodeText(leaf, this._sourceFile.compilerNode);
+    return text.length === 0 ? undefined : text;
   }
 
   /**

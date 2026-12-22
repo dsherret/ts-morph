@@ -29,9 +29,9 @@ export class TypeChecker {
   /** @internal */
   readonly #context: ProjectContext;
   /** @internal */
-  #compilerObject: ts.TypeChecker | undefined;
-  /** @internal */
   #globalAugmentedPropertyInfo: { symbols: Set<ts.Symbol>; names: Set<string> } | undefined;
+  /** @internal */
+  #globalAugmentedPropertyInfoChecker: ts.TypeChecker | undefined;
   /** @internal */
   #getCompilerObject!: () => ts.TypeChecker;
   /** @internal */
@@ -46,7 +46,7 @@ export class TypeChecker {
    * Gets the compiler's TypeChecker.
    */
   get compilerObject() {
-    return this.#compilerObject ??= this.#getCompilerObject();
+    return this.#getCompilerObject();
   }
 
   /**
@@ -54,15 +54,15 @@ export class TypeChecker {
    * @internal
    */
   _reset(getTypeChecker: () => ts.TypeChecker) {
-    this.#compilerObject = undefined;
     this.#globalAugmentedPropertyInfo = undefined;
+    this.#globalAugmentedPropertyInfoChecker = undefined;
     this.#getCompilerObject = getTypeChecker;
   }
 
   /** @internal */
   _getGlobalAugmentedPropertyInfo(): { symbols: Set<ts.Symbol>; names: Set<string> } {
-    if (this.#globalAugmentedPropertyInfo == null) {
-      const checker = this.compilerObject;
+    const checker = this.compilerObject;
+    if (this.#globalAugmentedPropertyInfo == null || this.#globalAugmentedPropertyInfoChecker !== checker) {
       const symbols = new Set<ts.Symbol>();
       const names = new Set<string>();
       for (let i = 0; i < GLOBAL_AUGMENTED_TYPE_NAMES.length; i++) {
@@ -84,6 +84,7 @@ export class TypeChecker {
         }
       }
       this.#globalAugmentedPropertyInfo = { symbols, names };
+      this.#globalAugmentedPropertyInfoChecker = checker;
     }
     return this.#globalAugmentedPropertyInfo;
   }
