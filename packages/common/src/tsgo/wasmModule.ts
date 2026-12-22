@@ -36,7 +36,13 @@ export interface InitializeWasmOptions {
    * can be compiled off the stream. A compiled `WebAssembly.Module` is accepted
    * so one thread can compile the reactor once and `postMessage` it to workers.
    */
-  wasm?: Response | Promise<Response> | URL | Uint8Array | ArrayBuffer | CompiledWasmModule;
+  // resolve Response and URL from globalThis conditionally so consumers without DOM or @types/node compile cleanly
+  wasm?:
+    | (typeof globalThis extends { Response: { prototype: infer TResponse } } ? TResponse | Promise<TResponse> : never)
+    | (typeof globalThis extends { URL: { prototype: infer TUrl } } ? TUrl : never)
+    | Uint8Array
+    | ArrayBuffer
+    | CompiledWasmModule;
 }
 
 /**
