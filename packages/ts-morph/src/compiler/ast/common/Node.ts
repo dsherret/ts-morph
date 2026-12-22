@@ -2738,6 +2738,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       case SyntaxKind.MethodSignature:
       case SyntaxKind.ModuleBlock:
       case SyntaxKind.ModuleDeclaration:
+      case SyntaxKind.NamespaceExportDeclaration:
       case SyntaxKind.NotEmittedStatement:
       case SyntaxKind.Parameter:
       case SyntaxKind.PropertyAssignment:
@@ -2747,7 +2748,6 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       case SyntaxKind.SetAccessor:
       case SyntaxKind.ShorthandPropertyAssignment:
       case SyntaxKind.SpreadAssignment:
-      case SyntaxKind.NamespaceExportDeclaration:
       case SyntaxKind.SwitchStatement:
       case SyntaxKind.ThrowStatement:
       case SyntaxKind.TryStatement:
@@ -3268,6 +3268,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       case SyntaxKind.MethodSignature:
       case SyntaxKind.ModuleDeclaration:
       case SyntaxKind.NamedTupleMember:
+      case SyntaxKind.NamespaceExportDeclaration:
       case SyntaxKind.Parameter:
       case SyntaxKind.ParenthesizedExpression:
       case SyntaxKind.PropertyAssignment:
@@ -3731,6 +3732,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       case SyntaxKind.InterfaceDeclaration:
       case SyntaxKind.MetaProperty:
       case SyntaxKind.NamedTupleMember:
+      case SyntaxKind.NamespaceExportDeclaration:
       case SyntaxKind.PropertyAccessExpression:
       case SyntaxKind.ShorthandPropertyAssignment:
       case SyntaxKind.TypeAliasDeclaration:
@@ -3746,7 +3748,9 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   /** Gets if the node is a NamespaceExport. */
   static readonly isNamespaceExport: (node: compiler.Node | undefined) => node is compiler.NamespaceExport = createKindGuard(SyntaxKind.NamespaceExport);
   /** Gets if the node is a NamespaceExportDeclaration. */
-  static readonly isNamespaceExportDeclaration: (node: compiler.Node | undefined) => node is compiler.Statement<ts.NamespaceExportDeclaration> = createKindGuard(SyntaxKind.NamespaceExportDeclaration);
+  static readonly isNamespaceExportDeclaration: (node: compiler.Node | undefined) => node is compiler.NamespaceExportDeclaration = createKindGuard(
+    SyntaxKind.NamespaceExportDeclaration,
+  );
   /** Gets if the node is a NamespaceImport. */
   static readonly isNamespaceImport: (node: compiler.Node | undefined) => node is compiler.NamespaceImport = createKindGuard(SyntaxKind.NamespaceImport);
   /** Gets if the node is a NeverKeyword. */
@@ -3992,6 +3996,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       case SyntaxKind.MethodSignature:
       case SyntaxKind.ModuleDeclaration:
       case SyntaxKind.NamedTupleMember:
+      case SyntaxKind.NamespaceExportDeclaration:
       case SyntaxKind.Parameter:
       case SyntaxKind.PrivateIdentifier:
       case SyntaxKind.PropertyAccessExpression:
@@ -4033,6 +4038,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       case SyntaxKind.ModuleDeclaration:
       case SyntaxKind.NamedTupleMember:
       case SyntaxKind.NamespaceExport:
+      case SyntaxKind.NamespaceExportDeclaration:
       case SyntaxKind.NamespaceImport:
       case SyntaxKind.Parameter:
       case SyntaxKind.PrivateIdentifier:
@@ -4147,7 +4153,6 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   /** Gets if the node is a Statement. */
   static isStatement(node: compiler.Node | undefined): node is compiler.Statement {
     switch (node?.getKind()) {
-      case SyntaxKind.NamespaceExportDeclaration:
       case SyntaxKind.Block:
       case SyntaxKind.BreakStatement:
       case SyntaxKind.ClassDeclaration:
@@ -4170,6 +4175,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       case SyntaxKind.LabeledStatement:
       case SyntaxKind.ModuleBlock:
       case SyntaxKind.ModuleDeclaration:
+      case SyntaxKind.NamespaceExportDeclaration:
       case SyntaxKind.NotEmittedStatement:
       case SyntaxKind.ReturnStatement:
       case SyntaxKind.SwitchStatement:
@@ -4253,7 +4259,9 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   }
 
   /** Gets if the node is a TemplateLiteralTypeSpan. */
-  static readonly isTemplateLiteralTypeSpan: (node: compiler.Node | undefined) => node is compiler.TypeNode<ts.TemplateLiteralTypeSpan> = createKindGuard(SyntaxKind.TemplateLiteralTypeSpan);
+  static readonly isTemplateLiteralTypeSpan: (node: compiler.Node | undefined) => node is compiler.TemplateLiteralTypeSpan = createKindGuard(
+    SyntaxKind.TemplateLiteralTypeSpan,
+  );
   /** Gets if the node is a TemplateMiddle. */
   static readonly isTemplateMiddle: (node: compiler.Node | undefined) => node is compiler.TemplateMiddle = createKindGuard(SyntaxKind.TemplateMiddle);
   /** Gets if the node is a TemplateSpan. */
@@ -4392,7 +4400,6 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   /** Gets if the node is a TypeNode. */
   static isTypeNode(node: compiler.Node | undefined): node is compiler.TypeNode {
     switch (node?.getKind()) {
-      case SyntaxKind.TemplateLiteralTypeSpan:
       case SyntaxKind.ArrayType:
       case SyntaxKind.ConditionalType:
       case SyntaxKind.ConstructorType:
@@ -4417,6 +4424,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       case SyntaxKind.ParenthesizedType:
       case SyntaxKind.RestType:
       case SyntaxKind.TemplateLiteralType:
+      case SyntaxKind.TemplateLiteralTypeSpan:
       case SyntaxKind.ThisType:
       case SyntaxKind.TupleType:
       case SyntaxKind.TypeLiteral:

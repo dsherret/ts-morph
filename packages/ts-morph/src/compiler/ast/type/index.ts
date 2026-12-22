@@ -15,6 +15,7 @@ export * from "./OptionalTypeNode";
 export * from "./ParenthesizedTypeNode";
 export * from "./RestTypeNode";
 export * from "./TemplateLiteralTypeNode";
+export * from "./TemplateLiteralTypeSpan";
 export * from "./ThisTypeNode";
 export * from "./TupleTypeNode";
 export * from "./TypeAliasDeclaration";

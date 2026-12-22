@@ -129,6 +129,7 @@ export const kindToWrapperMappings: { [key: number]: unknown } = {
   [SyntaxKind.NamedImports]: compiler.NamedImports,
   [SyntaxKind.NamedTupleMember]: compiler.NamedTupleMember,
   [SyntaxKind.NamespaceExport]: compiler.NamespaceExport,
+  [SyntaxKind.NamespaceExportDeclaration]: compiler.NamespaceExportDeclaration,
   [SyntaxKind.NamespaceImport]: compiler.NamespaceImport,
   [SyntaxKind.NewExpression]: compiler.NewExpression,
   [SyntaxKind.NonNullExpression]: compiler.NonNullExpression,
@@ -165,6 +166,7 @@ export const kindToWrapperMappings: { [key: number]: unknown } = {
   [SyntaxKind.TemplateExpression]: compiler.TemplateExpression,
   [SyntaxKind.TemplateHead]: compiler.TemplateHead,
   [SyntaxKind.TemplateLiteralType]: compiler.TemplateLiteralTypeNode,
+  [SyntaxKind.TemplateLiteralTypeSpan]: compiler.TemplateLiteralTypeSpan,
   [SyntaxKind.TemplateMiddle]: compiler.TemplateMiddle,
   [SyntaxKind.TemplateSpan]: compiler.TemplateSpan,
   [SyntaxKind.TemplateTail]: compiler.TemplateTail,
@@ -214,9 +216,7 @@ export const kindToWrapperMappings: { [key: number]: unknown } = {
   // unwrapped nodes
   [SyntaxKind.JsxAttributes]: compiler.Node,
   [SyntaxKind.MissingDeclaration]: compiler.Node,
-  [SyntaxKind.NamespaceExportDeclaration]: compiler.Statement,
   [SyntaxKind.NotEmittedTypeElement]: compiler.TypeElement,
   [SyntaxKind.SemicolonClassElement]: compiler.ClassElement,
   [SyntaxKind.SyntheticExpression]: compiler.Expression,
-  [SyntaxKind.TemplateLiteralTypeSpan]: compiler.TypeNode,
 };

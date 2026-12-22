@@ -18,9 +18,11 @@ import {
   JsxNamespacedName,
   LeftHandSideExpression,
   LocalTargetDeclarations,
+  NamespaceExportDeclaration,
   Node,
   ReturnStatement,
   Statement,
+  TemplateLiteralTypeSpan,
   TypeAliasDeclaration,
   TypeElement,
   TypeNode,
@@ -497,8 +499,35 @@ describe("Node", () => {
     });
   });
 
+  describe("AST node guards", () => {
+    it("should narrow TemplateLiteralTypeSpan and NamespaceExportDeclaration to their wrapper classes", () => {
+      const { sourceFile: templateFile } = getInfoFromText("type T = `a${string}`;");
+      const span: Node | undefined = templateFile.getFirstDescendantByKind(SyntaxKind.TemplateLiteralTypeSpan);
+      expect(Node.isTemplateLiteralTypeSpan(span)).to.be.true;
+      expect(Node.isTemplateLiteralTypeSpan(undefined)).to.be.false;
+      expect(Node.isTemplateLiteralTypeSpan(templateFile)).to.be.false;
+      expect(Node.isTypeNode(span)).to.be.true;
+      if (Node.isTemplateLiteralTypeSpan(span))
+        assert<IsExact<typeof span, TemplateLiteralTypeSpan>>(true);
+
+      const { sourceFile: nsExportFile } = getInfoFromText("export as namespace Foo;");
+      const nsExport: Node | undefined = nsExportFile.getFirstDescendantByKind(SyntaxKind.NamespaceExportDeclaration);
+      expect(Node.isNamespaceExportDeclaration(nsExport)).to.be.true;
+      expect(Node.isNamespaceExportDeclaration(undefined)).to.be.false;
+      expect(Node.isNamespaceExportDeclaration(nsExportFile)).to.be.false;
+      expect(Node.isStatement(nsExport)).to.be.true;
+      expect(Node.isChildOrderable(nsExport)).to.be.true;
+      expect(Node.isJSDocable(nsExport)).to.be.true;
+      expect(Node.isNamed(nsExport)).to.be.true;
+      expect(Node.isRenameable(nsExport)).to.be.true;
+      expect(Node.isReferenceFindable(nsExport)).to.be.true;
+      if (Node.isNamespaceExportDeclaration(nsExport))
+        assert<IsExact<typeof nsExport, NamespaceExportDeclaration>>(true);
+    });
+  });
+
   describe("unwrapped AST node guards", () => {
-    it("should narrow JsxAttributes, TemplateLiteralTypeSpan, SemicolonClassElement, NamespaceExportDeclaration, MissingDeclaration, NotEmittedTypeElement, and SyntheticExpression", () => {
+    it("should narrow JsxAttributes, SemicolonClassElement, MissingDeclaration, NotEmittedTypeElement, and SyntheticExpression", () => {
       const { sourceFile: jsxFile } = getInfoFromText(`<div a="1" />`, { isJsx: true });
       const jsxAttrs: Node | undefined = jsxFile.getFirstDescendantByKind(SyntaxKind.JsxAttributes);
       expect(Node.isJsxAttributes(jsxAttrs)).to.be.true;
@@ -508,15 +537,6 @@ describe("Node", () => {
       if (Node.isJsxAttributes(jsxAttrs))
         assert<IsExact<typeof jsxAttrs, Node<ts.JsxAttributes>>>(true);
 
-      const { sourceFile: templateFile } = getInfoFromText("type T = `a${string}`;");
-      const span: Node | undefined = templateFile.getFirstDescendantByKind(SyntaxKind.TemplateLiteralTypeSpan);
-      expect(Node.isTemplateLiteralTypeSpan(span)).to.be.true;
-      expect(Node.isTemplateLiteralTypeSpan(undefined)).to.be.false;
-      expect(Node.isTemplateLiteralTypeSpan(templateFile)).to.be.false;
-      expect(Node.isTypeNode(span)).to.be.true;
-      if (Node.isTemplateLiteralTypeSpan(span))
-        assert<IsExact<typeof span, TypeNode<ts.TemplateLiteralTypeSpan>>>(true);
-
       const { sourceFile: classFile } = getInfoFromText("class C { ; }");
       const semi: Node | undefined = classFile.getFirstDescendantByKind(SyntaxKind.SemicolonClassElement);
       expect(Node.isSemicolonClassElement(semi)).to.be.true;
@@ -524,16 +544,6 @@ describe("Node", () => {
       expect(Node.isSemicolonClassElement(classFile)).to.be.false;
       if (Node.isSemicolonClassElement(semi))
         assert<IsExact<typeof semi, ClassElement<ts.SemicolonClassElement>>>(true);
-
-      const { sourceFile: nsExportFile } = getInfoFromText("export as namespace Foo;");
-      const nsExport: Node | undefined = nsExportFile.getFirstDescendantByKind(SyntaxKind.NamespaceExportDeclaration);
-      expect(Node.isNamespaceExportDeclaration(nsExport)).to.be.true;
-      expect(Node.isNamespaceExportDeclaration(undefined)).to.be.false;
-      expect(Node.isNamespaceExportDeclaration(nsExportFile)).to.be.false;
-      expect(Node.isStatement(nsExport)).to.be.true;
-      expect(Node.isChildOrderable(nsExport)).to.be.true;
-      if (Node.isNamespaceExportDeclaration(nsExport))
-        assert<IsExact<typeof nsExport, Statement<ts.NamespaceExportDeclaration>>>(true);
 
       const { sourceFile: missingFile } = getInfoFromText("@dec\n");
       const missingDecl: Node | undefined = missingFile.getFirstDescendantByKind(SyntaxKind.MissingDeclaration);
@@ -543,21 +553,21 @@ describe("Node", () => {
       if (Node.isMissingDeclaration(missingDecl))
         assert<IsExact<typeof missingDecl, Node<ts.MissingDeclaration>>>(true);
 
-      const notEmitted: Node | undefined = createWrappedNode(ts.factory.createNotEmittedTypeElement(), { sourceFile: templateFile.compilerNode });
+      const notEmitted: Node | undefined = createWrappedNode(ts.factory.createNotEmittedTypeElement(), { sourceFile: jsxFile.compilerNode });
       expect(Node.isNotEmittedTypeElement(notEmitted)).to.be.true;
       expect(Node.isNotEmittedTypeElement(undefined)).to.be.false;
-      expect(Node.isNotEmittedTypeElement(templateFile)).to.be.false;
+      expect(Node.isNotEmittedTypeElement(jsxFile)).to.be.false;
       expect(Node.isTypeElement(notEmitted)).to.be.true;
       if (Node.isNotEmittedTypeElement(notEmitted))
         assert<IsExact<typeof notEmitted, TypeElement<ts.NotEmittedTypeElement>>>(true);
 
       const syntheticExpr: Node | undefined = createWrappedNode(
         { kind: SyntaxKind.SyntheticExpression } as ts.SyntheticExpression,
-        { sourceFile: templateFile.compilerNode },
+        { sourceFile: jsxFile.compilerNode },
       );
       expect(Node.isSyntheticExpression(syntheticExpr)).to.be.true;
       expect(Node.isSyntheticExpression(undefined)).to.be.false;
-      expect(Node.isSyntheticExpression(templateFile)).to.be.false;
+      expect(Node.isSyntheticExpression(jsxFile)).to.be.false;
       expect(Node.isExpression(syntheticExpr)).to.be.true;
       if (Node.isSyntheticExpression(syntheticExpr))
         assert<IsExact<typeof syntheticExpr, Expression<ts.SyntheticExpression>>>(true);
