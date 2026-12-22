@@ -3680,12 +3680,11 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   /** Gets if the node is a JSDocTypeExpressionableTag. */
   static isJSDocTypeExpressionableTag<T extends compiler.Node>(node: T | undefined): node is compiler.JSDocTypeExpressionableTag & compiler.JSDocTypeExpressionableTagExtensionType & T {
     switch (node?.getKind()) {
-      case SyntaxKind.JSDocOverloadTag:
       case SyntaxKind.JSDocReturnTag:
       case SyntaxKind.JSDocSatisfiesTag:
-      case SyntaxKind.JSDocSeeTag:
       case SyntaxKind.JSDocThisTag:
       case SyntaxKind.JSDocThrowsTag:
+      case SyntaxKind.JSDocTypeTag:
         return true;
       default:
         return false;
