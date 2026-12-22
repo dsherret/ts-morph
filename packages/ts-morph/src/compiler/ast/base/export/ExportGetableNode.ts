@@ -47,11 +47,12 @@ export interface ExportGetableNode {
 export function ExportGetableNode<T extends Constructor<ExportGetableNodeExtensionType>>(Base: T): Constructor<ExportGetableNode> & T {
   return class extends Base implements ExportGetableNode {
     hasExportKeyword() {
-      if (this.compilerNode.kind === SyntaxKind.VariableDeclaration)
+      const compilerNode = this.compilerNode;
+      if (compilerNode.kind === SyntaxKind.VariableDeclaration)
         return hasVariableStatementModifier(this, SyntaxKind.ExportKeyword);
-      if (!Node.isModifierable(this))
+      if (typeof (this as any).hasModifier !== "function")
         return throwForNotModifierableNode();
-      return this.hasModifier(SyntaxKind.ExportKeyword);
+      return hasCompilerModifierKind(compilerNode, SyntaxKind.ExportKeyword);
     }
 
     getExportKeyword(): Node | undefined {
@@ -69,11 +70,12 @@ export function ExportGetableNode<T extends Constructor<ExportGetableNodeExtensi
     }
 
     hasDefaultKeyword() {
-      if (this.compilerNode.kind === SyntaxKind.VariableDeclaration)
+      const compilerNode = this.compilerNode;
+      if (compilerNode.kind === SyntaxKind.VariableDeclaration)
         return hasVariableStatementModifier(this, SyntaxKind.DefaultKeyword);
-      if (!Node.isModifierable(this))
+      if (typeof (this as any).hasModifier !== "function")
         return throwForNotModifierableNode();
-      return this.hasModifier(SyntaxKind.DefaultKeyword);
+      return hasCompilerModifierKind(compilerNode, SyntaxKind.DefaultKeyword);
     }
 
     getDefaultKeyword(): Node | undefined {
@@ -99,7 +101,12 @@ export function ExportGetableNode<T extends Constructor<ExportGetableNodeExtensi
       if (thisSymbol == null || sourceFileSymbol == null)
         return false;
 
-      return sourceFileSymbol.getExports().some(e => exportSymbolReferences(e, thisSymbol));
+      const exports = sourceFileSymbol.getExports();
+      for (let i = 0; i < exports.length; i++) {
+        if (exportSymbolReferences(exports[i], thisSymbol))
+          return true;
+      }
+      return false;
     }
 
     isDefaultExport() {
@@ -123,14 +130,16 @@ export function ExportGetableNode<T extends Constructor<ExportGetableNodeExtensi
       if (thisSymbol == null || sourceFileSymbol == null)
         return false;
 
-      return !isDefaultExport() && sourceFileSymbol.getExports().some(e => exportSymbolReferences(e, thisSymbol));
+      const defaultExportSymbol = sourceFileSymbol.getExport("default");
+      if (defaultExportSymbol != null && exportSymbolReferences(defaultExportSymbol, thisSymbol))
+        return false;
 
-      function isDefaultExport() {
-        const defaultExportSymbol = sourceFileSymbol!.getExport("default");
-        if (defaultExportSymbol == null)
-          return false;
-        return exportSymbolReferences(defaultExportSymbol, thisSymbol!);
+      const exports = sourceFileSymbol.getExports();
+      for (let i = 0; i < exports.length; i++) {
+        if (exportSymbolReferences(exports[i], thisSymbol))
+          return true;
       }
+      return false;
     }
   };
 }
@@ -141,6 +150,17 @@ function exportSymbolReferences(exportSymbol: Symbol, targetSymbol: Symbol) {
   if (!exportSymbol.hasFlags(SymbolFlags.Alias))
     return false;
   return exportSymbol.getImmediatelyAliasedSymbol() === targetSymbol || exportSymbol.getAliasedSymbol() === targetSymbol;
+}
+
+function hasCompilerModifierKind(node: ts.Node, kind: SyntaxKind) {
+  const modifiers = (node as ts.Node & { modifiers?: ts.NodeArray<ts.ModifierLike> }).modifiers;
+  if (modifiers == null)
+    return false;
+  for (let i = 0; i < modifiers.length; i++) {
+    if (modifiers[i].kind === kind)
+      return true;
+  }
+  return false;
 }
 
 function hasVariableStatementModifier(node: Node, kind: SyntaxKind) {

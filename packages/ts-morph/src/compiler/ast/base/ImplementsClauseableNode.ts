@@ -54,9 +54,11 @@ export function ImplementsClauseableNode<T extends Constructor<ImplementsClausea
       const types = getImplementsCompilerTypes(this.compilerNode);
       if (types == null || types.length === 0)
         return [];
+      const compilerFactory = this._context.compilerFactory;
+      const sourceFile = this._sourceFile;
       const result = new Array<HeritageClauseTypeNode>(types.length);
       for (let i = 0; i < types.length; i++)
-        result[i] = this._getNodeFromCompilerNode(types[i]) as HeritageClauseTypeNode;
+        result[i] = compilerFactory.getNodeFromCompilerNode(types[i], sourceFile) as HeritageClauseTypeNode;
       return result;
     }
 
@@ -147,7 +149,7 @@ export function ImplementsClauseableNode<T extends Constructor<ImplementsClausea
       const implementsTexts: string[] = types == null || types.length === 0 ? [] : new Array(types.length);
       if (types != null) {
         for (let i = 0; i < types.length; i++)
-          implementsTexts[i] = types[i].getText(sourceFile);
+          implementsTexts[i] = sourceFile.text.substring(types[i].getStart(sourceFile), types[i].end);
       }
       return callBaseGetStructure<ImplementsClauseableNodeStructure>(Base.prototype, this, {
         implements: implementsTexts,

@@ -1,11 +1,11 @@
+import { CharCodes } from "../../utils";
+
 export function getPosAtStartOfLineOrNonWhitespace(fullText: string, pos: number) {
   while (pos > 0) {
     pos--;
 
-    const currentChar = fullText[pos];
-    if (currentChar === "\n")
-      return pos + 1;
-    else if (currentChar !== " " && currentChar !== "\t")
+    const ch = fullText.charCodeAt(pos);
+    if (ch === CharCodes.NEWLINE || (ch !== CharCodes.SPACE && ch !== CharCodes.TAB))
       return pos + 1;
   }
 

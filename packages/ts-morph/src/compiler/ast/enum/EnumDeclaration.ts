@@ -1,5 +1,5 @@
 import { errors, SyntaxKind, ts } from "@ts-morph/common";
-import { getNodesToReturn, insertIntoCommaSeparatedNodes, verifyAndGetIndex } from "../../../manipulation";
+import { FormattingKind, getNodesToReturn, insertIntoCommaSeparatedNodes, removeChildrenWithFormatting, verifyAndGetIndex } from "../../../manipulation";
 import { EnumDeclarationSpecificStructure, EnumDeclarationStructure, EnumMemberStructure, OptionalKind, StructureKind } from "../../../structures";
 import { WriterFunction } from "../../../types";
 import { getNotFoundErrorMessageForNameOrFindFunction } from "../../../utils";
@@ -30,7 +30,7 @@ export class EnumDeclaration extends EnumDeclarationBase<ts.EnumDeclaration> {
     if (structure.isConst != null)
       this.setIsConstEnum(structure.isConst);
     if (structure.members != null) {
-      this.getMembers().forEach(m => m.remove());
+      removeEnumMembersForSet(this);
       this.addMembers(structure.members);
     }
 
@@ -227,4 +227,35 @@ export class EnumDeclaration extends EnumDeclarationBase<ts.EnumDeclaration> {
       members: this.getMembers().map(member => member.getStructure()),
     }) as EnumDeclarationStructure;
   }
+}
+
+function removeEnumMembersForSet(enumDec: EnumDeclaration) {
+  const compilerMembers = enumDec.compilerNode.members;
+  if (compilerMembers.length === 0)
+    return;
+  if (compilerMembers.length === 1) {
+    enumDec._getNodeFromCompilerNode(compilerMembers[0]).remove();
+    return;
+  }
+
+  const compilerSourceFile = enumDec._sourceFile.compilerNode;
+  const membersWithComments = ExtendedParser.getContainerArray(enumDec.compilerNode, compilerSourceFile);
+  if (membersWithComments.length !== compilerMembers.length) {
+    enumDec.getMembers().forEach(m => m.remove());
+    return;
+  }
+
+  const firstStart = compilerMembers[0].getStart(compilerSourceFile);
+  const lastEnd = compilerMembers[compilerMembers.length - 1].end;
+  const slashIdx = compilerSourceFile.text.indexOf("/", firstStart);
+  if (slashIdx !== -1 && slashIdx < lastEnd) {
+    enumDec.getMembers().forEach(m => m.remove());
+    return;
+  }
+
+  const syntaxList = enumDec.getChildSyntaxListOrThrow();
+  removeChildrenWithFormatting({
+    children: syntaxList.getChildren(),
+    getSiblingFormatting: () => FormattingKind.Newline,
+  });
 }

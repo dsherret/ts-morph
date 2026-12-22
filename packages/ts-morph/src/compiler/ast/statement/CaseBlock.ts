@@ -16,6 +16,7 @@ import { CharCodes } from "../../../utils";
 import { CaseOrDefaultClause } from "../aliases";
 import { TextInsertableNode } from "../base";
 import { Node } from "../common";
+import { getWriterWithIndentationLevel } from "../general/helpers/writerHelpers";
 import { CaseClause } from "./CaseClause";
 import { DefaultClause } from "./DefaultClause";
 
@@ -73,10 +74,11 @@ export class CaseBlock extends CaseBlockBase<ts.CaseBlock> {
     const clauses = this.getClauses();
     index = verifyAndGetIndex(index, clauses.length);
 
-    const writer = this._getWriterWithChildIndentation();
+    const indentLevel = this.getIndentationLevel();
+    const writer = getWriterWithIndentationLevel(this, indentLevel + 1);
     this._context.structurePrinterFactory.forCaseOrDefaultClause().printTexts(writer, structures);
 
-    if (!this.#insertClauseText(index, clauses, writer))
+    if (!this.#insertClauseText(index, clauses, writer, indentLevel))
       return [];
 
     return getNodesToReturn(clauses, this.getClauses(), index, false);
@@ -119,10 +121,11 @@ export class CaseBlock extends CaseBlockBase<ts.CaseBlock> {
     const clauses = this.getClauses();
     index = verifyAndGetIndex(index, clauses.length);
 
-    const writer = this._getWriterWithChildIndentation();
+    const indentLevel = this.getIndentationLevel();
+    const writer = getWriterWithIndentationLevel(this, indentLevel + 1);
     this._context.structurePrinterFactory.forCaseClause().printTexts(writer, structures);
 
-    this.#insertClauseText(index, clauses, writer);
+    this.#insertClauseText(index, clauses, writer, indentLevel);
 
     return getRangeWithoutCommentsFromArray<CaseClause>(this.getClauses(), index, structures.length, SyntaxKind.CaseClause);
   }
@@ -144,10 +147,11 @@ export class CaseBlock extends CaseBlockBase<ts.CaseBlock> {
     const clauses = this.getClauses();
     index = verifyAndGetIndex(index, clauses.length);
 
-    const writer = this._getWriterWithChildIndentation();
+    const indentLevel = this.getIndentationLevel();
+    const writer = getWriterWithIndentationLevel(this, indentLevel + 1);
     this._context.structurePrinterFactory.forDefaultClause().printText(writer, structure);
 
-    this.#insertClauseText(index, clauses, writer);
+    this.#insertClauseText(index, clauses, writer, indentLevel);
 
     return getRangeWithoutCommentsFromArray<DefaultClause>(this.getClauses(), index, 1, SyntaxKind.DefaultClause)[0];
   }
@@ -188,7 +192,7 @@ export class CaseBlock extends CaseBlockBase<ts.CaseBlock> {
     return this.getParentIfKind(SyntaxKind.SwitchStatement)?.getIndentationLevel() ?? super.getIndentationLevel();
   }
 
-  #insertClauseText(index: number, clauses: ReadonlyArray<CaseOrDefaultClause>, writer: CodeBlockWriter) {
+  #insertClauseText(index: number, clauses: ReadonlyArray<CaseOrDefaultClause>, writer: CodeBlockWriter, indentLevel: number) {
     let clausesText = writer.toString();
     if (clausesText.length > 0 && clausesText.charCodeAt(clausesText.length - 1) === CharCodes.NEWLINE) {
       const stripLen = clausesText.length > 1 && clausesText.charCodeAt(clausesText.length - 2) === CharCodes.CARRIAGE_RETURN ? 2 : 1;
@@ -199,6 +203,7 @@ export class CaseBlock extends CaseBlockBase<ts.CaseBlock> {
 
     const fullText = this._sourceFile.getFullText();
     const newLine = this._context.manipulationSettings.getNewLineKindAsString();
+    const indentUnit = this._context.manipulationSettings.getIndentationText();
     let insertPos: number;
     let endPos: number;
     let newText: string;
@@ -207,7 +212,7 @@ export class CaseBlock extends CaseBlockBase<ts.CaseBlock> {
       const closeBrace = this.getLastChildByKind(SyntaxKind.CloseBraceToken);
       endPos = closeBrace?.getStart() ?? this.getEnd();
       insertPos = getPreviousNonWhitespacePos(fullText, endPos);
-      newText = newLine + clausesText + newLine + this.getIndentationText();
+      newText = newLine + clausesText + newLine + indentUnit.repeat(indentLevel);
     } else {
       const nextStart = getClauseStartWithLeadingComments(clauses[index]);
       const lineStartOrNonWs = getPosAtStartOfLineOrNonWhitespace(fullText, nextStart);
@@ -219,7 +224,7 @@ export class CaseBlock extends CaseBlockBase<ts.CaseBlock> {
         newText = newLine + clausesText + newLine;
       } else {
         endPos = nextStart;
-        newText = newLine + clausesText + newLine + this.getChildIndentationText();
+        newText = newLine + clausesText + newLine + indentUnit.repeat(indentLevel + 1);
       }
     }
 

@@ -1,6 +1,7 @@
 import { StringUtils } from "@ts-morph/common";
 import { CodeBlockWriter } from "../../codeBlockWriter";
 import { InitializerExpressionableNodeStructure } from "../../structures";
+import { isSingleLineText } from "../helpers";
 import { Printer } from "../Printer";
 
 export class InitializerExpressionableNodeStructurePrinter extends Printer<InitializerExpressionableNodeStructure> {
@@ -11,10 +12,19 @@ export class InitializerExpressionableNodeStructurePrinter extends Printer<Initi
 
     const initializerText = this.getText(writer, initializer);
     if (!StringUtils.isNullOrWhitespace(initializerText)) {
-      writer.hangingIndent(() => {
-        writer.spaceIfLastNot();
-        writer.write(`= ${initializerText}`);
-      });
+      if (isSingleLineText(initializerText)) {
+        if (!writer.isLastSpace())
+          writer.write(` = ${initializerText}`);
+        else {
+          writer.spaceIfLastNot();
+          writer.write(`= ${initializerText}`);
+        }
+      } else {
+        writer.hangingIndent(() => {
+          writer.spaceIfLastNot();
+          writer.write(`= ${initializerText}`);
+        });
+      }
     }
   }
 }

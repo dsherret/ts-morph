@@ -27,7 +27,7 @@ import {
 } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
-import { FunctionLikeDeclaration, insertOverloads, OverloadableNode } from "../function";
+import { FunctionLikeDeclaration, getOverloadsCount, insertOverloads, OverloadableNode, removeOverloads } from "../function";
 import { AbstractableNode } from "./base";
 import { ClassElement } from "./ClassElement";
 
@@ -55,7 +55,7 @@ export class MethodDeclaration extends MethodDeclarationBase<ts.MethodDeclaratio
     callBaseSet(MethodDeclarationBase.prototype, this, structure);
 
     if (structure.overloads != null) {
-      this.getOverloads().forEach(o => o.remove());
+      removeOverloads(this.getOverloads());
       this.addOverloads(structure.overloads);
     }
 
@@ -75,7 +75,7 @@ export class MethodDeclaration extends MethodDeclarationBase<ts.MethodDeclaratio
    * @param structures - Structures to add.
    */
   addOverloads(structures: ReadonlyArray<OptionalKind<MethodDeclarationOverloadStructure>>) {
-    return this.insertOverloads(this.getOverloads().length, structures);
+    return this.insertOverloads(getOverloadsCount(this), structures);
   }
 
   /**
@@ -114,18 +114,27 @@ export class MethodDeclaration extends MethodDeclarationBase<ts.MethodDeclaratio
    * Gets the structure equivalent to this node.
    */
   getStructure(): MethodDeclarationStructure | MethodDeclarationOverloadStructure {
-    const hasImplementation = this.getImplementation() != null;
     const isOverload = this.isOverload();
-    if (hasImplementation && isOverload) {
-      return callBaseGetStructure<any>(MethodDeclarationOverloadBase.prototype, this, {
-        kind: StructureKind.MethodOverload,
-      }) as MethodDeclarationOverloadStructure;
-    }
+    const hasImplementation = !isOverload || this.getImplementation() != null;
+    if (hasImplementation && isOverload)
+      return this._getOverloadStructure();
 
-    const specificStructure: MethodDeclarationSpecificStructure = hasImplementation
+    return this._getStructureWithOverloads(hasImplementation ? this.getOverloads() : undefined);
+  }
+
+  /** @internal */
+  _getOverloadStructure(): MethodDeclarationOverloadStructure {
+    return callBaseGetStructure<any>(MethodDeclarationOverloadBase.prototype, this, {
+      kind: StructureKind.MethodOverload,
+    }) as MethodDeclarationOverloadStructure;
+  }
+
+  /** @internal */
+  _getStructureWithOverloads(overloads: ReadonlyArray<MethodDeclaration> | undefined): MethodDeclarationStructure {
+    const specificStructure: MethodDeclarationSpecificStructure = overloads != null
       ? {
         kind: StructureKind.Method,
-        overloads: this.getOverloads().map(o => o.getStructure() as MethodDeclarationOverloadStructure),
+        overloads: overloads.map(o => o._getOverloadStructure()),
       }
       : { kind: StructureKind.Method };
     return callBaseGetStructure<any>(

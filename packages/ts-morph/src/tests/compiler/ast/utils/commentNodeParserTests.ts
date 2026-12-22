@@ -124,6 +124,35 @@ describe("CommentNodeParser", () => {
       }]);
     });
 
+    it("should handle comment-free code and comments following many comment-free statements", () => {
+      doStatementedTests("const a = 1;\nconst b = 2;\nconst c = a / b;", [{
+        kind: ts.SyntaxKind.VariableStatement,
+        pos: 0,
+        end: 12,
+      }, {
+        kind: ts.SyntaxKind.VariableStatement,
+        pos: 12,
+        end: 25,
+      }, {
+        kind: ts.SyntaxKind.VariableStatement,
+        pos: 25,
+        end: 42,
+      }]);
+      doStatementedTests("const a = 1;\nconst b = 2;\n// end", [{
+        kind: ts.SyntaxKind.VariableStatement,
+        pos: 0,
+        end: 12,
+      }, {
+        kind: ts.SyntaxKind.VariableStatement,
+        pos: 12,
+        end: 25,
+      }, {
+        kind: ts.SyntaxKind.SingleLineCommentTrivia,
+        pos: 26,
+        end: 32,
+      }]);
+    });
+
     it("should only get the first comment on a line", () => {
       const text = `/*a*/ //b\n/*c*//*d*/ //e`;
       doStatementedTests(text, [{

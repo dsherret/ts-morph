@@ -1,6 +1,6 @@
 import { errors, ts } from "@ts-morph/common";
 import { WriterFunction } from "../../../types";
-import { getTextFromStringOrWriter } from "../../../utils";
+import { getTextWithQueuedIndentation } from "../general/helpers/writerHelpers";
 import { TemplateMiddle, TemplateTail } from "../literal";
 import { TypeNode } from "./TypeNode";
 
@@ -18,7 +18,7 @@ export class TemplateLiteralTypeSpan extends TypeNode<ts.TemplateLiteralTypeSpan
    */
   setType(textOrWriterFunction: string | WriterFunction) {
     const typeNode = this.getTypeNode();
-    const text = getTextFromStringOrWriter(typeNode._getWriterWithQueuedIndentation(), textOrWriterFunction);
+    const text = getTextWithQueuedIndentation(typeNode, textOrWriterFunction);
     errors.throwIfWhitespaceOrNotString(text, "textOrWriterFunction");
     if (typeNode.getText() === text)
       return this;

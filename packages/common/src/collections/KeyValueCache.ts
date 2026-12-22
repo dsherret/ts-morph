@@ -50,11 +50,11 @@ export class KeyValueCache<T, U> {
   }
 
   replaceKey(key: T, newKey: T) {
-    if (!this.#cacheItems.has(key))
+    const value = this.#cacheItems.get(key);
+    if (value === undefined && !this.#cacheItems.has(key))
       throw new Error("Key not found.");
-    const value = this.#cacheItems.get(key)!;
     this.#cacheItems.delete(key);
-    this.#cacheItems.set(newKey, value);
+    this.#cacheItems.set(newKey, value!);
   }
 
   removeByKey(key: T) {

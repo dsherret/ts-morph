@@ -1,5 +1,8 @@
 import { Comparer } from "./Comparer";
 
+// always use en-us so everyone gets the same behaviour
+const collator = new Intl.Collator("en-us-u-kf-upper");
+
 /**
  * Compares two strings by en-us-u-kf-upper locale.
  */
@@ -9,13 +12,9 @@ export class LocaleStringComparer implements Comparer<string> {
 
   /** @inheritdoc */
   compareTo(a: string, b: string) {
-    // always use en-us so everyone gets the same behaviour
-    const comparisonResult = a.localeCompare(b, "en-us-u-kf-upper");
-
-    if (comparisonResult < 0)
-      return -1;
-    else if (comparisonResult === 0)
+    if (a === b)
       return 0;
-    return 1;
+    const comparisonResult = collator.compare(a, b);
+    return comparisonResult < 0 ? -1 : comparisonResult > 0 ? 1 : 0;
   }
 }

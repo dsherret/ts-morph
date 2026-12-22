@@ -8,7 +8,8 @@ import { StraightReplacementNodeHandler } from "./StraightReplacementNodeHandler
 
 export interface DefaultParentHandlerOptions {
   childCount: number;
-  isFirstChild: (currentNode: ts.Node, newNode: ts.Node) => boolean;
+  childIndex?: number;
+  isFirstChild?: (currentNode: ts.Node, newNode: ts.Node) => boolean;
   replacingNodes?: Node[];
   customMappings?: (newParentNode: ts.Node) => { currentNode: Node; newNode: ts.Node }[];
 }
@@ -21,16 +22,29 @@ export class DefaultParentHandler implements NodeHandler {
   readonly #straightReplacementNodeHandler: StraightReplacementNodeHandler;
   readonly #helper: NodeHandlerHelper;
   readonly #childCount: number;
-  readonly #isFirstChild: (currentNode: ts.Node, newNode: ts.Node) => boolean;
-  readonly #replacingNodes: ts.Node[] | undefined;
+  readonly #childIndex: number | undefined;
+  readonly #isFirstChild: ((currentNode: ts.Node, newNode: ts.Node) => boolean) | undefined;
+  #singleReplacingNode: ts.Node | undefined;
+  readonly #replacingNodes: Set<ts.Node> | undefined;
   readonly #customMappings?: (newParentNode: ts.Node) => { currentNode: Node; newNode: ts.Node }[];
 
   constructor(compilerFactory: CompilerFactory, opts: DefaultParentHandlerOptions) {
     this.#helper = new NodeHandlerHelper(compilerFactory);
     this.#straightReplacementNodeHandler = new StraightReplacementNodeHandler(compilerFactory, this.#helper);
     this.#childCount = opts.childCount;
+    this.#childIndex = opts.childIndex;
     this.#isFirstChild = opts.isFirstChild;
-    this.#replacingNodes = toCompilerNodes(opts.replacingNodes);
+    const replacingNodes = opts.replacingNodes;
+    if (replacingNodes != null && replacingNodes.length > 0) {
+      if (replacingNodes.length === 1)
+        this.#singleReplacingNode = replacingNodes[0].compilerNode;
+      else {
+        const set = new Set<ts.Node>();
+        for (let i = 0; i < replacingNodes.length; i++)
+          set.add(replacingNodes[i].compilerNode);
+        this.#replacingNodes = set;
+      }
+    }
     this.#customMappings = opts.customMappings;
     this.#compilerFactory = compilerFactory;
   }
@@ -49,19 +63,32 @@ export class DefaultParentHandler implements NodeHandler {
     this.#handleCustomMappings(newNode);
 
     // get the first child
-    while (currentIndex < currentLen && newIndex < newLen && !this.#isFirstChild(currentChildren[currentIndex], newChildren[newIndex])) {
-      this.#helper.handleForValues(
-        this.#straightReplacementNodeHandler,
-        currentChildren[currentIndex++],
-        newChildren[newIndex++],
-        newSourceFile,
-        currentSourceFile,
-      );
+    if (this.#childIndex != null) {
+      const stopIndex = Math.min(this.#childIndex, currentLen, newLen);
+      while (currentIndex < stopIndex) {
+        this.#straightReplacementNodeHandler.handleCompilerNode(
+          currentChildren[currentIndex++],
+          newChildren[newIndex++],
+          currentSourceFile,
+          newSourceFile,
+        );
+      }
+    } else if (this.#isFirstChild != null) {
+      while (currentIndex < currentLen && newIndex < newLen && !this.#isFirstChild(currentChildren[currentIndex], newChildren[newIndex])) {
+        this.#straightReplacementNodeHandler.handleCompilerNode(
+          currentChildren[currentIndex++],
+          newChildren[newIndex++],
+          currentSourceFile,
+          newSourceFile,
+        );
+      }
     }
 
     // try replacing any nodes
-    while (currentIndex < currentLen && this.#tryReplaceNode(currentChildren[currentIndex], currentSourceFile))
-      currentIndex++;
+    if (this.#singleReplacingNode != null || this.#replacingNodes != null) {
+      while (currentIndex < currentLen && this.#tryReplaceNode(currentChildren[currentIndex], currentSourceFile))
+        currentIndex++;
+    }
 
     // add or remove the items
     if (count > 0) {
@@ -81,12 +108,11 @@ export class DefaultParentHandler implements NodeHandler {
     while (currentIndex < currentLen) {
       if (newIndex >= newLen)
         throw new errors.InvalidOperationError("Cannot get the next when at the end of the iterator.");
-      this.#helper.handleForValues(
-        this.#straightReplacementNodeHandler,
+      this.#straightReplacementNodeHandler.handleCompilerNode(
         currentChildren[currentIndex++],
         newChildren[newIndex++],
-        newSourceFile,
         currentSourceFile,
+        newSourceFile,
       );
     }
 
@@ -107,25 +133,20 @@ export class DefaultParentHandler implements NodeHandler {
   }
 
   #tryReplaceNode(currentCompilerNode: ts.Node, currentSourceFile: ts.SourceFile) {
-    if (this.#replacingNodes == null || this.#replacingNodes.length === 0)
-      return false;
-    const index = this.#replacingNodes.indexOf(currentCompilerNode);
+    if (this.#singleReplacingNode != null) {
+      if (currentCompilerNode !== this.#singleReplacingNode)
+        return false;
+      this.#singleReplacingNode = undefined;
+      this.#helper.forgetNodeIfNecessary(currentCompilerNode, currentSourceFile);
+      return true;
+    }
 
-    if (index === -1)
+    if (this.#replacingNodes == null || this.#replacingNodes.size === 0)
+      return false;
+    if (!this.#replacingNodes.delete(currentCompilerNode))
       return false;
 
-    this.#replacingNodes.splice(index, 1);
     this.#helper.forgetNodeIfNecessary(currentCompilerNode, currentSourceFile);
-
     return true;
   }
-}
-
-function toCompilerNodes(nodes: Node[] | undefined) {
-  if (nodes == null || nodes.length === 0)
-    return undefined;
-  const result = new Array<ts.Node>(nodes.length);
-  for (let i = 0; i < nodes.length; i++)
-    result[i] = nodes[i].compilerNode;
-  return result;
 }

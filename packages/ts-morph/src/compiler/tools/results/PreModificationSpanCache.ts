@@ -2,6 +2,9 @@ import { SyntaxKind, ts } from "@ts-morph/common";
 import type { Node, SourceFile } from "../../ast";
 import { ExtendedParser, isComment } from "../../ast/utils";
 
+const SYNTAX_KIND_SYNTAX_LIST = SyntaxKind.SyntaxList;
+const SYNTAX_KIND_IDENTIFIER = SyntaxKind.Identifier;
+
 type PendingSpanEntries = Map<number, number | Set<number>>;
 type ResolvedSpanEntry<T> = { length: number; value: T } | Map<number, T>;
 type ResolvedSpanEntries<T> = Map<number, ResolvedSpanEntry<T>>;
@@ -111,38 +114,27 @@ export class PreModificationSpanCache {
 /** @internal */
 export function findDocumentSpanNode(sourceFile: SourceFile, start: number, width: number): Node {
   // more relaxed getDescendantAtStartWithWidth because the position may be within a string literal
-  return sourceFile._context.compilerFactory.forgetNodesCreatedInBlock(() => {
-    const compilerSourceFile = sourceFile.compilerNode;
-    let bestNode: ts.Node = compilerSourceFile;
-    let foundNode: ts.Node | undefined;
-    let nextNode: ts.Node | undefined = compilerSourceFile;
+  const compilerSourceFile = sourceFile.compilerNode;
+  const targetEnd = start + width;
+  let bestNode: ts.Node = compilerSourceFile;
+  let foundNode: ts.Node | undefined;
+  let nextNode: ts.Node | undefined = compilerSourceFile;
 
-    while (nextNode != null) {
-      if (foundNode == null)
-        bestNode = nextNode;
-      const nodeStart = nextNode.getStart(compilerSourceFile);
-      if (nodeStart === start && nextNode.end - nodeStart === width)
-        bestNode = foundNode = nextNode;
-      else if (foundNode != null)
-        break; // no need to keep looking
+  while (nextNode != null) {
+    if (foundNode == null)
+      bestNode = nextNode;
+    if (nextNode.end === targetEnd && nextNode.getStart(compilerSourceFile) === start)
+      bestNode = foundNode = nextNode;
+    else if (foundNode != null)
+      break; // no need to keep looking
 
-      if (start < nextNode.pos || start >= nextNode.end)
-        break;
+    if (start < nextNode.pos || start >= nextNode.end)
+      break;
 
-      let childAtPos: ts.Node | undefined;
-      const children = ExtendedParser.getCompilerChildren(nextNode, compilerSourceFile);
-      for (let i = 0; i < children.length; i++) {
-        const child = children[i];
-        if (start >= child.pos && start < child.end) {
-          childAtPos = child;
-          break;
-        }
-      }
-      nextNode = childAtPos;
-    }
+    nextNode = findChildContainingPosition(ExtendedParser.getCompilerChildren(nextNode, compilerSourceFile), start);
+  }
 
-    return bestNode === compilerSourceFile ? sourceFile : sourceFile._getNodeFromCompilerNode(bestNode);
-  });
+  return bestNode === compilerSourceFile ? sourceFile : sourceFile._getNodeFromCompilerNode(bestNode);
 }
 
 /** @internal */
@@ -161,25 +153,76 @@ export function findDefinitionDeclarationNode(sourceFile: SourceFile, start: num
   // the text span is either a declaration name (ex. an identifier or `#prop`) or,
   // for anonymous declarations (ex. `export default function() {}`), the declaration itself
   const parent = spanNode.parent;
-  if (parent != null && (spanNode.kind === SyntaxKind.Identifier || ts.getNameOfDeclaration(parent as ts.Declaration) === spanNode))
+  if (parent != null && (spanNode.kind === SYNTAX_KIND_IDENTIFIER || ts.getNameOfDeclaration(parent as ts.Declaration) === spanNode))
     return sourceFile._getNodeFromCompilerNode(parent);
   return sourceFile._getNodeFromCompilerNode(spanNode);
 }
 
+function findChildContainingPosition(children: readonly ts.Node[], pos: number): ts.Node | undefined {
+  const len = children.length;
+  if (len === 0)
+    return undefined;
+
+  if (len <= 6) {
+    for (let i = 0; i < len; i++) {
+      const child = children[i];
+      if (pos >= child.pos && pos < child.end)
+        return child;
+    }
+    return undefined;
+  }
+
+  // children are ordered by end position (comments and JSDoc nodes may have a larger pos than a following sibling)
+  let low = 0;
+  let high = len;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (children[mid].end <= pos)
+      low = mid + 1;
+    else
+      high = mid;
+  }
+
+  for (let i = low; i < len; i++) {
+    const child = children[i];
+    if (pos >= child.pos)
+      return child;
+  }
+  return undefined;
+}
+
 function findDefinitionSpanCompilerNode(node: ts.Node, compilerSourceFile: ts.SourceFile, start: number, end: number): ts.Node | undefined {
   const children = ExtendedParser.getCompilerChildren(node, compilerSourceFile);
-  for (let i = 0; i < children.length; i++) {
+  const len = children.length;
+  if (len === 0)
+    return undefined;
+
+  let i = len > 6 ? findFirstChildIndexWithEndAtLeast(children, end) : 0;
+  for (; i < len; i++) {
     const child = children[i];
-    if (child.pos <= start && child.end >= end) {
+    if (child.end >= end && child.pos <= start) {
       const inner = findDefinitionSpanCompilerNode(child, compilerSourceFile, start, end);
       if (inner != null)
         return inner;
-      if (child.kind !== SyntaxKind.SyntaxList && !isComment(child) && child.getStart(compilerSourceFile) === start && child.end === end)
+      if (child.kind !== SYNTAX_KIND_SYNTAX_LIST && !isComment(child) && child.end === end && child.getStart(compilerSourceFile) === start)
         return child;
     }
   }
 
   return undefined;
+}
+
+function findFirstChildIndexWithEndAtLeast(children: readonly ts.Node[], end: number): number {
+  let low = 0;
+  let high = children.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (children[mid].end < end)
+      low = mid + 1;
+    else
+      high = mid;
+  }
+  return low;
 }
 
 function addPendingSpan(pending: PendingSpanEntries, start: number, length: number) {

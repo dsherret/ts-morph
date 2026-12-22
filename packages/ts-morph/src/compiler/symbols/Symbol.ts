@@ -6,6 +6,9 @@ import { JSDocTagInfo, Node } from "../ast";
 import { SymbolDisplayPart } from "../tools";
 import { Type } from "../types";
 
+const SYMBOL_FLAG_ALIAS = SymbolFlags.Alias;
+const SYMBOL_FLAG_OPTIONAL = SymbolFlags.Optional;
+
 export class Symbol {
   /** @internal */
   readonly #context: ProjectContext;
@@ -32,13 +35,13 @@ export class Symbol {
     // wrap these immediately, but do not memoize because the underlying symbol might be mutated
     const { compilerFactory } = context;
     const valueDeclaration = symbol.valueDeclaration?.resolve();
-    if (valueDeclaration != null)
+    if (valueDeclaration != null && !compilerFactory.hasCompilerNode(valueDeclaration))
       compilerFactory.getNodeFromCompilerNode(valueDeclaration, compilerFactory.getSourceFileForNode(valueDeclaration));
     const declarations = symbol.declarations;
     if (declarations != null) {
       for (let i = 0; i < declarations.length; i++) {
         const declaration = declarations[i].resolve();
-        if (declaration != null && declaration !== valueDeclaration)
+        if (declaration != null && declaration !== valueDeclaration && !compilerFactory.hasCompilerNode(declaration))
           compilerFactory.getNodeFromCompilerNode(declaration, compilerFactory.getSourceFileForNode(declaration));
       }
     }
@@ -103,14 +106,14 @@ export class Symbol {
    * Gets if the symbol is an alias.
    */
   isAlias() {
-    return (this.getFlags() & SymbolFlags.Alias) === SymbolFlags.Alias;
+    return (this.#compilerSymbol.flags & SYMBOL_FLAG_ALIAS) === SYMBOL_FLAG_ALIAS;
   }
 
   /**
    * Gets if the symbol is optional.
    */
   isOptional() {
-    return (this.getFlags() & SymbolFlags.Optional) === SymbolFlags.Optional;
+    return (this.#compilerSymbol.flags & SYMBOL_FLAG_OPTIONAL) === SYMBOL_FLAG_OPTIONAL;
   }
 
   /**
@@ -144,11 +147,12 @@ export class Symbol {
    * Gets the value declaration of the symbol or returns undefined if it doesn't exist.
    */
   getValueDeclaration(): Node | undefined {
-    const declaration = this.compilerSymbol.valueDeclaration?.resolve();
+    const declaration = this.#compilerSymbol.valueDeclaration?.resolve();
     if (declaration == null)
       return undefined;
     const { compilerFactory } = this.#context;
-    return compilerFactory.getNodeFromCompilerNode(declaration, compilerFactory.getSourceFileForNode(declaration));
+    return compilerFactory.getExistingNodeFromCompilerNode(declaration)
+      ?? compilerFactory.getNodeFromCompilerNode(declaration, compilerFactory.getSourceFileForNode(declaration));
   }
 
   /**
@@ -157,15 +161,19 @@ export class Symbol {
   getDeclarations(): Node[] {
     // A handle resolves to undefined when the file it points at has left the
     // program, which is not a declaration this project can hand back.
-    const handles = this.compilerSymbol.declarations;
+    const handles = this.#compilerSymbol.declarations;
     if (handles == null || handles.length === 0)
       return [];
     const { compilerFactory } = this.#context;
     const declarations: Node[] = [];
     for (let i = 0; i < handles.length; i++) {
       const declaration = handles[i].resolve();
-      if (declaration != null)
-        declarations.push(compilerFactory.getNodeFromCompilerNode(declaration, compilerFactory.getSourceFileForNode(declaration)));
+      if (declaration != null) {
+        declarations.push(
+          compilerFactory.getExistingNodeFromCompilerNode(declaration)
+            ?? compilerFactory.getNodeFromCompilerNode(declaration, compilerFactory.getSourceFileForNode(declaration)),
+        );
+      }
     }
     return declarations;
   }

@@ -1,7 +1,8 @@
 import { errors, SyntaxKind, ts } from "@ts-morph/common";
-import { getNodesToReturn, insertIntoCommaSeparatedNodes, removeCommaSeparatedChild, verifyAndGetIndex } from "../../../../manipulation";
+import { insertIntoCommaSeparatedNodes, removeCommaSeparatedChild, verifyAndGetIndex } from "../../../../manipulation";
 import { CommaNewLineSeparatedStructuresPrinter, CommaSeparatedStructuresPrinter, StringStructurePrinter } from "../../../../structurePrinters";
 import { WriterFunction } from "../../../../types";
+import { hasNewLineInRange } from "../../general/helpers/whitespaceHelpers";
 import { Expression } from "../Expression";
 import { PrimaryExpression } from "../PrimaryExpression";
 
@@ -52,7 +53,11 @@ export class ArrayLiteralExpression extends PrimaryExpression<ts.ArrayLiteralExp
     index = verifyAndGetIndex(index, elements.length);
     const useNewLines = getUseNewLines(this, elements, options);
 
-    const writer = useNewLines ? this._getWriterWithChildIndentation() : this._getWriterWithQueuedChildIndentation();
+    const writer = useNewLines
+      ? this._getWriterWithChildIndentation()
+      : needsQueuedIndentationForArrayElements(textsOrWriterFunction)
+      ? this._getWriterWithQueuedChildIndentation()
+      : this._getWriter();
     const stringStructurePrinter = new StringStructurePrinter();
     const structurePrinter = useNewLines
       ? new CommaNewLineSeparatedStructuresPrinter(stringStructurePrinter)
@@ -72,8 +77,12 @@ export class ArrayLiteralExpression extends PrimaryExpression<ts.ArrayLiteralExp
         useTrailingCommas: useNewLines && node._context.manipulationSettings.getUseTrailingCommas(),
       });
 
-      const newElements = node.getElements();
-      return getNodesToReturn(elements, newElements, index, false);
+      const newCompilerElements = node.compilerNode.elements;
+      const newLength = newCompilerElements.length - elements.length;
+      const result: Expression[] = [];
+      for (let i = 0; i < newLength; i++)
+        result.push(node._getNodeFromCompilerNode(newCompilerElements[index + i]));
+      return result;
     }
   }
 
@@ -99,22 +108,34 @@ export class ArrayLiteralExpression extends PrimaryExpression<ts.ArrayLiteralExp
   }
 }
 
+function needsQueuedIndentationForArrayElements(textsOrWriterFunction: ReadonlyArray<string | WriterFunction> | WriterFunction): boolean {
+  if (textsOrWriterFunction instanceof Function)
+    return true;
+  for (let i = 0; i < textsOrWriterFunction.length; i++) {
+    const item = textsOrWriterFunction[i];
+    if (typeof item !== "string" || item.includes("\n") || item.includes("//"))
+      return true;
+  }
+  return false;
+}
+
 function getUseNewLines(node: ArrayLiteralExpression, elements: Expression[], options: { useNewLines?: boolean }) {
   if (options.useNewLines != null)
     return options.useNewLines;
+  const fullText = node._sourceFile.getFullText();
   if (elements.length === 0)
-    return node.getStartLineNumber() !== node.getEndLineNumber();
+    return hasNewLineInRange(fullText, node.getStart(), node.getEnd());
   if (elements.length === 1) {
-    return elements[0].getStartLineNumber() !== node.getStartLineNumber()
-      || elements[0].getEndLineNumber() !== node.getEndLineNumber();
+    return hasNewLineInRange(fullText, node.getStart(), elements[0].getStart())
+      || hasNewLineInRange(fullText, elements[0].getEnd(), node.getEnd());
   }
 
-  let previousEndLine = elements[0].getEndLineNumber();
+  let previousEnd = elements[0].getEnd();
   for (let i = 1; i < elements.length; i++) {
-    const currentStartLine = elements[i].getStartLineNumber();
-    if (previousEndLine === currentStartLine)
+    const currentStart = elements[i].getStart();
+    if (!hasNewLineInRange(fullText, previousEnd, currentStart))
       return false;
-    previousEndLine = elements[i].getEndLineNumber();
+    previousEnd = elements[i].getEnd();
   }
   return true;
 }

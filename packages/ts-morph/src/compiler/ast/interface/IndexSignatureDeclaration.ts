@@ -2,13 +2,13 @@ import { errors, ts } from "@ts-morph/common";
 import { removeClassMember } from "../../../manipulation";
 import { IndexSignatureDeclarationSpecificStructure, IndexSignatureDeclarationStructure, StructureKind } from "../../../structures";
 import { WriterFunction } from "../../../types";
-import { getTextFromStringOrWriter } from "../../../utils";
 import { Type } from "../../types";
 import { BindingName } from "../aliases";
 import { ChildOrderableNode, JSDocableNode, ModifierableNode, ReadonlyableNode, ReturnTypedNode, StaticableNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
+import { getTextWithQueuedChildIndentation, getWriterWithQueuedChildIndentationIfNeeded } from "../general/helpers/writerHelpers";
 import { TypeNode } from "../type";
 import { TypeElement } from "./TypeElement";
 
@@ -34,7 +34,7 @@ export class IndexSignatureDeclaration extends IndexSignatureDeclarationBase<ts.
     if (this.getKeyName() === name)
       return;
 
-    this.getKeyNameNode().replaceWithText(name, this._getWriterWithQueuedChildIndentation());
+    this.getKeyNameNode().replaceWithText(name, getWriterWithQueuedChildIndentationIfNeeded(this, name));
   }
 
   /**
@@ -57,7 +57,7 @@ export class IndexSignatureDeclaration extends IndexSignatureDeclarationBase<ts.
    * @param type - Text or writer function to set the key type with.
    */
   setKeyType(type: string | WriterFunction) {
-    const text = getTextFromStringOrWriter(this._getWriterWithQueuedChildIndentation(), type);
+    const text = getTextWithQueuedChildIndentation(this, type);
     errors.throwIfWhitespaceOrNotString(text, "type");
     const keyTypeNode = this.getKeyTypeNode();
     if (keyTypeNode.getText() === text)

@@ -3,12 +3,19 @@ import { CodeBlockWriter } from "../../codeBlockWriter";
 import { StructurePrinterFactory } from "../../factories";
 import { FunctionDeclarationOverloadStructure, FunctionDeclarationStructure, OptionalKind } from "../../structures";
 import { withStructureDefaults } from "../../utils";
+import { getModifierPrefix, isSingleLineText, tryFormatSimpleParameters } from "../helpers";
 import { NodePrinter } from "../NodePrinter";
 
 const NON_AMBIENT_OPTIONS = { isAmbient: false } as const;
 
 export class FunctionDeclarationStructurePrinter extends NodePrinter<OptionalKind<FunctionDeclarationStructure>> {
   readonly #options: { isAmbient: boolean };
+  #jsDocPrinter: ReturnType<StructurePrinterFactory["forJSDoc"]> | undefined;
+  #modifierPrinter: ReturnType<StructurePrinterFactory["forModifierableNode"]> | undefined;
+  #typeParameterPrinter: ReturnType<StructurePrinterFactory["forTypeParameterDeclaration"]> | undefined;
+  #parameterPrinter: ReturnType<StructurePrinterFactory["forParameterDeclaration"]> | undefined;
+  #returnTypedPrinter: ReturnType<StructurePrinterFactory["forReturnTypedNode"]> | undefined;
+  #statementedPrinter: ReturnType<StructurePrinterFactory["forStatementedNode"]> | undefined;
 
   constructor(factory: StructurePrinterFactory, options: { isAmbient: boolean }) {
     super(factory);
@@ -56,9 +63,13 @@ export class FunctionDeclarationStructurePrinter extends NodePrinter<OptionalKin
       const statements = structure.statements;
       if (statements == null || (Array.isArray(statements) && statements.length === 0))
         writer.space().inlineBlock();
-      else {
+      else if (typeof statements === "string") {
         writer.space().inlineBlock(() => {
-          this.factory.forStatementedNode(NON_AMBIENT_OPTIONS).printText(writer, structure);
+          writer.write(statements);
+        });
+      } else {
+        writer.space().inlineBlock(() => {
+          (this.#statementedPrinter ??= this.factory.forStatementedNode(NON_AMBIENT_OPTIONS)).printText(writer, structure);
         });
       }
     }
@@ -77,17 +88,41 @@ export class FunctionDeclarationStructurePrinter extends NodePrinter<OptionalKin
     structure: OptionalKind<FunctionDeclarationOverloadStructure> | OptionalKind<FunctionDeclarationStructure>,
   ) {
     if (structure.docs != null && structure.docs.length > 0)
-      this.factory.forJSDoc().printDocs(writer, structure.docs);
+      (this.#jsDocPrinter ??= this.factory.forJSDoc()).printDocs(writer, structure.docs);
 
-    this.factory.forModifierableNode().printText(writer, structure);
-    writer.write("function");
-    writer.conditionalWrite(structure.isGenerator, "*");
+    const hasTypeParameters = structure.typeParameters != null && structure.typeParameters.length > 0;
+    const returnType = structure.returnType;
+    if (
+      !hasTypeParameters
+      && !writer.isInComment()
+      && (name == null || isSingleLineText(name))
+      && (returnType == null || (typeof returnType === "string" && isSingleLineText(returnType)))
+    ) {
+      const paramsText = structure.parameters == null || structure.parameters.length === 0
+        ? ""
+        : tryFormatSimpleParameters(structure.parameters);
+      if (paramsText != null) {
+        let header = `${getModifierPrefix(structure)}function`;
+        if (structure.isGenerator)
+          header += "*";
+        if (!StringUtils.isNullOrWhitespace(name))
+          header += ` ${name}`;
+        header += `(${paramsText})`;
+        if (returnType != null && !StringUtils.isNullOrWhitespace(returnType))
+          header += `: ${returnType}`;
+        writer.write(header);
+        return;
+      }
+    }
+
+    (this.#modifierPrinter ??= this.factory.forModifierableNode()).printText(writer, structure);
+    writer.write(structure.isGenerator ? "function*" : "function");
     if (!StringUtils.isNullOrWhitespace(name))
       writer.write(` ${name}`);
-    if (structure.typeParameters != null && structure.typeParameters.length > 0)
-      this.factory.forTypeParameterDeclaration().printTextsWithBrackets(writer, structure.typeParameters);
-    this.factory.forParameterDeclaration().printTextsWithParenthesis(writer, structure.parameters);
-    if (structure.returnType != null)
-      this.factory.forReturnTypedNode().printText(writer, structure);
+    if (hasTypeParameters)
+      (this.#typeParameterPrinter ??= this.factory.forTypeParameterDeclaration()).printTextsWithBrackets(writer, structure.typeParameters);
+    (this.#parameterPrinter ??= this.factory.forParameterDeclaration()).printTextsWithParenthesis(writer, structure.parameters);
+    if (returnType != null)
+      (this.#returnTypedPrinter ??= this.factory.forReturnTypedNode()).printText(writer, structure);
   }
 }

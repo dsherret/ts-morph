@@ -97,10 +97,10 @@ export class StringUtils {
     if (pos < 0 || pos > str.length)
       throw new errors.ArgumentOutOfRangeError("pos", pos, [0, str.length]);
     let count = 0;
-
-    for (let i = 0; i < pos; i++) {
-      if (str.charCodeAt(i) === CharCodes.NEWLINE)
-        count++;
+    let index = str.indexOf("\n");
+    while (index !== -1 && index < pos) {
+      count++;
+      index = str.indexOf("\n", index + 1);
     }
 
     return count + 1; // convert count to line number
@@ -141,26 +141,30 @@ export class StringUtils {
   }
 
   static escapeForWithinString(str: string, quoteKind: "\"" | "'") {
-    const quoteCode = quoteKind.charCodeAt(0);
-    let result: string | undefined;
-    let lastIndex = 0;
+    let quoteIdx = str.indexOf(quoteKind);
+    let nlIdx = str.indexOf("\n");
+    if (quoteIdx === -1 && nlIdx === -1)
+      return str;
 
-    for (let i = 0; i < str.length; i++) {
-      const charCode = str.charCodeAt(i);
-      if (charCode === quoteCode) {
-        result = (result ?? "") + str.substring(lastIndex, i) + "\\" + quoteKind;
-        lastIndex = i + 1;
-      } else if (charCode === CharCodes.NEWLINE) {
-        if (i > lastIndex && str.charCodeAt(i - 1) === CharCodes.CARRIAGE_RETURN)
-          result = (result ?? "") + str.substring(lastIndex, i - 1) + "\\\r\n";
+    let result = "";
+    let lastIndex = 0;
+    const escapedQuote = "\\" + quoteKind;
+
+    while (quoteIdx !== -1 || nlIdx !== -1) {
+      if (quoteIdx !== -1 && (nlIdx === -1 || quoteIdx < nlIdx)) {
+        result += str.substring(lastIndex, quoteIdx) + escapedQuote;
+        lastIndex = quoteIdx + 1;
+        quoteIdx = str.indexOf(quoteKind, lastIndex);
+      } else {
+        if (nlIdx > lastIndex && str.charCodeAt(nlIdx - 1) === CharCodes.CARRIAGE_RETURN)
+          result += str.substring(lastIndex, nlIdx - 1) + "\\\r\n";
         else
-          result = (result ?? "") + str.substring(lastIndex, i) + "\\\n";
-        lastIndex = i + 1;
+          result += str.substring(lastIndex, nlIdx) + "\\\n";
+        lastIndex = nlIdx + 1;
+        nlIdx = str.indexOf("\n", lastIndex);
       }
     }
 
-    if (result == null)
-      return str;
     return lastIndex < str.length ? result + str.substring(lastIndex) : result;
   }
 
@@ -206,7 +210,11 @@ export class StringUtils {
 
     for (let i = 0; i < str.length; i++) {
       if (!isAtStartOfLine) {
-        if (str.charCodeAt(i) === CharCodes.NEWLINE && !isInStringAtPos(i + 1))
+        const nextNewLine = str.indexOf("\n", i);
+        if (nextNewLine === -1)
+          break;
+        i = nextNewLine;
+        if (!isInStringAtPos(i + 1))
           isAtStartOfLine = true;
         continue;
       }
@@ -285,9 +293,9 @@ export class StringUtils {
 
     for (let i = 0; i < str.length; i++) {
       const lineStart = i;
-      while (i < str.length && str.charCodeAt(i) !== CharCodes.NEWLINE)
-        i++;
-      const lineEnd = i === str.length ? i : i + 1;
+      const nextNewLine = str.indexOf("\n", i);
+      const lineEnd = nextNewLine === -1 ? str.length : nextNewLine + 1;
+      i = lineEnd - 1;
 
       if (isInStringAtPos(lineStart))
         result += str.substring(lineStart, lineEnd);

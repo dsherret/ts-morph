@@ -21,3 +21,22 @@ export function isWhitespaceInRange(text: string, start: number, end: number): b
   }
   return true;
 }
+
+/** @internal */
+export function hasNewLineInRange(text: string, start: number, end: number): boolean {
+  for (let i = start; i < end; i++) {
+    if (text.charCodeAt(i) === 10)
+      return true;
+  }
+  return false;
+}
+
+/** @internal */
+export function hasLineBreakInRange(text: string, start: number, end: number): boolean {
+  for (let i = start; i < end; i++) {
+    const code = text.charCodeAt(i);
+    if (code === 10 || code === 13 || code === 0x2028 || code === 0x2029)
+      return true;
+  }
+  return false;
+}

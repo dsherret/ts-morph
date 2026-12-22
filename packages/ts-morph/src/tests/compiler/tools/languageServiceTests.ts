@@ -392,6 +392,22 @@ describe("LanguageService", () => {
       expect(ls.getIdentationAtPosition(sourceFile, code.indexOf("{\n        const"))).to.equal(0);
       expect(ls.getIdentationAtPosition(sourceFile, code.lastIndexOf("}"))).to.equal(0);
     });
+
+    it("should normalize legacy PascalCase editor options and throw when disposed", () => {
+      const code = "class A {\n\n}";
+      const { sourceFile, project } = getInfoFromText(code, { filePath: "/file.ts" });
+      const ls = project.getLanguageService();
+      const bodyPos = code.indexOf("\n\n") + 1;
+
+      expect(ls.getIdentationAtPosition(sourceFile, bodyPos)).to.equal(4);
+      expect(ls.getIdentationAtPosition(sourceFile, bodyPos, { indentSize: 2 })).to.equal(2);
+      expect(ls.getIdentationAtPosition(sourceFile, 0, { BaseIndentSize: 6 } as unknown as ts.EditorSettings)).to.equal(6);
+      expect(ls.getIdentationAtPosition(sourceFile, bodyPos, { BaseIndentSize: 6 } as unknown as ts.EditorSettings)).to.equal(4);
+
+      ls.dispose();
+      expect(() => ls.getIdentationAtPosition(sourceFile, bodyPos))
+        .to.throw(errors.InvalidOperationError, "Cannot perform this operation on a disposed LanguageService.");
+    });
   });
 
   describe(nameof<LanguageService>("getSuggestionDiagnostics"), () => {
@@ -441,6 +457,19 @@ describe("LanguageService", () => {
         ensureNewLineAtEndOfFile: true,
       });
       expect(result).to.equal("const a = 1;\nconst b = 2;\n");
+    });
+
+    it("should throw when getting formatting edits on a disposed language service", () => {
+      const { project, sourceFile } = getInfoFromText("const a=1;");
+      const ls = project.getLanguageService();
+      expect(ls.getFormattingEditsForDocument(sourceFile.getFilePath(), {}).length).to.be.greaterThan(0);
+      expect(ls.getFormattingEditsForRange(sourceFile.getFilePath(), [0, sourceFile.getEnd()], {}).length).to.be.greaterThan(0);
+
+      ls.dispose();
+      expect(() => ls.getFormattingEditsForDocument(sourceFile.getFilePath(), {}))
+        .to.throw(errors.InvalidOperationError, "Cannot perform this operation on a disposed LanguageService.");
+      expect(() => ls.getFormattingEditsForRange(sourceFile.getFilePath(), [0, sourceFile.getEnd()], {}))
+        .to.throw(errors.InvalidOperationError, "Cannot perform this operation on a disposed LanguageService.");
     });
   });
 

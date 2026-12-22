@@ -98,9 +98,11 @@ export function DecoratableNode<T extends Constructor<DecoratableNodeExtensionTy
       const decorators = getCompilerNodeDecorators(this.compilerNode);
       if (decorators == null || decorators.length === 0)
         return [];
+      const compilerFactory = this._context.compilerFactory;
+      const sourceFile = this._sourceFile;
       const result = new Array<Decorator>(decorators.length);
       for (let i = 0; i < decorators.length; i++)
-        result[i] = this._getNodeFromCompilerNode(decorators[i]);
+        result[i] = compilerFactory.getNodeFromCompilerNode(decorators[i], sourceFile);
       return result;
     }
 
@@ -185,7 +187,9 @@ function getDecoratorName(decorator: ts.Decorator, sourceFile: ts.SourceFile) {
     expr = expr.expression;
   const identifier: ts.Node = ts.isPropertyAccessExpression(expr) ? expr.name : expr;
   if (!ts.isIdentifier(identifier)) {
-    const text = ts.isPrivateIdentifier(identifier) ? identifier.text : identifier.getText(sourceFile);
+    const text = ts.isPrivateIdentifier(identifier)
+      ? identifier.text
+      : sourceFile.text.substring(identifier.getStart(sourceFile), identifier.end);
     throw new errors.NotImplementedError(
       `Expected the decorator expression '${text}' to be an identifier. `
         + `Please deal directly with 'getExpression()' on the decorator to handle more complex scenarios.`,

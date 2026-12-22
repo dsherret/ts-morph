@@ -1,5 +1,6 @@
 import { errors, StringUtils } from "@ts-morph/common";
 import { CodeBlockWriter } from "../../codeBlockWriter";
+import { StructurePrinterFactory } from "../../factories";
 import { ImportDeclarationStructure, OptionalKind } from "../../structures";
 import { NewLineFormattingStructuresPrinter } from "../formatting";
 import { NodePrinter } from "../NodePrinter";
@@ -8,6 +9,9 @@ const NO_STRING_LITERAL_ALIAS_OPTIONS = { allowStringLiteralAlias: false } as co
 
 export class ImportDeclarationStructurePrinter extends NodePrinter<OptionalKind<ImportDeclarationStructure>> {
   readonly #multipleWriter = new NewLineFormattingStructuresPrinter(this);
+  #jsDocPrinter: ReturnType<StructurePrinterFactory["forJSDoc"]> | undefined;
+  #namedSpecifierPrinter: ReturnType<StructurePrinterFactory["forNamedImportExportSpecifier"]> | undefined;
+  #importAttributePrinter: ReturnType<StructurePrinterFactory["forImportAttribute"]> | undefined;
 
   printTexts(writer: CodeBlockWriter, structures: ReadonlyArray<OptionalKind<ImportDeclarationStructure>> | undefined) {
     this.#multipleWriter.printText(writer, structures);
@@ -28,35 +32,41 @@ export class ImportDeclarationStructurePrinter extends NodePrinter<OptionalKind<
     }
 
     if (structure.docs != null && structure.docs.length > 0)
-      this.factory.forJSDoc().printDocs(writer, structure.docs);
-    writer.write("import");
+      (this.#jsDocPrinter ??= this.factory.forJSDoc()).printDocs(writer, structure.docs);
 
-    // phase modifier
+    let prefix = "import";
     if (structure.isTypeOnly)
-      writer.write(" type");
+      prefix += " type";
     else if (structure.isDeferred)
-      writer.write(" defer");
-    // default import
+      prefix += " defer";
     if (structure.defaultImport != null) {
-      writer.write(` ${structure.defaultImport}`);
-      writer.conditionalWrite(hasNamedImport || structure.namespaceImport != null, ",");
+      prefix += ` ${structure.defaultImport}`;
+      if (hasNamedImport || structure.namespaceImport != null)
+        prefix += ",";
     }
-    // namespace import
     if (structure.namespaceImport != null)
-      writer.write(` * as ${structure.namespaceImport}`);
-    // named imports
+      prefix += ` * as ${structure.namespaceImport}`;
+
+    const hasBindings = structure.defaultImport != null || hasNamedImport || structure.namespaceImport != null;
     if (hasNamedImport) {
-      writer.space();
-      this.factory.forNamedImportExportSpecifier(NO_STRING_LITERAL_ALIAS_OPTIONS).printTextsWithBraces(writer, structure.namedImports!);
+      const namedPrinter = this.#namedSpecifierPrinter ??= this.factory.forNamedImportExportSpecifier(NO_STRING_LITERAL_ALIAS_OPTIONS);
+      const simpleNamed = namedPrinter._tryFormatSimpleTextsWithBraces(structure.namedImports!);
+      if (simpleNamed != null)
+        writer.write(`${prefix} ${simpleNamed} from `);
+      else {
+        writer.write(`${prefix} `);
+        namedPrinter.printTextsWithBraces(writer, structure.namedImports!);
+        writer.write(" from ");
+      }
+    } else {
+      writer.write(hasBindings ? `${prefix} from ` : `${prefix} `);
     }
-    // from keyword
-    writer.conditionalWrite(structure.defaultImport != null || hasNamedImport || structure.namespaceImport != null, " from");
-    writer.write(" ");
+
     writer.quote(structure.moduleSpecifier);
     // assert clause
     if (structure.attributes) {
       writer.space();
-      this.factory.forImportAttribute().printAttributes(writer, structure.attributes);
+      (this.#importAttributePrinter ??= this.factory.forImportAttribute()).printAttributes(writer, structure.attributes);
     }
     writer.write(";");
   }

@@ -78,6 +78,7 @@ export class CompilerFactory {
   #typePredicateCache: WeakMap<ts.TypePredicate, TypePredicate> | undefined;
   readonly #nodeCache = new ForgetfulNodeCache();
   readonly #forgottenSourceFiles = new WeakSet<ts.SourceFile>();
+  readonly #kindToWrapperArray: readonly NodeConstructor[];
   readonly #directoryCache: DirectoryCache;
   readonly #sourceFileAddedEventContainer = new EventContainer<SourceFile>();
   readonly #sourceFileRemovedEventContainer = new EventContainer<SourceFile>();
@@ -86,6 +87,7 @@ export class CompilerFactory {
   #deferredSourceFilesAdded: SourceFile[] | undefined;
   #isDisposed = false;
   readonly #onCompilerOptionsModified: () => void;
+  #cachedCompilerOptions: ts.CompilerOptions;
   #rememberNodesFunc: ((...nodes: Node[]) => void) | undefined;
 
   readonly documentRegistry: DocumentRegistry;
@@ -113,9 +115,12 @@ export class CompilerFactory {
       initialHeapSize: context.initialHeapSize,
     });
     this.#directoryCache = new DirectoryCache(context);
+    this.#kindToWrapperArray = getKindToWrapperArray();
+    this.#cachedCompilerOptions = context.compilerOptions.get();
 
     // prevent memory leaks when the document registry key changes by just resetting it
     this.#onCompilerOptionsModified = () => {
+      this.#cachedCompilerOptions = context.compilerOptions.get();
       this.documentRegistry.setCompilerOptions(getRegistryCompilerOptions(context));
       // repopulate the cache
       const currentSourceFiles = Array.from(this.#sourceFileCacheByFilePath.values()); // store this to prevent modifying while iterating
@@ -262,7 +267,7 @@ export class CompilerFactory {
     filePath = this.#context.fileSystemWrapper.getStandardizedAbsolutePath(filePath);
     if (options.overwrite === true)
       return this.#createOrOverwriteSourceFileFromText(filePath, sourceText, options as MakeOptionalUndefined<typeof options>);
-    this.throwIfFileExists(filePath, "Did you mean to provide the overwrite option?");
+    this.#throwIfStandardizedFileExists(filePath, "Did you mean to provide the overwrite option?");
     return this.#createSourceFileFromTextInternal(filePath, sourceText, options as MakeOptionalUndefined<typeof options>);
   }
 
@@ -272,7 +277,12 @@ export class CompilerFactory {
    * @param prefixMessage - Message to attach on as a prefix.
    */
   throwIfFileExists(filePath: StandardizedFilePath, prefixMessage?: string) {
-    if (!this.containsSourceFileAtPath(filePath) && !this.#context.fileSystemWrapper.fileExistsSync(filePath))
+    filePath = this.#context.fileSystemWrapper.getStandardizedAbsolutePath(filePath);
+    this.#throwIfStandardizedFileExists(filePath, prefixMessage);
+  }
+
+  #throwIfStandardizedFileExists(filePath: StandardizedFilePath, prefixMessage?: string) {
+    if (!this.#sourceFileCacheByFilePath.has(filePath) && !this.#context.fileSystemWrapper.fileExistsSync(filePath))
       return;
     prefixMessage = prefixMessage == null ? "" : prefixMessage + " ";
     throw new errors.InvalidOperationError(`${prefixMessage}A source file already exists at the provided file path: ${filePath}`);
@@ -554,7 +564,7 @@ export class CompilerFactory {
         return undefined;
       currentNode = currentNode.parent;
     }
-    return this.getSourceFile(currentNode as ts.SourceFile, { markInProject: false });
+    return this.getSourceFile(currentNode as ts.SourceFile, NO_MARK_IN_PROJECT_OPTIONS);
   }
 
   /**
@@ -710,17 +720,19 @@ export class CompilerFactory {
    * @param node - Node to get the wrapped object from.
    */
   getNodeFromCompilerNode<NodeType extends ts.Node>(compilerNode: NodeType, sourceFile: SourceFile | undefined): CompilerNodeToWrappedType<NodeType> {
-    if (compilerNode.kind === SyntaxKind.SourceFile)
-      return this.getSourceFile(compilerNode as any as ts.SourceFile, { markInProject: false }) as Node as CompilerNodeToWrappedType<NodeType>;
+    if (compilerNode.kind === SyntaxKind.SourceFile) {
+      if (sourceFile != null && sourceFile.compilerNode === (compilerNode as ts.Node))
+        return sourceFile as Node as CompilerNodeToWrappedType<NodeType>;
+      return this.getSourceFile(compilerNode as any as ts.SourceFile, NO_MARK_IN_PROJECT_OPTIONS) as Node as CompilerNodeToWrappedType<NodeType>;
+    }
 
     const cachedNode = this.#nodeCache.get(compilerNode);
     if (cachedNode != null)
       return cachedNode as CompilerNodeToWrappedType<NodeType>;
 
     const node = this.#createNode(compilerNode, sourceFile);
-    this.#initializeNode(compilerNode, node, sourceFile);
-    this.#nodeCache.set(compilerNode, node);
-    this.#nodeCache.trackNode(node);
+    this.#initializeNode(compilerNode, sourceFile);
+    this.#nodeCache.setAndTrack(compilerNode, node);
     return node as CompilerNodeToWrappedType<NodeType>;
   }
 
@@ -839,8 +851,7 @@ export class CompilerFactory {
         this.#context.inProjectCoordinator.setSourceFileNotInProject(sourceFile);
 
       this.#addSourceFileToCache(sourceFile);
-      this.#nodeCache.set(compilerSourceFile, sourceFile);
-      this.#nodeCache.trackNode(sourceFile);
+      this.#nodeCache.setAndTrack(compilerSourceFile, sourceFile);
       wasAdded = true;
     }
 
@@ -1148,8 +1159,9 @@ export class CompilerFactory {
       // the file is moving off this path, so the compiler drops what it holds for
       // it rather than reading the copy still sitting on the file system
       this.#removeCompilerNodeFromCache(nodeToReplace, { discardContents: true, isMove: true });
-      sourceFile._replaceCompilerNodeFromFactory(newNode as ts.SourceFile, false);
+      // register newNode in #nodeCache before firing onModified so re-entrant edits can replaceKey(newNode, ...)
       this.#nodeCache.set(newNode, sourceFile);
+      sourceFile._replaceCompilerNodeFromFactory(newNode as ts.SourceFile, false);
       this.#addSourceFileToCache(sourceFile);
       sourceFile._fireModified();
       this.#sourceFileMovedEventContainer.fire(sourceFile);
@@ -1292,8 +1304,9 @@ export class CompilerFactory {
   }
 
   #createNode<NodeType extends ts.Node>(compilerNode: NodeType, sourceFile: SourceFile | undefined): Node<NodeType> {
+    const kind = compilerNode.kind;
     // todo: improve kind to wrapper mappings to handle this scenario
-    if (isCommentNode(compilerNode)) {
+    if ((kind === SyntaxKind.SingleLineCommentTrivia || kind === SyntaxKind.MultiLineCommentTrivia) && isCommentNode(compilerNode)) {
       if (CommentNodeParser.isCommentStatement(compilerNode))
         return new CommentStatement(this.#context, compilerNode, sourceFile) as any as Node<NodeType>;
       if (CommentNodeParser.isCommentClassElement(compilerNode))
@@ -1307,25 +1320,19 @@ export class CompilerFactory {
       return errors.throwNotImplementedForNeverValueError(compilerNode);
     }
 
-    const ctor = kindToWrapperMappings[compilerNode.kind] || Node as any;
+    const wrappers = this.#kindToWrapperArray;
+    const ctor = kind < wrappers.length ? wrappers[kind] : Node;
     return new ctor(this.#context, compilerNode, sourceFile) as Node<NodeType>;
   }
 
-  #initializeNode<NodeType extends ts.Node>(compilerNode: NodeType, node: Node<NodeType>, sourceFile: SourceFile | undefined) {
+  #initializeNode(compilerNode: ts.Node, sourceFile: SourceFile | undefined) {
     // ensure the parent is created and increment its wrapped child count
-    if (compilerNode.parent != null) {
-      const parentNode = this.getNodeFromCompilerNode(compilerNode.parent, sourceFile);
+    const parent = compilerNode.parent;
+    if (parent != null) {
+      const parentNode = (sourceFile != null && parent === sourceFile.compilerNode)
+        ? sourceFile
+        : (this.#nodeCache.get(parent) ?? this.getNodeFromCompilerNode(parent, sourceFile));
       parentNode._wrappedChildCount++;
-    }
-    const parentSyntaxList = node._getParentSyntaxListIfWrapped();
-    if (parentSyntaxList != null)
-      parentSyntaxList._wrappedChildCount++;
-
-    if (compilerNode.kind === SyntaxKind.SyntaxList) {
-      let count = 0;
-      for (const _ of node._getChildrenInCacheIterator())
-        count++;
-      node._wrappedChildCount = count;
     }
   }
 }
@@ -1344,6 +1351,23 @@ function getRegistryCompilerOptions(context: ProjectContext): ts.CompilerOptions
   if (context.skipLoadingLibFiles)
     return { ...compilerOptions, noLib: true };
   return compilerOptions;
+}
+
+type NodeConstructor = new(context: ProjectContext, compilerNode: any, sourceFile: SourceFile | undefined) => Node;
+
+const NO_MARK_IN_PROJECT_OPTIONS = { markInProject: false } as const;
+
+let cachedKindToWrapperArray: readonly NodeConstructor[] | undefined;
+
+function getKindToWrapperArray(): readonly NodeConstructor[] {
+  if (cachedKindToWrapperArray == null) {
+    const len = SyntaxKind.Count;
+    const arr = new Array<NodeConstructor>(len);
+    for (let i = 0; i < len; i++)
+      arr[i] = (kindToWrapperMappings[i] as NodeConstructor | undefined) ?? Node;
+    cachedKindToWrapperArray = arr;
+  }
+  return cachedKindToWrapperArray;
 }
 
 function getTokenTrackingHost(compilerNode: ts.Node): ts.Node | undefined {

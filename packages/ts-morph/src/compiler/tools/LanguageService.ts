@@ -618,7 +618,9 @@ export class LanguageService {
     // through getCombinedCodeFix — so overriding one here would honour it on one
     // path and ignore it on another.
     const newLineChar = formatSettings.newLineCharacter ?? this.#context.manipulationSettings.getNewLineKindAsString();
-    let newText = getTextFromTextChanges(sourceFile, formattingEdits).replace(/\r?\n/g, newLineChar);
+    let newText = getTextFromTextChanges(sourceFile, formattingEdits);
+    if (newLineChar !== "\n" || newText.includes("\r"))
+      newText = newText.replace(/\r?\n/g, newLineChar);
 
     if (formatSettings.ensureNewLineAtEndOfFile && !newText.endsWith(newLineChar))
       newText += newLineChar;
@@ -664,10 +666,12 @@ export class LanguageService {
    */
   getIdentationAtPosition(filePath: string, position: number, settings?: EditorSettings): number;
   getIdentationAtPosition(filePathOrSourceFile: SourceFile | string, position: number, settings?: EditorSettings): number {
+    if (this.#isDisposed)
+      throw new errors.InvalidOperationError("Cannot perform this operation on a disposed LanguageService.");
     const filePath = this.#getFilePathFromFilePathOrSourceFile(filePathOrSourceFile);
     const filled: EditorSettings = settings == null
       ? this.#context.manipulationSettings.getEditorSettings()
-      : { ...settings };
+      : normalizeEditorSettings({ ...settings });
     if (settings != null)
       fillDefaultEditorSettings(filled, this.#context.manipulationSettings);
     const sourceFile = typeof filePathOrSourceFile === "string"
@@ -1403,6 +1407,24 @@ function splitAroundName(newText: string, newName: string): { prefixText?: strin
     prefixText: prefixText.length === 0 ? undefined : prefixText,
     suffixText: suffixText.length === 0 ? undefined : suffixText,
   };
+}
+
+function normalizeEditorSettings<T extends EditorSettings>(options: T): T {
+  for (const key in options) {
+    if (Object.prototype.hasOwnProperty.call(options, key) && key.length > 0 && key.charCodeAt(0) >= 65 && key.charCodeAt(0) <= 90) {
+      const normalized: Record<string, unknown> = {};
+      for (const k in options) {
+        if (Object.prototype.hasOwnProperty.call(options, k)) {
+          const normalizedKey = k.length > 0 && k.charCodeAt(0) >= 65 && k.charCodeAt(0) <= 90
+            ? k.charAt(0).toLowerCase() + k.slice(1)
+            : k;
+          normalized[normalizedKey] = (options as Record<string, unknown>)[k];
+        }
+      }
+      return normalized as T;
+    }
+  }
+  return options;
 }
 
 function toCompilerFormatSettings(filled: FormatCodeSettings): ts.CompilerFormatCodeSettings {

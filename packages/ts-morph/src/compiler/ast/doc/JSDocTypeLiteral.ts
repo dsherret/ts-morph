@@ -27,7 +27,7 @@ export class JSDocTypeLiteral extends JSDocType<ts.JSDocTypeLiteral> {
   /** @internal */
   getPropertyTag(nameOrFindFunction: string | ((tag: JSDocPropertyTag | JSDocParameterTag) => boolean)): JSDocPropertyTag | JSDocParameterTag | undefined;
   getPropertyTag(nameOrFindFunction: string | ((tag: JSDocPropertyTag | JSDocParameterTag) => boolean)): JSDocPropertyTag | JSDocParameterTag | undefined {
-    const propertyTags = this.compilerNode.jsdocPropertyTags;
+    const propertyTags = getCompilerJSDocPropertyTags(this.compilerNode);
     if (propertyTags == null || propertyTags.length === 0)
       return undefined;
 
@@ -35,13 +35,13 @@ export class JSDocTypeLiteral extends JSDocType<ts.JSDocTypeLiteral> {
       const sourceFile = this._sourceFile.compilerNode;
       for (let i = 0; i < propertyTags.length; i++) {
         if (compilerNodeTextEquals((propertyTags[i] as ts.JSDocPropertyLikeTag).name, nameOrFindFunction, sourceFile))
-          return this._getNodeFromCompilerNode(propertyTags[i] as ts.JSDocPropertyTag | ts.JSDocParameterTag);
+          return this._getNodeFromCompilerNode(propertyTags[i]);
       }
       return undefined;
     }
 
     for (let i = 0; i < propertyTags.length; i++) {
-      const tag = this._getNodeFromCompilerNode(propertyTags[i] as ts.JSDocPropertyTag | ts.JSDocParameterTag);
+      const tag = this._getNodeFromCompilerNode(propertyTags[i]);
       if (nameOrFindFunction(tag))
         return tag;
     }
@@ -76,22 +76,33 @@ export class JSDocTypeLiteral extends JSDocType<ts.JSDocTypeLiteral> {
 
   /** Gets the JS doc property tags if they exist. */
   getPropertyTags() {
-    const rawTags = this.compilerNode.jsdocPropertyTags;
-    if (rawTags == null)
+    const tags = getCompilerJSDocPropertyTags(this.compilerNode);
+    if (tags == null)
       return undefined;
-    // tsgo's RemoteNode decodes jsdocPropertyTags as a single child node rather than a list,
-    // so walk forEachChild to retrieve all tags while synthetic nodes already hold an array
-    if (Array.isArray(rawTags))
-      return rawTags.map(t => this._getNodeFromCompilerNode(t as ts.JSDocPropertyTag | ts.JSDocParameterTag));
-    const tags: (ts.JSDocPropertyTag | ts.JSDocParameterTag)[] = [];
-    this.compilerNode.forEachChild(child => {
-      tags.push(child as ts.JSDocPropertyTag | ts.JSDocParameterTag);
-    });
-    return tags.map(t => this._getNodeFromCompilerNode(t));
+    const result = new Array<JSDocPropertyTag | JSDocParameterTag>(tags.length);
+    for (let i = 0; i < tags.length; i++)
+      result[i] = this._getNodeFromCompilerNode(tags[i]);
+    return result;
   }
 
   /** Gets the JS doc property tags or throws if they don't exist. */
   getPropertyTagsOrThrow(message?: string | (() => string)) {
     return errors.throwIfNullOrUndefined(this.getPropertyTags(), message ?? "Expected to find JS doc property tags.", this);
   }
+}
+
+/** @internal */
+export function getCompilerJSDocPropertyTags(node: ts.JSDocTypeLiteral): readonly (ts.JSDocPropertyTag | ts.JSDocParameterTag)[] | undefined {
+  const rawTags = node.jsdocPropertyTags;
+  if (rawTags == null)
+    return undefined;
+  // tsgo's RemoteNode decodes jsdocPropertyTags as a single child node rather than a list,
+  // so walk forEachChild to retrieve all tags while synthetic nodes already hold an array
+  if (Array.isArray(rawTags))
+    return rawTags as readonly (ts.JSDocPropertyTag | ts.JSDocParameterTag)[];
+  const tags: (ts.JSDocPropertyTag | ts.JSDocParameterTag)[] = [];
+  node.forEachChild(child => {
+    tags.push(child as ts.JSDocPropertyTag | ts.JSDocParameterTag);
+  });
+  return tags;
 }

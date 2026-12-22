@@ -95,9 +95,11 @@ export function TypeParameteredNode<T extends Constructor<TypeParameteredNodeExt
       const typeParameters = this.compilerNode.typeParameters;
       if (typeParameters == null || typeParameters.length === 0)
         return [];
+      const compilerFactory = this._context.compilerFactory;
+      const sourceFile = this._sourceFile;
       const result = new Array<TypeParameterDeclaration>(typeParameters.length);
       for (let i = 0; i < typeParameters.length; i++)
-        result[i] = this._getNodeFromCompilerNode(typeParameters[i]);
+        result[i] = compilerFactory.getNodeFromCompilerNode(typeParameters[i], sourceFile);
       return result;
     }
 

@@ -191,7 +191,6 @@ export class JSDoc extends JSDocBase<ts.JSDoc> {
     if (ArrayUtils.isNullOrEmpty(structures))
       return [];
 
-    const writer = this._getWriterWithQueuedIndentation();
     const tags = this.getTags();
     index = verifyAndGetIndex(index, tags.length);
 
@@ -204,6 +203,7 @@ export class JSDoc extends JSDocBase<ts.JSDoc> {
         });
       });
     } else {
+      const writer = this._getWriterWithQueuedIndentation();
       const structurePrinter = this._context.structurePrinterFactory.forJSDocTag({ printStarsOnNewLine: true });
 
       writer.newLine().write(" * ");

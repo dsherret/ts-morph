@@ -94,9 +94,11 @@ export function ParameteredNode<T extends Constructor<ParameteredNodeExtensionTy
       const parameters = this.compilerNode.parameters;
       if (parameters.length === 0)
         return [];
+      const compilerFactory = this._context.compilerFactory;
+      const sourceFile = this._sourceFile;
       const result = new Array<ParameterDeclaration>(parameters.length);
       for (let i = 0; i < parameters.length; i++)
-        result[i] = this._getNodeFromCompilerNode(parameters[i]);
+        result[i] = compilerFactory.getNodeFromCompilerNode(parameters[i], sourceFile);
       return result;
     }
 

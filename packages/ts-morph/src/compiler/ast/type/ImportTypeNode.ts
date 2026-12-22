@@ -5,6 +5,7 @@ import { CharCodes } from "../../../utils";
 import { EntityName } from "../aliases";
 import { Node } from "../common";
 import { isWhitespaceInRange } from "../general/helpers/whitespaceHelpers";
+import { getWriterWithQueuedChildIndentationIfNeeded } from "../general/helpers/writerHelpers";
 import { NodeWithTypeArguments, TypeNode } from "./TypeNode";
 
 export class ImportTypeNode extends NodeWithTypeArguments<ts.ImportTypeNode> {
@@ -57,7 +58,7 @@ export class ImportTypeNode extends NodeWithTypeArguments<ts.ImportTypeNode> {
       }
     }
 
-    arg.replaceWithText(writer => writer.quote(text), this._getWriterWithQueuedChildIndentation());
+    arg.replaceWithText(writer => writer.quote(text), getWriterWithQueuedChildIndentationIfNeeded(this, text));
     return this;
   }
 
@@ -76,13 +77,13 @@ export class ImportTypeNode extends NodeWithTypeArguments<ts.ImportTypeNode> {
     const qualifier = this.getQualifier();
 
     if (qualifier != null)
-      qualifier.replaceWithText(text, this._getWriterWithQueuedChildIndentation());
+      qualifier.replaceWithText(text, getWriterWithQueuedChildIndentationIfNeeded(this, text));
     else {
       const paren = this.getFirstChildByKindOrThrow(SyntaxKind.CloseParenToken);
       insertIntoParentTextRange({
         insertPos: paren.getEnd(),
         parent: this,
-        newText: this._getWriterWithQueuedIndentation().write(".").write(text).toString(),
+        newText: !text.includes("\n") ? `.${text}` : this._getWriterWithQueuedIndentation().write(".").write(text).toString(),
       });
     }
 

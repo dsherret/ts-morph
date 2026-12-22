@@ -65,6 +65,9 @@ export class ExtendedParser {
       return emptyArray;
 
     if (CommentNodeParser.shouldParseChildren(node)) {
+      if (isBodyOnlyContainerKind(node.kind))
+        return CommentNodeParser.getOrParseChildren(node, sourceFile);
+
       let result = forEachChildSaver.get(node);
       if (result == null) {
         const forEachChildren = getForEachChildren(node);
@@ -116,6 +119,13 @@ function getForEachChildren(node: ts.Node) {
   return children;
 }
 
+function isBodyOnlyContainerKind(kind: SyntaxKind) {
+  return kind === SyntaxKind.Block
+    || kind === SyntaxKind.ModuleBlock
+    || kind === SyntaxKind.ObjectLiteralExpression
+    || kind === SyntaxKind.TypeLiteral;
+}
+
 function isStatementMemberOrPropertyHoldingSyntaxList(node: ts.Node, sourceFile: ts.SourceFile) {
   if (node.kind !== ts.SyntaxKind.SyntaxList)
     return false;
@@ -123,8 +133,12 @@ function isStatementMemberOrPropertyHoldingSyntaxList(node: ts.Node, sourceFile:
   if (!CommentNodeParser.shouldParseChildren(parent))
     return false;
 
+  const containerChildren = CommentNodeParser.getContainerChildren(parent);
+  if (node.pos !== containerChildren.pos || node.end !== containerChildren.end)
+    return false;
+
   // is this the correct syntax list?
-  return CommentNodeParser.getContainerBodyPos(parent, sourceFile) === node.pos;
+  return parent.kind === SyntaxKind.SourceFile || CommentNodeParser.getContainerBodyPos(parent, sourceFile) === node.pos;
 }
 
 function mergeWithComments(nodes: readonly ts.Node[], otherNodes: readonly ts.Node[], commentCount: number): ts.Node[] {

@@ -818,10 +818,12 @@ function getMembersByKind<TNode extends Node>(node: TypeElementMemberedNodeExten
   const members = node.compilerNode.members;
   if (members.length === 0)
     return [];
+  const compilerFactory = node._context.compilerFactory;
+  const sourceFile = node._sourceFile;
   const result: TNode[] = [];
   for (let i = 0; i < members.length; i++) {
     if (members[i].kind === kind)
-      result.push(node._getNodeFromCompilerNode(members[i]) as unknown as TNode);
+      result.push(compilerFactory.getNodeFromCompilerNode(members[i], sourceFile) as unknown as TNode);
   }
   return result;
 }
@@ -832,10 +834,14 @@ function findMemberByKind<TNode extends Node>(
   findFunction: (member: TNode) => boolean,
 ): TNode | undefined {
   const members = node.compilerNode.members;
+  if (members.length === 0)
+    return undefined;
+  const compilerFactory = node._context.compilerFactory;
+  const sourceFile = node._sourceFile;
   for (let i = 0; i < members.length; i++) {
     if (members[i].kind !== kind)
       continue;
-    const wrapped = node._getNodeFromCompilerNode(members[i]) as unknown as TNode;
+    const wrapped = compilerFactory.getNodeFromCompilerNode(members[i], sourceFile) as unknown as TNode;
     if (findFunction(wrapped))
       return wrapped;
   }
@@ -849,17 +855,19 @@ function findNamedMemberByKind<TNode extends Node>(
 ): TNode | undefined {
   const members = node.compilerNode.members;
   if (typeof nameOrFindFunction === "string") {
-    const sourceFile = node._sourceFile.compilerNode;
+    const sourceFileNode = node._sourceFile;
+    const sourceFile = sourceFileNode.compilerNode;
     for (let i = 0; i < members.length; i++) {
       const member = members[i];
       if (member.kind !== kind)
         continue;
       const nameNode = (member as { name?: ts.PropertyName }).name;
-      if (
-        nameNode != null
-        && (ts.isIdentifier(nameNode) || ts.isPrivateIdentifier(nameNode) ? nameNode.text : nameNode.getText(sourceFile)) === nameOrFindFunction
-      ) {
-        return node._getNodeFromCompilerNode(member) as unknown as TNode;
+      if (nameNode != null) {
+        const name = ts.isIdentifier(nameNode) || ts.isPrivateIdentifier(nameNode)
+          ? nameNode.text
+          : sourceFile.text.substring(nameNode.getStart(sourceFile), nameNode.end);
+        if (name === nameOrFindFunction)
+          return node._context.compilerFactory.getNodeFromCompilerNode(member, sourceFileNode) as unknown as TNode;
       }
     }
     return undefined;

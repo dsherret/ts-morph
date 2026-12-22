@@ -11,6 +11,17 @@ export type StatementStructuresArrayItem = string | WriterFunction | StatementSt
 export class StatementStructurePrinter extends Printer<StatementStructuresArrayItem> {
   readonly #options: { isAmbient: boolean };
   readonly #factory: StructurePrinterFactory;
+  #functionPrinter: ReturnType<StructurePrinterFactory["forFunctionDeclaration"]> | undefined;
+  #classPrinter: ReturnType<StructurePrinterFactory["forClassDeclaration"]> | undefined;
+  #interfacePrinter: ReturnType<StructurePrinterFactory["forInterfaceDeclaration"]> | undefined;
+  #typeAliasPrinter: ReturnType<StructurePrinterFactory["forTypeAliasDeclaration"]> | undefined;
+  #variableStatementPrinter: ReturnType<StructurePrinterFactory["forVariableStatement"]> | undefined;
+  #importPrinter: ReturnType<StructurePrinterFactory["forImportDeclaration"]> | undefined;
+  #importEqualsPrinter: ReturnType<StructurePrinterFactory["forImportEqualsDeclaration"]> | undefined;
+  #modulePrinter: ReturnType<StructurePrinterFactory["forModuleDeclaration"]> | undefined;
+  #enumPrinter: ReturnType<StructurePrinterFactory["forEnumDeclaration"]> | undefined;
+  #exportPrinter: ReturnType<StructurePrinterFactory["forExportDeclaration"]> | undefined;
+  #exportAssignmentPrinter: ReturnType<StructurePrinterFactory["forExportAssignment"]> | undefined;
 
   constructor(factory: StructurePrinterFactory, options: { isAmbient: boolean }) {
     super();
@@ -25,13 +36,13 @@ export class StatementStructurePrinter extends Printer<StatementStructuresArrayI
     if (typeof statements === "string" || statements instanceof Function)
       this.printText(writer, statements);
     else {
-      for (const statement of statements) {
+      for (let i = 0; i < statements.length; i++) {
         if (isLastNonWhitespaceCharCloseBrace(writer))
           writer.blankLineIfLastNot();
         else if (!writer.isAtStartOfFirstLineOfBlock())
           writer.newLineIfLastNot();
 
-        this.printText(writer, statement);
+        this.printText(writer, statements[i]);
       }
     }
   }
@@ -46,41 +57,41 @@ export class StatementStructurePrinter extends Printer<StatementStructuresArrayI
       case StructureKind.Function:
         if (!this.#options.isAmbient)
           ensureBlankLine(writer);
-        this.#factory.forFunctionDeclaration(this.#options).printText(writer, statement);
+        (this.#functionPrinter ??= this.#factory.forFunctionDeclaration(this.#options)).printText(writer, statement);
         break;
       case StructureKind.Class:
         ensureBlankLine(writer);
-        this.#factory.forClassDeclaration(this.#options).printText(writer, statement);
+        (this.#classPrinter ??= this.#factory.forClassDeclaration(this.#options)).printText(writer, statement);
         break;
       case StructureKind.Interface:
         ensureBlankLine(writer);
-        this.#factory.forInterfaceDeclaration().printText(writer, statement);
+        (this.#interfacePrinter ??= this.#factory.forInterfaceDeclaration()).printText(writer, statement);
         break;
       case StructureKind.TypeAlias:
-        this.#factory.forTypeAliasDeclaration().printText(writer, statement);
+        (this.#typeAliasPrinter ??= this.#factory.forTypeAliasDeclaration()).printText(writer, statement);
         break;
       case StructureKind.VariableStatement:
-        this.#factory.forVariableStatement().printText(writer, statement);
+        (this.#variableStatementPrinter ??= this.#factory.forVariableStatement()).printText(writer, statement);
         break;
       case StructureKind.ImportDeclaration:
-        this.#factory.forImportDeclaration().printText(writer, statement);
+        (this.#importPrinter ??= this.#factory.forImportDeclaration()).printText(writer, statement);
         break;
       case StructureKind.ImportEquals:
-        this.#factory.forImportEqualsDeclaration().printText(writer, statement);
+        (this.#importEqualsPrinter ??= this.#factory.forImportEqualsDeclaration()).printText(writer, statement);
         break;
       case StructureKind.Module:
         ensureBlankLine(writer);
-        this.#factory.forModuleDeclaration(this.#options).printText(writer, statement);
+        (this.#modulePrinter ??= this.#factory.forModuleDeclaration(this.#options)).printText(writer, statement);
         break;
       case StructureKind.Enum:
         ensureBlankLine(writer);
-        this.#factory.forEnumDeclaration().printText(writer, statement);
+        (this.#enumPrinter ??= this.#factory.forEnumDeclaration()).printText(writer, statement);
         break;
       case StructureKind.ExportDeclaration:
-        this.#factory.forExportDeclaration().printText(writer, statement);
+        (this.#exportPrinter ??= this.#factory.forExportDeclaration()).printText(writer, statement);
         break;
       case StructureKind.ExportAssignment:
-        this.#factory.forExportAssignment().printText(writer, statement);
+        (this.#exportAssignmentPrinter ??= this.#factory.forExportAssignment()).printText(writer, statement);
         break;
       default:
         errors.throwNotImplementedForNeverValueError(statement);

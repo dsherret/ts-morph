@@ -4,7 +4,8 @@ import { SyntaxKind, ts } from "@ts-morph/common";
 export function getCompilerNodeText(node: ts.Node, sourceFile: ts.SourceFile): string {
   if (node.kind === SyntaxKind.Identifier || node.kind === SyntaxKind.PrivateIdentifier)
     return (node as ts.Identifier | ts.PrivateIdentifier).text;
-  return node.getText(sourceFile);
+  const start = node.getStart(sourceFile);
+  return start >= 0 && start < node.end ? sourceFile.text.substring(start, node.end) : "";
 }
 
 /** @internal */

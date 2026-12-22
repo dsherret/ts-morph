@@ -3,7 +3,6 @@ import { Node } from "../../compiler";
 import { ExtendedParser } from "../../compiler/ast/utils";
 import { CompilerFactory } from "../../factories";
 import { NodeHandler } from "./NodeHandler";
-import { NodeHandlerHelper } from "./NodeHandlerHelper";
 import { StraightReplacementNodeHandler } from "./StraightReplacementNodeHandler";
 
 /**
@@ -13,11 +12,9 @@ export class UnwrapParentHandler implements NodeHandler {
   readonly #childIndex: number;
   readonly #compilerFactory: CompilerFactory;
   readonly #straightReplacementNodeHandler: StraightReplacementNodeHandler;
-  readonly #helper: NodeHandlerHelper;
 
   constructor(compilerFactory: CompilerFactory, childIndex: number) {
-    this.#helper = new NodeHandlerHelper(compilerFactory);
-    this.#straightReplacementNodeHandler = new StraightReplacementNodeHandler(compilerFactory, this.#helper);
+    this.#straightReplacementNodeHandler = new StraightReplacementNodeHandler(compilerFactory);
     this.#compilerFactory = compilerFactory;
     this.#childIndex = childIndex;
   }
@@ -33,12 +30,11 @@ export class UnwrapParentHandler implements NodeHandler {
 
     // replace normally until reaching the first child
     while (currentIndex < currentLen && newIndex < newLen && currentIndex < this.#childIndex) {
-      this.#helper.handleForValues(
-        this.#straightReplacementNodeHandler,
+      this.#straightReplacementNodeHandler.handleCompilerNode(
         currentChildren[currentIndex++],
         newChildren[newIndex++],
-        newSourceFile,
         currentSourceFile,
+        newSourceFile,
       );
     }
 
@@ -52,12 +48,11 @@ export class UnwrapParentHandler implements NodeHandler {
     for (let i = 0; i < syntaxListChildren.length; i++) {
       if (newIndex >= newLen)
         throw new errors.InvalidOperationError("Cannot get the next when at the end of the iterator.");
-      this.#helper.handleForValues(
-        this.#straightReplacementNodeHandler,
+      this.#straightReplacementNodeHandler.handleCompilerNode(
         syntaxListChildren[i],
         newChildren[newIndex++],
-        newSourceFile,
         currentSourceFile,
+        newSourceFile,
       );
     }
 
@@ -68,12 +63,11 @@ export class UnwrapParentHandler implements NodeHandler {
     while (currentIndex < currentLen) {
       if (newIndex >= newLen)
         throw new errors.InvalidOperationError("Cannot get the next when at the end of the iterator.");
-      this.#helper.handleForValues(
-        this.#straightReplacementNodeHandler,
+      this.#straightReplacementNodeHandler.handleCompilerNode(
         currentChildren[currentIndex++],
         newChildren[newIndex++],
-        newSourceFile,
         currentSourceFile,
+        newSourceFile,
       );
     }
 

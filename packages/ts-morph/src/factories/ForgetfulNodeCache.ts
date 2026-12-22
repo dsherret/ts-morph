@@ -1,32 +1,61 @@
-import { errors, KeyValueCache, SyntaxKind, ts } from "@ts-morph/common";
+import { errors, SyntaxKind, ts } from "@ts-morph/common";
 import { Node } from "../compiler";
 
 /**
- * Extension of KeyValueCache that allows for "forget points."
+ * Node cache that supports "forget points."
  */
-export class ForgetfulNodeCache extends KeyValueCache<ts.Node, Node> {
+export class ForgetfulNodeCache {
+  readonly #nodes = new Map<ts.Node, Node>();
   readonly #forgetStack: (Set<Node> | undefined)[] = [];
 
+  has(key: ts.Node) {
+    return this.#nodes.has(key);
+  }
+
+  get(key: ts.Node) {
+    return this.#nodes.get(key);
+  }
+
+  set(key: ts.Node, value: Node) {
+    this.#nodes.set(key, value);
+  }
+
+  setAndTrack(key: ts.Node, value: Node) {
+    this.#nodes.set(key, value);
+    const stackLen = this.#forgetStack.length;
+    if (stackLen > 0)
+      this.#trackNodeAt(value, stackLen - 1);
+  }
+
+  replaceKey(key: ts.Node, newKey: ts.Node) {
+    const value = this.#nodes.get(key);
+    if (value == null)
+      throw new Error("Key not found.");
+    this.#nodes.delete(key);
+    this.#nodes.set(newKey, value);
+  }
+
+  removeByKey(key: ts.Node) {
+    this.#nodes.delete(key);
+  }
+
+  getValues() {
+    return this.#nodes.values();
+  }
+
   getOrCreate<TCreate extends Node>(key: ts.Node, createFunc: () => TCreate) {
-    let node = this.get(key) as TCreate | undefined;
+    let node = this.#nodes.get(key) as TCreate | undefined;
     if (node == null) {
       node = createFunc();
-      this.set(key, node);
-      this.trackNode(node);
+      this.setAndTrack(key, node);
     }
     return node;
   }
 
   trackNode(node: Node) {
     const stackLen = this.#forgetStack.length;
-    if (stackLen > 0) {
-      let top = this.#forgetStack[stackLen - 1];
-      if (top == null) {
-        top = new Set();
-        this.#forgetStack[stackLen - 1] = top;
-      }
-      top.add(node);
-    }
+    if (stackLen > 0)
+      this.#trackNodeAt(node, stackLen - 1);
   }
 
   setForgetPoint() {
@@ -81,8 +110,17 @@ export class ForgetfulNodeCache extends KeyValueCache<ts.Node, Node> {
   }
 
   clear() {
-    super.clear();
+    this.#nodes.clear();
     this.#forgetStack.length = 0;
+  }
+
+  #trackNodeAt(node: Node, frameIndex: number) {
+    let top = this.#forgetStack[frameIndex];
+    if (top == null) {
+      top = new Set();
+      this.#forgetStack[frameIndex] = top;
+    }
+    top.add(node);
   }
 
   #getForgetFrameIndex(node: Node) {

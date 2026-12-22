@@ -90,6 +90,8 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
   #libReferenceDirectives: FileReference[] | undefined;
   #typeReferenceDirectives: FileReference[] | undefined;
   #filePath: StandardizedFilePath | undefined;
+  #directoryPath: StandardizedFilePath | undefined;
+  #directoryPathFileName: string | undefined;
 
   /** @internal */
   _hasBom: true | undefined;
@@ -202,7 +204,12 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    * Gets the directory path that the source file is contained in.
    */
   getDirectoryPath(): StandardizedFilePath {
-    return this._context.fileSystemWrapper.getStandardizedAbsolutePath(FileUtils.getDirPath(this.getFilePath()));
+    const fileName = this.getFilePath();
+    if (this.#directoryPathFileName !== fileName) {
+      this.#directoryPath = this._context.fileSystemWrapper.getStandardizedAbsolutePath(FileUtils.getDirPath(fileName));
+      this.#directoryPathFileName = fileName;
+    }
+    return this.#directoryPath!;
   }
 
   /**
@@ -1295,20 +1302,25 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
     }
 
     function applyTextChanges(changes: ReadonlyArray<TextChange>) {
-      if (changes.some(change => change.getSpan().getLength() > 0)) {
-        applyReplacingTextChanges(changes);
-        return;
+      for (let i = 0; i < changes.length; i++) {
+        if (changes[i].compilerObject.span.length > 0) {
+          applyReplacingTextChanges(changes);
+          return;
+        }
       }
 
-      // group all the changes by their start position and insert them into the file
-      const groups = ArrayUtils.groupBy(changes, change => change.getSpan().getStart());
+      // group consecutive changes sharing the same start position (changes are already sorted by start)
       let addedLength = 0;
-      for (const group of groups) {
-        // these should all be import declarations so it should be safe
-        const insertPos = group[0].getSpan().getStart() + addedLength;
-        let newText = "";
-        for (let i = 0; i < group.length; i++)
-          newText += group[i].getNewText();
+      let i = 0;
+      while (i < changes.length) {
+        const start = changes[i].compilerObject.span.start;
+        const insertPos = start + addedLength;
+        let newText = changes[i].getNewText();
+        i++;
+        while (i < changes.length && changes[i].compilerObject.span.start === start) {
+          newText += changes[i].getNewText();
+          i++;
+        }
 
         insertIntoTextRange({
           sourceFile,
@@ -1321,14 +1333,27 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
     }
 
     function applyReplacingTextChanges(changes: ReadonlyArray<TextChange>) {
-      const fileLength = sourceFile.getFullText().length;
-      const edits = getStatementRanges(changes).map(range => {
-        const newFileText = getTextFromTextChanges(sourceFile, range.changes);
-        return { ...range, newText: newFileText.slice(range.start, newFileText.length - (fileLength - range.end)) };
-      });
+      const fullText = sourceFile.getFullText();
+      const ranges = getStatementRanges(changes);
+      const edits = new Array<{ start: number; end: number; newText: string }>(ranges.length);
+      for (let i = 0; i < ranges.length; i++) {
+        const range = ranges[i];
+        const rangeChanges = range.changes;
+        let newText = "";
+        let pos = range.start;
+        for (let j = 0; j < rangeChanges.length; j++) {
+          const change = rangeChanges[j].compilerObject;
+          const changeStart = change.span.start;
+          newText += fullText.slice(pos, changeStart) + change.newText;
+          pos = changeStart + change.span.length;
+        }
+        newText += fullText.slice(pos, range.end);
+        edits[i] = { start: range.start, end: range.end, newText };
+      }
 
       // apply from the end of the file so the earlier positions stay valid
-      for (const { start, end, newText } of edits.reverse()) {
+      for (let i = edits.length - 1; i >= 0; i--) {
+        const { start, end, newText } = edits[i];
         if (start === end)
           insertIntoTextRange({ sourceFile, insertPos: start, newText });
         else {
@@ -1345,13 +1370,24 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
     // widens changes within a statement to the whole statement so that other statements' nodes stay valid
     function getStatementRanges(changes: ReadonlyArray<TextChange>) {
       const ranges: { start: number; end: number; changes: TextChange[] }[] = [];
-      for (const change of changes) {
-        const span = change.getSpan();
-        let start = span.getStart();
-        let end = span.getEnd();
-        for (const statement of sourceFile.compilerNode.statements) {
-          const statementStart = statement.getStart(sourceFile.compilerNode);
-          if (statementStart < span.getEnd() && statement.end > span.getStart()) {
+      const statements = sourceFile.compilerNode.statements;
+      const compilerSourceFile = sourceFile.compilerNode;
+      let stmtIdx = 0;
+      for (let i = 0; i < changes.length; i++) {
+        const change = changes[i];
+        const span = change.compilerObject.span;
+        const spanStart = span.start;
+        const spanEnd = spanStart + span.length;
+        let start = spanStart;
+        let end = spanEnd;
+        while (stmtIdx < statements.length && statements[stmtIdx].end <= spanStart)
+          stmtIdx++;
+        for (let j = stmtIdx; j < statements.length; j++) {
+          const statement = statements[j];
+          if (statement.pos >= spanEnd)
+            break;
+          const statementStart = statement.getStart(compilerSourceFile);
+          if (statementStart < spanEnd && statement.end > spanStart) {
             start = Math.min(start, statementStart);
             end = Math.max(end, statement.end);
           }
@@ -1534,6 +1570,8 @@ const TRAILING_DOUBLE_NEWLINE_REGEX = /(\r?)\n\r?\n$/;
 const MODULE_SPECIFIER_EXTENSION_REGEX = /\.([cm]?[jt]sx?|json)$/i;
 const TS_SPECIFIER_EXTENSION_REGEX = /\.[cm]?tsx?$/i;
 const DECLARATION_FILE_EXTENSION_REGEX = /\.d\.[cm]?ts$/i;
+const ESM_EXTENSION_REGEX = /\.m[jt]s$/i;
+const CJS_EXTENSION_REGEX = /\.c[jt]s$/i;
 const DIRECTORY_INDEX_FILE_NAMES = [
   "index.ts",
   "index.tsx",
@@ -1597,8 +1635,13 @@ function isModuleSpecifierExtensionRequired(sourceFile: SourceFile) {
   const moduleResolution = getEmitModuleResolutionKind(compilerOptions);
   if (moduleResolution !== ModuleResolutionKind.Node16 && moduleResolution !== ModuleResolutionKind.NodeNext)
     return false;
+  const filePath = sourceFile.getFilePath();
+  if (ESM_EXTENSION_REGEX.test(filePath))
+    return true;
+  if (CJS_EXTENSION_REGEX.test(filePath))
+    return false;
   const format = getImpliedNodeFormatForFile(
-    sourceFile.getFilePath(),
+    filePath,
     sourceFile._context.getModuleResolutionHost(),
   );
   return format === ts.ModuleKind.ESNext;

@@ -7,6 +7,7 @@ import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
 import { isWhitespaceCharCode } from "../general/helpers/whitespaceHelpers";
+import { getTextWithQueuedChildIndentation } from "../general/helpers/writerHelpers";
 import { TypeNode } from "./TypeNode";
 
 /** Variance of the type parameter. */
@@ -53,7 +54,7 @@ export class TypeParameterDeclaration extends TypeParameterDeclarationBase<ts.Ty
    * @param text - Text to set as the constraint.
    */
   setConstraint(text: string | WriterFunction) {
-    text = this.getParentOrThrow()._getTextWithQueuedChildIndentation(text);
+    text = getTextWithQueuedChildIndentation(this.getParentOrThrow(), text);
     if (StringUtils.isNullOrWhitespace(text)) {
       this.removeConstraint();
       return this;
@@ -61,7 +62,10 @@ export class TypeParameterDeclaration extends TypeParameterDeclarationBase<ts.Ty
 
     const constraint = this.getConstraint();
     if (constraint != null) {
-      constraint.replaceWithText(text);
+      if (!text.includes("\n"))
+        constraint.replaceWithText(text, this._getWriter());
+      else
+        constraint.replaceWithText(text);
       return this;
     }
 
@@ -102,7 +106,7 @@ export class TypeParameterDeclaration extends TypeParameterDeclarationBase<ts.Ty
    * @param text - Text to set as the default type node.
    */
   setDefault(text: string | WriterFunction) {
-    text = this.getParentOrThrow()._getTextWithQueuedChildIndentation(text);
+    text = getTextWithQueuedChildIndentation(this.getParentOrThrow(), text);
     if (StringUtils.isNullOrWhitespace(text)) {
       this.removeDefault();
       return this;
@@ -110,7 +114,10 @@ export class TypeParameterDeclaration extends TypeParameterDeclarationBase<ts.Ty
 
     const defaultNode = this.getDefault();
     if (defaultNode != null) {
-      defaultNode.replaceWithText(text);
+      if (!text.includes("\n"))
+        defaultNode.replaceWithText(text, this._getWriter());
+      else
+        defaultNode.replaceWithText(text);
       return this;
     }
 

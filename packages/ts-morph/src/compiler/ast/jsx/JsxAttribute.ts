@@ -2,11 +2,11 @@ import { errors, nameof, StringUtils, SyntaxKind, ts } from "@ts-morph/common";
 import { insertIntoParentTextRange, removeChildren } from "../../../manipulation";
 import { JsxAttributeSpecificStructure, JsxAttributeStructure, JsxNamespacedNameStructure, StructureKind } from "../../../structures";
 import { WriterFunction } from "../../../types";
-import { getTextFromStringOrWriter } from "../../../utils";
 import { JsxAttributeName } from "../aliases";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
+import { getTextWithQueuedIndentation } from "../general/helpers/writerHelpers";
 import { StringLiteral } from "../literal";
 import { getCompilerNodeText } from "../name/helpers/compilerNodeNameHelpers";
 import { JsxElement } from "./JsxElement";
@@ -30,6 +30,10 @@ export class JsxAttribute extends JsxAttributeBase<ts.JsxAttribute> {
 
   /** Sets the name of the JSX attribute. */
   setName(name: string | JsxNamespacedNameStructure): this {
+    if (typeof name === "string" && !name.includes("\n")) {
+      this.getNameNode().replaceWithText(name, this._getWriter());
+      return this;
+    }
     this.getNameNode().replaceWithText(writer => {
       if (typeof name === "object")
         this._context.structurePrinterFactory.forJsxNamespacedName().printText(writer, name);
@@ -70,7 +74,7 @@ export class JsxAttribute extends JsxAttributeBase<ts.JsxAttribute> {
    * @remarks You need to provide the quotes or braces.
    */
   setInitializer(textOrWriterFunction: string | WriterFunction) {
-    const text = getTextFromStringOrWriter(this._getWriterWithQueuedIndentation(), textOrWriterFunction);
+    const text = getTextWithQueuedIndentation(this, textOrWriterFunction);
 
     if (StringUtils.isNullOrWhitespace(text)) {
       this.removeInitializer();
@@ -79,7 +83,10 @@ export class JsxAttribute extends JsxAttributeBase<ts.JsxAttribute> {
 
     const initializer = this.getInitializer();
     if (initializer != null) {
-      initializer.replaceWithText(text);
+      if (!text.includes("\n"))
+        initializer.replaceWithText(text, this._getWriter());
+      else
+        initializer.replaceWithText(text);
       return this;
     }
 

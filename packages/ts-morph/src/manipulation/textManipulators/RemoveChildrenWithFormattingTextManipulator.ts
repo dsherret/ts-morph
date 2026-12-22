@@ -1,5 +1,7 @@
+import { ts } from "@ts-morph/common";
 import { Node } from "../../compiler";
 import { FormattingKind } from "../formatting";
+import { findCompilerChildIndex } from "../helpers";
 import { isBlankLineAtPosInText, isNewLineAtPos } from "../textChecks";
 import { getPosAtEndOfPreviousLine, getPosAtNextNonBlankLine, getPosAtStartOfLineOrNonWhitespace, getPreviousNonWhitespacePos } from "../textSeek";
 import { getSpacingBetweenNodes } from "./getSpacingBetweenNodes";
@@ -10,6 +12,9 @@ export interface RemoveChildrenWithFormattingTextManipulatorOptions<TNode extend
   children: Node[];
   getSiblingFormatting: (parent: TNode, sibling: Node) => FormattingKind;
   preserveBlankLines?: boolean;
+  parentList?: Node;
+  parentChildren?: readonly ts.Node[];
+  firstIndex?: number;
 }
 
 export class RemoveChildrenWithFormattingTextManipulator<TNode extends Node> implements TextManipulator {
@@ -28,10 +33,10 @@ export class RemoveChildrenWithFormattingTextManipulator<TNode extends Node> imp
     const sourceFile = parent._sourceFile;
     const fullText = inputText;
     const newLineKind = sourceFile._context.manipulationSettings.getNewLineKindAsString();
-    const parentList = firstChild.getParentSyntaxList() || parent;
-    const parentChildren = parentList._getCompilerChildren();
-    const firstIndex = parentChildren.indexOf(firstChild.compilerNode);
-    const lastIndex = firstChild === lastChild ? firstIndex : parentChildren.indexOf(lastChild.compilerNode, firstIndex === -1 ? 0 : firstIndex);
+    const parentList = this.#opts.parentList ?? (firstChild.getParentSyntaxList() || parent);
+    const parentChildren = this.#opts.parentChildren ?? parentList._getCompilerChildren();
+    const firstIndex = this.#opts.firstIndex ?? findCompilerChildIndex(parentChildren, firstChild.compilerNode);
+    const lastIndex = firstChild === lastChild ? firstIndex : findCompilerChildIndex(parentChildren, lastChild.compilerNode);
     const previousSibling = firstIndex > 0
       ? parentList._getNodeFromCompilerNode(parentChildren[firstIndex - 1])
       : firstIndex === -1
@@ -43,15 +48,18 @@ export class RemoveChildrenWithFormattingTextManipulator<TNode extends Node> imp
 
     const removalPos = getRemovalPos(fullText, parent, firstChild, previousSibling);
     this.#removalPos = removalPos;
-    const removalEnd = getRemovalEnd(fullText, parent, firstChild, lastChild, previousSibling, nextSibling, getSiblingFormatting);
+    const nextSiblingFormatting = previousSibling != null && nextSibling != null ? getSiblingFormatting(parent, nextSibling) : undefined;
+    const removalEnd = getRemovalEnd(fullText, parent, firstChild, lastChild, previousSibling, nextSibling, nextSiblingFormatting);
 
-    let spacing = getSpacingBetweenNodes({
-      parent,
-      previousSibling,
-      nextSibling,
-      newLineKind,
-      getSiblingFormatting,
-    });
+    let spacing = nextSiblingFormatting != null
+      ? getSpacingFromFormattings(getSiblingFormatting(parent, previousSibling!), nextSiblingFormatting, newLineKind)
+      : getSpacingBetweenNodes({
+        parent,
+        previousSibling,
+        nextSibling,
+        newLineKind,
+        getSiblingFormatting,
+      });
     if (
       spacing === newLineKind
       && shouldPreserveBlankLine(fullText, parent, children, previousSibling, nextSibling, removalPos, preserveBlankLines, getSiblingFormatting)
@@ -65,6 +73,16 @@ export class RemoveChildrenWithFormattingTextManipulator<TNode extends Node> imp
   getTextForError(newText: string) {
     return getTextForError(newText, this.#removalPos!);
   }
+}
+
+function getSpacingFromFormattings(previousSiblingFormatting: FormattingKind, nextSiblingFormatting: FormattingKind, newLineKind: string) {
+  if (previousSiblingFormatting === FormattingKind.Blankline || nextSiblingFormatting === FormattingKind.Blankline)
+    return newLineKind + newLineKind;
+  if (previousSiblingFormatting === FormattingKind.Newline || nextSiblingFormatting === FormattingKind.Newline)
+    return newLineKind;
+  if (previousSiblingFormatting === FormattingKind.Space || nextSiblingFormatting === FormattingKind.Space)
+    return " ";
+  return "";
 }
 
 function shouldPreserveBlankLine<TNode extends Node>(
@@ -107,18 +125,16 @@ function getRemovalPos(fullText: string, parent: Node, firstChild: Node, previou
   return firstChild.isFirstNodeOnLine() ? firstPos : firstChild.getNonWhitespaceStart();
 }
 
-function getRemovalEnd<TNode extends Node>(
+function getRemovalEnd(
   fullText: string,
-  parent: TNode,
+  parent: Node,
   firstChild: Node,
   lastChild: Node,
   previousSibling: Node | undefined,
   nextSibling: Node | undefined,
-  getSiblingFormatting: (parent: TNode, sibling: Node) => FormattingKind,
+  nextSiblingFormatting: FormattingKind | undefined,
 ) {
-  const triviaEnd = lastChild.getTrailingTriviaEnd();
   if (previousSibling != null && nextSibling != null) {
-    const nextSiblingFormatting = getSiblingFormatting(parent, nextSibling);
     if (nextSiblingFormatting === FormattingKind.Blankline || nextSiblingFormatting === FormattingKind.Newline)
       return getPosAtStartOfLineOrNonWhitespace(fullText, nextSibling.getNonWhitespaceStart());
 
@@ -128,6 +144,7 @@ function getRemovalEnd<TNode extends Node>(
   if (parent.getEnd() === lastChild.getEnd())
     return lastChild.getEnd(); // do not shift the parent
 
+  const triviaEnd = lastChild.getTrailingTriviaEnd();
   if (isNewLineAtPos(fullText, triviaEnd)) {
     if (previousSibling == null && firstChild.getPos() === 0)
       return getPosAtNextNonBlankLine(fullText, triviaEnd);

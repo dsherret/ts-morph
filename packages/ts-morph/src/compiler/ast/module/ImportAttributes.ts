@@ -3,6 +3,7 @@ import { getNodesToReturn, insertIntoCommaSeparatedNodes, insertIntoParentTextRa
 import { ImportAttributeStructure, OptionalKind } from "../../../structures";
 import { getNotFoundErrorMessageForNameOrFindFunction } from "../../../utils";
 import { Node } from "../common";
+import { hasNewLineInRange } from "../general/helpers/whitespaceHelpers";
 import { compilerNodeTextEquals } from "../name/helpers/compilerNodeNameHelpers";
 import { ImportAttribute } from "./ImportAttribute";
 
@@ -140,7 +141,11 @@ export class ImportAttributes extends ImportAttributesBase<ts.ImportAttributes> 
     index = verifyAndGetIndex(index, elements.length);
     const useNewLines = getUseNewLines(this, elements, options);
 
-    const writer = useNewLines ? this._getWriterWithChildIndentation() : this._getWriterWithQueuedChildIndentation();
+    const writer = useNewLines
+      ? this._getWriterWithChildIndentation()
+      : needsIndentationForImportAttributes(structures)
+      ? this._getWriterWithQueuedChildIndentation()
+      : this._getWriter();
     const structurePrinter = this._context.structurePrinterFactory.forImportAttribute();
     structurePrinter.printTexts(writer, structures, { useNewLines });
 
@@ -169,9 +174,12 @@ export class ImportAttributes extends ImportAttributesBase<ts.ImportAttributes> 
     const closeBrace = this.getLastChildByKindOrThrow(SyntaxKind.CloseBraceToken);
     // ensure the syntax list is wrapped so RangeParentHandler forgets previously wrapped element descendants
     this.getFirstChildByKindOrThrow(SyntaxKind.SyntaxList);
-    const writer = this._getWriterWithQueuedIndentation();
+    const isInline = Node.isImportTypeNode(parent) && !hasNewLineInRange(this._sourceFile.getFullText(), openBrace.getStart(), closeBrace.getEnd());
+    const writer = isInline && !needsIndentationForImportAttributes(elements)
+      ? this._getWriter()
+      : this._getWriterWithQueuedIndentation();
     const structurePrinter = this._context.structurePrinterFactory.forImportAttribute();
-    if (Node.isImportTypeNode(parent) && openBrace.getStartLineNumber() === closeBrace.getEndLineNumber())
+    if (isInline)
       structurePrinter.printInlineElements(writer, elements);
     else
       structurePrinter.printElementsBlock(writer, elements);
@@ -212,24 +220,36 @@ export class ImportAttributes extends ImportAttributesBase<ts.ImportAttributes> 
   }
 }
 
+function needsIndentationForImportAttributes(structures: ReadonlyArray<OptionalKind<ImportAttributeStructure>>): boolean {
+  for (let i = 0; i < structures.length; i++) {
+    const item = structures[i];
+    if (item.leadingTrivia != null || item.trailingTrivia != null)
+      return true;
+    if (item.name.includes("\n") || item.name.includes("//") || item.value.includes("\n") || item.value.includes("//"))
+      return true;
+  }
+  return false;
+}
+
 function getUseNewLines(node: ImportAttributes, elements: ImportAttribute[], options: { useNewLines?: boolean }) {
   if (options.useNewLines != null)
     return options.useNewLines;
 
+  const fullText = node._sourceFile.getFullText();
   const openBrace = node.getFirstChildByKindOrThrow(SyntaxKind.OpenBraceToken);
   if (elements.length === 0) {
     const closeBrace = node.getLastChildByKindOrThrow(SyntaxKind.CloseBraceToken);
-    return openBrace.getStartLineNumber() !== closeBrace.getEndLineNumber();
+    return hasNewLineInRange(fullText, openBrace.getStart(), closeBrace.getEnd());
   }
   if (elements.length === 1)
-    return elements[0].getStartLineNumber() !== openBrace.getStartLineNumber();
+    return hasNewLineInRange(fullText, openBrace.getStart(), elements[0].getStart());
 
-  let previousEndLine = elements[0].getEndLineNumber();
+  let previousEnd = elements[0].getEnd();
   for (let i = 1; i < elements.length; i++) {
-    const currentStartLine = elements[i].getStartLineNumber();
-    if (previousEndLine === currentStartLine)
+    const currentStart = elements[i].getStart();
+    if (!hasNewLineInRange(fullText, previousEnd, currentStart))
       return false;
-    previousEndLine = elements[i].getEndLineNumber();
+    previousEnd = elements[i].getEnd();
   }
   return true;
 }

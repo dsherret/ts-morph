@@ -7,6 +7,8 @@ import { WriterFunction } from "../../../../types";
 import { CharCodes, printTextFromStringOrWriter } from "../../../../utils";
 import { JsxChild } from "../../aliases";
 import { Node } from "../../common";
+import { hasNewLineInRange } from "../../general/helpers/whitespaceHelpers";
+import { getWriterWithIndentationLevel, getWriterWithQueuedIndentationLevel } from "../../general/helpers/writerHelpers";
 import type { JsxElement } from "../JsxElement";
 import type { JsxFragment } from "../JsxFragment";
 import type { JsxText } from "../JsxText";
@@ -159,10 +161,15 @@ export function setJsxBodyText(parent: JsxElement | JsxFragment, textOrWriterFun
  * @internal
  */
 export function setJsxBodyTextInline(parent: JsxElement | JsxFragment, textOrWriterFunction: string | WriterFunction) {
-  const writer = parent._getWriterWithQueuedChildIndentation();
+  if (typeof textOrWriterFunction === "string" && !textOrWriterFunction.includes("\n")) {
+    setJsxBodyTextRaw(parent, textOrWriterFunction);
+    return;
+  }
+  const indentLevel = parent.getIndentationLevel();
+  const writer = getWriterWithQueuedIndentationLevel(parent, indentLevel + 1);
   printTextFromStringOrWriter(writer, textOrWriterFunction);
   if (writer.isLastNewLine()) {
-    writer.setIndentationLevel(Math.max(0, parent.getIndentationLevel() - 1));
+    writer.setIndentationLevel(Math.max(0, indentLevel - 1));
     writer.write(""); // indentation
   }
   setJsxBodyTextRaw(parent, writer.toString());
@@ -210,16 +217,16 @@ function insertJsxChildrenInternal(
     return [];
   }
 
+  const fullText = parent._sourceFile.getFullText();
   const opening = getOpeningNode(parent);
   const closing = getClosingNode(parent);
   const allHorizontalOnly = nonEmptyItems.every(isHorizontalOnlyPreparedItem);
   const useNewLines = options?.useNewLines ?? (
     meaningfulChildren.length === 0
       ? !allHorizontalOnly
-      : opening.getEndLineNumber() !== closing.getStartLineNumber()
+      : hasNewLineInRange(fullText, opening.getEnd(), closing.getStart())
   );
 
-  const fullText = parent._sourceFile.getFullText();
   const prevChild = meaningfulChildren[index - 1] as JsxChild | undefined;
   const nextChild = meaningfulChildren[index] as JsxChild | undefined;
 
@@ -247,9 +254,13 @@ function insertJsxChildrenInternal(
   const syntaxList = parent.getChildSyntaxListOrThrow();
   const newLine = parent._context.manipulationSettings.getNewLineKindAsString();
   // measure indentation via CodeBlockWriter so fractional indentation levels (e.g. 2-space files under 4-space settings) match
-  const childIndent = getWriterIndentationText(parent._getWriterWithChildIndentation());
-  const parentIndent = getWriterIndentationText(parent._getWriterWithIndentation());
-  const body = formatJsxChildItemsForInsert(parent, itemsToPrint, useNewLines, childIndent);
+  let indentLevel: number | undefined;
+  const getIndentLevel = () => indentLevel ??= parent.getIndentationLevel();
+  let childIndent: string | undefined;
+  const getChildIndent = () => childIndent ??= getWriterIndentationText(getWriterWithIndentationLevel(parent, getIndentLevel() + 1));
+  let parentIndent: string | undefined;
+  const getParentIndent = () => parentIndent ??= getWriterIndentationText(getWriterWithIndentationLevel(parent, getIndentLevel()));
+  const body = formatJsxChildItemsForInsert(parent, itemsToPrint, useNewLines, getIndentLevel, getChildIndent);
 
   let insertPos: number;
   let replacingLength = 0;
@@ -261,8 +272,9 @@ function insertJsxChildrenInternal(
     insertPos = opening.getEnd();
     replacingLength = closing.getStart() - insertPos;
     if (useNewLines) {
-      const leadingIndentLen = body.startsWith(childIndent) ? childIndent.length : 0;
-      newText = `${newLine}${body}${newLine}${parentIndent}`;
+      const ci = getChildIndent();
+      const leadingIndentLen = body.startsWith(ci) ? ci.length : 0;
+      newText = `${newLine}${body}${newLine}${getParentIndent()}`;
       contentStart = insertPos + newLine.length + leadingIndentLen;
       contentEnd = insertPos + newLine.length + body.length;
     } else {
@@ -271,7 +283,8 @@ function insertJsxChildrenInternal(
       contentEnd = insertPos + newText.length;
     }
   } else if (useNewLines) {
-    const leadingIndentLen = body.startsWith(childIndent) ? childIndent.length : 0;
+    const ci = getChildIndent();
+    const leadingIndentLen = body.startsWith(ci) ? ci.length : 0;
 
     if (prevChild != null) {
       insertPos = getJsxChildEndBeforeTrailingNewLine(prevChild, fullText);
@@ -282,7 +295,7 @@ function insertJsxChildrenInternal(
       if (hasNewLineAt(fullText, spacesEnd, followingBound))
         newText = `${newLine}${body}`;
       else {
-        const trailingIndent = nextChild != null ? childIndent : parentIndent;
+        const trailingIndent = nextChild != null ? ci : getParentIndent();
         newText = `${newLine}${body}${newLine}${trailingIndent}`;
       }
     } else {
@@ -294,7 +307,7 @@ function insertJsxChildrenInternal(
       if (hasNewLineAt(fullText, spacesEnd, nextStart))
         newText = `${newLine}${body}`;
       else
-        newText = `${newLine}${body}${newLine}${childIndent}`;
+        newText = `${newLine}${body}${newLine}${ci}`;
     }
 
     contentStart = insertPos + newLine.length + leadingIndentLen;
@@ -383,25 +396,34 @@ function formatJsxChildItemsForInsert(
   parent: JsxElement | JsxFragment,
   items: ReadonlyArray<PreparedJsxChildItem>,
   useNewLines: boolean,
-  childIndent: string,
+  getIndentLevel: () => number,
+  getChildIndent: () => string,
 ): string {
-  const childPrinter = parent._context.structurePrinterFactory.forJsxChildDecider();
+  let childPrinter: ReturnType<typeof parent._context.structurePrinterFactory.forJsxChildDecider> | undefined;
   const formatted: string[] = [];
-  for (const item of items) {
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
     const startsOnNewLine = useNewLines || (formatted.length > 0 && endsWithNewLine(formatted[formatted.length - 1]));
     // isolate each item in its own writer so JSX text like `/*` or unpaired backticks cannot leak state across siblings
     if (item.kind === "structure") {
+      childPrinter ??= parent._context.structurePrinterFactory.forJsxChildDecider();
       // use setIndentationLevel so hangingIndent on multi-line opening tags uses childIndentationLevel
-      const writer = parent._getWriterWithChildIndentation();
+      const writer = getWriterWithIndentationLevel(parent, getIndentLevel() + 1);
       childPrinter.printText(writer, item.structure);
       let text = writer.toString();
-      if (!startsOnNewLine && childIndent.length > 0 && text.startsWith(childIndent))
-        text = text.slice(childIndent.length);
+      if (!startsOnNewLine) {
+        const childIndent = getChildIndent();
+        if (childIndent.length > 0 && text.startsWith(childIndent))
+          text = text.slice(childIndent.length);
+      }
       formatted.push(useNewLines ? trimSingleTrailingNewLine(text) : text);
-    } else {
+    } else if (!startsOnNewLine && !item.text.includes("\n"))
+      formatted.push(item.text);
+    else {
+      const childIndentLevel = getIndentLevel() + 1;
       const writer = startsOnNewLine
-        ? parent._getWriterWithChildIndentation()
-        : parent._getWriterWithQueuedChildIndentation();
+        ? getWriterWithIndentationLevel(parent, childIndentLevel)
+        : getWriterWithQueuedIndentationLevel(parent, childIndentLevel);
       writer.write(item.text);
       const text = writer.toString();
       formatted.push(useNewLines ? trimSingleTrailingNewLine(text) : text);

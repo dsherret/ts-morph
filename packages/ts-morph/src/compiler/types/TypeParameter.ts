@@ -1,6 +1,8 @@
-import { errors, ts } from "@ts-morph/common";
+import { errors, SyntaxKind, ts } from "@ts-morph/common";
 import { wrapStaleHandleErrors } from "../../utils/compiler/wrapStaleHandleErrors";
 import { Type } from "./Type";
+
+const SYNTAX_KIND_TYPE_PARAMETER = SyntaxKind.TypeParameter;
 
 export class TypeParameter extends Type<ts.TypeParameter> {
   /**
@@ -17,7 +19,7 @@ export class TypeParameter extends Type<ts.TypeParameter> {
     const constraintNode = this.#getCompilerTypeParameterDeclaration()?.constraint;
     if (constraintNode == null)
       return undefined;
-    return this._context.compilerFactory.getType(this._context.typeChecker.compilerObject.getTypeAtLocation(constraintNode));
+    return this._context.compilerFactory.getType(this._context.typeChecker.compilerObject.getTypeFromTypeNode(constraintNode));
   }
 
   /**
@@ -34,17 +36,17 @@ export class TypeParameter extends Type<ts.TypeParameter> {
     const defaultNode = this.#getCompilerTypeParameterDeclaration()?.defaultType;
     if (defaultNode == null)
       return undefined;
-    return this._context.compilerFactory.getType(this._context.typeChecker.compilerObject.getTypeAtLocation(defaultNode));
+    return this._context.compilerFactory.getType(this._context.typeChecker.compilerObject.getTypeFromTypeNode(defaultNode));
   }
 
   /**
    * @internal
    */
   #getCompilerTypeParameterDeclaration(): ts.TypeParameterDeclaration | undefined {
-    const declaration = this.compilerType.getSymbol()?.declarations?.[0]?.resolve();
-    if (declaration == null || !ts.isTypeParameterDeclaration(declaration))
+    const handle = this.compilerType.getSymbol()?.declarations?.[0];
+    if (handle == null || handle.kind !== SYNTAX_KIND_TYPE_PARAMETER)
       return undefined;
-    return declaration;
+    return handle.resolve() as ts.TypeParameterDeclaration | undefined;
   }
 }
 
