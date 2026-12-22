@@ -1,4 +1,5 @@
 import { errors, ts } from "@ts-morph/common";
+declare const DisposableBase: new () => (SymbolConstructor extends { readonly dispose: infer S extends symbol } ? { [K in S]: () => void } : {});
 
 /** A compiled `WebAssembly.Module`, ready to instantiate. */
 export interface CompiledWasmModule {
@@ -96,7 +97,15 @@ export interface InitializeWasmOptions {
    * can be compiled off the stream. A compiled `WebAssembly.Module` is accepted
    * so one thread can compile the reactor once and `postMessage` it to workers.
    */
-  wasm?: Response | Promise<Response> | URL | Uint8Array | ArrayBuffer | CompiledWasmModule;
+  wasm?: (typeof globalThis extends {
+        Response: {
+            prototype: infer TResponse;
+        };
+    } ? TResponse | Promise<TResponse> : never) | (typeof globalThis extends {
+        URL: {
+            prototype: infer TUrl;
+        };
+    } ? TUrl : never) | Uint8Array | ArrayBuffer | CompiledWasmModule;
 }
 
 /** An implementation of a file system that exists in memory only. */
@@ -585,7 +594,7 @@ export declare class ManipulationError extends errors.InvalidOperationError {
 }
 
 /** Project that holds source files. */
-export declare class Project {
+export declare class Project extends DisposableBase {
   #private;
   /**
    * Initializes a new instance.
@@ -859,8 +868,6 @@ export declare class Project {
    * Safe to call multiple times.
    */
   dispose(): void;
-  /** Disposes the project, releasing the language service, program, cached nodes, and other compiler resources. */
-  [globalThis.Symbol.dispose](): void;
 }
 
 /** Options for creating a project. */
@@ -7002,14 +7009,40 @@ export interface JsxAttributedNode {
    * @param findFunction - Find function.
    */
   getAttributeOrThrow(findFunction: (attribute: JsxAttributeLike) => boolean): JsxAttributeLike;
-  /** Adds an attribute into the element. */
-  addAttribute(attribute: OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure): JsxAttributeLike;
-  /** Adds attributes into the element. */
-  addAttributes(attributes: ReadonlyArray<OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure>): JsxAttributeLike[];
-  /** Inserts an attribute into the element. */
-  insertAttribute(index: number, attribute: OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure): JsxAttributeLike;
-  /** Inserts attributes into the element. */
-  insertAttributes(index: number, attributes: ReadonlyArray<OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure>): JsxAttributeLike[];
+  /**
+   * Adds an attribute into the element.
+   * @param attribute - Attribute structure to add.
+   * @param options - Options.
+   */
+  addAttribute(attribute: OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure, options?: {
+        useNewLines?: boolean;
+    }): JsxAttributeLike;
+  /**
+   * Adds attributes into the element.
+   * @param attributes - Attribute structures to add.
+   * @param options - Options.
+   */
+  addAttributes(attributes: ReadonlyArray<OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure>, options?: {
+        useNewLines?: boolean;
+    }): JsxAttributeLike[];
+  /**
+   * Inserts an attribute into the element.
+   * @param index - Child index to insert at.
+   * @param attribute - Attribute structure to insert.
+   * @param options - Options.
+   */
+  insertAttribute(index: number, attribute: OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure, options?: {
+        useNewLines?: boolean;
+    }): JsxAttributeLike;
+  /**
+   * Inserts attributes into the element.
+   * @param index - Child index to insert at.
+   * @param attributes - Attribute structures to insert.
+   * @param options - Options.
+   */
+  insertAttributes(index: number, attributes: ReadonlyArray<OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure>, options?: {
+        useNewLines?: boolean;
+    }): JsxAttributeLike[];
 }
 
 type JsxAttributedNodeExtensionType = Node<ts.Node & {
@@ -11018,7 +11051,7 @@ export interface UserPreferences extends ts.UserPreferences {
 }
 
 /** Wrapper around the language service operations. */
-export declare class LanguageService {
+export declare class LanguageService extends DisposableBase {
   #private;
   private constructor();
   /** Gets the compiler language service. */
@@ -11199,8 +11232,6 @@ export declare class LanguageService {
    * Safe to call multiple times.
    */
   dispose(): void;
-  /** Disposes the language service, releasing the underlying compiler language service and program resources. */
-  [globalThis.Symbol.dispose](): void;
 }
 
 /** Options for emitting from a Program. */
