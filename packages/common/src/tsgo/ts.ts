@@ -12,7 +12,7 @@ export { CheckFlags } from "../../../../submodules/typescript-go/packages/typesc
 export { CompletionItemKind } from "../../../../submodules/typescript-go/packages/typescript/enums/completionItemKind.js";
 export { DiagnosticCategory } from "../../../../submodules/typescript-go/packages/typescript/enums/diagnosticCategory.js";
 export { ElementFlags } from "../../../../submodules/typescript-go/packages/typescript/enums/elementFlags.js";
-export { EmitFlags } from "../../../../submodules/typescript-go/packages/typescript/enums/emitFlags.js";
+import { EmitFlags as TsgoEmitFlags } from "../../../../submodules/typescript-go/packages/typescript/enums/emitFlags.js";
 export { EmitOnly } from "../../../../submodules/typescript-go/packages/typescript/enums/emitOnly.js";
 export { IndexKind } from "../../../../submodules/typescript-go/packages/typescript/enums/indexKind.js";
 export { InternalSymbolName } from "../../../../submodules/typescript-go/packages/typescript/enums/internalSymbolName.js";
@@ -54,6 +54,22 @@ export const NewLineKind: typeof TsgoNewLineKind & {
 };
 export type NewLineKind = TsgoNewLineKind;
 
+/**
+ * Emit flags attached to nodes during transformation and printing.
+ *
+ * Includes `NoSubstitution` and `NoEmitNotifications` for transformation hooks
+ * alongside tsgo's printer emit flags.
+ */
+export const EmitFlags: typeof TsgoEmitFlags & {
+  readonly NoSubstitution: 33554432;
+  readonly NoEmitNotifications: 67108864;
+} = {
+  ...TsgoEmitFlags,
+  NoSubstitution: 33554432,
+  NoEmitNotifications: 67108864,
+};
+export type EmitFlags = TsgoEmitFlags | 33554432 | 67108864;
+
 // Node types and the `isXxx` guards.
 export type * from "../../../../submodules/typescript-go/packages/typescript/dist/ast/ast.js";
 export * from "../../../../submodules/typescript-go/packages/typescript/dist/ast/is.js";
@@ -81,23 +97,67 @@ export {
   unescapeLeadingUnderscores,
 } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/utils.js";
 
+import { setOriginalNode as tsgoSetOriginalNode } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/utils.js";
+
 // Synthetic comments and emit flags backed by a lazily created EmitContext.
 import type { EmitContext, SynthesizedComment } from "../../../../submodules/typescript-go/packages/typescript/dist/api/sync/api.js";
-import type { Node } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/ast.js";
+import type {
+  EndOfFile as TsgoEndOfFile,
+  FunctionDeclaration as TsgoFunctionDeclaration,
+  Identifier as TsgoIdentifier,
+  ModifierSyntaxKind as TsgoModifierSyntaxKind,
+  ModifierToken as TsgoModifierToken,
+  Node,
+  NotEmittedStatement as TsgoNotEmittedStatement,
+  ReadonlyTextRange as TsgoReadonlyTextRange,
+  Statement as TsgoStatement,
+} from "../../../../submodules/typescript-go/packages/typescript/dist/ast/ast.js";
 import type { CommentKind } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/scanner.js";
+import {
+  visitEachChild as tsgoVisitEachChild,
+  visitNode,
+  visitNodes,
+  type Visitor as TsgoVisitor,
+} from "../../../../submodules/typescript-go/packages/typescript/dist/ast/visitor.js";
 import { EmitFlags as EmitFlagsEnum } from "../../../../submodules/typescript-go/packages/typescript/enums/emitFlags.js";
+import { NodeFlags as TsgoNodeFlags } from "../../../../submodules/typescript-go/packages/typescript/enums/nodeFlags.js";
+import { SyntaxKind as TsgoSyntaxKind } from "../../../../submodules/typescript-go/packages/typescript/enums/syntaxKind.js";
 
 export type { EmitContext, SynthesizedComment };
 
 let defaultEmitContext: EmitContext | undefined;
+let activeEmitContext: EmitContext | undefined;
+let activeEmitAnnotationCount = 0;
 
-/** Returns the shared emit context when synthetic comments or emit flags have been set. */
+/** Returns the active or shared emit context when synthetic comments or emit flags have been set. */
 export function getDefaultEmitContext(): EmitContext | undefined {
-  return defaultEmitContext;
+  return activeEmitContext ?? defaultEmitContext;
 }
 
-function ensureDefaultEmitContext(): EmitContext {
+function ensureActiveEmitContext(): EmitContext {
+  if (activeEmitContext != null)
+    return activeEmitContext;
   return defaultEmitContext ??= getScratchApi().printer.createEmitContext();
+}
+
+/** Returns how many emit annotations have been recorded in the active scoped emit context. */
+export function getActiveEmitAnnotationCount(): number {
+  return activeEmitAnnotationCount;
+}
+
+/** Runs `action` inside an isolated emit context so temporary annotations do not leak on exit or throw. */
+export function runWithEmitContext<T>(action: (emitContext: EmitContext) => T): T {
+  const prevContext = activeEmitContext;
+  const prevCount = activeEmitAnnotationCount;
+  const scopedContext = getScratchApi().printer.createEmitContext();
+  activeEmitContext = scopedContext;
+  activeEmitAnnotationCount = 0;
+  try {
+    return action(scopedContext);
+  } finally {
+    activeEmitContext = prevContext;
+    activeEmitAnnotationCount = prevCount;
+  }
 }
 
 export function addSyntheticLeadingComment<T extends Node>(
@@ -107,7 +167,9 @@ export function addSyntheticLeadingComment<T extends Node>(
   hasTrailingNewLine = false,
   hasLeadingNewLine = false,
 ): T {
-  ensureDefaultEmitContext().addSyntheticLeadingComment(node, kind, text, hasTrailingNewLine, hasLeadingNewLine);
+  ensureActiveEmitContext().addSyntheticLeadingComment(node, kind, text, hasTrailingNewLine, hasLeadingNewLine);
+  if (activeEmitContext != null)
+    activeEmitAnnotationCount++;
   return node;
 }
 
@@ -118,44 +180,210 @@ export function addSyntheticTrailingComment<T extends Node>(
   hasTrailingNewLine = false,
   hasLeadingNewLine = false,
 ): T {
-  ensureDefaultEmitContext().addSyntheticTrailingComment(node, kind, text, hasTrailingNewLine, hasLeadingNewLine);
+  ensureActiveEmitContext().addSyntheticTrailingComment(node, kind, text, hasTrailingNewLine, hasLeadingNewLine);
+  if (activeEmitContext != null)
+    activeEmitAnnotationCount++;
   return node;
 }
 
 export function getSyntheticLeadingComments(node: Node): readonly SynthesizedComment[] | undefined {
-  return defaultEmitContext?.getSyntheticLeadingComments(node);
+  return getDefaultEmitContext()?.getSyntheticLeadingComments(node);
 }
 
 export function getSyntheticTrailingComments(node: Node): readonly SynthesizedComment[] | undefined {
-  return defaultEmitContext?.getSyntheticTrailingComments(node);
+  return getDefaultEmitContext()?.getSyntheticTrailingComments(node);
 }
 
 export function setSyntheticLeadingComments<T extends Node>(node: T, comments: SynthesizedComment[] | undefined): T {
-  return ensureDefaultEmitContext().setSyntheticLeadingComments(node, comments ?? []);
+  const result = ensureActiveEmitContext().setSyntheticLeadingComments(node, comments ?? []);
+  if (activeEmitContext != null)
+    activeEmitAnnotationCount++;
+  return result;
 }
 
 export function setSyntheticTrailingComments<T extends Node>(node: T, comments: SynthesizedComment[] | undefined): T {
-  return ensureDefaultEmitContext().setSyntheticTrailingComments(node, comments ?? []);
+  const result = ensureActiveEmitContext().setSyntheticTrailingComments(node, comments ?? []);
+  if (activeEmitContext != null)
+    activeEmitAnnotationCount++;
+  return result;
 }
 
-export function setEmitFlags<T extends Node>(node: T, emitFlags: EmitFlagsEnum): T {
-  return ensureDefaultEmitContext().setEmitFlags(node, emitFlags);
+export function setEmitFlags<T extends Node>(node: T, emitFlags: EmitFlags): T {
+  const result = ensureActiveEmitContext().setEmitFlags(node, emitFlags as EmitFlagsEnum);
+  if (activeEmitContext != null)
+    activeEmitAnnotationCount++;
+  return result;
 }
 
-export function getEmitFlags(node: Node): EmitFlagsEnum {
-  return defaultEmitContext?.getEmitFlags(node) ?? EmitFlagsEnum.None;
+export function getEmitFlags(node: Node): EmitFlags {
+  return (getDefaultEmitContext()?.getEmitFlags(node) ?? EmitFlagsEnum.None) as EmitFlags;
+}
+
+export function setTextRange<T extends TsgoReadonlyTextRange>(range: T, location: TsgoReadonlyTextRange | undefined): T {
+  if (location != null) {
+    (range as { pos: number; end: number }).pos = location.pos;
+    (range as { pos: number; end: number }).end = location.end;
+  }
+  return range;
 }
 
 // Node construction and traversal.
-export { visitEachChild, visitNode, visitNodes } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/visitor.js";
-export type { Visitor } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/visitor.js";
+export { visitNode, visitNodes };
+
+export type VisitResult<T extends Node | undefined> = T | readonly T[];
+export type Visitor<TIn extends Node = Node, TOut extends Node | undefined = Node | undefined> = (node: TIn) => VisitResult<TOut>;
+export type Transformer<T extends Node> = (node: T) => T;
+export type TransformerFactory<T extends Node> = (context: TransformationContext) => Transformer<T>;
+
+export interface CustomTransformer {
+  transformSourceFile(node: TsgoSourceFile): TsgoSourceFile;
+  transformBundle?(node: never): never;
+}
+
+export type CustomTransformerFactory = (context: TransformationContext) => CustomTransformer;
+
+export interface CustomTransformers {
+  before?: (TransformerFactory<TsgoSourceFile> | CustomTransformerFactory)[];
+  after?: (TransformerFactory<TsgoSourceFile> | CustomTransformerFactory)[];
+  afterDeclarations?: (TransformerFactory<TsgoSourceFile> | CustomTransformerFactory)[];
+}
+
+export interface TransformationContext {
+  readonly factory: NodeFactory;
+  getCompilerOptions(): CompilerOptions;
+  startLexicalEnvironment(): void;
+  suspendLexicalEnvironment(): void;
+  resumeLexicalEnvironment(): void;
+  endLexicalEnvironment(): TsgoStatement[] | undefined;
+  hoistFunctionDeclaration(node: TsgoFunctionDeclaration): void;
+  hoistVariableDeclaration(node: TsgoIdentifier): void;
+  enableSubstitution(kind: TsgoSyntaxKind): void;
+  isSubstitutionEnabled(node: Node): boolean;
+  onSubstituteNode: (hint: EmitHint, node: Node) => Node;
+  enableEmitNotification(kind: TsgoSyntaxKind): void;
+  isEmitNotificationEnabled(node: Node): boolean;
+  onEmitNode: (hint: EmitHint, node: Node, emitCallback: (hint: EmitHint, node: Node) => void) => void;
+}
+
+export function visitEachChild<T extends Node>(node: T, visitor: Visitor, context?: TransformationContext): T;
+export function visitEachChild<T extends Node>(node: T | undefined, visitor: Visitor, context?: TransformationContext): T | undefined;
+export function visitEachChild<T extends Node>(node: T | undefined, visitor: Visitor, _context?: TransformationContext): T | undefined {
+  if (node == null)
+    return undefined;
+  const visited = tsgoVisitEachChild(node, visitor as TsgoVisitor);
+  flattenNestedNodeArrays(visited);
+  return visited;
+}
+
+function flattenNestedNodeArrays(node: Node) {
+  node.forEachChild(
+    () => undefined,
+    nodes => {
+      let hasNested = false;
+      for (let i = 0; i < nodes.length; i++) {
+        if (Array.isArray(nodes[i])) {
+          hasNested = true;
+          break;
+        }
+      }
+      if (!hasNested)
+        return;
+      const flat: Node[] = [];
+      for (let i = 0; i < nodes.length; i++) {
+        const item = nodes[i] as Node | readonly Node[];
+        if (Array.isArray(item))
+          flat.push(...item);
+        else
+          flat.push(item as Node);
+      }
+      const mutable = nodes as unknown as Node[];
+      mutable.length = 0;
+      mutable.push(...flat);
+    },
+  );
+}
+
+/** Creates a TransformationContext for running AST transformers. */
+export function createTransformationContext(compilerOptions: CompilerOptions): TransformationContext {
+  const contextFactory = createNodeFactory();
+  const lexicalEnvironmentStack: (TsgoStatement[] | undefined)[] = [];
+  let lexicalEnvironmentSuspendCount = 0;
+  const enabledSubstitutions = new Set<TsgoSyntaxKind>();
+  const enabledEmitNotifications = new Set<TsgoSyntaxKind>();
+
+  const ensureCurrentLexicalEnvironment = (): TsgoStatement[] => {
+    if (lexicalEnvironmentStack.length === 0)
+      lexicalEnvironmentStack.push(undefined);
+    let current = lexicalEnvironmentStack[lexicalEnvironmentStack.length - 1];
+    if (current == null) {
+      current = [];
+      lexicalEnvironmentStack[lexicalEnvironmentStack.length - 1] = current;
+    }
+    return current;
+  };
+
+  return {
+    factory: contextFactory,
+    getCompilerOptions() {
+      return compilerOptions;
+    },
+    startLexicalEnvironment() {
+      lexicalEnvironmentStack.push(undefined);
+    },
+    suspendLexicalEnvironment() {
+      lexicalEnvironmentSuspendCount++;
+    },
+    resumeLexicalEnvironment() {
+      if (lexicalEnvironmentSuspendCount > 0)
+        lexicalEnvironmentSuspendCount--;
+    },
+    endLexicalEnvironment() {
+      return lexicalEnvironmentStack.pop();
+    },
+    hoistFunctionDeclaration(node: TsgoFunctionDeclaration) {
+      ensureCurrentLexicalEnvironment().push(node);
+    },
+    hoistVariableDeclaration(node: TsgoIdentifier) {
+      const statements = ensureCurrentLexicalEnvironment();
+      const decl = contextFactory.createVariableDeclaration(node, undefined, undefined, undefined);
+      const last = statements[statements.length - 1];
+      if (last != null && last.kind === TsgoSyntaxKind.VariableStatement) {
+        const varStmt = last as import("../../../../submodules/typescript-go/packages/typescript/dist/ast/ast.js").VariableStatement;
+        statements[statements.length - 1] = contextFactory.createVariableStatement(
+          undefined,
+          contextFactory.createVariableDeclarationList([...varStmt.declarationList.declarations, decl], TsgoNodeFlags.None),
+        );
+      } else {
+        statements.push(
+          contextFactory.createVariableStatement(
+            undefined,
+            contextFactory.createVariableDeclarationList([decl], TsgoNodeFlags.None),
+          ),
+        );
+      }
+    },
+    enableSubstitution(kind: TsgoSyntaxKind) {
+      enabledSubstitutions.add(kind);
+    },
+    isSubstitutionEnabled(node: Node) {
+      return enabledSubstitutions.has(node.kind);
+    },
+    onSubstituteNode: (_hint, node) => node,
+    enableEmitNotification(kind: TsgoSyntaxKind) {
+      enabledEmitNotifications.add(kind);
+    },
+    isEmitNotificationEnabled(node: Node) {
+      return enabledEmitNotifications.has(node.kind);
+    },
+    onEmitNode: (hint, node, emitCallback) => emitCallback(hint, node),
+  };
+}
 
 /**
  * The node factory, adapted so bare strings are accepted where identifier names
  * are expected, literal token flags default to none, and `updateX` preserves the
  * original node's range and parent for source-comment printing.
  */
-import type { Identifier as TsgoIdentifier } from "../../../../submodules/typescript-go/packages/typescript/dist/ast/ast.js";
 import * as generatedFactory from "../../../../submodules/typescript-go/packages/typescript/dist/ast/factory.generated.js";
 import { TokenFlags as TsgoTokenFlags } from "../../../../submodules/typescript-go/packages/typescript/enums/tokenFlags.js";
 
@@ -169,6 +397,13 @@ interface OptionalTokenFlags {
   createNumericLiteral(text: string, tokenFlags?: TsgoTokenFlags): ReturnType<GeneratedFactory["createNumericLiteral"]>;
   createBigIntLiteral(text: string, tokenFlags?: TsgoTokenFlags): ReturnType<GeneratedFactory["createBigIntLiteral"]>;
   createRegularExpressionLiteral(text: string, tokenFlags?: TsgoTokenFlags): ReturnType<GeneratedFactory["createRegularExpressionLiteral"]>;
+}
+
+interface ExtraFactoryMethods {
+  createModifier<TKind extends TsgoModifierSyntaxKind>(kind: TKind): TsgoModifierToken<TKind>;
+  createUniqueName(text: string): TsgoIdentifier;
+  createNotEmittedStatement(original?: Node): TsgoNotEmittedStatement;
+  updateSourceFile(node: TsgoSourceFile, statements: readonly TsgoStatement[], endOfFileToken?: TsgoEndOfFile): TsgoSourceFile;
 }
 
 type TextTaking = Extract<
@@ -193,17 +428,19 @@ type TextTaking = Extract<
 
 export type NodeFactory =
   & {
-    [K in Exclude<keyof GeneratedFactory, TextTaking | keyof OptionalTokenFlags>]: K extends `create${string}` | `update${string}`
+    [K in Exclude<keyof GeneratedFactory, TextTaking | keyof OptionalTokenFlags | keyof ExtraFactoryMethods>]: K extends `create${string}` | `update${string}`
       ? AcceptsNames<GeneratedFactory[K]>
       : GeneratedFactory[K];
   }
   & { [K in Exclude<TextTaking, keyof OptionalTokenFlags>]: GeneratedFactory[K] }
-  & OptionalTokenFlags;
+  & OptionalTokenFlags
+  & ExtraFactoryMethods;
 
 /** The factory a transform hands to its visitor. */
 export const factory: NodeFactory = createNodeFactory();
 
 function createNodeFactory(): NodeFactory {
+  const uniqueNameCounters = new Map<string, number>();
   const textTakingFunctions = new Set<string>([
     "createIdentifier",
     "createPrivateIdentifier",
@@ -242,6 +479,21 @@ function createNodeFactory(): NodeFactory {
     else
       result[name] = namesFromStrings(value as (...args: unknown[]) => unknown);
   }
+  result.createModifier = <TKind extends TsgoModifierSyntaxKind>(kind: TKind) => generatedFactory.createToken(kind) as TsgoModifierToken<TKind>;
+  result.createUniqueName = (text: string) => {
+    const next = (uniqueNameCounters.get(text) ?? 0) + 1;
+    uniqueNameCounters.set(text, next);
+    return generatedFactory.createIdentifier(`${text}_${next}`);
+  };
+  result.createNotEmittedStatement = (original?: Node) => {
+    const stmt = generatedFactory.createNotEmittedStatement();
+    if (original != null)
+      tsgoSetOriginalNode(stmt, original);
+    return stmt;
+  };
+  const rangePreservingUpdateSourceFile = rangePreserving(generatedFactory.updateSourceFile as (...args: unknown[]) => Node);
+  result.updateSourceFile = (node: TsgoSourceFile, statements: readonly TsgoStatement[], endOfFileToken?: TsgoEndOfFile) =>
+    rangePreservingUpdateSourceFile(node, statements, endOfFileToken ?? node.endOfFileToken);
   return result as unknown as NodeFactory;
 }
 

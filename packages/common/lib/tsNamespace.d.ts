@@ -10,7 +10,7 @@ export { CheckFlags } from "./tsgo/enums/checkFlags";
 export { CompletionItemKind } from "./tsgo/enums/completionItemKind";
 export { DiagnosticCategory } from "./tsgo/enums/diagnosticCategory";
 export { ElementFlags } from "./tsgo/enums/elementFlags";
-export { EmitFlags } from "./tsgo/enums/emitFlags";
+import { EmitFlags as TsgoEmitFlags } from "./tsgo/enums/emitFlags";
 export { EmitOnly } from "./tsgo/enums/emitOnly";
 export { IndexKind } from "./tsgo/enums/indexKind";
 export { InternalSymbolName } from "./tsgo/enums/internalSymbolName";
@@ -45,33 +45,82 @@ export declare const NewLineKind: typeof TsgoNewLineKind & {
     readonly LineFeed: TsgoNewLineKind.LF;
 };
 export type NewLineKind = TsgoNewLineKind;
+/**
+ * Emit flags attached to nodes during transformation and printing.
+ *
+ * Includes `NoSubstitution` and `NoEmitNotifications` for transformation hooks
+ * alongside tsgo's printer emit flags.
+ */
+export declare const EmitFlags: typeof TsgoEmitFlags & {
+    readonly NoSubstitution: 33554432;
+    readonly NoEmitNotifications: 67108864;
+};
+export type EmitFlags = TsgoEmitFlags | 33554432 | 67108864;
 export type * from "./tsgo/dist/ast/ast";
 export * from "./tsgo/dist/ast/is";
 export { createScanner, getLeadingCommentRanges, getShebang, getTrailingCommentRanges, isIdentifierPart, isIdentifierStart, isIdentifierText, skipTrivia, tokenToString, } from "./tsgo/dist/ast/scanner";
 export { escapeLeadingUnderscores, formatSyntaxKind, getNameOfDeclaration, getOriginalNode, isExternalModule, setOriginalNode, unescapeLeadingUnderscores, } from "./tsgo/dist/ast/utils";
 import type { EmitContext, SynthesizedComment } from "./tsgo/dist/api/sync/api";
-import type { Node } from "./tsgo/dist/ast/ast";
+import type { EndOfFile as TsgoEndOfFile, FunctionDeclaration as TsgoFunctionDeclaration, Identifier as TsgoIdentifier, ModifierSyntaxKind as TsgoModifierSyntaxKind, ModifierToken as TsgoModifierToken, Node, NotEmittedStatement as TsgoNotEmittedStatement, ReadonlyTextRange as TsgoReadonlyTextRange, Statement as TsgoStatement } from "./tsgo/dist/ast/ast";
 import type { CommentKind } from "./tsgo/dist/ast/scanner";
-import { EmitFlags as EmitFlagsEnum } from "./tsgo/enums/emitFlags";
+import { visitNode, visitNodes } from "./tsgo/dist/ast/visitor";
+import { SyntaxKind as TsgoSyntaxKind } from "./tsgo/enums/syntaxKind";
 export type { EmitContext, SynthesizedComment };
-/** Returns the shared emit context when synthetic comments or emit flags have been set. */
+/** Returns the active or shared emit context when synthetic comments or emit flags have been set. */
 export declare function getDefaultEmitContext(): EmitContext | undefined;
+/** Returns how many emit annotations have been recorded in the active scoped emit context. */
+export declare function getActiveEmitAnnotationCount(): number;
+/** Runs `action` inside an isolated emit context so temporary annotations do not leak on exit or throw. */
+export declare function runWithEmitContext<T>(action: (emitContext: EmitContext) => T): T;
 export declare function addSyntheticLeadingComment<T extends Node>(node: T, kind: CommentKind, text: string, hasTrailingNewLine?: boolean, hasLeadingNewLine?: boolean): T;
 export declare function addSyntheticTrailingComment<T extends Node>(node: T, kind: CommentKind, text: string, hasTrailingNewLine?: boolean, hasLeadingNewLine?: boolean): T;
 export declare function getSyntheticLeadingComments(node: Node): readonly SynthesizedComment[] | undefined;
 export declare function getSyntheticTrailingComments(node: Node): readonly SynthesizedComment[] | undefined;
 export declare function setSyntheticLeadingComments<T extends Node>(node: T, comments: SynthesizedComment[] | undefined): T;
 export declare function setSyntheticTrailingComments<T extends Node>(node: T, comments: SynthesizedComment[] | undefined): T;
-export declare function setEmitFlags<T extends Node>(node: T, emitFlags: EmitFlagsEnum): T;
-export declare function getEmitFlags(node: Node): EmitFlagsEnum;
-export { visitEachChild, visitNode, visitNodes } from "./tsgo/dist/ast/visitor";
-export type { Visitor } from "./tsgo/dist/ast/visitor";
+export declare function setEmitFlags<T extends Node>(node: T, emitFlags: EmitFlags): T;
+export declare function getEmitFlags(node: Node): EmitFlags;
+export declare function setTextRange<T extends TsgoReadonlyTextRange>(range: T, location: TsgoReadonlyTextRange | undefined): T;
+export { visitNode, visitNodes };
+export type VisitResult<T extends Node | undefined> = T | readonly T[];
+export type Visitor<TIn extends Node = Node, TOut extends Node | undefined = Node | undefined> = (node: TIn) => VisitResult<TOut>;
+export type Transformer<T extends Node> = (node: T) => T;
+export type TransformerFactory<T extends Node> = (context: TransformationContext) => Transformer<T>;
+export interface CustomTransformer {
+    transformSourceFile(node: TsgoSourceFile): TsgoSourceFile;
+    transformBundle?(node: never): never;
+}
+export type CustomTransformerFactory = (context: TransformationContext) => CustomTransformer;
+export interface CustomTransformers {
+    before?: (TransformerFactory<TsgoSourceFile> | CustomTransformerFactory)[];
+    after?: (TransformerFactory<TsgoSourceFile> | CustomTransformerFactory)[];
+    afterDeclarations?: (TransformerFactory<TsgoSourceFile> | CustomTransformerFactory)[];
+}
+export interface TransformationContext {
+    readonly factory: NodeFactory;
+    getCompilerOptions(): CompilerOptions;
+    startLexicalEnvironment(): void;
+    suspendLexicalEnvironment(): void;
+    resumeLexicalEnvironment(): void;
+    endLexicalEnvironment(): TsgoStatement[] | undefined;
+    hoistFunctionDeclaration(node: TsgoFunctionDeclaration): void;
+    hoistVariableDeclaration(node: TsgoIdentifier): void;
+    enableSubstitution(kind: TsgoSyntaxKind): void;
+    isSubstitutionEnabled(node: Node): boolean;
+    onSubstituteNode: (hint: EmitHint, node: Node) => Node;
+    enableEmitNotification(kind: TsgoSyntaxKind): void;
+    isEmitNotificationEnabled(node: Node): boolean;
+    onEmitNode: (hint: EmitHint, node: Node, emitCallback: (hint: EmitHint, node: Node) => void) => void;
+}
+export declare function visitEachChild<T extends Node>(node: T, visitor: Visitor, context?: TransformationContext): T;
+export declare function visitEachChild<T extends Node>(node: T | undefined, visitor: Visitor, context?: TransformationContext): T | undefined;
+/** Creates a TransformationContext for running AST transformers. */
+export declare function createTransformationContext(compilerOptions: CompilerOptions): TransformationContext;
 /**
  * The node factory, adapted so bare strings are accepted where identifier names
  * are expected, literal token flags default to none, and `updateX` preserves the
  * original node's range and parent for source-comment printing.
  */
-import type { Identifier as TsgoIdentifier } from "./tsgo/dist/ast/ast";
 import * as generatedFactory from "./tsgo/dist/ast/factory.generated";
 import { TokenFlags as TsgoTokenFlags } from "./tsgo/enums/tokenFlags";
 type GeneratedFactory = typeof generatedFactory;
@@ -85,12 +134,18 @@ interface OptionalTokenFlags {
     createBigIntLiteral(text: string, tokenFlags?: TsgoTokenFlags): ReturnType<GeneratedFactory["createBigIntLiteral"]>;
     createRegularExpressionLiteral(text: string, tokenFlags?: TsgoTokenFlags): ReturnType<GeneratedFactory["createRegularExpressionLiteral"]>;
 }
+interface ExtraFactoryMethods {
+    createModifier<TKind extends TsgoModifierSyntaxKind>(kind: TKind): TsgoModifierToken<TKind>;
+    createUniqueName(text: string): TsgoIdentifier;
+    createNotEmittedStatement(original?: Node): TsgoNotEmittedStatement;
+    updateSourceFile(node: TsgoSourceFile, statements: readonly TsgoStatement[], endOfFileToken?: TsgoEndOfFile): TsgoSourceFile;
+}
 type TextTaking = Extract<"createIdentifier" | "createPrivateIdentifier" | "createStringLiteral" | "createNumericLiteral" | "createBigIntLiteral" | "createRegularExpressionLiteral" | "createNoSubstitutionTemplateLiteral" | "createTemplateHead" | "createTemplateMiddle" | "createTemplateTail" | "createJsxText" | "createJSDocText" | "createJSDocLink" | "createJSDocLinkPlain" | "createJSDocLinkCode" | "createSourceFile", keyof GeneratedFactory>;
 export type NodeFactory = {
-    [K in Exclude<keyof GeneratedFactory, TextTaking | keyof OptionalTokenFlags>]: K extends `create${string}` | `update${string}` ? AcceptsNames<GeneratedFactory[K]> : GeneratedFactory[K];
+    [K in Exclude<keyof GeneratedFactory, TextTaking | keyof OptionalTokenFlags | keyof ExtraFactoryMethods>]: K extends `create${string}` | `update${string}` ? AcceptsNames<GeneratedFactory[K]> : GeneratedFactory[K];
 } & {
     [K in Exclude<TextTaking, keyof OptionalTokenFlags>]: GeneratedFactory[K];
-} & OptionalTokenFlags;
+} & OptionalTokenFlags & ExtraFactoryMethods;
 /** The factory a transform hands to its visitor. */
 export declare const factory: NodeFactory;
 import type { CompilerOptions as TsgoCompilerOptions } from "./tsgo/dist/api/compilerOptions.generated";

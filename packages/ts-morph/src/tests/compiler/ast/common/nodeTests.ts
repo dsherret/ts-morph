@@ -21,6 +21,7 @@ import {
   JsxSelfClosingElement,
   Node,
   NodeParentType,
+  NodeTransformerFactory,
   NumericLiteral,
   PropertyAccessExpression,
   PropertySignature,
@@ -5026,6 +5027,934 @@ class MyClass {
           expect(collapsedUnion!.wasForgotten()).to.be.true;
         },
       );
+    });
+
+    it("should expose the compiler TransformationContext on TransformTraversalControl", () => {
+      assert<IsExact<TransformTraversalControl["context"], ts.TransformationContext>>(true);
+
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        compilerOptions: {
+          target: ts.ScriptTarget.ES2020,
+          strict: true,
+        },
+      });
+      const sourceFile = project.createSourceFile("test.ts", "const x = 1;\n");
+
+      let sawMatchingFactory = false;
+      let capturedOptions: ts.CompilerOptions | undefined;
+      sourceFile.transform(traversal => {
+        if (ts.isSourceFile(traversal.currentNode)) {
+          sawMatchingFactory = traversal.context.factory === traversal.factory;
+          capturedOptions = traversal.context.getCompilerOptions();
+        }
+        return traversal.visitChildren();
+      });
+
+      expect(sawMatchingFactory).to.be.true;
+      expect(capturedOptions?.target).to.equal(ts.ScriptTarget.ES2020);
+      expect(capturedOptions?.strict).to.be.true;
+    });
+
+    it("should support running a ts.TransformerFactory and lexical hoisting via traversal.context", () => {
+      const hoistTransformer: ts.TransformerFactory<ts.SourceFile> = context => {
+        return sf => {
+          context.startLexicalEnvironment();
+          const visitor: ts.Visitor = node => {
+            if (ts.isIdentifier(node) && node.text === "temp") {
+              const hoisted = context.factory.createUniqueName("hoisted");
+              context.hoistVariableDeclaration(hoisted);
+              return hoisted;
+            }
+            return ts.visitEachChild(node, visitor, context);
+          };
+          const visited = ts.visitEachChild(sf, visitor, context);
+          const hoistedStatements = context.endLexicalEnvironment() ?? [];
+          return context.factory.updateSourceFile(
+            visited,
+            [...hoistedStatements, ...visited.statements],
+          );
+        };
+      };
+
+      const { sourceFile } = getInfoFromText("console.log(temp);\n");
+      sourceFile.transform(traversal => hoistTransformer(traversal.context)(traversal.currentNode as ts.SourceFile));
+
+      expect(sourceFile.getFullText()).to.equal("var hoisted_1;\nconsole.log(hoisted_1);\n");
+    });
+
+    it("should print synthetic comments added to descendants via traversal.context without visitChildren", () => {
+      const commentTransformer: ts.TransformerFactory<ts.VariableStatement> = context => {
+        return stmt => {
+          const visitor: ts.Visitor = node => {
+            if (ts.isIdentifier(node) && node.text === "x")
+              return ts.addSyntheticLeadingComment(node, ts.SyntaxKind.MultiLineCommentTrivia, "tag", false);
+            return ts.visitEachChild(node, visitor, context);
+          };
+          return ts.visitEachChild(stmt, visitor, context);
+        };
+      };
+
+      const { sourceFile } = getInfoFromText("const x = 1;\nconst y = 2;");
+      const firstStmt = sourceFile.getVariableStatementOrThrow("x");
+      firstStmt.transform(traversal => commentTransformer(traversal.context)(traversal.currentNode as ts.VariableStatement));
+
+      expect(sourceFile.getFullText()).to.equal("const /*tag*/ x = 1;\nconst y = 2;");
+      expect(firstStmt.wasForgotten()).to.be.false;
+    });
+
+    it("should apply a type-aware ts.TransformerFactory to a SourceFile without emitting", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        compilerOptions: {
+          target: ts.ScriptTarget.ES2022,
+          strict: true,
+        },
+      });
+      const sourceFile = project.createSourceFile(
+        "dto.ts",
+        `export class UserDto {
+  name!: string;
+  age!: number;
+}
+`,
+      );
+      const originalClass = sourceFile.getClassOrThrow("UserDto");
+      const typeChecker = project.getTypeChecker().compilerObject;
+
+      // mimics custom before transformers (ex. metadata injection) that inspect types via TypeChecker
+      const metadataTransformer: ts.TransformerFactory<ts.SourceFile> = context => {
+        const visitor: ts.Visitor = node => {
+          if (ts.isClassDeclaration(node)) {
+            const entries = node.members
+              .filter(ts.isPropertyDeclaration)
+              .map(prop => {
+                const propName = prop.name.getText();
+                const typeStr = typeChecker.typeToString(typeChecker.getTypeAtLocation(prop));
+                return context.factory.createPropertyAssignment(
+                  undefined,
+                  context.factory.createIdentifier(propName),
+                  undefined,
+                  undefined,
+                  context.factory.createStringLiteral(typeStr),
+                );
+              });
+            const metaMethod = context.factory.createMethodDeclaration(
+              [context.factory.createModifier(ts.SyntaxKind.StaticKeyword)],
+              undefined,
+              "_METADATA",
+              undefined,
+              undefined,
+              [],
+              undefined,
+              context.factory.createBlock(
+                [context.factory.createReturnStatement(context.factory.createObjectLiteralExpression(entries, false))],
+                true,
+              ),
+            );
+            return context.factory.updateClassDeclaration(
+              node,
+              node.modifiers,
+              node.name,
+              node.typeParameters,
+              node.heritageClauses,
+              [...node.members, metaMethod],
+            );
+          }
+          return ts.visitEachChild(node, visitor, context);
+        };
+        return sf => ts.visitEachChild(sf, visitor, context);
+      };
+
+      const fileSystem = project.getFileSystem();
+      const returned = sourceFile.transform([metadataTransformer]);
+
+      expect(returned).to.equal(sourceFile);
+      expect(sourceFile.wasForgotten()).to.be.false;
+      expect(originalClass.wasForgotten()).to.be.true;
+      expect(fileSystem.fileExistsSync("/dto.js")).to.be.false;
+
+      const transformedClass = sourceFile.getClassOrThrow("UserDto");
+      const metaMethod = transformedClass.getStaticMethodOrThrow("_METADATA");
+      expect(metaMethod.getBodyText()).to.equal(`return { name: "string", age: "number" };`);
+    });
+
+    it("should chain multiple transformer factories, CustomTransformerFactory, and customTransformers.before in order", () => {
+      const project = new Project({
+        useInMemoryFileSystem: true,
+        compilerOptions: {
+          target: ts.ScriptTarget.ES2020,
+        },
+      });
+      const sourceFile = project.createSourceFile("test.ts", "const n = 1;\n");
+
+      const incrementNumbers: ts.TransformerFactory<ts.SourceFile> = context => {
+        expect(context.getCompilerOptions().target).to.equal(ts.ScriptTarget.ES2020);
+        const visitor: ts.Visitor = node => {
+          if (ts.isNumericLiteral(node))
+            return context.factory.createNumericLiteral(String(Number(node.text) + 1));
+          return ts.visitEachChild(node, visitor, context);
+        };
+        return sf => ts.visitEachChild(sf, visitor, context);
+      };
+
+      const multiplyByTen: ts.TransformerFactory<ts.Node> = context => {
+        const visitor: ts.Visitor = node => {
+          if (ts.isNumericLiteral(node))
+            return context.factory.createNumericLiteral(String(Number(node.text) * 10));
+          return ts.visitEachChild(node, visitor, context);
+        };
+        return root => ts.visitEachChild(root, visitor, context);
+      };
+
+      class WrapNumericInStringTransformer implements ts.CustomTransformer {
+        readonly #context: ts.TransformationContext;
+        readonly #prefix: string;
+
+        constructor(context: ts.TransformationContext, prefix: string) {
+          this.#context = context;
+          this.#prefix = prefix;
+        }
+
+        transformSourceFile(sf: ts.SourceFile): ts.SourceFile {
+          const visitor: ts.Visitor = node => {
+            if (ts.isNumericLiteral(node))
+              return this.#context.factory.createStringLiteral(this.#prefix + node.text);
+            return ts.visitEachChild(node, visitor, this.#context);
+          };
+          return ts.visitEachChild(sf, visitor, this.#context);
+        }
+      }
+
+      const customFactory: ts.CustomTransformerFactory = context => new WrapNumericInStringTransformer(context, "v:");
+      const customTransformers: ts.CustomTransformers = {
+        before: [incrementNumbers, customFactory],
+      };
+
+      // first run increment (+1 -> 2), then multiply (*10 -> 20), then customFactory ("v:20")
+      sourceFile.transform([incrementNumbers, multiplyByTen, customFactory]);
+      expect(sourceFile.getFullText()).to.equal(`const n = "v:20";\n`);
+
+      // verify customTransformers.before array is directly assignable and works
+      const sf2 = project.createSourceFile("test2.ts", "const n = 5;\n");
+      sf2.transform(customTransformers.before!);
+      expect(sf2.getFullText()).to.equal(`const n = "v:6";\n`);
+    });
+
+    it("should support lexical environment hoisting in transformer factories", () => {
+      const hoistFactory: ts.TransformerFactory<ts.SourceFile> = context => {
+        return sf => {
+          context.startLexicalEnvironment();
+          const visitor: ts.Visitor = node => {
+            if (ts.isIdentifier(node) && node.text === "temp") {
+              const id = context.factory.createUniqueName("tmp");
+              context.hoistVariableDeclaration(id);
+              return id;
+            }
+            return ts.visitEachChild(node, visitor, context);
+          };
+          const visited = ts.visitEachChild(sf, visitor, context);
+          const hoisted = context.endLexicalEnvironment() ?? [];
+          return context.factory.updateSourceFile(
+            visited,
+            [...hoisted, ...visited.statements],
+          );
+        };
+      };
+
+      const { sourceFile } = getInfoFromText("console.log(temp);\n");
+      sourceFile.transform([hoistFactory]);
+
+      expect(sourceFile.getFullText()).to.equal("var tmp_1;\nconsole.log(tmp_1);\n");
+    });
+
+    it("should support onSubstituteNode and onEmitNode transformation hooks", () => {
+      // onSubstituteNode on SourceFile (transformer returns original sourceFile reference)
+      {
+        const { sourceFile } = getInfoFromText("const x = OLD_NAME;\n");
+        const decl = sourceFile.getVariableDeclarationOrThrow("x");
+        const substituteFactory: ts.TransformerFactory<ts.SourceFile> = context => {
+          const prev = context.onSubstituteNode;
+          context.enableSubstitution(ts.SyntaxKind.Identifier);
+          context.onSubstituteNode = (hint, node) => {
+            node = prev(hint, node);
+            if (ts.isIdentifier(node) && node.text === "OLD_NAME")
+              return context.factory.createIdentifier("NEW_NAME");
+            return node;
+          };
+          return sf => sf;
+        };
+
+        sourceFile.transform([substituteFactory]);
+        expect(sourceFile.getFullText()).to.equal("const x = NEW_NAME;\n");
+        expect(sourceFile.wasForgotten()).to.be.false;
+        expect(decl.wasForgotten()).to.be.true;
+      }
+
+      // onSubstituteNode on a non-SourceFile Identifier changing kind and wrapping the original node
+      {
+        const { sourceFile } = getInfoFromText("const x = foo;");
+        const ident = sourceFile.getVariableDeclarationOrThrow("x").getInitializerOrThrow();
+        const wrapFactory: ts.TransformerFactory<ts.Node> = context => {
+          const prev = context.onSubstituteNode;
+          context.enableSubstitution(ts.SyntaxKind.Identifier);
+          context.onSubstituteNode = (hint, node) => {
+            node = prev(hint, node);
+            if (ts.isIdentifier(node) && node.text === "foo") {
+              const inner = context.factory.createIdentifier("foo");
+              ts.setEmitFlags(inner, ts.EmitFlags.NoSubstitution);
+              return context.factory.createCallExpression(context.factory.createIdentifier("wrap"), undefined, undefined, [inner], ts.NodeFlags.None);
+            }
+            return node;
+          };
+          return node => node;
+        };
+
+        const returned = ident.transform([wrapFactory]);
+        expect(sourceFile.getFullText()).to.equal("const x = wrap(foo);");
+        expect(ident.wasForgotten()).to.be.true;
+        expect(returned.getKind()).to.equal(SyntaxKind.CallExpression);
+        expect(returned.getText()).to.equal("wrap(foo)");
+      }
+
+      // onSubstituteNode wrapping the original parse-tree node directly as an argument
+      {
+        const { sourceFile } = getInfoFromText("const x = foo;");
+        const ident = sourceFile.getVariableDeclarationOrThrow("x").getInitializerOrThrow();
+        let substitutedOnce = false;
+        const wrapOriginalFactory: ts.TransformerFactory<ts.Node> = context => {
+          const prev = context.onSubstituteNode;
+          context.enableSubstitution(ts.SyntaxKind.Identifier);
+          context.onSubstituteNode = (hint, node) => {
+            node = prev(hint, node);
+            if (!substitutedOnce && ts.isIdentifier(node) && node.text === "foo") {
+              substitutedOnce = true;
+              return context.factory.createCallExpression(context.factory.createIdentifier("wrap"), undefined, undefined, [node], ts.NodeFlags.None);
+            }
+            return node;
+          };
+          return node => node;
+        };
+
+        const returned = ident.transform([wrapOriginalFactory]);
+        expect(sourceFile.getFullText()).to.equal("const x = wrap(foo);");
+        expect(ident.wasForgotten()).to.be.true;
+        expect(returned.getKind()).to.equal(SyntaxKind.CallExpression);
+      }
+
+      // onSubstituteNode replacing an Identifier with another Identifier preserves wrapper
+      {
+        const { sourceFile } = getInfoFromText("const x = foo;");
+        const ident = sourceFile.getVariableDeclarationOrThrow("x").getInitializerOrThrow();
+        const renameFactory: ts.TransformerFactory<ts.Node> = context => {
+          const prev = context.onSubstituteNode;
+          context.enableSubstitution(ts.SyntaxKind.Identifier);
+          context.onSubstituteNode = (hint, node) => {
+            node = prev(hint, node);
+            if (ts.isIdentifier(node) && node.text === "foo")
+              return context.factory.createIdentifier("bar");
+            return node;
+          };
+          return node => node;
+        };
+
+        const returned = ident.transform([renameFactory]);
+        expect(sourceFile.getFullText()).to.equal("const x = bar;");
+        expect(ident.wasForgotten()).to.be.false;
+        expect(returned).to.equal(ident);
+      }
+
+      // onSubstituteNode that makes no changes does not reformat, modify, or forget wrapped nodes
+      {
+        const originalText = "const s = 'hello';\nfunction foo() {\n  return s;\n}\nfunction empty() {}\n";
+        const { sourceFile } = getInfoFromText(originalText);
+        const decl = sourceFile.getVariableDeclarationOrThrow("s");
+        const fn = sourceFile.getFunctionOrThrow("foo");
+        let modified = false;
+        sourceFile.onModified(() => {
+          modified = true;
+        });
+        const noMatchFactory: ts.TransformerFactory<ts.SourceFile> = context => {
+          const prev = context.onSubstituteNode;
+          context.enableSubstitution(ts.SyntaxKind.Identifier);
+          context.onSubstituteNode = (hint, node) => {
+            node = prev(hint, node);
+            if (ts.isIdentifier(node) && node.text === "DOES_NOT_EXIST")
+              return context.factory.createIdentifier("OTHER");
+            return node;
+          };
+          return sf => sf;
+        };
+
+        sourceFile.transform([noMatchFactory]);
+        expect(sourceFile.getFullText()).to.equal(originalText);
+        expect(decl.wasForgotten()).to.be.false;
+        expect(fn.wasForgotten()).to.be.false;
+        expect(modified).to.be.false;
+      }
+
+      // no-op onEmitNode hook that triggers on matching nodes does not reformat, modify, or forget wrapped nodes
+      {
+        const originalText = "const s = 'hello';\nfunction foo() {\n  return s;\n}\nfunction empty() {}\n";
+        const { sourceFile } = getInfoFromText(originalText);
+        const decl = sourceFile.getVariableDeclarationOrThrow("s");
+        const fn = sourceFile.getFunctionOrThrow("foo");
+        let modified = false;
+        let seenFunctions = 0;
+        sourceFile.onModified(() => {
+          modified = true;
+        });
+        const noopEmitHookFactory: ts.TransformerFactory<ts.SourceFile> = context => {
+          const prev = context.onEmitNode;
+          context.enableEmitNotification(ts.SyntaxKind.FunctionDeclaration);
+          context.onEmitNode = (hint, node, emitCallback) => {
+            if (ts.isFunctionDeclaration(node))
+              seenFunctions++;
+            prev(hint, node, emitCallback);
+          };
+          return sf => sf;
+        };
+
+        sourceFile.transform([noopEmitHookFactory]);
+        expect(seenFunctions).to.equal(2);
+        expect(sourceFile.getFullText()).to.equal(originalText);
+        expect(decl.wasForgotten()).to.be.false;
+        expect(fn.wasForgotten()).to.be.false;
+        expect(modified).to.be.false;
+      }
+
+      // no-op onEmitNode hook on a non-SourceFile node with surrounding comments does not reformat or leak emit annotations
+      {
+        const originalText = "// lead\nfunction foo() {}\n";
+        const { sourceFile } = getInfoFromText(originalText);
+        const fn = sourceFile.getFunctionOrThrow("foo");
+        let modified = false;
+        let triggered = false;
+        sourceFile.onModified(() => {
+          modified = true;
+        });
+        const noopFnEmitHookFactory: ts.TransformerFactory<ts.FunctionDeclaration> = context => {
+          const prev = context.onEmitNode;
+          context.enableEmitNotification(ts.SyntaxKind.FunctionDeclaration);
+          context.onEmitNode = (hint, node, emitCallback) => {
+            triggered = true;
+            prev(hint, node, emitCallback);
+          };
+          return node => node;
+        };
+
+        expect(fn.transform([noopFnEmitHookFactory])).to.equal(fn);
+        expect(triggered).to.be.true;
+        expect(sourceFile.getFullText()).to.equal(originalText);
+        expect(fn.wasForgotten()).to.be.false;
+        expect(modified).to.be.false;
+        expect((sourceFile.compilerNode as any).emitNode).to.be.undefined;
+      }
+
+      // onEmitNode hook adding synthetic leading comment
+      {
+        const { sourceFile } = getInfoFromText("// lead\nfunction foo() {}\n");
+        const fn = sourceFile.getFunctionOrThrow("foo");
+        const emitHookFactory: ts.TransformerFactory<ts.FunctionDeclaration> = context => {
+          const prev = context.onEmitNode;
+          context.enableEmitNotification(ts.SyntaxKind.FunctionDeclaration);
+          context.onEmitNode = (hint, node, emitCallback) => {
+            if (ts.isFunctionDeclaration(node))
+              ts.addSyntheticLeadingComment(node, ts.SyntaxKind.MultiLineCommentTrivia, "emit", false);
+            prev(hint, node, emitCallback);
+          };
+          return node => node;
+        };
+
+        fn.transform([emitHookFactory]);
+        expect(sourceFile.getFullText()).to.equal("// lead\n/*emit*/ function foo() { }\n");
+        expect(fn.wasForgotten()).to.be.false;
+      }
+
+      // onSubstituteNode with ts.setTextRange does not duplicate surrounding comments on non-SourceFile roots
+      {
+        const { sourceFile } = getInfoFromText("// lead\nfunction foo() {} // trail\nconst after = 1;");
+        const fn = sourceFile.getFunctionOrThrow("foo");
+        const substituteWithRangeFactory: ts.TransformerFactory<ts.FunctionDeclaration> = context => {
+          const prev = context.onSubstituteNode;
+          context.enableSubstitution(ts.SyntaxKind.FunctionDeclaration);
+          context.onSubstituteNode = (hint, node) => {
+            node = prev(hint, node);
+            if (ts.isFunctionDeclaration(node) && node.name?.text === "foo") {
+              const updated = context.factory.createFunctionDeclaration(
+                undefined,
+                undefined,
+                "bar",
+                undefined,
+                [],
+                undefined,
+                context.factory.createBlock([]),
+              );
+              return ts.setTextRange(updated, node);
+            }
+            return node;
+          };
+          return node => node;
+        };
+
+        const returned = fn.transform([substituteWithRangeFactory]);
+        expect(sourceFile.getFullText()).to.equal("// lead\nfunction bar() { } // trail\nconst after = 1;");
+        expect(returned).to.equal(fn);
+        expect(fn.wasForgotten()).to.be.false;
+      }
+
+      {
+        const { sourceFile } = getInfoFromText("// lead\n/** Doc */\nfunction foo() {} // trail\nconst after = 1;");
+        const fn = sourceFile.getFunctionOrThrow("foo");
+        const substituteWithRangeFactory: ts.TransformerFactory<ts.FunctionDeclaration> = context => {
+          const prev = context.onSubstituteNode;
+          context.enableSubstitution(ts.SyntaxKind.FunctionDeclaration);
+          context.onSubstituteNode = (hint, node) => {
+            node = prev(hint, node);
+            if (ts.isFunctionDeclaration(node) && node.name?.text === "foo") {
+              const updated = context.factory.createFunctionDeclaration(
+                undefined,
+                undefined,
+                "bar",
+                undefined,
+                [],
+                undefined,
+                context.factory.createBlock([]),
+              );
+              return ts.setTextRange(updated, node);
+            }
+            return node;
+          };
+          return node => node;
+        };
+
+        const returned = fn.transform([substituteWithRangeFactory]);
+        expect(sourceFile.getFullText()).to.equal("// lead\n/** Doc */\nfunction bar() { } // trail\nconst after = 1;");
+        expect(returned).to.equal(fn);
+        expect(fn.wasForgotten()).to.be.false;
+      }
+
+      {
+        const { sourceFile } = getInfoFromText("const x = /* lead */ foo /* trail */;");
+        const ident = sourceFile.getVariableDeclarationOrThrow("x").getInitializerOrThrow();
+        let substitutedOnce = false;
+        const wrapWithRangeFactory: ts.TransformerFactory<ts.Node> = context => {
+          const prev = context.onSubstituteNode;
+          context.enableSubstitution(ts.SyntaxKind.Identifier);
+          context.onSubstituteNode = (hint, node) => {
+            node = prev(hint, node);
+            if (!substitutedOnce && ts.isIdentifier(node) && node.text === "foo") {
+              substitutedOnce = true;
+              const call = context.factory.createCallExpression(context.factory.createIdentifier("wrap"), undefined, undefined, [node], ts.NodeFlags.None);
+              return ts.setTextRange(call, node);
+            }
+            return node;
+          };
+          return node => node;
+        };
+
+        const returned = ident.transform([wrapWithRangeFactory]);
+        expect(sourceFile.getFullText()).to.equal("const x = /* lead */ wrap(foo) /* trail */;");
+        expect(ident.wasForgotten()).to.be.true;
+        expect(returned.getKind()).to.equal(SyntaxKind.CallExpression);
+      }
+    });
+
+    it("should return the transformed AST node rather than newly inserted leading comment nodes", () => {
+      // factory mode: SingleLineCommentTrivia on top-level function
+      {
+        const { sourceFile } = getInfoFromText("// existing\nfunction foo() {}\nconst after = 1;");
+        const fn = sourceFile.getFunctionOrThrow("foo");
+        const addSingleLineComment: ts.TransformerFactory<ts.FunctionDeclaration> = () => node =>
+          ts.addSyntheticLeadingComment(node, ts.SyntaxKind.SingleLineCommentTrivia, " generated", true);
+
+        const returned = fn.transform([addSingleLineComment]);
+        expect(sourceFile.getFullText()).to.equal("// existing\n// generated\nfunction foo() { }\nconst after = 1;");
+        expect(returned.getKind()).to.equal(SyntaxKind.FunctionDeclaration);
+        expect(returned.asKindOrThrow(SyntaxKind.FunctionDeclaration).getName()).to.equal("foo");
+      }
+
+      // factory mode: MultiLineCommentTrivia with hasTrailingNewLine: true
+      {
+        const { sourceFile } = getInfoFromText("function foo() {}\n");
+        const fn = sourceFile.getFunctionOrThrow("foo");
+        const addMultiLineComment: ts.TransformerFactory<ts.FunctionDeclaration> = () => node =>
+          ts.addSyntheticLeadingComment(node, ts.SyntaxKind.MultiLineCommentTrivia, " block ", true);
+
+        const returned = fn.transform([addMultiLineComment]);
+        expect(sourceFile.getFullText()).to.equal("/* block */\nfunction foo() { }\n");
+        expect(returned.getKind()).to.equal(SyntaxKind.FunctionDeclaration);
+        expect(returned.asKindOrThrow(SyntaxKind.FunctionDeclaration).getName()).to.equal("foo");
+      }
+
+      // callback mode: SingleLineCommentTrivia and MultiLineCommentTrivia with hasTrailingNewLine: true
+      {
+        const { sourceFile } = getInfoFromText("class C {\n  foo() {}\n}\n");
+        const method = sourceFile.getClassOrThrow("C").getMethodOrThrow("foo");
+
+        const returned = method.transform(traversal =>
+          ts.addSyntheticLeadingComment(traversal.currentNode, ts.SyntaxKind.SingleLineCommentTrivia, " member", true)
+        );
+        expect(sourceFile.getFullText()).to.equal("class C {\n  // member\nfoo() { }\n}\n");
+        expect(returned.getKind()).to.equal(SyntaxKind.MethodDeclaration);
+        expect(returned.asKindOrThrow(SyntaxKind.MethodDeclaration).getName()).to.equal("foo");
+      }
+
+      {
+        const { sourceFile } = getInfoFromText("function foo() {}\n");
+        const fn = sourceFile.getFunctionOrThrow("foo");
+
+        const returned = fn.transform(traversal => ts.addSyntheticLeadingComment(traversal.currentNode, ts.SyntaxKind.MultiLineCommentTrivia, " block ", true));
+        expect(sourceFile.getFullText()).to.equal("/* block */\nfunction foo() { }\n");
+        expect(returned.getKind()).to.equal(SyntaxKind.FunctionDeclaration);
+      }
+    });
+
+    it("should preserve emit annotations added after visitChildren even when a child was transformed", () => {
+      // direct transform on VariableStatement: child NumericLiteral is transformed and sibling Identifier gets synthetic comment
+      {
+        const { sourceFile } = getInfoFromText("const a = 1;\nconst b = 2;");
+        const firstStmt = sourceFile.getVariableStatementOrThrow("a");
+        const secondStmt = sourceFile.getVariableStatementOrThrow("b");
+
+        firstStmt.transform(traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isNumericLiteral(node) && node.text === "1")
+            return traversal.factory.createNumericLiteral("2");
+          if (ts.isVariableStatement(node)) {
+            const decl = node.declarationList.declarations[0];
+            if (ts.isIdentifier(decl.name) && decl.name.text === "a")
+              ts.addSyntheticLeadingComment(decl.name, ts.SyntaxKind.MultiLineCommentTrivia, "tag", false);
+          }
+          return node;
+        });
+
+        expect(sourceFile.getFullText()).to.equal("const /*tag*/ a = 2;\nconst b = 2;");
+        expect(firstStmt.wasForgotten()).to.be.false;
+        expect(secondStmt.wasForgotten()).to.be.false;
+      }
+
+      // nested statement inside a function preserves surrounding formatting when only the inner statement adds post-visitChildren annotations
+      {
+        const { sourceFile } = getInfoFromText("function f() { const a = 1; const untouched = 'ok'; }\nconst b = 2;");
+        const fn = sourceFile.getFunctionOrThrow("f");
+        const secondStmt = sourceFile.getVariableStatementOrThrow("b");
+
+        fn.transform(traversal => {
+          const node = traversal.visitChildren();
+          if (ts.isNumericLiteral(node) && node.text === "1")
+            return traversal.factory.createNumericLiteral("2");
+          if (ts.isVariableStatement(node)) {
+            const decl = node.declarationList.declarations[0];
+            if (ts.isIdentifier(decl.name) && decl.name.text === "a")
+              ts.addSyntheticLeadingComment(decl.name, ts.SyntaxKind.MultiLineCommentTrivia, "tag", false);
+          }
+          return node;
+        });
+
+        expect(sourceFile.getFullText()).to.equal("function f() { const /*tag*/ a = 2; const untouched = 'ok'; }\nconst b = 2;");
+        expect(fn.wasForgotten()).to.be.false;
+        expect(secondStmt.wasForgotten()).to.be.false;
+      }
+    });
+
+    it("should reject NotEmittedStatement as a non-SourceFile root while supporting it inside SourceFile and allowing OmittedExpression", () => {
+      // non-SourceFile root returning NotEmittedStatement throws without mutating or forgetting
+      {
+        const { sourceFile } = getInfoFromText("const a = 1;\nconst b = 2;");
+        const firstStmt = sourceFile.getVariableStatementOrThrow("a");
+        const secondStmt = sourceFile.getVariableStatementOrThrow("b");
+
+        expect(() => {
+          firstStmt.transform([context => node => context.factory.createNotEmittedStatement(node)]);
+        }).to.throw(errors.InvalidOperationError, "Cannot remove the root node being transformed. Transform an ancestor node instead.");
+
+        expect(sourceFile.getFullText()).to.equal("const a = 1;\nconst b = 2;");
+        expect(firstStmt.wasForgotten()).to.be.false;
+        expect(secondStmt.wasForgotten()).to.be.false;
+      }
+
+      // non-SourceFile root substituted with NotEmittedStatement via onSubstituteNode throws without mutating or forgetting
+      {
+        const { sourceFile } = getInfoFromText("const a = 1;\nconst b = 2;");
+        const firstStmt = sourceFile.getVariableStatementOrThrow("a");
+        const subNotEmitted: ts.TransformerFactory<ts.VariableStatement> = context => {
+          const prev = context.onSubstituteNode;
+          context.enableSubstitution(ts.SyntaxKind.VariableStatement);
+          context.onSubstituteNode = (hint, node) => {
+            node = prev(hint, node);
+            if (ts.isVariableStatement(node))
+              return context.factory.createNotEmittedStatement(node);
+            return node;
+          };
+          return node => node;
+        };
+
+        expect(() => {
+          firstStmt.transform([subNotEmitted]);
+        }).to.throw(errors.InvalidOperationError, "Cannot remove the root node being transformed. Transform an ancestor node instead.");
+
+        expect(sourceFile.getFullText()).to.equal("const a = 1;\nconst b = 2;");
+        expect(firstStmt.wasForgotten()).to.be.false;
+      }
+
+      // SourceFile factory returning NotEmittedStatement for a statement omits it cleanly
+      {
+        const { sourceFile } = getInfoFromText("const a = 1;\ndebugger;\nconst b = 2;\n");
+        const omitDebugger: ts.TransformerFactory<ts.SourceFile> = context => {
+          const visitor: ts.Visitor = node => {
+            if (ts.isDebuggerStatement(node))
+              return context.factory.createNotEmittedStatement(node);
+            return ts.visitEachChild(node, visitor, context);
+          };
+          return sf => ts.visitEachChild(sf, visitor, context);
+        };
+
+        sourceFile.transform([omitDebugger]);
+        expect(sourceFile.getFullText()).to.equal("const a = 1;\nconst b = 2;\n");
+      }
+
+      // OmittedExpression on a non-SourceFile array element remains allowed
+      {
+        const { sourceFile } = getInfoFromText("const arr = [1, 2];");
+        const firstElem = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.NumericLiteral);
+        const returned = firstElem.transform([context => () => context.factory.createOmittedExpression()]);
+
+        expect(sourceFile.getFullText()).to.equal("const arr = [, 2];");
+        expect(firstElem.wasForgotten()).to.be.true;
+        expect(returned.getKind()).to.equal(SyntaxKind.OmittedExpression);
+      }
+    });
+
+    it("should transform descendant nodes with transformer factories and preserve surrounding comments", () => {
+      // updating same kind keeps wrapper and preserves outer comments + jsdoc
+      {
+        const { sourceFile } = getInfoFromText("// lead\n/** Doc */\nexport class C { a = 1; } // trail\nclass Other {}");
+        const classDec = sourceFile.getClassOrThrow("C");
+        const otherClass = sourceFile.getClassOrThrow("Other");
+
+        const renameClassFactory: ts.TransformerFactory<ts.ClassDeclaration> = context => {
+          return node =>
+            context.factory.updateClassDeclaration(
+              node,
+              undefined,
+              context.factory.createIdentifier("Renamed"),
+              node.typeParameters,
+              node.heritageClauses,
+              node.members,
+            );
+        };
+
+        const returned = classDec.transform([renameClassFactory]);
+        expect(sourceFile.getFullText()).to.equal("// lead\n/** Doc */\nclass Renamed {\n    a = 1;\n} // trail\nclass Other {}");
+        expect(returned).to.equal(classDec);
+        expect(classDec.wasForgotten()).to.be.false;
+        expect(otherClass.wasForgotten()).to.be.false;
+      }
+
+      // replacing with a different kind forgets the original node and returns the new node
+      {
+        const { sourceFile } = getInfoFromText("class C {} class B {}");
+        const classDec = sourceFile.getClassOrThrow("C");
+        const otherClass = sourceFile.getClassOrThrow("B");
+
+        const toInterfaceFactory: ts.TransformerFactory<ts.Node> = context => {
+          return node => {
+            if (ts.isClassDeclaration(node))
+              return context.factory.createInterfaceDeclaration(undefined, "A", undefined, undefined, []);
+            return node;
+          };
+        };
+
+        const returned = classDec.transform([toInterfaceFactory]);
+        expect(sourceFile.getFullText()).to.equal("interface A {\n} class B {}");
+        expect(classDec.wasForgotten()).to.be.true;
+        expect(otherClass.wasForgotten()).to.be.false;
+        expect(returned.getKind()).to.equal(SyntaxKind.InterfaceDeclaration);
+      }
+
+      // synthetic-comment-only transformer on SourceFile and descendant node
+      {
+        const { sourceFile } = getInfoFromText("const a = 1;\nconst b = 2;");
+        const firstStmt = sourceFile.getVariableStatementOrThrow("a");
+        const secondStmt = sourceFile.getVariableStatementOrThrow("b");
+        const commentFactory: ts.TransformerFactory<ts.Node> = context => {
+          const visitor: ts.Visitor = node => {
+            if (ts.isIdentifier(node) && node.text === "a")
+              return ts.addSyntheticLeadingComment(node, ts.SyntaxKind.MultiLineCommentTrivia, "A", false);
+            return ts.visitEachChild(node, visitor, context);
+          };
+          return node => ts.visitEachChild(node, visitor, context);
+        };
+
+        firstStmt.transform([commentFactory]);
+        expect(sourceFile.getFullText()).to.equal("const /*A*/ a = 1;\nconst b = 2;");
+        expect(firstStmt.wasForgotten()).to.be.false;
+        expect(secondStmt.wasForgotten()).to.be.false;
+      }
+
+      // tsx and declaration files
+      {
+        const { sourceFile } = getInfoFromText("const el = <div>1</div>;\n", { isJsx: true });
+        const jsxFactory: ts.TransformerFactory<ts.SourceFile> = context => {
+          const visitor: ts.Visitor = node => {
+            if (ts.isJsxText(node) && node.text === "1")
+              return context.factory.createJsxText("2", false);
+            return ts.visitEachChild(node, visitor, context);
+          };
+          return sf => ts.visitEachChild(sf, visitor, context);
+        };
+        sourceFile.transform([jsxFactory]);
+        expect(sourceFile.getFullText()).to.equal("const el = <div>2</div>;\n");
+      }
+
+      {
+        const project = new Project({ useInMemoryFileSystem: true });
+        const dtsFile = project.createSourceFile("types.d.ts", "export declare const x: number;\n");
+        const dtsFactory: ts.TransformerFactory<ts.SourceFile> = context => {
+          const visitor: ts.Visitor = node => {
+            if (node.kind === ts.SyntaxKind.NumberKeyword)
+              return context.factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword);
+            return ts.visitEachChild(node, visitor, context);
+          };
+          return sf => ts.visitEachChild(sf, visitor, context);
+        };
+        dtsFile.transform([dtsFactory]);
+        expect(dtsFile.getFullText()).to.equal("export declare const x: string;\n");
+      }
+    });
+
+    it("should no-op without modifying or forgetting nodes for empty or identity transformer factory arrays", () => {
+      const { sourceFile } = getInfoFromText("const a = 1;\n  const b = 2;");
+      const firstStmt = sourceFile.getVariableStatementOrThrow("a");
+      let modifiedCount = 0;
+      sourceFile.onModified(() => {
+        modifiedCount++;
+      });
+
+      expect(sourceFile.transform([])).to.equal(sourceFile);
+      expect(firstStmt.transform([])).to.equal(firstStmt);
+      expect(sourceFile.transform([() => sf => sf])).to.equal(sourceFile);
+      expect(firstStmt.transform([() => stmt => stmt])).to.equal(firstStmt);
+
+      expect(sourceFile.getFullText()).to.equal("const a = 1;\n  const b = 2;");
+      expect(firstStmt.wasForgotten()).to.be.false;
+      expect(modifiedCount).to.equal(0);
+    });
+
+    it("should validate transformer factories and clean up emit annotations when a transformer throws", () => {
+      const { sourceFile } = getInfoFromText("const a = 1;\nconst b = 2;");
+      const firstStmt = sourceFile.getVariableStatementOrThrow("a");
+
+      expect(() => {
+        sourceFile.transform([undefined as any]);
+      }).to.throw(errors.InvalidOperationError, "Expected each transformer factory to be a function.");
+
+      expect(() => {
+        sourceFile.transform([() => undefined as any]);
+      }).to.throw(errors.InvalidOperationError, "Expected the transformer factory to return a transformer function or CustomTransformer.");
+
+      expect(() => {
+        sourceFile.transform([() => ({} as any)]);
+      }).to.throw(errors.InvalidOperationError, "Expected the transformer factory to return a transformer function or CustomTransformer.");
+
+      expect(() => {
+        sourceFile.transform([() => () => undefined as any]);
+      }).to.throw(errors.InvalidOperationError, "Expected the transformer to return a node.");
+
+      expect(() => {
+        sourceFile.transform([() => () => [] as any]);
+      }).to.throw(errors.InvalidOperationError, "Expected the transformer to return a node.");
+
+      expect(() => {
+        sourceFile.transform([() => () => "not a node" as any]);
+      }).to.throw(errors.InvalidOperationError, "Expected the transformer to return a node.");
+
+      expect(() => {
+        sourceFile.transform([() => () => ({} as any)]);
+      }).to.throw(errors.InvalidOperationError, "Expected the transformer to return a node.");
+
+      expect(() => {
+        const badCustomFactory: ts.CustomTransformerFactory = () => ({
+          transformSourceFile: () => 42 as any,
+          transformBundle: bundle => bundle,
+        });
+        sourceFile.transform([badCustomFactory]);
+      }).to.throw(errors.InvalidOperationError, "Expected the transformer to return a node.");
+
+      expect(() => {
+        const customFactory: ts.CustomTransformerFactory = () => ({
+          transformSourceFile: sf => sf,
+          transformBundle: bundle => bundle,
+        });
+        firstStmt.transform([customFactory as any]);
+      }).to.throw(errors.InvalidOperationError, "Cannot apply a CustomTransformerFactory to a non-SourceFile node.");
+
+      // partial emit annotations from an earlier transformer are disposed when a later transformer throws
+      const addCommentFactory: ts.TransformerFactory<ts.SourceFile> = context => {
+        const visitor: ts.Visitor = node => {
+          if (ts.isIdentifier(node) && node.text === "a")
+            return ts.addSyntheticLeadingComment(node, ts.SyntaxKind.MultiLineCommentTrivia, "leaked", false);
+          return ts.visitEachChild(node, visitor, context);
+        };
+        return sf => ts.visitEachChild(sf, visitor, context);
+      };
+      const throwingFactory: ts.TransformerFactory<ts.SourceFile> = () => () => {
+        throw new Error("boom");
+      };
+
+      expect(() => {
+        sourceFile.transform([addCommentFactory, throwingFactory]);
+      }).to.throw("boom");
+
+      expect(sourceFile.getFullText()).to.equal("const a = 1;\nconst b = 2;");
+      expect(sourceFile.print()).to.not.include("leaked");
+      expect(firstStmt.wasForgotten()).to.be.false;
+
+      // forgotten node throws even with an empty array
+      firstStmt.forget();
+      expect(() => {
+        firstStmt.transform([]);
+      }).to.throw(errors.InvalidOperationError);
+    });
+
+    it("should preserve Node covariance and type-check NodeTransformerFactory accurately", () => {
+      // covariance: SourceFile and ClassDeclaration remain assignable to Node and Statement
+      assert<SourceFile extends Node ? true : false>(true);
+      assert<ClassDeclaration extends Node ? true : false>(true);
+      assert<ClassDeclaration extends Statement ? true : false>(true);
+
+      // SourceFile accepts TransformerFactory<SourceFile>, TransformerFactory<Node>, CustomTransformerFactory, and customTransformers.before
+      assert<ts.TransformerFactory<ts.SourceFile> extends NodeTransformerFactory<ts.SourceFile> ? true : false>(true);
+      assert<ts.TransformerFactory<ts.Node> extends NodeTransformerFactory<ts.SourceFile> ? true : false>(true);
+      assert<ts.CustomTransformerFactory extends NodeTransformerFactory<ts.SourceFile> ? true : false>(true);
+      assert<NonNullable<ts.CustomTransformers["before"]>[number] extends NodeTransformerFactory<ts.SourceFile> ? true : false>(true);
+      assert<ts.TransformerFactory<ts.ClassDeclaration> extends NodeTransformerFactory<ts.SourceFile> ? true : false>(false);
+
+      // ClassDeclaration accepts ClassDeclaration, Statement, and Node transformers, but not SourceFile or CustomTransformerFactory
+      assert<ts.TransformerFactory<ts.ClassDeclaration> extends NodeTransformerFactory<ts.ClassDeclaration> ? true : false>(true);
+      assert<ts.TransformerFactory<ts.Statement> extends NodeTransformerFactory<ts.ClassDeclaration> ? true : false>(true);
+      assert<ts.TransformerFactory<ts.Node> extends NodeTransformerFactory<ts.ClassDeclaration> ? true : false>(true);
+      assert<ts.TransformerFactory<ts.SourceFile> extends NodeTransformerFactory<ts.ClassDeclaration> ? true : false>(false);
+      assert<ts.CustomTransformerFactory extends NodeTransformerFactory<ts.ClassDeclaration> ? true : false>(false);
+
+      // inline contextual typing on SourceFile and ClassDeclaration
+      const { sourceFile } = getInfoFromText("class C {}");
+      const classDec = sourceFile.getClassOrThrow("C");
+      sourceFile.transform([
+        context => sf => {
+          assert<IsExact<typeof context, ts.TransformationContext>>(true);
+          assert<IsExact<typeof sf, ts.SourceFile>>(true);
+          return sf;
+        },
+      ]);
+      classDec.transform([
+        context => cls => {
+          assert<IsExact<typeof context, ts.TransformationContext>>(true);
+          assert<IsExact<typeof cls, ts.ClassDeclaration>>(true);
+          return cls;
+        },
+      ]);
     });
   });
 

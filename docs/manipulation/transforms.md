@@ -143,3 +143,86 @@ sourceFile.transform(traversal => {
 // foo();
 console.log(sourceFile.getFullText());
 ```
+
+### Using TypeScript transformer factories
+
+Pass an array of standard TypeScript `ts.TransformerFactory` (or `ts.CustomTransformerFactory` on a `SourceFile`) functions to `transform(...)` to apply compiler transformers directly to the AST without emitting:
+
+```ts
+import { Project, ts } from "ts-morph";
+
+const project = new Project();
+const sourceFile = project.createSourceFile("Example.ts", "const x = 1;\n");
+
+const incrementNumbers: ts.TransformerFactory<ts.SourceFile> = context => sourceFile => {
+  const visitor: ts.Visitor = node => {
+    if (ts.isNumericLiteral(node))
+      return context.factory.createNumericLiteral((parseInt(node.text, 10) + 1).toString());
+    return ts.visitEachChild(node, visitor, context);
+  };
+  return ts.visitEachChild(sourceFile, visitor, context);
+};
+
+// multiple transformer factories (for example, `customTransformers.before`) can be chained in order
+sourceFile.transform([incrementNumbers]);
+
+// outputs: const x = 2;
+console.log(sourceFile.getFullText());
+```
+
+For type-aware compiler plugins, pass `project.getTypeChecker().compilerObject` when creating the transformer factory:
+
+```ts
+import { Project, ts } from "ts-morph";
+
+const project = new Project();
+const sourceFile = project.createSourceFile("Example.ts", "export class Dto { name!: string; }\n");
+const typeChecker = project.getTypeChecker().compilerObject;
+
+// pass the type checker to your transformer factory (ex. a `customTransformers.before` plugin)
+const myPluginTransformer: ts.TransformerFactory<ts.SourceFile> = context => sf => {
+  const visitor: ts.Visitor = node => {
+    if (ts.isPropertyDeclaration(node)) {
+      const typeName = typeChecker.typeToString(typeChecker.getTypeAtLocation(node));
+      return ts.addSyntheticLeadingComment(node, ts.SyntaxKind.MultiLineCommentTrivia, ` ${typeName} `, false);
+    }
+    return ts.visitEachChild(node, visitor, context);
+  };
+  return ts.visitEachChild(sf, visitor, context);
+};
+
+sourceFile.transform([myPluginTransformer]);
+```
+
+### Accessing the transformation context
+
+In the callback form of `transform(...)`, `traversal.context` exposes the underlying `ts.TransformationContext` (for example, to read `traversal.context.getCompilerOptions()`, hoist declarations with `startLexicalEnvironment()` / `hoistVariableDeclaration()` / `endLexicalEnvironment()`, or delegate to helpers expecting a `ts.TransformationContext`):
+
+```ts
+import { Project, ts } from "ts-morph";
+
+const project = new Project({ compilerOptions: { target: ts.ScriptTarget.ES2020 } });
+const sourceFile = project.createSourceFile("Example.ts", "console.log(temp);\n");
+
+sourceFile.transform(traversal => {
+  if (ts.isSourceFile(traversal.currentNode)) {
+    const context = traversal.context;
+    context.startLexicalEnvironment();
+    const visitor: ts.Visitor = node => {
+      if (ts.isIdentifier(node) && node.text === "temp") {
+        const hoisted = context.factory.createUniqueName("hoisted");
+        context.hoistVariableDeclaration(hoisted);
+        return hoisted;
+      }
+      return ts.visitEachChild(node, visitor, context);
+    };
+    const visited = ts.visitEachChild(traversal.currentNode, visitor, context);
+    const hoistedStatements = context.endLexicalEnvironment() ?? [];
+    return context.factory.updateSourceFile(
+      visited,
+      [...hoistedStatements, ...visited.statements],
+    );
+  }
+  return traversal.visitChildren();
+});
+```
