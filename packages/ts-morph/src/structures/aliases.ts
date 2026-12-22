@@ -1,3 +1,4 @@
+import { WriterFunction } from "../types";
 import { BindingElementStructure } from "./binding";
 import {
   ClassDeclarationStructure,
@@ -23,7 +24,7 @@ import {
   MethodSignatureStructure,
   PropertySignatureStructure,
 } from "./interface";
-import { JsxAttributeStructure, JsxElementStructure, JsxSelfClosingElementStructure, JsxSpreadAttributeStructure } from "./jsx";
+import { JsxAttributeStructure, JsxElementStructure, JsxFragmentStructure, JsxSelfClosingElementStructure, JsxSpreadAttributeStructure } from "./jsx";
 import {
   ExportAssignmentStructure,
   ExportDeclarationStructure,
@@ -36,6 +37,7 @@ import {
 } from "./module";
 import { CaseClauseStructure, DefaultClauseStructure, VariableDeclarationStructure, VariableStatementStructure } from "./statement";
 import { TypeAliasDeclarationStructure, TypeParameterDeclarationStructure } from "./type";
+import { OptionalKind } from "./types";
 
 export type StatementStructures =
   | ClassDeclarationStructure
@@ -77,7 +79,19 @@ export type ObjectLiteralExpressionPropertyStructures =
 
 export type CaseOrDefaultClauseStructures = CaseClauseStructure | DefaultClauseStructure;
 
-export type JsxStructures = JsxAttributeStructure | JsxSpreadAttributeStructure | JsxElementStructure | JsxSelfClosingElementStructure;
+export type JsxChildStructure =
+  | string
+  | WriterFunction
+  | OptionalKind<JsxElementStructure>
+  | JsxSelfClosingElementStructure
+  | JsxFragmentStructure;
+
+export type JsxStructures =
+  | JsxAttributeStructure
+  | JsxSpreadAttributeStructure
+  | JsxElementStructure
+  | JsxSelfClosingElementStructure
+  | JsxFragmentStructure;
 
 export type Structures =
   | BindingElementStructure

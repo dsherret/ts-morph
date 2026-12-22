@@ -35,6 +35,7 @@ Common:
 
 - [Expressions](expressions)
 - [Object Literal Expressions](object-literal-expressions)
+- [JSX / TSX](jsx)
 - [Identifiers](identifiers)
 - [Binding Patterns (Destructuring)](binding-patterns)
 - [Ambient](ambient)

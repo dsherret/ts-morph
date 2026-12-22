@@ -193,6 +193,11 @@ export class StructurePrinterFactory {
   }
 
   @Memoize
+  forJsxFragment(): structurePrinters.JsxFragmentStructurePrinter {
+    return new structurePrinters.JsxFragmentStructurePrinter(this);
+  }
+
+  @Memoize
   forJsxNamespacedName(): structurePrinters.JsxNamespacedNameStructurePrinter {
     return new structurePrinters.JsxNamespacedNameStructurePrinter(this);
   }

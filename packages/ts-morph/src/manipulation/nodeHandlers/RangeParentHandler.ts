@@ -111,6 +111,8 @@ export class RangeParentHandler implements NodeHandler {
       // if the new node kinds and the old node kinds are the same, then don't forget the existing nodes
       if (oldNodes.length === newNodes.length && oldNodes.every((node, i) => node.kind === newNodes[i].kind)) {
         for (let i = 0; i < oldNodes.length; i++) {
+          if (this.#tryReplaceNode(oldNodes[i]))
+            continue;
           const node = this.#compilerFactory.getExistingNodeFromCompilerNode(oldNodes[i]);
           if (node != null) {
             node.forgetDescendants();

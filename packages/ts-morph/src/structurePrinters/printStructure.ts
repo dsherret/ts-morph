@@ -212,6 +212,9 @@ function printStructureByKind(writer: CodeBlockWriter, factory: StructurePrinter
     case StructureKind.JsxSelfClosingElement:
       factory.forJsxSelfClosingElement().printText(writer, structure);
       break;
+    case StructureKind.JsxFragment:
+      factory.forJsxFragment().printText(writer, structure);
+      break;
 
     default:
       errors.throwNotImplementedForNeverValueError(structure);
