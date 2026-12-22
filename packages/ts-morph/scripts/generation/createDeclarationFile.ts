@@ -145,14 +145,34 @@ export async function createDeclarationFile() {
   }
 
   function normalizeDisposeSymbolNames() {
+    // expose [Symbol.dispose] conditionally so consumers without esnext.disposable type-check cleanly without triple-slash directives
+    let hasDisposableClass = false;
     for (const statement of statements) {
       if (statement.kind === tsMorph.StructureKind.Class && statement.methods) {
-        for (const method of statement.methods) {
-          // qualify via globalThis because ts-morph.d.ts exports its own `Symbol` class in the same scope
-          if (method.name === "[disposeSymbol]")
-            method.name = "[globalThis.Symbol.dispose]";
+        const disposeIndex = statement.methods.findIndex(m => m.name === "[disposeSymbol]");
+        if (disposeIndex !== -1) {
+          if (statement.extends != null)
+            throw new Error(`Expected disposable class ${statement.name} not to extend another class.`);
+          statement.methods.splice(disposeIndex, 1);
+          statement.extends = "DisposableBase";
+          hasDisposableClass = true;
         }
       }
+    }
+    if (hasDisposableClass) {
+      let insertIndex = 0;
+      while (insertIndex < statements.length && statements[insertIndex].kind === tsMorph.StructureKind.ImportDeclaration)
+        insertIndex++;
+      statements.splice(insertIndex, 0, {
+        kind: tsMorph.StructureKind.VariableStatement,
+        declarationKind: tsMorph.VariableDeclarationKind.Const,
+        hasDeclareKeyword: true,
+        isExported: false,
+        declarations: [{
+          name: "DisposableBase",
+          type: "new () => (SymbolConstructor extends { readonly dispose: infer S extends symbol } ? { [K in S]: () => void } : {})",
+        }],
+      });
     }
   }
 

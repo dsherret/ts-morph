@@ -9,7 +9,7 @@
  * ---------------------------------------------------
  */
 import { getDeclarationProject } from "../common/mod.ts";
-import { printDiagnostics } from "../deps.ts";
+import { folders, path, printDiagnostics, tsMorph } from "../deps.ts";
 
 const project = getDeclarationProject();
 
@@ -21,5 +21,24 @@ const diagnostics = project.getPreEmitDiagnostics();
 if (diagnostics.length > 0) {
   printDiagnostics(diagnostics);
   console.error("There were declaration file issues!");
+  Deno.exit(1);
+}
+
+// verify declaration files also compile cleanly without esnext.disposable or ambient @types packages
+const strictNoDisposableProject = new tsMorph.Project({
+  compilerOptions: {
+    target: tsMorph.ts.ScriptTarget.ES2022,
+    lib: ["lib.es2022.d.ts"],
+    moduleResolution: tsMorph.ts.ModuleResolutionKind.Bundler,
+    strict: true,
+    types: [],
+  },
+});
+strictNoDisposableProject.addSourceFilesAtPaths(path.join(folders.tsMorph, "lib/**/*.d.ts"));
+const noDisposableDiagnostics = strictNoDisposableProject.getPreEmitDiagnostics();
+
+if (noDisposableDiagnostics.length > 0) {
+  printDiagnostics(noDisposableDiagnostics);
+  console.error("There were declaration file issues without esnext.disposable!");
   Deno.exit(1);
 }
