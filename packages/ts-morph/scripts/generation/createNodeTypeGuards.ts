@@ -105,13 +105,25 @@ export function createNodeTypeGuards(inspector: TsMorphInspector, tsInspector: T
 
   function getMethodInfos() {
     const methodInfos = new Map<string, MethodInfo>();
+    const wrappedNodes = inspector.getWrappedNodes();
+    const wrappedNodesByName = new Map(wrappedNodes.map(n => [n.getName(), n]));
+    // ts AST interfaces with multiple base classes that JS single inheritance cannot represent directly
+    const additionalBaseNames = new Map<string, ReadonlyArray<string>>([
+      ["ExpressionWithTypeArguments", ["NodeWithTypeArguments"]],
+    ]);
 
-    for (const node of inspector.getWrappedNodes()) {
+    for (const node of wrappedNodes) {
       // todo: what is going on here? Why does this need to be filled
       getMethodInfoForNode(node); // fill this
       const nodeBase = node.getBase();
       if (nodeBase != null)
         fillBase(node, nodeBase);
+      for (const additionalBaseName of additionalBaseNames.get(node.getName()) ?? []) {
+        const additionalBase = wrappedNodesByName.get(additionalBaseName);
+        if (additionalBase == null)
+          throw new Error(`Could not find additional base '${additionalBaseName}' for '${node.getName()}'.`);
+        fillBase(node, additionalBase);
+      }
       fillMixinable(node, node);
     }
 
@@ -135,7 +147,7 @@ export function createNodeTypeGuards(inspector: TsMorphInspector, tsInspector: T
       if (nodeBaseBase != null)
         fillBase(node, nodeBaseBase);
       const methodInfo = getMethodInfoForNode(nodeBase);
-      methodInfo.syntaxKinds.push(...getSyntaxKindsForName(node.getName()));
+      addSyntaxKinds(methodInfo, getSyntaxKindsForName(node.getName()));
       fillMixinable(node, nodeBase);
     }
 
@@ -143,8 +155,15 @@ export function createNodeTypeGuards(inspector: TsMorphInspector, tsInspector: T
       for (const mixin of mixinable.getMixins()) {
         if (!isAllowedName(mixin.getName()))
           continue;
-        getMethodInfoForMixin(mixin).syntaxKinds.push(...getSyntaxKindsForName(node.getName()));
+        addSyntaxKinds(getMethodInfoForMixin(mixin), getSyntaxKindsForName(node.getName()));
         fillMixinable(node, mixin);
+      }
+    }
+
+    function addSyntaxKinds(methodInfo: MethodInfo, syntaxKinds: ReadonlyArray<string>) {
+      for (const syntaxKind of syntaxKinds) {
+        if (!methodInfo.syntaxKinds.includes(syntaxKind))
+          methodInfo.syntaxKinds.push(syntaxKind);
       }
     }
 

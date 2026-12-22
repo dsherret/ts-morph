@@ -235,6 +235,7 @@ export interface KindToExpressionMappings {
   [SyntaxKind.ConditionalExpression]: compiler.ConditionalExpression;
   [SyntaxKind.DeleteExpression]: compiler.DeleteExpression;
   [SyntaxKind.ElementAccessExpression]: compiler.ElementAccessExpression;
+  [SyntaxKind.ExpressionWithTypeArguments]: compiler.ExpressionWithTypeArguments;
   [SyntaxKind.FunctionExpression]: compiler.FunctionExpression;
   [SyntaxKind.Identifier]: compiler.Identifier;
   [SyntaxKind.JsxClosingFragment]: compiler.JsxClosingFragment;

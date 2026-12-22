@@ -2935,6 +2935,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       case SyntaxKind.ConditionalExpression:
       case SyntaxKind.DeleteExpression:
       case SyntaxKind.ElementAccessExpression:
+      case SyntaxKind.ExpressionWithTypeArguments:
       case SyntaxKind.FalseKeyword:
       case SyntaxKind.FunctionExpression:
       case SyntaxKind.Identifier:
@@ -3510,6 +3511,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       case SyntaxKind.CallExpression:
       case SyntaxKind.ClassExpression:
       case SyntaxKind.ElementAccessExpression:
+      case SyntaxKind.ExpressionWithTypeArguments:
       case SyntaxKind.FalseKeyword:
       case SyntaxKind.FunctionExpression:
       case SyntaxKind.Identifier:
@@ -3602,6 +3604,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       case SyntaxKind.BigIntLiteral:
       case SyntaxKind.ClassExpression:
       case SyntaxKind.ElementAccessExpression:
+      case SyntaxKind.ExpressionWithTypeArguments:
       case SyntaxKind.FalseKeyword:
       case SyntaxKind.FunctionExpression:
       case SyntaxKind.Identifier:
@@ -4502,6 +4505,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       case SyntaxKind.ClassExpression:
       case SyntaxKind.DeleteExpression:
       case SyntaxKind.ElementAccessExpression:
+      case SyntaxKind.ExpressionWithTypeArguments:
       case SyntaxKind.FalseKeyword:
       case SyntaxKind.FunctionExpression:
       case SyntaxKind.Identifier:
@@ -4579,6 +4583,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       case SyntaxKind.CallExpression:
       case SyntaxKind.ClassExpression:
       case SyntaxKind.ElementAccessExpression:
+      case SyntaxKind.ExpressionWithTypeArguments:
       case SyntaxKind.FalseKeyword:
       case SyntaxKind.FunctionExpression:
       case SyntaxKind.Identifier:
