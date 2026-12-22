@@ -1,6 +1,9 @@
 import { errors, ts } from "@ts-morph/common";
+import { ModuleUtils } from "../../../utils";
 import { Node } from "../common";
 import { StringLiteral } from "../literal";
+import { ImportSpecifier, SourceFile } from "../module";
+import { Identifier } from "../name";
 import { JSDocTag } from "./JSDocTag";
 
 /**
@@ -22,6 +25,62 @@ export class JSDocImportTag extends JSDocTag<ts.JSDocImportTag> {
   }
 
   /**
+   * Gets the default import or returns undefined if it doesn't exist.
+   */
+  getDefaultImport(): Identifier | undefined {
+    return this.getImportClause()?.getDefaultImport();
+  }
+
+  /**
+   * Gets the default import or throws if it doesn't exist.
+   */
+  getDefaultImportOrThrow(message?: string | (() => string)): Identifier {
+    return errors.throwIfNullOrUndefined(this.getDefaultImport(), message ?? "Expected to find a default import.", this);
+  }
+
+  /**
+   * Gets the namespace import identifier, if it exists.
+   */
+  getNamespaceImport(): Identifier | undefined {
+    return this.getImportClause()?.getNamespaceImport();
+  }
+
+  /**
+   * Gets the namespace import identifier or throws if it doesn't exist.
+   */
+  getNamespaceImportOrThrow(message?: string | (() => string)): Identifier {
+    return errors.throwIfNullOrUndefined(this.getNamespaceImport(), message ?? "Expected to find a namespace import.", this);
+  }
+
+  /**
+   * Gets the named imports.
+   */
+  getNamedImports(): ImportSpecifier[] {
+    return this.getImportClause()?.getNamedImports() ?? [];
+  }
+
+  /**
+   * Sets the module specifier.
+   * @param text - Text to set as the module specifier.
+   */
+  setModuleSpecifier(text: string): this;
+  /**
+   * Sets the module specifier.
+   * @param sourceFile - Source file to set the module specifier from.
+   */
+  setModuleSpecifier(sourceFile: SourceFile): this;
+  /**
+   * Sets the module specifier.
+   * @param textOrSourceFile - Text or source file to set the module specifier from.
+   */
+  setModuleSpecifier(textOrSourceFile: string | SourceFile): this;
+  setModuleSpecifier(textOrSourceFile: string | SourceFile) {
+    const text = typeof textOrSourceFile === "string" ? textOrSourceFile : this._sourceFile.getRelativePathAsModuleSpecifierTo(textOrSourceFile);
+    this.getModuleSpecifier().setLiteralValue(text);
+    return this;
+  }
+
+  /**
    * Gets the module specifier.
    */
   getModuleSpecifier(): StringLiteral {
@@ -36,6 +95,31 @@ export class JSDocImportTag extends JSDocTag<ts.JSDocImportTag> {
    */
   getModuleSpecifierValue() {
     return this.getModuleSpecifier().getLiteralValue();
+  }
+
+  /**
+   * Gets the source file referenced in the module specifier or returns undefined if it can't find it.
+   */
+  getModuleSpecifierSourceFile(): SourceFile | undefined {
+    const moduleSpecifier = this.getModuleSpecifier();
+    const symbol = moduleSpecifier.getSymbol();
+    if (symbol != null)
+      return ModuleUtils.getReferencedSourceFileFromSymbol(symbol);
+    return ModuleUtils.getReferencedSourceFileFromResolvedModule(moduleSpecifier);
+  }
+
+  /**
+   * Gets the source file referenced in the module specifier or throws if it can't find it.
+   */
+  getModuleSpecifierSourceFileOrThrow(message?: string | (() => string)): SourceFile {
+    return errors.throwIfNullOrUndefined(this.getModuleSpecifierSourceFile(), message ?? "A module specifier source file was expected.", this);
+  }
+
+  /**
+   * Gets if the module specifier starts with `./` or `../`.
+   */
+  isModuleSpecifierRelative() {
+    return ModuleUtils.isModuleSpecifierRelative(this.getModuleSpecifierValue());
   }
 
   /**

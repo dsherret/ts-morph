@@ -13,14 +13,28 @@ import {
   ts,
 } from "@ts-morph/common";
 import { expect } from "chai";
+import { assert, Has } from "conditional-type-checks";
 import { readdirSync, readFileSync } from "fs";
 import * as path from "path";
 import { fileURLToPath } from "url";
-import { EmitResult, FileSystemRefreshResult, FormatCodeSettings, QuoteKind, SourceFile, TextChange, VariableDeclarationKind } from "../../../../compiler";
+import {
+  EmitResult,
+  FileSystemRefreshResult,
+  FormatCodeSettings,
+  JSDocImportTag,
+  Node,
+  Program,
+  QuoteKind,
+  SourceFile,
+  TextChange,
+  VariableDeclarationKind,
+} from "../../../../compiler";
+import { ExtendedParser } from "../../../../compiler/ast/utils";
 import { IndentationText, ManipulationSettings } from "../../../../options";
 import { Project } from "../../../../Project";
 import { SourceFileStructure, StructureKind } from "../../../../structures";
 import { MakeRequired } from "../../../../typings";
+import { SourceFileReferencingNodes } from "../../../../utils";
 import { createWrappedNode } from "../../../../utils/compiler/createWrappedNode";
 import { getFileSystemHostWithFiles } from "../../../testHelpers";
 import { fillStructures, getInfoFromText, OptionalKindAndTrivia } from "../../testHelpers";
@@ -156,6 +170,19 @@ describe("SourceFile", () => {
         project._context.inProjectCoordinator.setDirectoryAndFilesAsNotInProjectForTesting(subDir);
         const newFile = subDirFile.copy(sourceFile.getFilePath(), { overwrite: true });
         expect(newFile._isInProject()).to.be.true;
+      });
+
+      it("should update JSDoc @import specifiers when copying a JS file to another directory", () => {
+        const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { allowJs: true }, skipLoadingLibFiles: true });
+        project.createSourceFile("/bar.ts", "export interface Foo {}");
+        const jsFile = project.createSourceFile("/a.js", `/** @import { Foo } from "./bar" */\nconst x = 1;`);
+        const jsOnlyFile = project.createSourceFile("/only.js", `/** @import { Foo } from "./bar" */`);
+
+        const copied = jsFile.copy("/sub/a.js");
+        const copiedOnly = jsOnlyFile.copy("/sub/nested/only.js");
+
+        expect(copied.getFullText()).to.equal(`/** @import { Foo } from "../bar" */\nconst x = 1;`);
+        expect(copiedOnly.getFullText()).to.equal(`/** @import { Foo } from "../../bar" */`);
       });
     });
   });
@@ -2306,6 +2333,84 @@ describe("SourceFile", () => {
         expect(esmImporter1.getReferencedSourceFiles()).to.deep.equal([target]);
         expect(esmImporter2.getReferencedSourceFiles()).to.deep.equal([target]);
       });
+
+      it("should update JSDoc @import specifiers when moving the target file or the importing JS file", () => {
+        const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { allowJs: true }, skipLoadingLibFiles: true });
+        const bar = project.createSourceFile("/bar.ts", "export interface Foo {}");
+        const jsFile = project.createSourceFile("/a.js", `/** @import { Foo } from "./bar" */\nconst x = 1;`);
+        const jsOnlyFile = project.createSourceFile("/only.js", `/** @import { Foo } from "./bar" */`);
+
+        bar.move("/sub/bar.ts");
+        expect(jsFile.getFullText()).to.equal(`/** @import { Foo } from "./sub/bar" */\nconst x = 1;`);
+        expect(jsOnlyFile.getFullText()).to.equal(`/** @import { Foo } from "./sub/bar" */`);
+
+        // consecutive move verifies reference tracking stays synchronized
+        bar.move("/models/baz.ts");
+        expect(jsFile.getFullText()).to.equal(`/** @import { Foo } from "./models/baz" */\nconst x = 1;`);
+        expect(jsOnlyFile.getFullText()).to.equal(`/** @import { Foo } from "./models/baz" */`);
+
+        jsFile.move("/nested/a.js");
+        expect(jsFile.getFullText()).to.equal(`/** @import { Foo } from "../models/baz" */\nconst x = 1;`);
+      });
+
+      it("should update JSDoc @import specifiers across consecutive moves when wrapped without parsed tokens", () => {
+        const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { allowJs: true }, skipLoadingLibFiles: true });
+        const bar = project.createSourceFile("/bar.ts", "export interface Foo {}");
+        const jsFile = project.createSourceFile("/a.js", `/** @import { Foo } from "./bar" */\nconst x = 1;`);
+        const jsOnlyFile = project.createSourceFile("/only.js", `/** @import { Foo } from "./bar" */`);
+
+        const stmt = jsFile.getVariableStatements()[0];
+        const tag = stmt.getJsDocs()[0].getTags()[0] as JSDocImportTag;
+        const onlyTag = jsOnlyFile.getImportStringLiterals()[0].getParentOrThrow() as JSDocImportTag;
+        expect(ExtendedParser.hasParsedTokens(stmt.compilerNode)).to.be.false;
+
+        bar.move("/sub/bar.ts");
+        expect(jsFile.getFullText()).to.equal(`/** @import { Foo } from "./sub/bar" */\nconst x = 1;`);
+        expect(jsOnlyFile.getFullText()).to.equal(`/** @import { Foo } from "./sub/bar" */`);
+        expect(tag.getModuleSpecifierValue()).to.equal("./sub/bar");
+        expect(onlyTag.getModuleSpecifierValue()).to.equal("./sub/bar");
+
+        bar.move("/models/very-long-target-name.ts");
+        expect(jsFile.getFullText()).to.equal(`/** @import { Foo } from "./models/very-long-target-name" */\nconst x = 1;`);
+        expect(jsOnlyFile.getFullText()).to.equal(`/** @import { Foo } from "./models/very-long-target-name" */`);
+        expect(tag.getModuleSpecifierValue()).to.equal("./models/very-long-target-name");
+        expect(onlyTag.getModuleSpecifierValue()).to.equal("./models/very-long-target-name");
+
+        jsFile.move("/nested/a.js");
+        expect(jsFile.getFullText()).to.equal(`/** @import { Foo } from "../models/very-long-target-name" */\nconst x = 1;`);
+        expect(tag.getModuleSpecifierValue()).to.equal("../models/very-long-target-name");
+        expect(jsFile.getReferencedSourceFiles()).to.deep.equal([bar]);
+        expect(bar.getReferencingSourceFiles().map(f => f.getFilePath()).sort()).to.deep.equal(["/nested/a.js", "/only.js"]);
+      });
+
+      it("should update JSDoc @import specifiers with NodeNext extensions and tsconfig paths when moving", () => {
+        const project = new Project({
+          useInMemoryFileSystem: true,
+          compilerOptions: {
+            allowJs: true,
+            module: ModuleKind.NodeNext,
+            moduleResolution: ModuleResolutionKind.NodeNext,
+            paths: {
+              "@models/*": ["./models/*"],
+            },
+          },
+          skipLoadingLibFiles: true,
+        });
+        project.getFileSystem().writeFileSync("/package.json", `{ "type": "module" }`);
+        const relTarget = project.createSourceFile("/bar.ts", "export interface Foo {}");
+        const pathTarget = project.createSourceFile("/models/user.ts", "export interface User {}");
+        const jsFile = project.createSourceFile(
+          "/a.js",
+          `/**\n * @import { Foo } from "./bar.js"\n * @import { User } from "@models/user.js"\n */\nexport const x = 1;`,
+        );
+
+        relTarget.move("/sub/bar.ts");
+        pathTarget.move("/models/core/user.ts");
+
+        expect(jsFile.getFullText()).to.equal(
+          `/**\n * @import { Foo } from "./sub/bar.js"\n * @import { User } from "@models/core/user.js"\n */\nexport const x = 1;`,
+        );
+      });
     });
   });
 
@@ -3644,6 +3749,35 @@ function myFunction(param: MyClass) {
       file1.delete();
       expect(sourceFile.getReferencingNodesInOtherSourceFiles().map(r => r.getText())).to.deep.equal([]);
     });
+
+    it("should get JSDocImportTag nodes referencing this source file without logging warnings", () => {
+      const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { allowJs: true }, skipLoadingLibFiles: true });
+      const warnings: string[] = [];
+      const originalWarn = console.warn;
+      console.warn = (...args: unknown[]) => warnings.push(args.join(" "));
+      project.enableLogging(true);
+      try {
+        const bar = project.createSourceFile("/bar.ts", "export interface Foo {}");
+        const jsFile = project.createSourceFile("/a.js", `/** @import { Foo } from "./bar" */\nconst x = 1;`);
+
+        const referencing = bar.getReferencingNodesInOtherSourceFiles();
+        assert<Has<SourceFileReferencingNodes, JSDocImportTag>>(true);
+        expect(referencing.length).to.equal(1);
+        expect(Node.isJSDocImportTag(referencing[0])).to.be.true;
+        expect(referencing[0]).to.be.instanceOf(JSDocImportTag);
+        expect(referencing[0].getText()).to.equal(`@import { Foo } from "./bar"`);
+        expect(bar.getReferencingLiteralsInOtherSourceFiles().map(l => l.getText())).to.deep.equal([`"./bar"`]);
+        expect(bar.getReferencingSourceFiles()).to.deep.equal([jsFile]);
+        expect(warnings).to.deep.equal([]);
+
+        if (Node.isJSDocImportTag(referencing[0]))
+          referencing[0].remove();
+        expect(bar.getReferencingNodesInOtherSourceFiles()).to.deep.equal([]);
+        expect(bar.getReferencingSourceFiles()).to.deep.equal([]);
+      } finally {
+        console.warn = originalWarn;
+      }
+    });
   });
 
   describe(nameof<SourceFile>("getReferencingLiteralsInOtherSourceFiles"), () => {
@@ -4218,6 +4352,22 @@ function myFunction(param: MyClass) {
       expectResult(main, [fileA]);
       expect(fileA.getReferencingSourceFiles()).to.deep.equal([main]);
     });
+
+    it("should get source files referenced via JSDoc @import tags and resolve newly created targets", () => {
+      const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { allowJs: true }, skipLoadingLibFiles: true });
+      const bar = project.createSourceFile("/bar.ts", "export interface Foo {}");
+      const script = project.createSourceFile("/script.js", `console.log("side effect");`);
+      const jsFile = project.createSourceFile(
+        "/a.js",
+        `/**\n * @import { Foo } from "./bar"\n * @import * as s from "./script"\n * @import { Later } from "./later"\n */\nconst x = 1;`,
+      );
+
+      expectResult(jsFile, [bar, script]);
+
+      const later = project.createSourceFile("/later.ts", "export interface Later {}");
+      expectResult(jsFile, [bar, script, later]);
+      expect(later.getReferencingSourceFiles()).to.deep.equal([jsFile]);
+    });
   });
 
   describe(nameof<SourceFile>("getNodesReferencingOtherSourceFiles"), () => {
@@ -4239,6 +4389,17 @@ function myFunction(param: MyClass) {
       expectResult(file2, [`import {MyInterface} from "./MyInterface";`]);
       expectResult(file3, [`export * from "./MyInterface";`]);
       expectResult(file4, [`import("./MyInterface")`]);
+    });
+
+    it("should include JSDocImportTag nodes referencing other source files", () => {
+      const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { allowJs: true }, skipLoadingLibFiles: true });
+      project.createSourceFile("/bar.ts", "export interface Foo {}");
+      const jsFile = project.createSourceFile("/a.js", `/** @import { Foo } from "./bar" */\nconst x = 1;`);
+
+      const nodes = jsFile.getNodesReferencingOtherSourceFiles();
+      expect(nodes.length).to.equal(1);
+      expect(nodes[0]).to.be.instanceOf(JSDocImportTag);
+      expect(nodes[0].getText()).to.equal(`@import { Foo } from "./bar"`);
     });
   });
 

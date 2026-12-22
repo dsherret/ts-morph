@@ -331,7 +331,7 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
   _updateReferencesForCopyInternal(literalReferences: ReadonlyArray<[StringLiteral, SourceFile]>) {
     // update the nodes in this list to point to the nodes in this copied source file
     for (const reference of literalReferences)
-      reference[0] = this.getChildSyntaxListOrThrow().getDescendantAtStartWithWidth(reference[0].getStart(), reference[0].getWidth())! as StringLiteral;
+      reference[0] = this.getDescendantAtStartWithWidth(reference[0].getStart(), reference[0].getWidth())! as StringLiteral;
     // update the string literals in the copied file
     updateStringLiteralReferences(literalReferences.map(([stringLiteral, sourceFile]) => ({ stringLiteral, sourceFile })));
   }
@@ -799,8 +799,25 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
   getImportStringLiterals() {
     this._ensureBound();
     const literals = ((this.compilerNode as any).imports || []) as ts.StringLiteral[];
-    // exclude import helpers
-    return literals.filter(l => l.pos !== -1).map(l => this._getNodeFromCompilerNode(l));
+    let jsDocImportSpecifiers: Map<string, ts.StringLiteral> | undefined;
+    const result: StringLiteral[] = [];
+    for (const literal of literals) {
+      if (literal.pos === -1)
+        continue;
+      // tsgo surfaces JSDoc @import specifiers in `sourceFile.imports` under synthetic
+      // JSImportDeclaration nodes rather than the JSDocImportTag AST nodes; map them back
+      // to the JSDocImportTag's moduleSpecifier without forcing token parsing on host nodes
+      if (literal.parent?.kind === ts.SyntaxKind.JSImportDeclaration) {
+        jsDocImportSpecifiers ??= collectJSDocImportModuleSpecifiers(this.compilerNode);
+        const realLiteral = jsDocImportSpecifiers.get(`${literal.pos}:${literal.end}`);
+        if (realLiteral != null) {
+          result.push(this._getNodeFromCompilerNode(realLiteral));
+          continue;
+        }
+      }
+      result.push(this._getNodeFromCompilerNode(literal));
+    }
+    return result;
   }
 
   /**
@@ -1531,4 +1548,24 @@ function getReferencingNodeFromStringLiteral(literal: StringLiteral) {
     return grandParent;
   else
     return parent as SourceFileReferencingNodes;
+}
+
+function collectJSDocImportModuleSpecifiers(sourceFile: ts.SourceFile): Map<string, ts.StringLiteral> {
+  const result = new Map<string, ts.StringLiteral>();
+  const visit = (node: ts.Node) => {
+    const jsDocs = (node as ts.Node & { jsDoc?: readonly ts.JSDoc[] }).jsDoc;
+    if (jsDocs != null) {
+      for (const jsDoc of jsDocs) {
+        if (jsDoc.tags == null)
+          continue;
+        for (const tag of jsDoc.tags) {
+          if (ts.isJSDocImportTag(tag) && ts.isStringLiteral(tag.moduleSpecifier))
+            result.set(`${tag.moduleSpecifier.pos}:${tag.moduleSpecifier.end}`, tag.moduleSpecifier);
+        }
+      }
+    }
+    node.forEachChild(visit);
+  };
+  visit(sourceFile);
+  return result;
 }

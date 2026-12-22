@@ -1,5 +1,5 @@
 import { SyntaxKind, ts } from "@ts-morph/common";
-import { removeCommaSeparatedChild } from "../../../manipulation";
+import { removeChildren, removeCommaSeparatedChild } from "../../../manipulation";
 import { ImportSpecifierSpecificStructure, ImportSpecifierStructure, StructureKind } from "../../../structures";
 import { ChildOrderableNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
@@ -24,13 +24,28 @@ export class ImportSpecifier extends ImportSpecifierBase<ts.ImportSpecifier> {
    * Remove the import specifier.
    */
   remove() {
-    const importDeclaration = this.getImportDeclaration();
-    const namedImports = importDeclaration.getNamedImports();
+    const importClause = this.getFirstAncestorByKindOrThrow(SyntaxKind.ImportClause);
+    const namedImports = importClause.getNamedImports();
 
-    if (namedImports.length > 1 || importDeclaration.getNamespaceImport() == null && importDeclaration.getDefaultImport() == null)
+    if (namedImports.length > 1 || importClause.getNamespaceImport() == null && importClause.getDefaultImport() == null) {
       removeCommaSeparatedChild(this);
-    else
-      importDeclaration.removeNamedImports();
+      return;
+    }
+
+    const parent = importClause.getParentOrThrow();
+    if (Node.isImportDeclaration(parent)) {
+      parent.removeNamedImports();
+      return;
+    }
+
+    const defaultImport = importClause.getDefaultImport();
+    const namedImportsNode = importClause.getNamedBindings();
+    if (defaultImport != null && namedImportsNode != null) {
+      const commaToken = defaultImport.getNextSiblingIfKind(SyntaxKind.CommaToken);
+      removeChildren({ children: commaToken != null ? [commaToken, namedImportsNode] : [namedImportsNode] });
+    } else {
+      removeCommaSeparatedChild(this);
+    }
   }
 
   /**

@@ -2,6 +2,7 @@ import { getChildren, SyntaxKind, ts } from "@ts-morph/common";
 import { CommentNodeParser, ContainerNodes } from "./CommentNodeParser";
 
 const forEachChildSaver = new WeakMap<ts.Node, ts.Node[]>();
+const forEachChildWithJsDocSaver = new WeakMap<ts.Node, readonly ts.Node[]>();
 const getChildrenSaver = new WeakMap<ts.Node, readonly ts.Node[]>();
 
 /**
@@ -18,11 +19,40 @@ export class ExtendedParser {
     return getChildrenSaver.has(node) || node.kind == SyntaxKind.SyntaxList;
   }
 
-  static getCompilerChildrenFast(node: ts.Node, sourceFile: ts.SourceFile) {
+  static getCompilerChildrenFast(node: ts.Node, sourceFile: ts.SourceFile): readonly ts.Node[] {
     if (ExtendedParser.hasParsedTokens(node))
       return ExtendedParser.getCompilerChildren(node, sourceFile);
 
-    return ExtendedParser.getCompilerForEachChildren(node, sourceFile);
+    return ExtendedParser.getCompilerForEachChildrenWithJsDoc(node, sourceFile);
+  }
+
+  static getCompilerForEachChildrenWithJsDoc(node: ts.Node, sourceFile: ts.SourceFile): readonly ts.Node[] {
+    const jsDocs = (node as ts.Node & { jsDoc?: ts.NodeArray<ts.JSDoc> }).jsDoc;
+    if (jsDocs == null || jsDocs.length === 0)
+      return ExtendedParser.getCompilerForEachChildren(node, sourceFile);
+
+    if (CommentNodeParser.shouldParseChildren(node)) {
+      let result = forEachChildWithJsDocSaver.get(node);
+      if (result == null) {
+        const forEachChildren = ExtendedParser.getCompilerForEachChildren(node, sourceFile);
+        const combined = new Array<ts.Node>(jsDocs.length + forEachChildren.length);
+        for (let i = 0; i < jsDocs.length; i++)
+          combined[i] = jsDocs[i];
+        for (let i = 0; i < forEachChildren.length; i++)
+          combined[jsDocs.length + i] = forEachChildren[i];
+        forEachChildWithJsDocSaver.set(node, combined);
+        result = combined;
+      }
+      return result;
+    }
+
+    const children: ts.Node[] = [];
+    for (let i = 0; i < jsDocs.length; i++)
+      children.push(jsDocs[i]);
+    node.forEachChild(child => {
+      children.push(child);
+    });
+    return children;
   }
 
   static getCompilerForEachChildren(node: ts.Node, sourceFile: ts.SourceFile) {

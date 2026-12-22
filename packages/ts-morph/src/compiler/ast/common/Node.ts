@@ -2061,11 +2061,11 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   }
 
   /**
-   * Gets children using forEachChildren if it has no parsed tokens, otherwise getChildren.
+   * Gets children using forEachChildren (including JSDoc nodes) if it has no parsed tokens, otherwise getChildren.
    * @internal
    */
   _getCompilerChildrenFast() {
-    return ExtendedParser.hasParsedTokens(this.compilerNode) ? this._getCompilerChildren() : this._getCompilerForEachChildren();
+    return ExtendedParser.getCompilerChildrenFast(this.compilerNode, this._sourceFile.compilerNode);
   }
 
   /**

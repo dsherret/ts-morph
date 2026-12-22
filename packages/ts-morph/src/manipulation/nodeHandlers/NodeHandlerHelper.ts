@@ -61,8 +61,8 @@ export class NodeHandlerHelper {
 
     // great, we don't have to parse the tokens and can instead just use ts.forEachChild (faster)
     return [
-      ExtendedParser.getCompilerForEachChildren(currentCompilerNode, currentSourceFile),
-      ExtendedParser.getCompilerForEachChildren(newNode, newSourceFile),
+      ExtendedParser.getCompilerForEachChildrenWithJsDoc(currentCompilerNode, currentSourceFile),
+      ExtendedParser.getCompilerForEachChildrenWithJsDoc(newNode, newSourceFile),
     ];
   }
 }
