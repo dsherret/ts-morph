@@ -26,6 +26,7 @@ export interface InsertIntoParentTextRangeOptions {
     nodes?: Node[];
   };
   customMappings?: (newParentNode: ts.Node, newSourceFile: ts.SourceFile) => { currentNode: Node; newNode: ts.Node }[];
+  recurseAncestors?: ReadonlySet<ts.Node>;
 }
 
 /**
@@ -48,6 +49,7 @@ export function insertIntoParentTextRange(opts: InsertIntoParentTextRangeOptions
       replacingLength: opts.replacing?.textLength,
       replacingNodes: opts.replacing?.nodes,
       customMappings: opts.customMappings,
+      recurseAncestors: opts.recurseAncestors,
     }),
   );
 }

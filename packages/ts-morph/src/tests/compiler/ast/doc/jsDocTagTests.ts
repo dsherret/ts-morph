@@ -1,6 +1,7 @@
-import { nameof } from "@ts-morph/common";
+import { nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
-import { JSDocTag, Node } from "../../../../compiler";
+import { assert, IsExact } from "conditional-type-checks";
+import { JSDocLink, JSDocLinkCode, JSDocLinkPlain, JSDocParameterTag, JSDocPropertyTag, JSDocReturnTag, JSDocTag, JSDocText, Node } from "../../../../compiler";
 import { JSDocTagStructure } from "../../../../structures";
 import { MakeRequired } from "../../../../typings";
 import { fillStructures, getInfoFromText, OptionalKindAndTrivia } from "../../testHelpers";
@@ -53,6 +54,56 @@ describe("JSDocTag", () => {
 
     it("should return undefined when not exists", () => {
       doTest("/** @param */\nfunction test() {}", undefined);
+    });
+
+    it("should return an array of JSDoc comment nodes without undefined when inline links exist", () => {
+      const { descendant } = getInfo("/** @param t - See {@link Foo}, {@linkcode Bar}, and {@linkplain Baz}. */\nfunction test(t: unknown) {}");
+      const comment = descendant.getComment();
+      assert<IsExact<typeof comment, string | (JSDocText | JSDocLink | JSDocLinkCode | JSDocLinkPlain)[] | undefined>>(true);
+      expect(Array.isArray(comment)).to.be.true;
+      const nodes = comment as (JSDocText | JSDocLink | JSDocLinkCode | JSDocLinkPlain)[];
+      expect(nodes.map(n => n.getKindName())).to.deep.equal([
+        "JSDocText",
+        "JSDocLink",
+        "JSDocText",
+        "JSDocLinkCode",
+        "JSDocText",
+        "JSDocLinkPlain",
+        "JSDocText",
+      ]);
+    });
+  });
+
+  describe(nameof<JSDocTag>("getCommentText"), () => {
+    it("should get the tag comment text for plain, inline-link, and missing comments", () => {
+      const { sourceFile } = getInfoFromText(
+        "/**\n * @param a - Plain\n * @param b - See {@link Foo}\n * @param c\n */\nfunction test(a: unknown, b: unknown, c: unknown) {}",
+      );
+      const tags = sourceFile.getFunctions()[0].getJsDocs()[0].getTags();
+      expect(tags[0].getCommentText()).to.equal("- Plain");
+      expect(tags[1].getCommentText()).to.equal("- See {@link Foo}");
+      expect(tags[2].getCommentText()).to.be.undefined;
+    });
+
+    it("should get the comment text for tags nested inside JSDocTypeLiteral", () => {
+      const { sourceFile } = getInfoFromText(
+        "/**\n * @typedef {Object} Foo\n * @property {string} a - Prop A\n * @property {number} b - See {@link Foo}\n * @property {boolean} c\n */\nlet x;",
+      );
+      const typeLiteral = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JSDocTypeLiteral);
+      expect(typeLiteral.getPropertyTagOrThrow("a").getCommentText()).to.equal("- Prop A");
+      expect(typeLiteral.getPropertyTagOrThrow("b").getCommentText()).to.equal("- See {@link Foo}");
+      expect(typeLiteral.getPropertyTagOrThrow("c").getCommentText()).to.be.undefined;
+    });
+
+    it("should get the comment text for tags nested inside JSDocSignature", () => {
+      const { sourceFile } = getInfoFromText(
+        "/**\n * @callback MyCallback\n * @param {string} a - First param\n * @param {number} b - See {@link MyCallback}\n * @returns {boolean} Return desc\n */\nlet x;",
+      );
+      const signature = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JSDocSignature);
+      const [a, b] = signature.getParameters();
+      expect(a.getCommentText()).to.equal("- First param");
+      expect(b.getCommentText()).to.equal("- See {@link MyCallback}");
+      expect(signature.getReturnTagOrThrow().getCommentText()).to.equal("Return desc");
     });
   });
 
@@ -161,6 +212,130 @@ describe("JSDocTag", () => {
         "/**\n * @example - String\n */\nfunction test() {}",
       );
     });
+
+    it("should remove @property tags nested inside JSDocTypeLiteral", () => {
+      const { sourceFile } = getInfoFromText(
+        "/**\n * @typedef {Object} Foo\n * @property {string} a - desc a\n * @property {number} b - desc b\n * @returns {Foo}\n */\nlet x;",
+      );
+      const typeLiteral = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JSDocTypeLiteral);
+      const typedefTag = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JSDocTypedefTag);
+      const returnTag = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JSDocReturnTag);
+      const propA = typeLiteral.getPropertyTagOrThrow("a");
+      const propB = typeLiteral.getPropertyTagOrThrow("b");
+
+      propA.remove();
+      expect(propA.wasForgotten()).to.be.true;
+      expect(propB.wasForgotten()).to.be.false;
+      expect(typeLiteral.wasForgotten()).to.be.false;
+      expect(returnTag.wasForgotten()).to.be.false;
+      expect(sourceFile.getFullText()).to.equal(
+        "/**\n * @typedef {Object} Foo\n * @property {number} b - desc b\n * @returns {Foo}\n */\nlet x;",
+      );
+
+      propB.remove();
+      expect(propB.wasForgotten()).to.be.true;
+      expect(typeLiteral.wasForgotten()).to.be.true;
+      expect(typedefTag.wasForgotten()).to.be.false;
+      expect(returnTag.wasForgotten()).to.be.false;
+      expect(sourceFile.getFullText()).to.equal(
+        "/**\n * @typedef {Object} Foo\n * @returns {Foo}\n */\nlet x;",
+      );
+    });
+
+    it("should remove the last @property tag when it is at the end of the JSDoc", () => {
+      const { sourceFile } = getInfoFromText(
+        "/**\n * @typedef {Object} Foo\n * @property {string} a\n * @property {number} b\n */\nlet x;",
+      );
+      const typeLiteral = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JSDocTypeLiteral);
+      typeLiteral.getPropertyTagOrThrow("b").remove();
+      expect(sourceFile.getFullText()).to.equal(
+        "/**\n * @typedef {Object} Foo\n * @property {string} a\n */\nlet x;",
+      );
+      typeLiteral.getPropertyTagOrThrow("a").remove();
+      expect(sourceFile.getFullText()).to.equal(
+        "/**\n * @typedef {Object} Foo\n */\nlet x;",
+      );
+    });
+
+    it("should remove deeply nested @param tags inside JSDocTypeLiteral", () => {
+      const { sourceFile } = getInfoFromText(
+        "/**\n * @param {Object} a\n * @param {Object} a.b\n * @param {string} a.b.x\n * @param {number} a.b.y\n * @param {boolean} a.c\n * @returns {void}\n */\nfunction f(a: unknown) {}",
+      );
+      const findParam = (name: string) => sourceFile.getDescendantsOfKind(SyntaxKind.JSDocParameterTag).find(t => t.getName() === name)!;
+
+      const ax = findParam("a.b.x");
+      const ay = findParam("a.b.y");
+      const ac = findParam("a.c");
+
+      ax.remove();
+      expect(ay.wasForgotten()).to.be.false;
+      expect(ac.wasForgotten()).to.be.false;
+      expect(sourceFile.getFullText()).to.equal(
+        "/**\n * @param {Object} a\n * @param {Object} a.b\n * @param {number} a.b.y\n * @param {boolean} a.c\n * @returns {void}\n */\nfunction f(a: unknown) {}",
+      );
+
+      ay.remove();
+      expect(ac.wasForgotten()).to.be.false;
+      expect(sourceFile.getFullText()).to.equal(
+        "/**\n * @param {Object} a\n * @param {Object} a.b\n * @param {boolean} a.c\n * @returns {void}\n */\nfunction f(a: unknown) {}",
+      );
+    });
+
+    it("should remove @param and @returns tags nested inside JSDocSignature", () => {
+      const { sourceFile } = getInfoFromText(
+        "/**\n * @callback MyCallback\n * @param {string} a - first\n * @param {number} b - second\n * @returns {boolean} result\n * @deprecated\n */\nlet x;",
+      );
+      const signature = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JSDocSignature);
+      const [paramA, paramB] = signature.getParameters();
+      const returnTag = signature.getReturnTagOrThrow();
+      const deprecatedTag = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JSDocDeprecatedTag);
+
+      paramA.remove();
+      expect(paramA.wasForgotten()).to.be.true;
+      expect(paramB.wasForgotten()).to.be.false;
+      expect(returnTag.wasForgotten()).to.be.false;
+      expect(deprecatedTag.wasForgotten()).to.be.false;
+      expect(sourceFile.getFullText()).to.equal(
+        "/**\n * @callback MyCallback\n * @param {number} b - second\n * @returns {boolean} result\n * @deprecated\n */\nlet x;",
+      );
+
+      returnTag.remove();
+      expect(returnTag.wasForgotten()).to.be.true;
+      expect(paramB.wasForgotten()).to.be.false;
+      expect(deprecatedTag.wasForgotten()).to.be.false;
+      expect(sourceFile.getFullText()).to.equal(
+        "/**\n * @callback MyCallback\n * @param {number} b - second\n * @deprecated\n */\nlet x;",
+      );
+
+      paramB.remove();
+      expect(paramB.wasForgotten()).to.be.true;
+      expect(signature.wasForgotten()).to.be.false;
+      expect(deprecatedTag.wasForgotten()).to.be.false;
+      expect(sourceFile.getFullText()).to.equal(
+        "/**\n * @callback MyCallback\n * @deprecated\n */\nlet x;",
+      );
+    });
+
+    it("should remove nested tags when indented and inside JSDocTypeLiteral within JSDocSignature", () => {
+      const { sourceFile } = getInfoFromText(
+        "function outer() {\n    /**\n     * @callback MyCallback\n     * @param {Object} opts\n     * @param {string} opts.name\n     * @returns {void}\n     */\n    let x;\n}",
+      );
+      const typeLiteral = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JSDocTypeLiteral);
+      typeLiteral.getPropertyTagOrThrow("opts.name").remove();
+      expect(sourceFile.getFullText()).to.equal(
+        "function outer() {\n    /**\n     * @callback MyCallback\n     * @param {Object} opts\n     * @returns {void}\n     */\n    let x;\n}",
+      );
+    });
+
+    it("should remove nested tags when parent tag has an inline link comment", () => {
+      const { sourceFile } = getInfoFromText(
+        "/**\n * @typedef {Object} Foo - See {@link Bar}\n * @property {string} a\n */\nlet x;",
+      );
+      sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JSDocPropertyTag).remove();
+      expect(sourceFile.getFullText()).to.equal(
+        "/**\n * @typedef {Object} Foo - See {@link Bar}\n */\nlet x;",
+      );
+    });
   });
 
   describe(nameof<JSDocTag>("set"), () => {
@@ -229,6 +404,114 @@ describe("JSDocTag", () => {
         "/**\n * The script kind.\n *\n @remarks\n * testing this\n *\n * out\n */\nfunction test() {}",
       );
     });
+
+    it("should set text and tagName on @property tags nested inside JSDocTypeLiteral", () => {
+      const { sourceFile } = getInfoFromText(
+        "/**\n * @typedef {Object} Foo\n * @property {string} a - desc a\n * @property {number} b - desc b\n * @returns {Foo}\n */\nlet x;",
+      );
+      const typeLiteral = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JSDocTypeLiteral);
+      const propA = typeLiteral.getPropertyTagOrThrow("a");
+      const propB = typeLiteral.getPropertyTagOrThrow("b");
+      const returnTag = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JSDocReturnTag);
+
+      const updatedA = propA.set({ text: "{boolean} a - updated" });
+      expect(updatedA).to.equal(propA);
+      expect(propA.wasForgotten()).to.be.false;
+      expect(propB.wasForgotten()).to.be.false;
+      expect(typeLiteral.wasForgotten()).to.be.false;
+      expect(sourceFile.getFullText()).to.equal(
+        "/**\n * @typedef {Object} Foo\n * @property {boolean} a - updated\n * @property {number} b - desc b\n * @returns {Foo}\n */\nlet x;",
+      );
+
+      const replacedA = propA.set({ tagName: "other" });
+      expect(propA.wasForgotten()).to.be.true;
+      expect(returnTag.wasForgotten()).to.be.false;
+      expect(Node.isJSDocTag(replacedA)).to.be.true;
+      expect((replacedA as JSDocTag).getTagName()).to.equal("other");
+      expect(sourceFile.getFullText()).to.equal(
+        "/**\n * @typedef {Object} Foo\n * @other {boolean} a - updated\n * @property {number} b - desc b\n * @returns {Foo}\n */\nlet x;",
+      );
+    });
+
+    it("should set multi-line text on an indented nested tag", () => {
+      const { sourceFile } = getInfoFromText(
+        "function outer() {\n    /**\n     * @typedef {Object} Foo\n     * @property {string} a\n     * @property {number} b\n     */\n    let x;\n}",
+      );
+      const typeLiteral = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JSDocTypeLiteral);
+      typeLiteral.getPropertyTagOrThrow("a").set({ text: "{string} a - line 1\nline 2" });
+      expect(sourceFile.getFullText()).to.equal(
+        "function outer() {\n    /**\n     * @typedef {Object} Foo\n     * @property {string} a - line 1\n     * line 2\n     * @property {number} b\n     */\n    let x;\n}",
+      );
+    });
+
+    it("should set text and tagName on tags nested inside JSDocSignature", () => {
+      const { sourceFile } = getInfoFromText(
+        "/**\n * @callback MyCallback\n * @param {string} a - first\n * @returns {boolean} result\n */\nlet x;",
+      );
+      const signature = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JSDocSignature);
+      const paramA = signature.getParameters()[0];
+      const returnTag = signature.getReturnTagOrThrow();
+
+      paramA.set({ text: "{number} a - updated" });
+      expect(paramA.wasForgotten()).to.be.false;
+      expect(returnTag.wasForgotten()).to.be.false;
+      returnTag.set({ text: "{string} new result" });
+      expect(returnTag.wasForgotten()).to.be.false;
+      expect(sourceFile.getFullText()).to.equal(
+        "/**\n * @callback MyCallback\n * @param {number} a - updated\n * @returns {string} new result\n */\nlet x;",
+      );
+
+      const replacedParam = paramA.setTagName("other");
+      expect(paramA.wasForgotten()).to.be.true;
+      expect((replacedParam as JSDocTag).getTagName()).to.equal("other");
+      expect(sourceFile.getFullText()).to.equal(
+        "/**\n * @callback MyCallback\n * @other {number} a - updated\n * @returns {string} new result\n */\nlet x;",
+      );
+    });
+  });
+
+  describe(nameof<JSDocTag>("replaceWithText"), () => {
+    it("should replace text on tags nested inside JSDocTypeLiteral", () => {
+      const { sourceFile } = getInfoFromText(
+        "/**\n * @typedef {Object} Foo\n * @property {string} a\n * @property {number} b\n */\nlet x;",
+      );
+      const typeLiteral = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JSDocTypeLiteral);
+      const propA = typeLiteral.getPropertyTagOrThrow("a");
+      const propB = typeLiteral.getPropertyTagOrThrow("b");
+
+      const sameTag = propA.replaceWithText(writer => writer.write("@property {boolean} a - updated"));
+      expect(sameTag).to.equal(propA);
+      expect(propA.wasForgotten()).to.be.false;
+      expect(propB.wasForgotten()).to.be.false;
+      expect(sourceFile.getFullText()).to.equal(
+        "/**\n * @typedef {Object} Foo\n * @property {boolean} a - updated\n * @property {number} b\n */\nlet x;",
+      );
+
+      const expandedFirst = propA.replaceWithText("@property {string} a\n * @property {boolean} c");
+      expect(propA.wasForgotten()).to.be.true;
+      expect(propB.wasForgotten()).to.be.false;
+      expect(expandedFirst).to.be.instanceOf(JSDocPropertyTag);
+      expect(typeLiteral.getPropertyTagsOrThrow().map(t => t.getName())).to.deep.equal(["a", "c", "b"]);
+    });
+
+    it("should replace text on tags nested inside JSDocSignature", () => {
+      const { sourceFile } = getInfoFromText(
+        "/**\n * @overload\n * @param {string} a\n * @returns {number}\n */\nfunction f(a: unknown) {}",
+      );
+      const signature = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JSDocSignature);
+      const paramA = signature.getParameters()[0];
+      const returnTag = signature.getReturnTagOrThrow();
+
+      const updatedParam = paramA.replaceWithText("@param {boolean} flag");
+      expect(updatedParam).to.equal(paramA);
+      expect(updatedParam).to.be.instanceOf(JSDocParameterTag);
+      const updatedReturn = returnTag.replaceWithText("@returns {string}");
+      expect(updatedReturn).to.equal(returnTag);
+      expect(updatedReturn).to.be.instanceOf(JSDocReturnTag);
+      expect(sourceFile.getFullText()).to.equal(
+        "/**\n * @overload\n * @param {boolean} flag\n * @returns {string}\n */\nfunction f(a: unknown) {}",
+      );
+    });
   });
 
   describe(nameof<JSDocTag>("getStructure"), () => {
@@ -262,6 +545,49 @@ describe("JSDocTag", () => {
     it("should get when it contains a blank line", () => {
       // necessary because of inconsistencies with js doc tag with in the compiler
       doTest("/** @remarks\n * Something\n *\n * Other. */\nfunction test() {}", { tagName: "remarks", text: "\nSomething\n\nOther." });
+    });
+
+    it("should get structures for @property tags nested inside JSDocTypeLiteral", () => {
+      const { sourceFile } = getInfoFromText(
+        "/**\n * @typedef {Object} Foo\n * @property {string} a - line 1\n * line 2\n * @property {number} b - desc b\n * @returns {Foo}\n */\nlet x;",
+      );
+      const typeLiteral = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JSDocTypeLiteral);
+      expect(typeLiteral.getPropertyTagOrThrow("a").getStructure()).to.deep.equal(
+        fillStructures.jsDocTag({ tagName: "property", text: "{string} a - line 1\nline 2" }),
+      );
+      expect(typeLiteral.getPropertyTagOrThrow("b").getStructure()).to.deep.equal(
+        fillStructures.jsDocTag({ tagName: "property", text: "{number} b - desc b" }),
+      );
+    });
+
+    it("should get structures for nested @param tags inside JSDocTypeLiteral", () => {
+      const { sourceFile } = getInfoFromText(
+        "/**\n * @param {Object} a\n * @param {string} a.b - desc b\n * @param {number} a.c - desc c\n * @returns {void}\n */\nfunction f(a: unknown) {}",
+      );
+      const typeLiteral = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JSDocTypeLiteral);
+      expect(typeLiteral.getPropertyTagOrThrow("a.b").getStructure()).to.deep.equal(
+        fillStructures.jsDocTag({ tagName: "param", text: "{string} a.b - desc b" }),
+      );
+      expect(typeLiteral.getPropertyTagOrThrow("a.c").getStructure()).to.deep.equal(
+        fillStructures.jsDocTag({ tagName: "param", text: "{number} a.c - desc c" }),
+      );
+    });
+
+    it("should get structures for @param and @returns tags nested inside JSDocSignature", () => {
+      const { sourceFile } = getInfoFromText(
+        "/**\n * @callback MyCallback\n * @param {string} a - first\n * @param {number} b - second\n * @returns {boolean} result\n * @deprecated\n */\nlet x;",
+      );
+      const signature = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JSDocSignature);
+      const [paramA, paramB] = signature.getParameters();
+      expect(paramA.getStructure()).to.deep.equal(
+        fillStructures.jsDocTag({ tagName: "param", text: "{string} a - first" }),
+      );
+      expect(paramB.getStructure()).to.deep.equal(
+        fillStructures.jsDocTag({ tagName: "param", text: "{number} b - second" }),
+      );
+      expect(signature.getReturnTagOrThrow().getStructure()).to.deep.equal(
+        fillStructures.jsDocTag({ tagName: "returns", text: "{boolean} result" }),
+      );
     });
   });
 });

@@ -15,14 +15,16 @@ import { JSDocText } from "../JSDocText";
  */
 export function getJSDocComment(
   node: { compilerNode: { comment?: string | ts.NodeArray<ts.JSDocComment> } },
-  getNode: (compilerNode: ts.JSDocComment) => Node | undefined,
-): string | (JSDocText | JSDocLink | JSDocLinkCode | JSDocLinkPlain | undefined)[] | undefined {
+  getNode: (compilerNode: ts.JSDocComment) => Node,
+): string | (JSDocText | JSDocLink | JSDocLinkCode | JSDocLinkPlain)[] | undefined {
   const comment = node.compilerNode.comment;
   if (comment == null)
     return undefined;
   if (typeof comment === "string")
     return comment;
+  if (comment.length === 0)
+    return undefined;
   if (comment.every(part => part.kind === SyntaxKind.JSDocText))
     return comment.map(part => (part as ts.JSDocText).text).join("");
-  return comment.map(getNode) as (JSDocText | JSDocLink | JSDocLinkCode | JSDocLinkPlain | undefined)[];
+  return comment.map(getNode) as (JSDocText | JSDocLink | JSDocLinkCode | JSDocLinkPlain)[];
 }

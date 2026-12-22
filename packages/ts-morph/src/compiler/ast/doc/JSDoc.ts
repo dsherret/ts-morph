@@ -3,7 +3,7 @@ import { getNodesToReturn, insertIntoParentTextRange, removeChildren, replaceTex
 import { getPreviousMatchingPos } from "../../../manipulation/textSeek";
 import { JSDocSpecificStructure, JSDocStructure, JSDocTagStructure, OptionalKind, StructureKind } from "../../../structures";
 import { WriterFunction } from "../../../types";
-import { CharCodes, getTextFromStringOrWriter } from "../../../utils";
+import { CharCodes, getNotFoundErrorMessageForNameOrFindFunction, getTextFromStringOrWriter } from "../../../utils";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
@@ -24,6 +24,48 @@ export class JSDoc extends JSDocBase<ts.JSDoc> {
   }
 
   /**
+   * Gets a tag by tag name or returns undefined if it doesn't exist.
+   * @param tagName - Name of the tag (ex. `"param"` for `&#64;param`).
+   */
+  getTag(tagName: string): JSDocTag | undefined;
+  /**
+   * Gets a tag by a find function or returns undefined if it doesn't exist.
+   * @param findFunction - Function to use to find the tag.
+   */
+  getTag(findFunction: (tag: JSDocTag) => boolean): JSDocTag | undefined;
+  /** @internal */
+  getTag(tagNameOrFindFunction: string | ((tag: JSDocTag) => boolean)): JSDocTag | undefined;
+  getTag(tagNameOrFindFunction: string | ((tag: JSDocTag) => boolean)): JSDocTag | undefined {
+    const findFunction = typeof tagNameOrFindFunction === "string"
+      ? (tag: JSDocTag) => tag.getTagName() === tagNameOrFindFunction
+      : tagNameOrFindFunction;
+    return this.getTags().find(findFunction);
+  }
+
+  /**
+   * Gets a tag by tag name or throws if it doesn't exist.
+   * @param tagName - Name of the tag (ex. `"param"` for `&#64;param`).
+   * @param message - Optional error message.
+   */
+  getTagOrThrow(tagName: string, message?: string | (() => string)): JSDocTag;
+  /**
+   * Gets a tag by a find function or throws if it doesn't exist.
+   * @param findFunction - Function to use to find the tag.
+   * @param message - Optional error message.
+   */
+  getTagOrThrow(findFunction: (tag: JSDocTag) => boolean, message?: string | (() => string)): JSDocTag;
+  getTagOrThrow(
+    tagNameOrFindFunction: string | ((tag: JSDocTag) => boolean),
+    message?: string | (() => string),
+  ): JSDocTag {
+    return errors.throwIfNullOrUndefined(
+      this.getTag(tagNameOrFindFunction),
+      message ?? (() => getNotFoundErrorMessageForNameOrFindFunction("JS doc tag", tagNameOrFindFunction)),
+      this,
+    );
+  }
+
+  /**
    * Gets the tags of the JSDoc.
    */
   getTags(): JSDocTag[] {
@@ -39,15 +81,17 @@ export class JSDoc extends JSDocBase<ts.JSDoc> {
 
   /** Gets the comment property. Use `#getCommentText()` to get the text of the JS doc comment if necessary. */
   getComment() {
-    return getJSDocComment(this, n => this._getNodeFromCompilerNodeIfExists(n));
+    return getJSDocComment(this, n => this._getNodeFromCompilerNode(n));
   }
 
   /** Gets the text of the JS doc comment. */
   getCommentText() {
-    if (typeof this.compilerNode.comment === "string")
-      return this.compilerNode.comment;
-    else
-      return ts.getTextOfJSDocComment(this.compilerNode.comment);
+    const comment = this.compilerNode.comment;
+    if (comment == null || (typeof comment !== "string" && comment.length === 0))
+      return undefined;
+    if (typeof comment === "string")
+      return comment;
+    return ts.getTextOfJSDocComment(comment);
   }
 
   /**

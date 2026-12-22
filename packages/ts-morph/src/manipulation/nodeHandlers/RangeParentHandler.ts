@@ -13,6 +13,7 @@ export interface RangeParentHandlerOptions {
   replacingLength?: number;
   replacingNodes?: Node[];
   customMappings?: (newParentNode: ts.Node, newSourceFile: ts.SourceFile) => { currentNode: Node; newNode: ts.Node }[];
+  recurseAncestors?: ReadonlySet<ts.Node>;
 }
 
 /**
@@ -27,6 +28,7 @@ export class RangeParentHandler implements NodeHandler {
   readonly #replacingLength: number | undefined;
   readonly #replacingNodes: Set<ts.Node> | undefined;
   readonly #customMappings?: (newParentNode: ts.Node, newSourceFile: ts.SourceFile) => { currentNode: Node; newNode: ts.Node }[];
+  readonly #recurseAncestors: ReadonlySet<ts.Node> | undefined;
 
   constructor(compilerFactory: CompilerFactory, opts: RangeParentHandlerOptions) {
     this.#straightReplacementNodeHandler = new StraightReplacementNodeHandler(compilerFactory);
@@ -36,21 +38,29 @@ export class RangeParentHandler implements NodeHandler {
     this.#replacingLength = opts.replacingLength;
     this.#replacingNodes = opts.replacingNodes == null ? undefined : new Set(opts.replacingNodes.map(n => n.compilerNode));
     this.#customMappings = opts.customMappings;
+    this.#recurseAncestors = opts.recurseAncestors;
     this.#compilerFactory = compilerFactory;
   }
 
   handleNode(currentNode: Node, newNode: ts.Node, newSourceFile: ts.SourceFile) {
+    this.#handleNode(currentNode, newNode, newSourceFile, true);
+  }
+
+  #handleNode(currentNode: Node, newNode: ts.Node, newSourceFile: ts.SourceFile, isRoot: boolean) {
     // todo: decide whether to use forEachChild or forEachKind here (might be hard with custom mappings)
     const currentSourceFile = currentNode._sourceFile.compilerNode;
     const [currentNodeChildren, newNodeChildren] = this.#helper.getCompilerChildrenAsIterators(currentNode, newNode, newSourceFile);
 
     // handle any custom mappings
-    this.#handleCustomMappings(newNode, newSourceFile);
+    if (isRoot)
+      this.#handleCustomMappings(newNode, newSourceFile);
 
     // straight-replace unaffected leading children strictly before the edited range
     while (
       !currentNodeChildren.done
       && !newNodeChildren.done
+      && currentNodeChildren.peek.kind === newNodeChildren.peek.kind
+      && !this.#recurseAncestors?.has(currentNodeChildren.peek)
       && getRealStart(newNodeChildren.peek, newSourceFile) < this.#start
       && getRealEnd(newNodeChildren.peek, newSourceFile) <= this.#start
       && getRealEnd(currentNodeChildren.peek, currentSourceFile) <= this.#start
@@ -113,6 +123,15 @@ export class RangeParentHandler implements NodeHandler {
         for (let i = 0; i < oldNodes.length; i++) {
           if (this.#tryReplaceNode(oldNodes[i]))
             continue;
+          if (this.#recurseAncestors?.has(oldNodes[i])) {
+            this.#helper.handleForValues(
+              { handleNode: (currentChild, newChild, sf) => this.#handleNode(currentChild, newChild, sf, false) },
+              oldNodes[i],
+              newNodes[i],
+              newSourceFile,
+            );
+            continue;
+          }
           const node = this.#compilerFactory.getExistingNodeFromCompilerNode(oldNodes[i]);
           if (node != null) {
             node.forgetDescendants();
