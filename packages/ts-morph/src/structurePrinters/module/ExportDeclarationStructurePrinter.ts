@@ -1,6 +1,7 @@
 import { errors, StringUtils } from "@ts-morph/common";
 import { CodeBlockWriter } from "../../codeBlockWriter";
 import { ExportDeclarationStructure, OptionalKind } from "../../structures";
+import { WriterUtils } from "../../utils";
 import { NewLineFormattingStructuresPrinter } from "../formatting";
 import { NodePrinter } from "../NodePrinter";
 
@@ -29,8 +30,10 @@ export class ExportDeclarationStructurePrinter extends NodePrinter<OptionalKind<
       this.factory.forNamedImportExportSpecifier().printTextsWithBraces(writer, structure.namedExports);
     } else if (structure.namespaceExport != null) {
       writer.write(" *");
-      if (!StringUtils.isNullOrWhitespace(structure.namespaceExport))
-        writer.write(` as ${structure.namespaceExport}`);
+      if (!StringUtils.isNullOrWhitespace(structure.namespaceExport)) {
+        writer.write(" as ");
+        WriterUtils.writeModuleExportName(writer, structure.namespaceExport);
+      }
     } else if (!hasModuleSpecifier) {
       writer.write(" {")
         .conditionalWrite(this.factory.getFormatCodeSettings().insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces, " ") // compiler does this

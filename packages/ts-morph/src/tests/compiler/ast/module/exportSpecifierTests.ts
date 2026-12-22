@@ -1,7 +1,7 @@
-import { ArrayUtils, nameof, SyntaxKind } from "@ts-morph/common";
+import { ArrayUtils, errors, nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
 import { assert, IsExact } from "conditional-type-checks";
-import { ExportDeclaration, ExportSpecifier, Identifier, StringLiteral } from "../../../../compiler";
+import { ExportDeclaration, ExportSpecifier, Identifier, QuoteKind, StringLiteral } from "../../../../compiler";
 import { Project } from "../../../../Project";
 import { ExportSpecifierStructure, StructureKind } from "../../../../structures";
 import { MakeRequired } from "../../../../typings";
@@ -89,6 +89,68 @@ describe("ExportSpecifier", () => {
       myClassFile.getExportDeclarations()[0].getNamedExports()[0].setName("Identifier");
       expect(myClassFile.getFullText()).to.equal(`class MyClass {\n}\n\nexport { Identifier };\n`);
     });
+
+    it("should allow keywords unquoted and quote invalid names respecting quoteKind", () => {
+      const { firstChild, sourceFile, project } = getInfoFromText<ExportDeclaration>(`export { name as alias } from "./MyClass";`);
+      const spec = firstChild.getNamedExports()[0];
+      spec.setName("default");
+      expect(sourceFile.getFullText()).to.equal(`export { default as alias } from "./MyClass";`);
+      spec.setName("123");
+      expect(sourceFile.getFullText()).to.equal(`export { "123" as alias } from "./MyClass";`);
+      spec.setName(`"a-b"`);
+      expect(sourceFile.getFullText()).to.equal(`export { "a-b" as alias } from "./MyClass";`);
+
+      project.manipulationSettings.set({ quoteKind: QuoteKind.Single });
+      spec.setName("c-d");
+      expect(sourceFile.getFullText()).to.equal(`export { 'c-d' as alias } from "./MyClass";`);
+    });
+  });
+
+  describe(nameof<ExportSpecifier>("getAlias"), () => {
+    function doTest(text: string, expected: string | undefined) {
+      const { firstChild } = getInfoFromText<ExportDeclaration>(text);
+      const namedExport = firstChild.getNamedExports()[0];
+      const alias = namedExport.getAlias();
+      assert<IsExact<typeof alias, string | undefined>>(true);
+      expect(alias).to.equal(expected);
+    }
+
+    it("should be undefined when there is no alias", () => {
+      doTest(`export {name} from "./test";`, undefined);
+    });
+
+    it("should get the alias when it is an identifier", () => {
+      doTest(`export {name as alias} from "./test";`, "alias");
+    });
+
+    it("should get the unquoted literal text when the alias is a string literal", () => {
+      doTest(`export {name as "my-alias"} from "./test";`, "my-alias");
+      doTest(`export {name as 'my-alias'} from "./test";`, "my-alias");
+      doTest(`export {name as ""} from "./test";`, "");
+    });
+  });
+
+  describe(nameof<ExportSpecifier>("getAliasOrThrow"), () => {
+    it("should get the alias when it exists including empty string literal alias", () => {
+      {
+        const { firstChild } = getInfoFromText<ExportDeclaration>(`export {name as "my-alias"} from "./test";`);
+        const alias = firstChild.getNamedExports()[0].getAliasOrThrow();
+        assert<IsExact<typeof alias, string>>(true);
+        expect(alias).to.equal("my-alias");
+      }
+      {
+        const { firstChild } = getInfoFromText<ExportDeclaration>(`export {a as ""} from "./test";`);
+        expect(firstChild.getNamedExports()[0].getAliasOrThrow()).to.equal("");
+      }
+    });
+
+    it("should throw when there is no alias", () => {
+      const { firstChild } = getInfoFromText<ExportDeclaration>(`export {name} from "./test";`);
+      const namedExport = firstChild.getNamedExports()[0];
+      expect(() => namedExport.getAliasOrThrow()).to.throw(errors.InvalidOperationError, "Expected to find an alias.");
+      expect(() => namedExport.getAliasOrThrow("Custom message")).to.throw(errors.InvalidOperationError, "Custom message");
+      expect(() => namedExport.getAliasOrThrow(() => "Lazy message")).to.throw(errors.InvalidOperationError, "Lazy message");
+    });
   });
 
   describe(nameof<ExportSpecifier>("getAliasNode"), () => {
@@ -117,6 +179,23 @@ describe("ExportSpecifier", () => {
       assert<IsExact<typeof aliasNode, Identifier | StringLiteral | undefined>>(true);
       const chained = namedExport.setName("name").setAlias("alias").setIsTypeOnly(false);
       assert<IsExact<typeof chained, ExportSpecifier>>(true);
+    });
+  });
+
+  describe(nameof<ExportSpecifier>("getAliasNodeOrThrow"), () => {
+    it("should get the alias node when it exists", () => {
+      const { firstChild } = getInfoFromText<ExportDeclaration>(`export {name as "my-alias"} from "./test";`);
+      const aliasNode = firstChild.getNamedExports()[0].getAliasNodeOrThrow();
+      assert<IsExact<typeof aliasNode, Identifier | StringLiteral>>(true);
+      expect(aliasNode.getText()).to.equal(`"my-alias"`);
+    });
+
+    it("should throw when there is no alias", () => {
+      const { firstChild } = getInfoFromText<ExportDeclaration>(`export {name} from "./test";`);
+      const namedExport = firstChild.getNamedExports()[0];
+      expect(() => namedExport.getAliasNodeOrThrow()).to.throw(errors.InvalidOperationError, "Expected to find an alias node.");
+      expect(() => namedExport.getAliasNodeOrThrow("Custom message")).to.throw(errors.InvalidOperationError, "Custom message");
+      expect(() => namedExport.getAliasNodeOrThrow(() => "Lazy message")).to.throw(errors.InvalidOperationError, "Lazy message");
     });
   });
 
@@ -187,6 +266,26 @@ describe("ExportSpecifier", () => {
 
     it("should remove existing alias when specifying an empty string and not update the usages", () => {
       doTest("import {name as alias} from './file'; export { alias as name };", "", "import {name as alias} from './file'; export { alias };", "name");
+    });
+
+    it("should quote invalid aliases when adding or updating and respect quoteKind", () => {
+      const { firstChild, sourceFile, project } = getInfoFromText<ExportDeclaration>(`export { name } from './file';`);
+      const spec = firstChild.getNamedExports()[0];
+      spec.setAlias("a-b");
+      expect(sourceFile.getFullText()).to.equal(`export { name as "a-b" } from './file';`);
+      spec.setAlias("default");
+      expect(sourceFile.getFullText()).to.equal(`export { name as default } from './file';`);
+      spec.setAlias("123");
+      expect(sourceFile.getFullText()).to.equal(`export { name as "123" } from './file';`);
+      spec.setAlias(`"c-d"`);
+      expect(sourceFile.getFullText()).to.equal(`export { name as "c-d" } from './file';`);
+
+      project.manipulationSettings.set({ quoteKind: QuoteKind.Single });
+      spec.removeAlias();
+      spec.setAlias("e-f");
+      expect(sourceFile.getFullText()).to.equal(`export { name as 'e-f' } from './file';`);
+      spec.setAlias("g-h");
+      expect(sourceFile.getFullText()).to.equal(`export { name as 'g-h' } from './file';`);
     });
   });
 
@@ -462,6 +561,44 @@ describe("ExportSpecifier", () => {
         `export { name } from './file';`,
         { docs: [{ description: "Test" }], isTypeOnly: true },
         `export {\n    /** Test */\n    type name } from './file';`,
+        "name",
+      );
+    });
+
+    it("should round-trip getStructure with string literal names and aliases without double-quoting", () => {
+      const { firstChild, sourceFile } = getInfoFromText<ExportDeclaration>(`export { "a-b" as "c-d", 'e-f' as 'g-h', x } from './file';`);
+      const [first, second, third] = firstChild.getNamedExports();
+      first.set(first.getStructure());
+      second.set(second.getStructure());
+      expect(sourceFile.getFullText()).to.equal(`export { "a-b" as "c-d", 'e-f' as 'g-h', x } from './file';`);
+
+      third.set(first.getStructure());
+      expect(sourceFile.getFullText()).to.equal(`export { "a-b" as "c-d", 'e-f' as 'g-h', "a-b" as "c-d" } from './file';`);
+    });
+
+    it("should quote invalid names and aliases and allow keywords unquoted", () => {
+      doTest(
+        `export { name } from './file';`,
+        { name: "a-b", alias: "c-d" },
+        `export { "a-b" as "c-d" } from './file';`,
+        "name",
+      );
+      doTest(
+        `export { name } from './file';`,
+        { name: "default", alias: "default" },
+        `export { default as default } from './file';`,
+        "name",
+      );
+      doTest(
+        `export { "a-b" as "c-d" } from './file';`,
+        { name: "foo", alias: undefined },
+        `export { foo } from './file';`,
+        "name",
+      );
+      doTest(
+        `export { "a-b" as "c-d" } from './file';`,
+        { name: "a-b", alias: "" },
+        `export { "a-b" } from './file';`,
         "name",
       );
     });

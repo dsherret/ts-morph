@@ -151,7 +151,7 @@ function printStructureByKind(writer: CodeBlockWriter, factory: StructurePrinter
       factory.forNamedImportExportSpecifier().printText(writer, structure);
       break;
     case StructureKind.ImportSpecifier:
-      factory.forNamedImportExportSpecifier().printText(writer, structure);
+      factory.forNamedImportExportSpecifier({ allowStringLiteralAlias: false }).printText(writer, structure);
       break;
     case StructureKind.ImportAttribute:
       factory.forImportAttribute().printText(writer, structure);

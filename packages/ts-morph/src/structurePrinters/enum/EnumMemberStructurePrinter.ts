@@ -1,7 +1,7 @@
 import { CodeBlockWriter } from "../../codeBlockWriter";
 import { EnumMemberStructure, OptionalKind } from "../../structures";
 import { WriterFunction } from "../../types";
-import { isValidVariableName, WriterUtils } from "../../utils";
+import { WriterUtils } from "../../utils";
 import { CommaNewLineSeparatedStructuresPrinter } from "../formatting";
 import { NodePrinter } from "../NodePrinter";
 
@@ -25,12 +25,7 @@ export class EnumMemberStructurePrinter extends NodePrinter<OptionalKind<EnumMem
     }
 
     this.factory.forJSDoc().printDocs(writer, structure.docs);
-    // Adds quotes if structure is not a valid variable name
-    // AND the string is not enclosed in quotation marks
-    if (isValidVariableName(structure.name) || WriterUtils.isValidStringLiteral(structure.name))
-      writer.write(structure.name);
-    else
-      writer.quote(structure.name);
+    WriterUtils.writeEnumMemberName(writer, structure.name);
 
     if (typeof structure.value === "string") {
       const { value } = structure;

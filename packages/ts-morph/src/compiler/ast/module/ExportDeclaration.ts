@@ -9,7 +9,7 @@ import {
   StructureKind,
 } from "../../../structures";
 import { WriterFunction } from "../../../types";
-import { getNodeByNameOrFindFunction, getNotFoundErrorMessageForNameOrFindFunction, ModuleUtils } from "../../../utils";
+import { getNodeByNameOrFindFunction, getNotFoundErrorMessageForNameOrFindFunction, ModuleUtils, WriterUtils } from "../../../utils";
 import { JSDocableNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
@@ -64,7 +64,19 @@ export class ExportDeclaration extends ExportDeclarationBase<ts.ExportDeclaratio
   setNamespaceExport(name: string) {
     const exportClause = this.getNodeProperty("exportClause");
     const isEmpty = StringUtils.isNullOrWhitespace(name);
-    const newText = isEmpty ? "*" : `* as ${name}`;
+    if (exportClause != null && Node.isNamespaceExport(exportClause) && !isEmpty) {
+      exportClause.setName(name);
+      return this;
+    }
+
+    let newText = "*";
+    if (!isEmpty) {
+      const writer = this._getWriter();
+      writer.write("* as ");
+      WriterUtils.writeModuleExportName(writer, name);
+      newText = writer.toString();
+    }
+
     if (exportClause == null) {
       if (isEmpty)
         return this;
@@ -77,9 +89,7 @@ export class ExportDeclaration extends ExportDeclarationBase<ts.ExportDeclaratio
           textLength: 1,
         },
       });
-    } else if (Node.isNamespaceExport(exportClause) && !isEmpty)
-      exportClause.getNameNode().replaceWithText(name);
-    else {
+    } else {
       insertIntoParentTextRange({
         insertPos: exportClause.getStart(),
         parent: this,
@@ -459,7 +469,7 @@ export class ExportDeclaration extends ExportDeclarationBase<ts.ExportDeclaratio
       isTypeOnly: this.isTypeOnly(),
       moduleSpecifier: moduleSpecifier?.getLiteralText(),
       namedExports: this.getNamedExports().map(node => node.getStructure()),
-      namespaceExport: this.getNamespaceExport()?.getName(),
+      namespaceExport: this.getNamespaceExport()?.getNameNode().getText(),
       attributes: attributes ? attributes.getElements().map(e => e.getStructure()) : undefined,
     });
   }

@@ -1,6 +1,6 @@
 import { errors } from "@ts-morph/common";
 import { expect } from "chai";
-import { printStructure, Scope, StructureKind } from "../../main";
+import { printStructure, Project, Scope, StructureKind } from "../../main";
 
 describe("printStructure", () => {
   it("should print a class declaration", () => {
@@ -104,6 +104,47 @@ describe("printStructure", () => {
       namedExports: ["Bar"],
     });
     expect(result).to.equal(`export { Bar } from "./foo";`);
+  });
+
+  it("should round-trip string literal module export names and import attributes", () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    const sourceFile = project.createSourceFile(
+      "test.ts",
+      [
+        `import { "a-b" as alias, default as def } from "./m" with { "my-attr": "val" };`,
+        `export { "a-b" as "c-d", default as default } from "./m";`,
+        `export * as "a-b" from "./m";`,
+        `export * as "" from "./m";`,
+        `export * as " " from "./m";`,
+        `export * as "\\"a\\"" from "./m";`,
+        `export * as 'a-b' from "./m";`,
+      ].join("\n"),
+    );
+
+    const importDecl = sourceFile.getImportDeclarations()[0];
+    expect(printStructure(importDecl.getNamedImports()[0].getStructure())).to.equal(`"a-b" as alias`);
+    expect(printStructure(importDecl.getNamedImports()[0].getStructure(), { useSingleQuote: true })).to.equal(`'a-b' as alias`);
+    expect(printStructure(importDecl.getNamedImports()[1].getStructure())).to.equal(`default as def`);
+    expect(printStructure(importDecl.getStructure())).to.equal(
+      `import { "a-b" as alias, default as def } from "./m" with {\n    "my-attr": "val"\n};`,
+    );
+
+    const [namedExportDecl, nsExportDecl, emptyNsExportDecl, spaceNsExportDecl, escapedQuoteNsExportDecl, singleQuoteNsExportDecl] = sourceFile
+      .getExportDeclarations();
+    expect(printStructure(namedExportDecl.getNamedExports()[0].getStructure())).to.equal(`"a-b" as "c-d"`);
+    expect(printStructure(namedExportDecl.getNamedExports()[1].getStructure())).to.equal(`default as default`);
+    expect(printStructure(namedExportDecl.getStructure())).to.equal(`export { "a-b" as "c-d", default as default } from "./m";`);
+    expect(printStructure(nsExportDecl.getStructure())).to.equal(`export * as "a-b" from "./m";`);
+    expect(printStructure(emptyNsExportDecl.getStructure())).to.equal(`export * as "" from "./m";`);
+    expect(printStructure(spaceNsExportDecl.getStructure())).to.equal(`export * as " " from "./m";`);
+    expect(printStructure(escapedQuoteNsExportDecl.getStructure())).to.equal(`export * as "\\"a\\"" from "./m";`);
+    expect(printStructure(singleQuoteNsExportDecl.getStructure())).to.equal(`export * as 'a-b' from "./m";`);
+    expect(printStructure({ kind: StructureKind.ExportDeclaration, namespaceExport: "a-b", moduleSpecifier: "./m" }, { useSingleQuote: true })).to.equal(
+      `export * as 'a-b' from './m';`,
+    );
+
+    expect(printStructure({ kind: StructureKind.ImportAttribute, name: "my-attr", value: `"val"` })).to.equal(`"my-attr": "val"`);
+    expect(printStructure({ kind: StructureKind.ImportAttribute, name: "my-attr", value: `'val'` }, { useSingleQuote: true })).to.equal(`'my-attr': 'val'`);
   });
 
   it("should print a source file structure", () => {

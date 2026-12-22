@@ -238,8 +238,8 @@ export class StructurePrinterFactory {
   }
 
   @Memoize
-  forNamedImportExportSpecifier(): structurePrinters.NamedImportExportSpecifierStructurePrinter {
-    return new structurePrinters.NamedImportExportSpecifierStructurePrinter(this);
+  forNamedImportExportSpecifier(options?: { allowStringLiteralAlias?: boolean }): structurePrinters.NamedImportExportSpecifierStructurePrinter {
+    return new structurePrinters.NamedImportExportSpecifierStructurePrinter(this, options);
   }
 
   @Memoize

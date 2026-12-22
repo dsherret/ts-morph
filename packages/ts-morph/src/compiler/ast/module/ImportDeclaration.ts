@@ -385,7 +385,7 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
 
     const originalNamedImports = this.getNamedImports();
     const writer = this._getWriterWithQueuedIndentation();
-    const namedImportStructurePrinter = this._context.structurePrinterFactory.forNamedImportExportSpecifier();
+    const namedImportStructurePrinter = this._context.structurePrinterFactory.forNamedImportExportSpecifier({ allowStringLiteralAlias: false });
     const importClause = this.getImportClause();
     index = verifyAndGetIndex(index, originalNamedImports.length);
 
@@ -687,7 +687,7 @@ function hasNamedImportStructures(
 function setEmptyNamedImport(node: ImportDeclaration) {
   const importClause = node.getNodeProperty("importClause");
   const writer = node._getWriterWithQueuedChildIndentation();
-  const namedImportStructurePrinter = node._context.structurePrinterFactory.forNamedImportExportSpecifier();
+  const namedImportStructurePrinter = node._context.structurePrinterFactory.forNamedImportExportSpecifier({ allowStringLiteralAlias: false });
   namedImportStructurePrinter.printTextsWithBraces(writer, []);
   const emptyBracesText = writer.toString();
 

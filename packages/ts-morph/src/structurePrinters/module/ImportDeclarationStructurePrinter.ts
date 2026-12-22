@@ -44,7 +44,7 @@ export class ImportDeclarationStructurePrinter extends NodePrinter<OptionalKind<
     // named imports
     if (hasNamedImport) {
       writer.space();
-      this.factory.forNamedImportExportSpecifier().printTextsWithBraces(writer, structure.namedImports!);
+      this.factory.forNamedImportExportSpecifier({ allowStringLiteralAlias: false }).printTextsWithBraces(writer, structure.namedImports!);
     }
     // from keyword
     writer.conditionalWrite(structure.defaultImport != null || hasNamedImport || structure.namespaceImport != null, " from");
