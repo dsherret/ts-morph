@@ -1,11 +1,18 @@
 import { ArrayUtils, errors, SyntaxKind, ts } from "@ts-morph/common";
 import { FormattingKind, removeChildrenWithFormatting } from "../../../manipulation";
-import { ExportAssignmentStructure, ExportDeclarationStructure, ImportDeclarationStructure, OptionalKind } from "../../../structures";
+import {
+  ExportAssignmentStructure,
+  ExportDeclarationStructure,
+  ImportDeclarationStructure,
+  ImportEqualsDeclarationStructure,
+  OptionalKind,
+} from "../../../structures";
 import { Constructor } from "../../../types";
+import { getNodeByNameOrFindFunction, getNotFoundErrorMessageForNameOrFindFunction } from "../../../utils";
 import { Symbol } from "../../symbols";
 import { ExportedDeclarations } from "../aliases";
 import { Node } from "../common";
-import { ExportAssignment, ExportDeclaration, ImportDeclaration } from "../module";
+import { ExportAssignment, ExportDeclaration, ImportDeclaration, ImportEqualsDeclaration } from "../module";
 import { StatementedNode } from "../statement";
 import { isComment } from "../utils";
 
@@ -62,6 +69,61 @@ export interface ModuledNode {
    * Get the module's import declarations.
    */
   getImportDeclarations(): ImportDeclaration[];
+  /**
+   * Adds an import equals declaration.
+   * @param structure - Structure that represents the import equals declaration.
+   */
+  addImportEqualsDeclaration(structure: OptionalKind<ImportEqualsDeclarationStructure>): ImportEqualsDeclaration;
+  /**
+   * Adds import equals declarations.
+   * @param structures - Structures that represent the import equals declarations.
+   */
+  addImportEqualsDeclarations(structures: ReadonlyArray<OptionalKind<ImportEqualsDeclarationStructure>>): ImportEqualsDeclaration[];
+  /**
+   * Inserts an import equals declaration.
+   * @param index - Child index to insert at.
+   * @param structure - Structure that represents the import equals declaration.
+   */
+  insertImportEqualsDeclaration(index: number, structure: OptionalKind<ImportEqualsDeclarationStructure>): ImportEqualsDeclaration;
+  /**
+   * Inserts import equals declarations.
+   * @param index - Child index to insert at.
+   * @param structures - Structures that represent the import equals declarations to insert.
+   */
+  insertImportEqualsDeclarations(index: number, structures: ReadonlyArray<OptionalKind<ImportEqualsDeclarationStructure>>): ImportEqualsDeclaration[];
+  /**
+   * Gets the first import equals declaration that matches a name, or undefined if it doesn't exist.
+   * @param name - Name of the import equals declaration.
+   */
+  getImportEqualsDeclaration(name: string): ImportEqualsDeclaration | undefined;
+  /**
+   * Gets the first import equals declaration that matches a condition, or undefined if it doesn't exist.
+   * @param condition - Condition to get the import equals declaration by.
+   */
+  getImportEqualsDeclaration(condition: (declaration: ImportEqualsDeclaration) => boolean): ImportEqualsDeclaration | undefined;
+  /** @internal */
+  getImportEqualsDeclaration(nameOrCondition: string | ((declaration: ImportEqualsDeclaration) => boolean)): ImportEqualsDeclaration | undefined;
+  /**
+   * Gets the first import equals declaration that matches a name, or throws if it doesn't exist.
+   * @param name - Name of the import equals declaration.
+   * @param message - Optional error message.
+   */
+  getImportEqualsDeclarationOrThrow(name: string, message?: string | (() => string)): ImportEqualsDeclaration;
+  /**
+   * Gets the first import equals declaration that matches a condition, or throws if it doesn't exist.
+   * @param condition - Condition to get the import equals declaration by.
+   * @param message - Optional error message.
+   */
+  getImportEqualsDeclarationOrThrow(condition: (declaration: ImportEqualsDeclaration) => boolean, message?: string | (() => string)): ImportEqualsDeclaration;
+  /** @internal */
+  getImportEqualsDeclarationOrThrow(
+    nameOrCondition: string | ((declaration: ImportEqualsDeclaration) => boolean),
+    message?: string | (() => string),
+  ): ImportEqualsDeclaration;
+  /**
+   * Gets the module's import equals declarations.
+   */
+  getImportEqualsDeclarations(): ImportEqualsDeclaration[];
   /**
    * Add export declarations.
    * @param structure - Structure that represents the export.
@@ -251,6 +313,81 @@ export function ModuledNode<T extends Constructor<ModuledNodeExtensionType>>(Bas
 
     getImportDeclarations(): ImportDeclaration[] {
       return this.getStatements().filter(Node.isImportDeclaration);
+    }
+
+    addImportEqualsDeclaration(structure: OptionalKind<ImportEqualsDeclarationStructure>) {
+      return this.addImportEqualsDeclarations([structure])[0];
+    }
+
+    addImportEqualsDeclarations(structures: ReadonlyArray<OptionalKind<ImportEqualsDeclarationStructure>>) {
+      if (structures.length === 0)
+        return [];
+
+      const compilerChildren = this._getCompilerStatementsWithComments();
+
+      return this.insertImportEqualsDeclarations(getInsertIndex(), structures);
+
+      function getInsertIndex() {
+        let insertIndex = 0;
+        let wasLastComment = true;
+
+        for (let i = 0; i < compilerChildren.length; i++) {
+          const child = compilerChildren[i];
+          // insert after leading multiline comments since they are likely a file header
+          if (wasLastComment && child.kind === SyntaxKind.MultiLineCommentTrivia)
+            insertIndex = i + 1;
+          else {
+            wasLastComment = false;
+            if (child.kind === SyntaxKind.ImportDeclaration || child.kind === SyntaxKind.ImportEqualsDeclaration)
+              insertIndex = i + 1;
+          }
+        }
+
+        return insertIndex;
+      }
+    }
+
+    insertImportEqualsDeclaration(index: number, structure: OptionalKind<ImportEqualsDeclarationStructure>) {
+      return this.insertImportEqualsDeclarations(index, [structure])[0];
+    }
+
+    insertImportEqualsDeclarations(index: number, structures: ReadonlyArray<OptionalKind<ImportEqualsDeclarationStructure>>): ImportEqualsDeclaration[] {
+      if (structures.length === 0)
+        return [];
+
+      return this._insertChildren({
+        expectedKind: SyntaxKind.ImportEqualsDeclaration,
+        index,
+        structures,
+        write: (writer, info) => {
+          this._standardWrite(writer, info, () => {
+            this._context.structurePrinterFactory.forImportEqualsDeclaration().printTexts(writer, structures);
+          }, {
+            previousNewLine: previousMember =>
+              Node.isImportEqualsDeclaration(previousMember) || Node.isImportDeclaration(previousMember) || isComment(previousMember.compilerNode),
+            nextNewLine: nextMember => Node.isImportEqualsDeclaration(nextMember) || Node.isImportDeclaration(nextMember),
+          });
+        },
+      });
+    }
+
+    getImportEqualsDeclaration(nameOrCondition: string | ((declaration: ImportEqualsDeclaration) => boolean)) {
+      return getNodeByNameOrFindFunction(this.getImportEqualsDeclarations(), nameOrCondition);
+    }
+
+    getImportEqualsDeclarationOrThrow(
+      nameOrCondition: string | ((declaration: ImportEqualsDeclaration) => boolean),
+      message?: string | (() => string),
+    ) {
+      return errors.throwIfNullOrUndefined(
+        this.getImportEqualsDeclaration(nameOrCondition),
+        message ?? (() => getNotFoundErrorMessageForNameOrFindFunction("import equals declaration", nameOrCondition)),
+        this,
+      );
+    }
+
+    getImportEqualsDeclarations(): ImportEqualsDeclaration[] {
+      return this.getStatements().filter(Node.isImportEqualsDeclaration);
     }
 
     addExportDeclaration(structure: OptionalKind<ExportDeclarationStructure>) {

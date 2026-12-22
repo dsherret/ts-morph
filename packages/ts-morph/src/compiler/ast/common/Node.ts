@@ -2452,6 +2452,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       case SyntaxKind.GetAccessor:
       case SyntaxKind.ImportAttribute:
       case SyntaxKind.ImportDeclaration:
+      case SyntaxKind.ImportEqualsDeclaration:
       case SyntaxKind.ImportSpecifier:
       case SyntaxKind.IndexSignature:
       case SyntaxKind.InterfaceDeclaration:

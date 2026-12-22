@@ -1,6 +1,7 @@
 import { nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
 import { ClassDeclaration, ExportGetableNode, ModuleDeclaration, Node, VariableStatement } from "../../../../../compiler";
+import { Project } from "../../../../../Project";
 import { getInfoFromText } from "../../../testHelpers";
 
 describe("ExportGetableNode", () => {
@@ -201,6 +202,45 @@ describe("ExportGetableNode", () => {
         doTest("export const t = 4, u = 3;", true);
       });
     });
+
+    describe("import equals declaration", () => {
+      function doTest(text: string, expected: boolean) {
+        const { sourceFile } = getInfoFromText(text);
+        const decl = sourceFile.getImportEqualsDeclarations()[0];
+        expect(decl.isExported()).to.equal(expected);
+      }
+
+      it("should not be exported when not", () => {
+        doTest("namespace Ns { export const a = 1; }\nimport foo = Ns.a;", false);
+      });
+
+      it("should be exported when using the export keyword", () => {
+        doTest("namespace Ns { export const a = 1; }\nexport import foo = Ns.a;", true);
+      });
+
+      it("should be exported when default exported on a different line", () => {
+        doTest("namespace Ns { export const a = 1; }\nimport foo = Ns.a;\nexport default foo;", true);
+      });
+
+      it("should be exported when exported via an export statement on a different line", () => {
+        doTest("namespace Ns { export const a = 1; }\nimport foo = Ns.a;\nexport { foo };", true);
+        doTest("namespace Ns { export const a = 1; }\nimport foo = Ns.a;\nexport { foo as bar };", true);
+      });
+
+      it("should be exported for an external module reference exported via separate statements", () => {
+        const project = new Project({ useInMemoryFileSystem: true });
+        project.createSourceFile("other.ts", "export const value = 1;");
+        const defaultFile = project.createSourceFile("default.ts", `import foo = require("./other");\nexport default foo;`);
+        const namedFile = project.createSourceFile("named.ts", `import foo = require("./other");\nexport { foo };`);
+        expect(defaultFile.getImportEqualsDeclarationOrThrow("foo").isExported()).to.equal(true);
+        expect(namedFile.getImportEqualsDeclarationOrThrow("foo").isExported()).to.equal(true);
+        doTest(`import foo = require("./missing");\nexport default foo;`, true);
+      });
+
+      it("should not be exported when another symbol is exported", () => {
+        doTest("namespace Ns { export const a = 1; }\nimport foo = Ns.a;\nconst other = 1;\nexport default other;", false);
+      });
+    });
   });
 
   describe(nameof<ExportGetableNode>("isDefaultExport"), () => {
@@ -243,6 +283,33 @@ describe("ExportGetableNode", () => {
 
       it("should not be when not", () => {
         doTest("const t = 4;", false);
+      });
+    });
+
+    describe("import equals declaration", () => {
+      function doTest(text: string, expected: boolean) {
+        const { sourceFile } = getInfoFromText(text);
+        const decl = sourceFile.getImportEqualsDeclarations()[0];
+        expect(decl.isDefaultExport()).to.equal(expected);
+      }
+
+      it("should be the default export when default exported on a different line", () => {
+        doTest("namespace Ns { export const a = 1; }\nimport foo = Ns.a;\nexport default foo;", true);
+        doTest("namespace Ns { export const a = 1; }\nimport foo = Ns.a;\nexport { foo as default };", true);
+      });
+
+      it("should be the default export for a resolved external module reference", () => {
+        const project = new Project({ useInMemoryFileSystem: true });
+        project.createSourceFile("other.ts", "export const value = 1;");
+        const sourceFile = project.createSourceFile("main.ts", `import foo = require("./other");\nexport default foo;`);
+        expect(sourceFile.getImportEqualsDeclarationOrThrow("foo").isDefaultExport()).to.equal(true);
+      });
+
+      it("should not be the default export when named exported or not exported", () => {
+        doTest("namespace Ns { export const a = 1; }\nimport foo = Ns.a;", false);
+        doTest("namespace Ns { export const a = 1; }\nexport import foo = Ns.a;", false);
+        doTest("namespace Ns { export const a = 1; }\nimport foo = Ns.a;\nexport { foo };", false);
+        doTest("namespace Ns { export const a = 1; }\nimport foo = Ns.a;\nconst other = 1;\nexport default other;", false);
       });
     });
   });
@@ -315,6 +382,35 @@ describe("ExportGetableNode", () => {
         const { firstChild } = getInfoFromText<ModuleDeclaration>("namespace Namespace { export const t = 4; }");
         const innerClass = firstChild.getVariableDeclarations()[0];
         expect(innerClass.isNamedExport()).to.be.false;
+      });
+    });
+
+    describe("import equals declaration", () => {
+      function doTest(text: string, expected: boolean) {
+        const { sourceFile } = getInfoFromText(text);
+        const decl = sourceFile.getImportEqualsDeclarations()[0];
+        expect(decl.isNamedExport()).to.equal(expected);
+      }
+
+      it("should be a named export when exported with the export keyword", () => {
+        doTest("namespace Ns { export const a = 1; }\nexport import foo = Ns.a;", true);
+      });
+
+      it("should be a named export when exported via an export statement on a different line", () => {
+        doTest("namespace Ns { export const a = 1; }\nimport foo = Ns.a;\nexport { foo };", true);
+        doTest("namespace Ns { export const a = 1; }\nimport foo = Ns.a;\nexport { foo as bar };", true);
+        doTest(`import foo = require("./other");\nexport { foo };`, true);
+      });
+
+      it("should not be a named export when default exported or not exported", () => {
+        doTest("namespace Ns { export const a = 1; }\nimport foo = Ns.a;", false);
+        doTest("namespace Ns { export const a = 1; }\nimport foo = Ns.a;\nexport default foo;", false);
+      });
+
+      it("should not be a named export when contained in a namespace", () => {
+        const { sourceFile } = getInfoFromText("namespace Ns { export const a = 1; }\nnamespace Outer { export import foo = Ns.a; }");
+        const inner = sourceFile.getModuleOrThrow("Outer").getImportEqualsDeclarationOrThrow("foo");
+        expect(inner.isNamedExport()).to.be.false;
       });
     });
   });

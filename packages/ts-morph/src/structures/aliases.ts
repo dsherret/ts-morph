@@ -31,6 +31,7 @@ import {
   ExportSpecifierStructure,
   ImportAttributeStructure,
   ImportDeclarationStructure,
+  ImportEqualsDeclarationStructure,
   ImportSpecifierStructure,
   ModuleDeclarationStructure,
   SourceFileStructure,
@@ -47,6 +48,7 @@ export type StatementStructures =
   | ModuleDeclarationStructure
   | TypeAliasDeclarationStructure
   | ImportDeclarationStructure
+  | ImportEqualsDeclarationStructure
   | ExportDeclarationStructure
   | ExportAssignmentStructure
   | VariableStatementStructure;
