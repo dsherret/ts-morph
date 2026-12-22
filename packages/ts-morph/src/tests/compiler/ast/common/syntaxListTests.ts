@@ -78,6 +78,41 @@ describe("SyntaxList", () => {
         doTest("type T = string | number;", 0, "", "type T = string | number;", []);
       });
     });
+
+    describe("intersection types", () => {
+      function doTest(text: string, index: number, insertText: string, expectedText: string, expectedNodes: string[]) {
+        const { sourceFile } = getInfoFromText(text);
+        const intersectionType = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.IntersectionType);
+        const syntaxList = intersectionType.getChildSyntaxListOrThrow();
+        const insertedNodes = syntaxList.insertChildText(index, writer => writer.write(insertText));
+        expect(sourceFile.getFullText()).to.equal(expectedText);
+        expect(insertedNodes.map(node => node.getText())).to.deep.equal(expectedNodes);
+      }
+
+      it("should insert inline at the start", () => {
+        doTest("type T = A & B;", 0, "C &", "type T = C & A & B;", ["C", "&"]);
+      });
+
+      it("should insert inline in the middle", () => {
+        doTest("type T = A & B;", 2, "C &", "type T = A & C & B;", ["C", "&"]);
+      });
+
+      it("should insert inline at the end", () => {
+        doTest("type T = A & B;", 3, "& C", "type T = A & B & C;", ["&", "C"]);
+      });
+
+      it("should insert inline before a leading ampersand", () => {
+        doTest("type T = & A & B;", 0, "& C", "type T = & C & A & B;", ["&", "C"]);
+      });
+
+      it("should add inline via addChildText", () => {
+        const { sourceFile } = getInfoFromText("type T = A & B;");
+        const intersectionType = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.IntersectionType);
+        const added = intersectionType.getChildSyntaxListOrThrow().addChildText("& C");
+        expect(sourceFile.getFullText()).to.equal("type T = A & B & C;");
+        expect(added.map(node => node.getText())).to.deep.equal(["&", "C"]);
+      });
+    });
   });
 
   describe(nameof<SyntaxList>("addChildText"), () => {

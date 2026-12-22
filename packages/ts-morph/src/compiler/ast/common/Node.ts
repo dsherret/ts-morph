@@ -687,6 +687,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       || Node.isJsxElement(this)
       || Node.isJsxFragment(this)
       || Node.isUnionTypeNode(this)
+      || Node.isIntersectionTypeNode(this)
     ) {
       return node.getFirstChildByKind(SyntaxKind.SyntaxList);
     }

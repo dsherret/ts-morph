@@ -10,6 +10,7 @@ import {
 } from "../formatting";
 import { NodeHandlerFactory } from "../nodeHandlers";
 import { RemoveChildrenTextManipulator, RemoveChildrenWithFormattingTextManipulator, UnwrapTextManipulator } from "../textManipulators";
+import { getPreviousMatchingPos } from "../textSeek";
 import { doManipulation } from "./doManipulation";
 import { insertIntoParentTextRange } from "./insertion";
 
@@ -124,9 +125,37 @@ export function removeCommaSeparatedChild(child: Node) {
   addNextCommaIfAble();
   addPreviousCommaIfAble();
 
+  let customRemovalPos: number | undefined;
+  let removePrecedingSpaces = !isRemovingFirstChild || syntaxList.getChildren().length === childrenToRemove.length && childrenToRemove[0].isFirstNodeOnLine();
+  // an omitted element sits at zero width before its comma's leading whitespace, so anchor on the comma
+  if (isOmittedElement(childrenToRemove[0]) && childrenToRemove.length > 1) {
+    const comma = childrenToRemove[1];
+    if (isRemovingFirstChild) {
+      if (syntaxList.getChildren().length === childrenToRemove.length) {
+        if (comma.isFirstNodeOnLine()) {
+          customRemovalPos = comma.getStartLinePos();
+          removePrecedingSpaces = false;
+        }
+      } else {
+        customRemovalPos = comma.getNonWhitespaceStart();
+      }
+    } else {
+      customRemovalPos = getPreviousMatchingPos(
+        child._sourceFile.getFullText(),
+        comma.getNonWhitespaceStart(),
+        charCode =>
+          charCode !== CharCodes.SPACE
+          && charCode !== CharCodes.TAB
+          && charCode !== CharCodes.NEWLINE
+          && charCode !== CharCodes.CARRIAGE_RETURN,
+      );
+    }
+  }
+
   removeChildren({
     children: childrenToRemove,
-    removePrecedingSpaces: !isRemovingFirstChild || syntaxList.getChildren().length === childrenToRemove.length && childrenToRemove[0].isFirstNodeOnLine(),
+    customRemovalPos,
+    removePrecedingSpaces,
     removeFollowingSpaces: isRemovingFirstChild,
     removePrecedingNewLines: !isRemovingFirstChild,
     removeFollowingNewLines: isRemovingFirstChild,
