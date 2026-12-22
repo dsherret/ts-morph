@@ -2256,7 +2256,7 @@ namespace N {
         const newAttr = jsxEl.addAttribute({ name: "align", initializer: `"center"` });
         newAttr.prependWhitespace(whitespace);
         expect(sourceFile.getFullText()).to.equal(
-          `const MyComponent = () => {\n    return (\n        <div\n            className="my-class" ${expectedPrefix}align="center"\n        >\n            Text\n        </div>\n    );\n};\n`,
+          `const MyComponent = () => {\n    return (\n        <div\n            className="my-class"\n            ${expectedPrefix}align="center"\n        >\n            Text\n        </div>\n    );\n};\n`,
         );
         expect(newAttr.wasForgotten()).to.be.false;
       }

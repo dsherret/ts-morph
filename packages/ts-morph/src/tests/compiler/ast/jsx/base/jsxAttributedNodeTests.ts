@@ -107,6 +107,23 @@ describe("JsxAttributedNode", () => {
       it("should insert the attributes at the start when type arguments and attributes exist", () => {
         doTest(`var t = (<jsx<string, number> attrib2></jsx>);`, 0, [{ name: "attrib1" }], `<jsx<string, number> attrib1 attrib2>`);
       });
+
+      it("should insert the attributes on new lines when each attribute is on its own line", () => {
+        doTest(
+          `var t = (\n    <jsx\n        attrib1\n        attrib4={4}\n    >\n    </jsx>\n);`,
+          1,
+          [{ name: "attrib2" }, { expression: "attrib3", kind: StructureKind.JsxSpreadAttribute }],
+          `\n    <jsx\n        attrib1\n        attrib2\n        {...attrib3}\n        attrib4={4}\n    >`,
+        );
+      });
+
+      it("should insert the attributes on new lines at the start when each attribute is on its own line", () => {
+        doTest(`var t = (<jsx<string>\n    attrib2\n></jsx>);`, 0, [{ name: "attrib1" }], `<jsx<string>\n    attrib1\n    attrib2\n>`);
+      });
+
+      it("should insert the attributes on the same line when the first attribute is on the tag name's line", () => {
+        doTest(`var t = (<jsx attrib1\n     attrib2></jsx>);`, 2, [{ name: "attrib3" }], `<jsx attrib1\n     attrib2 attrib3>`);
+      });
     });
 
     describe("self closing", () => {
@@ -130,6 +147,24 @@ describe("JsxAttributedNode", () => {
 
       it("should insert the attributes at the start when type arguments and attributes exist", () => {
         doTest(`var t = (<jsx<string, number> attrib2 />);`, 0, [{ name: "attrib1" }], `<jsx<string, number> attrib1 attrib2 />`);
+      });
+
+      it("should insert the attributes on new lines at the end when each attribute is on its own line", () => {
+        doTest(
+          `function f() {\n    return (\n        <jsx\n            attrib1="1"\n        />\n    );\n}`,
+          1,
+          [{ name: "attrib2", initializer: "{() => {\n    return 2;\n}}" }],
+          `\n        <jsx\n            attrib1="1"\n            attrib2={() => {\n                return 2;\n            }}\n        />`,
+        );
+      });
+
+      it("should use the indentation of the existing attributes when inserting on new lines", () => {
+        doTest(
+          `class C {\n  render() {\n    return <jsx\n      attrib1\n    />;\n  }\n}`,
+          0,
+          [{ name: "attrib0", initializer: "{() => {\n    return 0;\n}}" }],
+          ` <jsx\n      attrib0={() => {\n          return 0;\n      }}\n      attrib1\n    />`,
+        );
       });
     });
   });
