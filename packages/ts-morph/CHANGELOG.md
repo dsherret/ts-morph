@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [29.1.0](https://github.com/dsherret/ts-morph/compare/29.0.1...29.1.0) (2026-12-22)
+
+- feat: preserve multi-line layout and support `useNewLines` when inserting JSX attributes (#1873)
+
 ## [29.0.1](https://github.com/dsherret/ts-morph/compare/29.0.0...29.0.1) (2026-12-22)
 
 - fix(types): emit conditional `Symbol.dispose` declaration type for non-esnext targets (#1870)
