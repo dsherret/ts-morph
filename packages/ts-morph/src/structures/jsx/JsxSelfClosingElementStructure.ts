@@ -8,4 +8,5 @@ export interface JsxSelfClosingElementStructure
 }
 
 export interface JsxSelfClosingElementSpecificStructure extends KindedStructure<StructureKind.JsxSelfClosingElement> {
+  typeArguments?: string[];
 }

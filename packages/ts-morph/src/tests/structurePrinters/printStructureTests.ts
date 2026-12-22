@@ -255,6 +255,23 @@ describe("printStructure", () => {
     expect(result).to.equal(`<Input type="text" />`);
   });
 
+  it("should print JSX elements and self-closing elements with typeArguments", () => {
+    expect(printStructure({
+      kind: StructureKind.JsxElement,
+      name: "Select",
+      typeArguments: ["string", "number"],
+      attributes: [{ name: "value", initializer: "{selected}" }],
+      children: [{ kind: StructureKind.JsxSelfClosingElement, name: "Option", typeArguments: ["string"] }],
+    })).to.equal("<Select<string, number> value={selected}>\n    <Option<string> />\n</Select>");
+
+    expect(printStructure({
+      kind: StructureKind.JsxSelfClosingElement,
+      name: "Select",
+      typeArguments: ["Item"],
+      attributes: [{ name: "items", initializer: "{items}" }],
+    })).to.equal("<Select<Item> items={items} />");
+  });
+
   it("should print a JSX fragment structure", () => {
     expect(printStructure({ kind: StructureKind.JsxFragment })).to.equal("<></>");
     expect(printStructure({

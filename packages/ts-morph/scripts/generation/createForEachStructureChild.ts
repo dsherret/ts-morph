@@ -22,6 +22,7 @@ interface StructureInfo {
 interface MemberInfo {
   name: string;
   syntaxKind: string | undefined;
+  defaultSyntaxKind: string | undefined;
   allStructure: boolean;
 }
 
@@ -91,9 +92,10 @@ function addNewFunctions(sourceFile: tsMorph.SourceFile, structureInfos: Structu
               addExpression(`forAll(structure.${member.name}, callback, StructureKind.${member.syntaxKind})`);
             else
               addExpression(`forAllIfStructure(structure.${member.name}, callback, StructureKind.${member.syntaxKind})`);
-          } else {
+          } else if (member.defaultSyntaxKind != null)
+            addExpression(`forAllUnknownKindIfStructure(structure.${member.name}, callback, StructureKind.${member.defaultSyntaxKind})`);
+          else
             addExpression(`forAllUnknownKindIfStructure(structure.${member.name}, callback)`);
-          }
         }
 
         writer.write(";");
@@ -173,19 +175,23 @@ function getStructureInfos(inspector: TsMorphInspector) {
         throw new Error("Unhandled situation where there was a structure not as an array.");
 
       const kinds: string[] = [];
+      const optionalKinds: string[] = [];
       let allStructure = true;
       for (const arrayType of arrayTypes) {
         const arrayElementType = arrayType.getArrayElementTypeOrThrow();
         for (const unionElementType of getTypeOrUnionElementTypes(arrayElementType)) {
           const kindProperty = getTypeKindProperty(unionElementType);
           if (kindProperty != null) {
-            const kind = getStructureKind(kindProperty.getTypeAtLocation(property.getTypeNodeOrThrow()));
+            const kindType = kindProperty.getTypeAtLocation(property.getTypeNodeOrThrow());
+            const kind = getStructureKind(kindType);
             // todo: investigate. This is a hack. Cause is bug in ts compiler? Started doing this in TS 4.2
             // todo: Try removing this in the future and see if it still does this.
-            if (kind === "NonNullable<TKind>" && property.getTypeNodeOrThrow().getText().includes("ConstructorDeclarationStructure"))
-              kinds.push("Constructor");
-            else
-              kinds.push(kind);
+            const resolvedKind = (kind === "NonNullable<TKind>" && property.getTypeNodeOrThrow().getText().includes("ConstructorDeclarationStructure"))
+              ? "Constructor"
+              : kind;
+            kinds.push(resolvedKind);
+            if (kindProperty.isOptional() || kindType.isNullable())
+              optionalKinds.push(resolvedKind);
           } else {
             allStructure = false;
           }
@@ -193,9 +199,16 @@ function getStructureInfos(inspector: TsMorphInspector) {
       }
 
       if (kinds.length > 0) {
+        if (kinds.length > 1 && optionalKinds.length > 1) {
+          throw new Error(
+            `Unhandled situation where ${info.name}.${property.getName()} has multiple optional structure kinds: ${optionalKinds.join(", ")}.`,
+          );
+        }
+
         info.members.push({
           name: property.getName(),
           syntaxKind: kinds.length > 1 ? undefined : kinds[0],
+          defaultSyntaxKind: kinds.length > 1 ? optionalKinds[0] : undefined,
           allStructure,
         });
       }

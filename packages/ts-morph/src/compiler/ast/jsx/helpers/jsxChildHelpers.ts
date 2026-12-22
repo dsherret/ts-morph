@@ -9,6 +9,7 @@ import { JsxChild } from "../../aliases";
 import { Node } from "../../common";
 import type { JsxElement } from "../JsxElement";
 import type { JsxFragment } from "../JsxFragment";
+import type { JsxText } from "../JsxText";
 
 const LINE_SEPARATOR = 0x2028;
 const PARAGRAPH_SEPARATOR = 0x2029;
@@ -74,6 +75,42 @@ export function insertJsxChildren(
   options?: { useNewLines?: boolean },
 ): JsxChild[] {
   return insertJsxChildrenInternal(parent, index, children, options, false);
+}
+
+/**
+ * @internal
+ */
+export function removeJsxChild(parent: JsxElement | JsxFragment, childOrIndex: JsxChild | number) {
+  if (typeof childOrIndex === "number") {
+    const meaningfulChildren = getJsxChildren(parent, { includeTriviaWhiteSpaces: false });
+    if (meaningfulChildren.length === 0)
+      throw new errors.InvalidOperationError("Cannot remove a JSX child when none exist.");
+    const childToRemove = meaningfulChildren[verifyAndGetRemovalIndex(childOrIndex, meaningfulChildren.length)];
+    childToRemove.remove();
+    return;
+  }
+
+  if (childOrIndex.wasForgotten())
+    throw new errors.InvalidOperationError("Cannot remove a JSX child that was already forgotten.");
+  if (!parent.compilerNode.children.includes(childOrIndex.compilerNode))
+    throw new errors.InvalidOperationError("Cannot remove a JSX child that is not a direct child of this node.");
+
+  childOrIndex.remove();
+}
+
+/**
+ * @internal
+ */
+export function getJsxTextReplaceRange(node: JsxText, fullText: string): [number, number] {
+  const pos = node.getPos();
+  const end = node.getEnd();
+  if (isOnlyJsxWhitespaceInRange(fullText, pos, end))
+    return [pos, end];
+
+  return [
+    getJsxChildStartAfterLeadingNewLine(node, fullText),
+    getJsxChildEndBeforeTrailingNewLine(node, fullText),
+  ];
 }
 
 /**
@@ -263,6 +300,15 @@ function insertJsxChildrenInternal(
   const trimLeading = !isWhitespaceOnlyPreparedItem(itemsToPrint[0]);
   const trimTrailing = !isWhitespaceOnlyPreparedItem(itemsToPrint[itemsToPrint.length - 1]);
   return getInsertedJsxChildren(parent, contentStart, contentEnd, trimLeading, trimTrailing);
+}
+
+function verifyAndGetRemovalIndex(index: number, length: number) {
+  const newIndex = index < 0 ? length + index : index;
+  if (newIndex < 0)
+    throw new errors.InvalidOperationError(`Invalid index: The max negative index is ${length * -1}, but ${index} was specified.`);
+  if (index >= length)
+    throw new errors.InvalidOperationError(`Invalid index: The max index is ${length - 1}, but ${index} was specified.`);
+  return newIndex;
 }
 
 function getOpeningNode(parent: JsxElement | JsxFragment) {
@@ -496,7 +542,11 @@ function hasAnyNewLineInRange(text: string, start: number, end: number) {
 }
 
 function isOnlyJsxWhitespace(text: string) {
-  for (let i = 0; i < text.length; i++) {
+  return isOnlyJsxWhitespaceInRange(text, 0, text.length);
+}
+
+function isOnlyJsxWhitespaceInRange(text: string, start: number, end: number) {
+  for (let i = start; i < end; i++) {
     if (!isJsxWhitespace(text.charCodeAt(i)))
       return false;
   }

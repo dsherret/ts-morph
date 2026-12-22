@@ -1,7 +1,8 @@
-import { ts } from "@ts-morph/common";
-import { removeJsxText } from "../../../manipulation";
+import { errors, ts } from "@ts-morph/common";
+import { insertIntoParentTextRange, removeJsxText } from "../../../manipulation";
 import { LiteralLikeNode } from "../base";
 import { Node } from "../common";
+import { getJsxTextReplaceRange } from "./helpers/jsxChildHelpers";
 
 export const JsxTextBase = LiteralLikeNode(Node);
 export class JsxText extends JsxTextBase<ts.JsxText> {
@@ -15,6 +16,52 @@ export class JsxText extends JsxTextBase<ts.JsxText> {
       return oldCompilerNode.containsOnlyWhiteSpaces;
 
     return this.compilerNode.containsOnlyTriviaWhiteSpaces;
+  }
+
+  /**
+   * Sets the literal value of the JSX text while preserving surrounding newline indentation trivia.
+   * @param value - Value to set. When empty, removes this JSX text node (forgetting it).
+   * @throws ArgumentError when the value contains unescaped '<', '>', '{', or '}' characters.
+   */
+  setLiteralValue(value: string): this {
+    if (/[<>{}]/.test(value))
+      throw new errors.ArgumentError("value", "JSX text cannot contain unescaped '<', '>', '{', or '}'.");
+
+    const fullText = this._sourceFile.getFullText();
+    const pos = this.getPos();
+    const end = this.getEnd();
+    const [replaceStart, replaceEnd] = getJsxTextReplaceRange(this, fullText);
+
+    if (value.length === 0) {
+      if (replaceStart > pos || replaceEnd < end) {
+        this.remove();
+        return this;
+      }
+
+      insertIntoParentTextRange({
+        parent: this.getParentSyntaxListOrThrow(),
+        insertPos: pos,
+        newText: "",
+        replacing: {
+          textLength: end - pos,
+          nodes: [this],
+        },
+      });
+      return this;
+    }
+
+    if (fullText.slice(replaceStart, replaceEnd) === value)
+      return this;
+
+    insertIntoParentTextRange({
+      parent: this.getParentSyntaxListOrThrow(),
+      insertPos: replaceStart,
+      newText: value,
+      replacing: {
+        textLength: replaceEnd - replaceStart,
+      },
+    });
+    return this;
   }
 
   /**

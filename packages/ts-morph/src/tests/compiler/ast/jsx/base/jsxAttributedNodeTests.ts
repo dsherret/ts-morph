@@ -1,5 +1,6 @@
 import { nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
+import { assert, IsExact } from "conditional-type-checks";
 import { JsxAttributedNode, JsxAttributeLike, Node } from "../../../../../compiler";
 import { JsxAttributeStructure, JsxSpreadAttributeStructure, OptionalKind, StructureKind } from "../../../../../structures";
 import { getInfoFromTextWithDescendant } from "../../../testHelpers";
@@ -166,6 +167,14 @@ describe("JsxAttributedNode", () => {
 
     it("should add the attributes", () => {
       doTest(`var t = (<jsx a1></jsx>);`, { name: "a2" }, `<jsx a1 a2>`);
+    });
+
+    it("should require kind on spread attribute structures", () => {
+      type ExpectedAttrInput = OptionalKind<JsxAttributeStructure> | JsxSpreadAttributeStructure;
+      assert<IsExact<Parameters<JsxAttributedNode["addAttribute"]>[0], ExpectedAttrInput>>(true);
+      assert<IsExact<Parameters<JsxAttributedNode["addAttributes"]>[0], ReadonlyArray<ExpectedAttrInput>>>(true);
+      assert<IsExact<Parameters<JsxAttributedNode["insertAttribute"]>[1], ExpectedAttrInput>>(true);
+      assert<IsExact<Parameters<JsxAttributedNode["insertAttributes"]>[1], ReadonlyArray<ExpectedAttrInput>>>(true);
     });
   });
 });

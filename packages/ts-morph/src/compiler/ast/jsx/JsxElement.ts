@@ -1,5 +1,5 @@
-import { SyntaxKind, ts } from "@ts-morph/common";
-import { insertIntoParentTextRange, removeJsxElement } from "../../../manipulation";
+import { errors, nameof, SyntaxKind, ts } from "@ts-morph/common";
+import { insertIntoParentTextRange, removeJsxElement, replaceJsxElementTagName } from "../../../manipulation";
 import { JsxChildStructure, JsxElementSpecificStructure, JsxElementStructure, StructureKind } from "../../../structures";
 import { WriterFunction } from "../../../types";
 import { CharCodes } from "../../../utils";
@@ -14,16 +14,37 @@ import {
   getJsxChildren,
   insertJsxChild,
   insertJsxChildren,
+  removeJsxChild,
   setJsxBodyFromStructure,
   setJsxBodyText,
   setJsxBodyTextInline,
 } from "./helpers/jsxChildHelpers";
 import { JsxClosingElement } from "./JsxClosingElement";
+import type { JsxFragment } from "./JsxFragment";
 import { JsxOpeningElement } from "./JsxOpeningElement";
 import type { JsxSelfClosingElement } from "./JsxSelfClosingElement";
 
 export const JsxElementBase = PrimaryExpression;
 export class JsxElement extends JsxElementBase<ts.JsxElement> {
+  /**
+   * Gets the tag name of the JSX element.
+   */
+  getTagName(): string {
+    return this.getOpeningElement().getTagName();
+  }
+
+  /**
+   * Sets the tag name on both the opening and closing elements.
+   * @param name - New tag name.
+   */
+  setTagName(name: string): this {
+    errors.throwIfWhitespaceOrNotString(name, "name");
+    if (this.getOpeningElement().getTagName() === name && this.getClosingElement().getTagName() === name)
+      return this;
+    replaceJsxElementTagName(this, name);
+    return this;
+  }
+
   /**
    * Gets the children of the JSX element.
    * @param options - Options for getting the children.
@@ -73,6 +94,21 @@ export class JsxElement extends JsxElementBase<ts.JsxElement> {
   }
 
   /**
+   * Removes a JSX child at the specified index among non-trivia-whitespace children.
+   * @param index - Zero-based index among non-trivia-whitespace children (`getJsxChildren({ includeTriviaWhiteSpaces: false })`).
+   */
+  removeJsxChild(index: number): this;
+  /**
+   * Removes the specified JSX child from this element.
+   * @param child - Child node to remove.
+   */
+  removeJsxChild(child: JsxChild): this;
+  removeJsxChild(childOrIndex: JsxChild | number): this {
+    removeJsxChild(this, childOrIndex);
+    return this;
+  }
+
+  /**
    * Gets the opening element.
    */
   getOpeningElement(): JsxOpeningElement {
@@ -84,6 +120,13 @@ export class JsxElement extends JsxElementBase<ts.JsxElement> {
    */
   getClosingElement(): JsxClosingElement {
     return this._getNodeFromCompilerNode(this.compilerNode.closingElement);
+  }
+
+  /**
+   * Gets the body text without leading whitespace, leading indentation, or trailing whitespace.
+   */
+  getBodyText(): string {
+    return getBodyTextWithoutLeadingIndentation(this);
   }
 
   /**
@@ -131,6 +174,28 @@ export class JsxElement extends JsxElementBase<ts.JsxElement> {
   }
 
   /**
+   * Converts this JSX element to a JSX fragment, preserving its children and removing its tag name, type arguments, and attributes.
+   *
+   * Note: The current node will be forgotten.
+   */
+  toJsxFragment(): JsxFragment {
+    const parent = this.getParentSyntaxList() || this.getParentOrThrow();
+    const childIndex = this.getChildIndex();
+    const bodyText = this._sourceFile.getFullText().slice(this.getOpeningElement().getEnd(), this.getClosingElement().getStart());
+
+    insertIntoParentTextRange({
+      insertPos: this.getStart(),
+      newText: `<>${bodyText}</>`,
+      parent,
+      replacing: {
+        textLength: this.getWidth(),
+      },
+    });
+
+    return parent.getChildAtIndexIfKindOrThrow(childIndex, SyntaxKind.JsxFragment);
+  }
+
+  /**
    * Removes this JSX element.
    * @throws InvalidOperationError when the parent does not allow removing this node.
    */
@@ -151,12 +216,19 @@ export class JsxElement extends JsxElementBase<ts.JsxElement> {
       openingElement.addAttributes(structure.attributes);
     }
 
+    if (structure.typeArguments != null) {
+      const openingElement = this.getOpeningElement();
+      openingElement.getTypeArguments().forEach(a => openingElement.removeTypeArgument(a));
+      openingElement.addTypeArguments(structure.typeArguments);
+    } else if (Object.prototype.hasOwnProperty.call(structure, nameof(structure, "typeArguments"))) {
+      const openingElement = this.getOpeningElement();
+      openingElement.getTypeArguments().forEach(a => openingElement.removeTypeArgument(a));
+    }
+
     setJsxBodyFromStructure(this, structure);
 
-    if (structure.name != null) {
-      this.getOpeningElement().getTagNameNode().replaceWithText(structure.name);
-      this.getClosingElement().getTagNameNode().replaceWithText(structure.name);
-    }
+    if (structure.name != null)
+      this.setTagName(structure.name);
 
     return this;
   }
@@ -166,12 +238,14 @@ export class JsxElement extends JsxElementBase<ts.JsxElement> {
    */
   getStructure(): JsxElementStructure {
     const openingElement = this.getOpeningElement();
+    const typeArguments = openingElement.getTypeArguments();
     const structure = callBaseGetStructure<JsxElementSpecificStructure>(JsxElementBase.prototype, this, {
       kind: StructureKind.JsxElement,
-      name: openingElement.getTagNameNode().getText(),
+      name: openingElement.getTagName(),
+      typeArguments: typeArguments.length > 0 ? typeArguments.map(t => t.getText()) : undefined,
       attributes: openingElement.getAttributes().map(a => a.getStructure()),
       children: undefined,
-      bodyText: getBodyTextWithoutLeadingIndentation(this),
+      bodyText: this.getBodyText(),
     });
     delete structure.children;
     return structure;
