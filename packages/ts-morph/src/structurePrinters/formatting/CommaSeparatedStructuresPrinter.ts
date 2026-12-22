@@ -1,5 +1,5 @@
 import { CodeBlockWriter } from "../../codeBlockWriter";
-import { getAppendCommaPos } from "../../manipulation/helpers/appendCommaToText";
+import { endsWithSingleLineComment, getAppendCommaPos } from "../../manipulation/helpers/appendCommaToText";
 import { WriterFunction } from "../../types";
 import { WriterUtils } from "../../utils";
 import { Printer } from "../Printer";
@@ -31,16 +31,23 @@ export function printTextWithSeparator<T>(
   else {
     // insert all the texts first
     const commaAppendPositions: (number | false)[] = new Array(structures.length);
+    let previousEndedWithLineComment = false;
     for (let i = 0; i < structures.length; i++) {
-      if (i > 0)
-        separator();
+      if (i > 0) {
+        if (previousEndedWithLineComment)
+          writer.newLineIfLastNot();
+        else
+          separator();
+      }
       const structure = structures[i];
       const startPos = writer.getLength();
       printer.printText(writer, structure);
 
       // collect the comma append position for this text
-      const pos = getAppendCommaPos(WriterUtils.getLastCharactersToPos(writer, startPos));
+      const itemText = WriterUtils.getLastCharactersToPos(writer, startPos);
+      const pos = getAppendCommaPos(itemText);
       commaAppendPositions[i] = pos === -1 ? false : pos + startPos;
+      previousEndedWithLineComment = endsWithSingleLineComment(itemText);
     }
 
     // now insert the commas as necessary

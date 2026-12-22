@@ -1,5 +1,6 @@
 import { ts } from "@ts-morph/common";
 const scanner = ts.createScanner(true);
+const triviaScanner = ts.createScanner(false);
 
 /**
  * Appends a comma to the text taking into account the various language aspects.
@@ -77,5 +78,52 @@ export function isOnlyTrivia(text: string) {
     return scanner.scan() === ts.SyntaxKind.EndOfFile;
   } finally {
     scanner.setText(undefined);
+  }
+}
+
+/**
+ * Gets whether the text ends with a single-line comment not terminated by a newline.
+ */
+export function endsWithSingleLineComment(text: string) {
+  if (!text.includes("//"))
+    return false;
+
+  triviaScanner.setText(text);
+
+  try {
+    let token = triviaScanner.scan();
+    let lastToken = token;
+    const templateStack: ts.SyntaxKind[] = [];
+
+    while (token !== ts.SyntaxKind.EndOfFile) {
+      switch (token) {
+        case ts.SyntaxKind.TemplateHead:
+          templateStack.push(token);
+          break;
+        case ts.SyntaxKind.OpenBraceToken:
+          if (templateStack.length > 0)
+            templateStack.push(token);
+          break;
+        case ts.SyntaxKind.CloseBraceToken: {
+          if (templateStack.length > 0) {
+            const lastTemplateStackToken = templateStack.at(-1);
+            if (lastTemplateStackToken === ts.SyntaxKind.TemplateHead) {
+              token = triviaScanner.reScanTemplateToken(false);
+              if (token === ts.SyntaxKind.TemplateTail)
+                templateStack.pop();
+            } else {
+              templateStack.pop();
+            }
+          }
+          break;
+        }
+      }
+      lastToken = token;
+      token = triviaScanner.scan();
+    }
+
+    return lastToken === ts.SyntaxKind.SingleLineCommentTrivia;
+  } finally {
+    triviaScanner.setText(undefined);
   }
 }

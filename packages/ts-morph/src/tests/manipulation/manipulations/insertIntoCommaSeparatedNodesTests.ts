@@ -599,6 +599,169 @@ describe("insertIntoCommaSeparatedNodes", () => {
         expect(sourceFile.getFullText()).to.equal("const o = {\r\n    p1: 5\r\n    // 1\r\n};");
       }
     });
+
+    it("should preserve indentation when inserting after a comment node with useNewLines false", () => {
+      const { sourceFile, objectLiteralExpression } = getObjectLiteralExpression("const o = {\n    a: 1\n    // c\n};");
+      objectLiteralExpression.addPropertyAssignments([
+        { name: "b", initializer: "2" },
+        { name: "c", initializer: "3" },
+      ], { useNewLines: false });
+      expect(sourceFile.getFullText()).to.equal("const o = {\n    a: 1,\n    // c\n    b: 2, c: 3\n};");
+    });
+
+    it("should insert on a new line after a sole single-line comment even when useNewLines is false", () => {
+      const { sourceFile, objectLiteralExpression } = getObjectLiteralExpression("const o = {\n    // c\n};");
+      objectLiteralExpression.addPropertyAssignment({ name: "a", initializer: "1" }, { useNewLines: false });
+      expect(sourceFile.getFullText()).to.equal("const o = {\n    // c\n    a: 1 };");
+    });
+
+    it("should insert on a new line after a single-line comment node followed by a trailing comma with useNewLines false", () => {
+      const { sourceFile, objectLiteralExpression } = getObjectLiteralExpression("const o = {\n    a: 1\n    // c\n    ,\n};");
+      const [prop, comment] = objectLiteralExpression.getPropertiesWithComments();
+      const added = objectLiteralExpression.addPropertyAssignment({ name: "b", initializer: "2" }, { useNewLines: false });
+      expect(sourceFile.getFullText()).to.equal("const o = {\n    a: 1,\n    // c\n    b: 2 };");
+      expect(prop.wasForgotten()).to.be.false;
+      expect(comment.wasForgotten()).to.be.false;
+      expect(added.getText()).to.equal("b: 2");
+    });
+
+    it("should insert on a new line in the middle after a single-line comment node followed by a comma with useNewLines false", () => {
+      {
+        const { sourceFile, objectLiteralExpression } = getObjectLiteralExpression("const o = {\n    a: 1\n    // c\n    , d: 4\n};");
+        const [propA, propD] = objectLiteralExpression.getPropertiesWithComments();
+        const inserted = objectLiteralExpression.insertPropertyAssignment(1, { name: "b", initializer: "2" }, { useNewLines: false });
+        expect(sourceFile.getFullText()).to.equal("const o = {\n    a: 1,\n    // c\n    b: 2, d: 4\n};");
+        expect(propA.wasForgotten()).to.be.false;
+        expect(propD.wasForgotten()).to.be.false;
+        expect(inserted.getText()).to.equal("b: 2");
+      }
+      {
+        const { sourceFile, objectLiteralExpression } = getObjectLiteralExpression("const o = {\n    a: 1,\n    // c\n    d: 4\n};");
+        const [propA, comment, propD] = objectLiteralExpression.getPropertiesWithComments();
+        const inserted = objectLiteralExpression.insertPropertyAssignment(2, { name: "b", initializer: "2" }, { useNewLines: false });
+        expect(sourceFile.getFullText()).to.equal("const o = {\n    a: 1,\n    // c\n    b: 2,\n    d: 4\n};");
+        expect(propA.wasForgotten()).to.be.false;
+        expect(comment.wasForgotten()).to.be.false;
+        expect(propD.wasForgotten()).to.be.false;
+        expect(inserted.getText()).to.equal("b: 2");
+      }
+      {
+        const { sourceFile, objectLiteralExpression } = getObjectLiteralExpression("const o = {\n    a: 1\n    // c1\n    // c2\n    ,\n};");
+        const [propA, c1, c2] = objectLiteralExpression.getPropertiesWithComments();
+        const inserted = objectLiteralExpression.insertPropertyAssignment(2, { name: "b", initializer: "2" }, { useNewLines: false });
+        expect(sourceFile.getFullText()).to.equal("const o = {\n    a: 1,\n    // c1\n    b: 2\n    // c2\n    ,\n};");
+        expect(propA.wasForgotten()).to.be.false;
+        expect(c1.wasForgotten()).to.be.false;
+        expect(c2.wasForgotten()).to.be.false;
+        expect(inserted.getText()).to.equal("b: 2");
+      }
+    });
+
+    it("should keep a following comment node on its own line when inserting before it with useNewLines false", () => {
+      const { sourceFile, objectLiteralExpression } = getObjectLiteralExpression("const o = {\n    // c\n};");
+      const [comment] = objectLiteralExpression.getPropertiesWithComments();
+      const inserted = objectLiteralExpression.insertPropertyAssignment(0, { name: "a", initializer: "1" }, { useNewLines: false });
+      expect(sourceFile.getFullText()).to.equal("const o = { a: 1\n    // c\n};");
+      expect(comment.wasForgotten()).to.be.false;
+      expect(inserted.getText()).to.equal("a: 1");
+    });
+
+    it("should insert a standalone single-line comment on its own line in a single-line object when options are omitted", () => {
+      {
+        const { sourceFile, objectLiteralExpression } = getObjectLiteralExpression("const o = { a: 1 };");
+        const added = objectLiteralExpression.addProperty("// c");
+        expect(sourceFile.getFullText()).to.equal("const o = { a: 1\n    // c\n};");
+        expect(added.getText()).to.equal("// c");
+      }
+      {
+        const { sourceFile, objectLiteralExpression } = getObjectLiteralExpression("const o = { a: 1 };");
+        const inserted = objectLiteralExpression.insertProperty(0, "// c");
+        expect(sourceFile.getFullText()).to.equal("const o = {\n    // c\n    a: 1 };");
+        expect(inserted.getText()).to.equal("// c");
+      }
+    });
+
+    it("should insert a standalone block comment on its own line in a single-line object when options are omitted", () => {
+      const { sourceFile, objectLiteralExpression } = getObjectLiteralExpression("const o = { a: 1 };");
+      const added = objectLiteralExpression.addProperty("/* c */");
+      expect(sourceFile.getFullText()).to.equal("const o = { a: 1\n    /* c */\n};");
+      expect(added).to.not.be.undefined;
+      expect(added.getText()).to.equal("/* c */");
+    });
+
+    it("should place a property on a new line after a single-line comment when inserting multiple items inline", () => {
+      {
+        const { sourceFile, objectLiteralExpression } = getObjectLiteralExpression("const o = { a: 1 };");
+        objectLiteralExpression.addProperties(["// c", { kind: StructureKind.PropertyAssignment, name: "b", initializer: "2" }]);
+        expect(sourceFile.getFullText()).to.equal("const o = { a: 1, // c\n    b: 2 };");
+      }
+      {
+        const { sourceFile, objectLiteralExpression } = getObjectLiteralExpression("const o = {};");
+        objectLiteralExpression.addProperties(["// c", { kind: StructureKind.PropertyAssignment, name: "a", initializer: "1" }], { useNewLines: false });
+        expect(sourceFile.getFullText()).to.equal("const o = { // c\n    a: 1 };");
+      }
+    });
+
+    it("should terminate single-line trailingTrivia comments with a newline when inserting inline", () => {
+      {
+        const { sourceFile, objectLiteralExpression } = getObjectLiteralExpression("const o = { a: 1 };");
+        const added = objectLiteralExpression.addPropertyAssignment({ name: "b", initializer: "2", trailingTrivia: "// c" });
+        expect(sourceFile.getFullText()).to.equal("const o = { a: 1, b: 2// c\n};");
+        expect(added.getText()).to.equal("b: 2");
+      }
+      {
+        const { sourceFile, objectLiteralExpression } = getObjectLiteralExpression("const o = { a: 1 };");
+        const added = objectLiteralExpression.addPropertyAssignments([
+          { name: "b", initializer: "2", trailingTrivia: "// c1" },
+          { name: "c", initializer: "3", trailingTrivia: "// c2" },
+        ]);
+        expect(sourceFile.getFullText()).to.equal("const o = { a: 1, b: 2,// c1\n    c: 3// c2\n};");
+        expect(added.map(p => p.getText())).to.deep.equal(["b: 2", "c: 3"]);
+      }
+      {
+        const { sourceFile, objectLiteralExpression } = getObjectLiteralExpression("const o = { a: 1, d: 4 };");
+        const inserted = objectLiteralExpression.insertPropertyAssignments(1, [
+          { name: "b", initializer: "2", trailingTrivia: "// c1" },
+          { name: "c", initializer: "3", trailingTrivia: "// c2" },
+        ], { useNewLines: false });
+        expect(sourceFile.getFullText()).to.equal("const o = { a: 1, b: 2,// c1\n    c: 3,// c2\n    d: 4 };");
+        expect(inserted.map(p => p.getText())).to.deep.equal(["b: 2", "c: 3"]);
+      }
+    });
+
+    it("should terminate single-line comments with a newline when useNewLines is explicitly false", () => {
+      {
+        const { sourceFile, objectLiteralExpression } = getObjectLiteralExpression("const o = { a: 1 };");
+        objectLiteralExpression.addProperty("// c", { useNewLines: false });
+        expect(sourceFile.getFullText()).to.equal("const o = { a: 1 // c\n};");
+      }
+      {
+        const { sourceFile, objectLiteralExpression } = getObjectLiteralExpression("const o = { a: 1 };");
+        objectLiteralExpression.insertProperty(0, "// c", { useNewLines: false });
+        expect(sourceFile.getFullText()).to.equal("const o = { // c\n    a: 1 };");
+      }
+      {
+        const { sourceFile, project, objectLiteralExpression } = getObjectLiteralExpression("const o = {};");
+        project.manipulationSettings.set({ insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces: false });
+        objectLiteralExpression.addPropertyAssignment({ name: "a", initializer: "1", trailingTrivia: "// c" }, { useNewLines: false });
+        expect(sourceFile.getFullText()).to.equal("const o = {a: 1// c\n};");
+      }
+      {
+        const { sourceFile, project, objectLiteralExpression } = getObjectLiteralExpression("const o = {a: 1};");
+        project.manipulationSettings.set({ insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces: false });
+        objectLiteralExpression.addPropertyAssignment({ name: "b", initializer: "2", trailingTrivia: "// c" }, { useNewLines: false });
+        expect(sourceFile.getFullText()).to.equal("const o = {a: 1, b: 2// c\n};");
+      }
+    });
+
+    it("should keep inline when string or template initializers contain double slashes", () => {
+      const { sourceFile, objectLiteralExpression } = getObjectLiteralExpression("const o = { a: 1 };");
+      objectLiteralExpression.addPropertyAssignments([
+        { name: "url", initializer: `"http://example.com"` },
+        { name: "tpl", initializer: "`${x}//not-a-comment`" },
+      ], { useNewLines: false });
+      expect(sourceFile.getFullText()).to.equal(`const o = { a: 1, url: "http://example.com", tpl: \`\${x}//not-a-comment\` };`);
+    });
   });
 
   describe("enum declaration", () => {

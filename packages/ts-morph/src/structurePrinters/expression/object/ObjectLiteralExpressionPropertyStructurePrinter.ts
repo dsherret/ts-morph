@@ -3,14 +3,15 @@ import { CodeBlockWriter } from "../../../codeBlockWriter";
 import { StructurePrinterFactory } from "../../../factories";
 import { ObjectLiteralExpressionPropertyStructures, StructureKind } from "../../../structures";
 import { WriterFunction } from "../../../types";
-import { CommaNewLineSeparatedStructuresPrinter } from "../../formatting";
+import { CommaNewLineSeparatedStructuresPrinter, CommaSeparatedStructuresPrinter } from "../../formatting";
 import { Printer } from "../../Printer";
 
 export type ObjectLiteralExpressionStructuresArrayItem = string | WriterFunction | ObjectLiteralExpressionPropertyStructures;
 
 export class ObjectLiteralExpressionPropertyStructurePrinter extends Printer<ObjectLiteralExpressionStructuresArrayItem> {
   readonly #factory: StructurePrinterFactory;
-  readonly #multipleWriter = new CommaNewLineSeparatedStructuresPrinter(this);
+  readonly #singleLineWriter = new CommaSeparatedStructuresPrinter(this);
+  readonly #multiLineWriter = new CommaNewLineSeparatedStructuresPrinter(this);
   readonly #options = { isAmbient: false, allowPrivateIdentifier: false }; // always false for object literal expressions
 
   constructor(factory: StructurePrinterFactory) {
@@ -18,8 +19,13 @@ export class ObjectLiteralExpressionPropertyStructurePrinter extends Printer<Obj
     this.#factory = factory;
   }
 
-  printTexts(writer: CodeBlockWriter, members: ReadonlyArray<ObjectLiteralExpressionStructuresArrayItem> | string | WriterFunction | undefined) {
-    this.#multipleWriter.printText(writer, members);
+  printTexts(
+    writer: CodeBlockWriter,
+    members: ReadonlyArray<ObjectLiteralExpressionStructuresArrayItem> | string | WriterFunction | undefined,
+    options?: { useNewLines?: boolean },
+  ) {
+    const multipleWriter = (options?.useNewLines ?? true) ? this.#multiLineWriter : this.#singleLineWriter;
+    multipleWriter.printText(writer, members);
   }
 
   printText(writer: CodeBlockWriter, member: ObjectLiteralExpressionStructuresArrayItem) {
