@@ -1,4 +1,4 @@
-import { EditorSettings, errors, isReconstructedNode, StringUtils, SymbolFlags, SyntaxKind, ts } from "@ts-morph/common";
+import { EditorSettings, errors, FileUtils, isReconstructedNode, StandardizedFilePath, StringUtils, SymbolFlags, SyntaxKind, ts } from "@ts-morph/common";
 import { getTextFromTextChanges } from "../../manipulation";
 import { ProjectContext } from "../../ProjectContext";
 import { fillDefaultEditorSettings, fillDefaultFormatCodeSettings } from "../../utils";
@@ -17,16 +17,18 @@ import {
   ModuleDeclarationKind,
   SourceFile,
 } from "../ast/module";
-import { FormatCodeSettings, RenameOptions } from "./inputs";
+import { FormatCodeSettings, GetCompletionsAtPositionOptions, RenameOptions } from "./inputs";
 import { Program } from "./Program";
 import {
   CodeFixAction,
   CombinedCodeActions,
+  CompletionInfo,
   DefinitionInfo,
   Diagnostic,
   EmitOutput,
   FileTextChanges,
   ImplementationLocation,
+  ReferenceEntry,
   RenameLocation,
   TextChange,
 } from "./results";
@@ -128,6 +130,60 @@ export class LanguageService {
     const askingNode = sourceFile.getDescendantAtPos(pos);
     return this.#toSignatureDefinitions(askingNode, results)
       .map(span => this.#context.compilerFactory.getDefinitionInfo(this.#toDefinitionInfo(span, askingNode)));
+  }
+
+  /**
+   * Gets the type definitions for the specified node.
+   * @param node - Node.
+   */
+  getTypeDefinitions(node: Node): DefinitionInfo[] {
+    return this.getTypeDefinitionsAtPosition(node._sourceFile, node.getStart());
+  }
+
+  /**
+   * Gets the type definitions at the specified position.
+   * @param filePathOrSourceFile - File path or source file.
+   * @param position - Position.
+   */
+  getTypeDefinitionsAtPosition(filePathOrSourceFile: string | SourceFile, position: number): DefinitionInfo[] {
+    void this.compilerObject;
+    const filePath = this.#getFilePathFromFilePathOrSourceFile(filePathOrSourceFile);
+    const sourceFile = typeof filePathOrSourceFile === "string"
+      ? this.#context.compilerFactory.getSourceFileFromCacheFromFilePath(filePath)
+      : filePathOrSourceFile;
+    if (sourceFile == null)
+      return [];
+    const touchingNode = getTouchingPropertyName(sourceFile, position);
+    if (touchingNode == null || touchingNode.getKind() === SyntaxKind.SourceFile)
+      return [];
+    const targetNode = getDeclarationNameForKeyword(touchingNode);
+    const checker = this.#context.compilerFactory.documentRegistry.checker;
+    const symbol = checker.getSymbolAtLocation(targetNode.compilerNode);
+    if (symbol == null)
+      return [];
+
+    const symbolType = getTypeOfSymbolAtLocationForTypeDefinition(checker, symbol, targetNode.compilerNode);
+    let handles = getDeclarationHandlesFromType(symbolType);
+    if (handles.length === 0 && (symbol.flags & SymbolFlags.Value) === 0 && (symbol.flags & SymbolFlags.Type) !== 0)
+      handles = symbol.declarations ?? [];
+
+    const results: DefinitionInfo[] = [];
+    const seen = new Set<string>();
+    for (const handle of handles) {
+      const decl = handle.resolve();
+      if (decl == null)
+        continue;
+      const declFileName = decl.getSourceFile().fileName;
+      const start = decl.getStart();
+      const key = `${declFileName}\0${start}\0${decl.end}`;
+      if (seen.has(key))
+        continue;
+      seen.add(key);
+      results.push(this.#context.compilerFactory.getDefinitionInfo(
+        this.#toDefinitionInfo({ fileName: declFileName, pos: start, end: decl.end }, touchingNode),
+      ));
+    }
+    return results;
   }
 
   /**
@@ -334,6 +390,110 @@ export class LanguageService {
     }
 
     return results;
+  }
+
+  /**
+   * Gets all references to the specified source file.
+   * @param filePathOrSourceFile - File path or source file.
+   */
+  getFileReferences(filePathOrSourceFile: string | SourceFile): ReferenceEntry[] {
+    void this.compilerObject;
+    const filePath = this.#getFilePathFromFilePathOrSourceFile(filePathOrSourceFile);
+    const compilerProgram = this.#program.compilerObject;
+    const canonicalTarget = compilerProgram.getCanonicalFileName(filePath);
+    const results: ReferenceEntry[] = [];
+
+    for (const sourceFileName of compilerProgram.getSourceFileNames()) {
+      const sf = compilerProgram.getSourceFile(sourceFileName);
+      if (sf == null)
+        continue;
+
+      const imports = (sf as ts.SourceFile & { imports?: readonly ts.StringLiteralLike[] }).imports;
+      if (imports != null) {
+        for (const literal of imports) {
+          const resolved = compilerProgram.getResolvedModuleFromModuleSpecifier(literal, sf.fileName);
+          if (resolved != null && compilerProgram.getCanonicalFileName(resolved.resolvedFileName) === canonicalTarget) {
+            const start = literal.getStart(sf);
+            const length = Math.max(0, literal.end - start - 2);
+            results.push(new ReferenceEntry(this.#context, {
+              fileName: sf.fileName,
+              textSpan: { start: start + 1, length },
+              isWriteAccess: false,
+            }));
+          }
+        }
+      }
+
+      if (sf.referencedFiles != null) {
+        const dirPath = FileUtils.getDirPath(sf.fileName as string as StandardizedFilePath);
+        for (const ref of sf.referencedFiles) {
+          const resolvedRefPath = this.#context.fileSystemWrapper.getStandardizedAbsolutePath(ref.fileName, dirPath);
+          if (compilerProgram.getCanonicalFileName(resolvedRefPath) === canonicalTarget) {
+            results.push(new ReferenceEntry(this.#context, {
+              fileName: sf.fileName,
+              textSpan: { start: ref.pos, length: ref.end - ref.pos },
+              isWriteAccess: false,
+            }));
+          }
+        }
+      }
+    }
+
+    return results;
+  }
+
+  /**
+   * Gets completion entries at the specified position in a source file.
+   * @param filePathOrSourceFile - File path or source file.
+   * @param position - Position in the source file.
+   * @param options - Options for getting completions.
+   */
+  getCompletionsAtPosition(
+    filePathOrSourceFile: string | SourceFile,
+    position: number,
+    options?: GetCompletionsAtPositionOptions,
+  ): CompletionInfo | undefined {
+    const compilerObject = this.compilerObject;
+    const filePath = this.#getFilePathFromFilePathOrSourceFile(filePathOrSourceFile);
+    const result = compilerObject.getCompletionsAtPosition(filePath, position, options);
+    return result != null ? new CompletionInfo(this.#context, result) : undefined;
+  }
+
+  /**
+   * Gets completion entries at the specified position in a source file or throws if none exist.
+   * @param filePathOrSourceFile - File path or source file.
+   * @param position - Position in the source file.
+   * @param message - Optional error message.
+   */
+  getCompletionsAtPositionOrThrow(
+    filePathOrSourceFile: string | SourceFile,
+    position: number,
+    message?: string | (() => string),
+  ): CompletionInfo;
+  /**
+   * Gets completion entries at the specified position in a source file or throws if none exist.
+   * @param filePathOrSourceFile - File path or source file.
+   * @param position - Position in the source file.
+   * @param options - Options for getting completions.
+   * @param message - Optional error message.
+   */
+  getCompletionsAtPositionOrThrow(
+    filePathOrSourceFile: string | SourceFile,
+    position: number,
+    options: GetCompletionsAtPositionOptions | undefined,
+    message?: string | (() => string),
+  ): CompletionInfo;
+  getCompletionsAtPositionOrThrow(
+    filePathOrSourceFile: string | SourceFile,
+    position: number,
+    optionsOrMessage?: GetCompletionsAtPositionOptions | string | (() => string),
+    message?: string | (() => string),
+  ): CompletionInfo {
+    const parsed = parseCompletionsOrThrowArgs(optionsOrMessage, message);
+    return errors.throwIfNullOrUndefined(
+      this.getCompletionsAtPosition(filePathOrSourceFile, position, parsed.options),
+      parsed.message ?? (() => `Expected to find completions at position ${position}.`),
+    );
   }
 
   /**
@@ -635,7 +795,7 @@ export class LanguageService {
     const name = isConstructor ? "__constructor" : sourceFile?.getFullText().substring(nameSpan.pos, nameSpan.end) ?? "";
     const symbol = isConstructor
       ? undefined
-      : this.#context.compilerFactory.documentRegistry.checker.getSymbolAtPosition(span.fileName, span.pos);
+      : this.#context.compilerFactory.documentRegistry.checker.getSymbolAtPosition(span.fileName, nameSpan.pos);
     return {
       ...toDocumentSpan({ ...span, ...nameSpan }),
       kind: isConstructor ? ts.ScriptElementKind.constructorImplementationElement : getScriptElementKind(symbol),
@@ -1580,6 +1740,63 @@ function getBlockScope(declaration: ts.NodeHandle | undefined): ts.NodeFlags {
 
 function isBindingElementOrPattern(kind: SyntaxKind): boolean {
   return kind === SyntaxKind.BindingElement || kind === SyntaxKind.ObjectBindingPattern || kind === SyntaxKind.ArrayBindingPattern;
+}
+
+function getDeclarationNameForKeyword(node: Node): Node {
+  const kind = node.getKind();
+  if (kind >= SyntaxKind.FirstKeyword && kind <= SyntaxKind.LastKeyword) {
+    const parent = node.getParent();
+    if (parent != null) {
+      if (Node.isVariableDeclarationList(parent)) {
+        const decl = parent.getDeclarations()[0];
+        if (decl != null)
+          return decl.getNameNode();
+      } else if ("getNameNode" in parent && typeof (parent as { getNameNode?: () => Node | undefined }).getNameNode === "function") {
+        const nameNode = (parent as { getNameNode: () => Node | undefined }).getNameNode();
+        if (nameNode != null && node.getPos() < nameNode.getPos())
+          return nameNode;
+      }
+    }
+  }
+  return node;
+}
+
+function getTypeOfSymbolAtLocationForTypeDefinition(checker: ts.TypeChecker, symbol: ts.Symbol, node: ts.Node): ts.Type {
+  const type = checker.getTypeOfSymbolAtLocation(symbol, node);
+  const typeSymbol = type.getSymbol();
+  const valueDecl = symbol.valueDeclaration?.resolve();
+  const isOwnFunctionType = typeSymbol?.id === symbol.id
+    || (typeSymbol != null && valueDecl != null && ts.isVariableDeclaration(valueDecl)
+      && valueDecl.initializer != null && (valueDecl.initializer as ts.Node) === (typeSymbol.valueDeclaration?.resolve() as ts.Node | undefined));
+  if (isOwnFunctionType) {
+    const sigs = checker.getSignaturesOfType(type, ts.SignatureKind.Call);
+    if (sigs.length === 1)
+      return sigs[0].getReturnType();
+  }
+  return type;
+}
+
+function getDeclarationHandlesFromType(type: ts.Type): readonly ts.NodeHandle<ts.Declaration>[] {
+  const types = type.isUnionType() ? type.getTypes() : [type];
+  const result: ts.NodeHandle<ts.Declaration>[] = [];
+  for (const constituent of types) {
+    const decls = constituent.getSymbol()?.declarations;
+    if (decls != null)
+      result.push(...decls);
+  }
+  return result;
+}
+
+function parseCompletionsOrThrowArgs(
+  optionsOrMessage?: GetCompletionsAtPositionOptions | string | (() => string),
+  message?: string | (() => string),
+): {
+  options: GetCompletionsAtPositionOptions | undefined;
+  message: string | (() => string) | undefined;
+} {
+  if (typeof optionsOrMessage === "string" || typeof optionsOrMessage === "function")
+    return { options: undefined, message: optionsOrMessage };
+  return { options: optionsOrMessage, message };
 }
 
 // TypeScript's SmartIndenter treats semicolon-terminated local export declarations
