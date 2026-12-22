@@ -576,10 +576,34 @@ export class CompilerFactory {
    * @param compilerNode - Compiler node to validate and wrap.
    */
   getValidatedNodeFromCompilerNode<NodeType extends ts.Node>(compilerNode: NodeType): CompilerNodeToWrappedType<NodeType> {
-    if (this.#isDisposed)
-      throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Project.");
-    if (compilerNode == null)
-      throw new errors.InvalidOperationError("The provided compiler node cannot be null or undefined.");
+    return this.#getValidatedNodeFromCompilerNode(compilerNode, true)!;
+  }
+
+  /**
+   * Validates that a compiler node belongs to a current source file in this factory and returns its wrapped node,
+   * or returns undefined if the compiler node is undefined or cannot be wrapped.
+   * @param compilerNode - Compiler node to validate and wrap.
+   */
+  getValidatedNodeFromCompilerNodeIfExists<NodeType extends ts.Node>(
+    compilerNode: NodeType | undefined,
+  ): CompilerNodeToWrappedType<NodeType> | undefined {
+    return this.#getValidatedNodeFromCompilerNode(compilerNode, false);
+  }
+
+  #getValidatedNodeFromCompilerNode<NodeType extends ts.Node>(
+    compilerNode: NodeType | undefined,
+    throwOnInvalid: boolean,
+  ): CompilerNodeToWrappedType<NodeType> | undefined {
+    if (this.#isDisposed) {
+      if (throwOnInvalid)
+        throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Project.");
+      return undefined;
+    }
+    if (compilerNode == null) {
+      if (throwOnInvalid)
+        throw new errors.InvalidOperationError("The provided compiler node cannot be null or undefined.");
+      return undefined;
+    }
 
     const cachedNode = this.#nodeCache.get(compilerNode);
     if (cachedNode != null)
@@ -589,15 +613,20 @@ export class CompilerFactory {
       const resolved = this.#resolveProgramSourceFile(compilerNode as unknown as ts.SourceFile);
       if (resolved != null)
         return resolved as unknown as CompilerNodeToWrappedType<NodeType>;
-      throw new errors.InvalidOperationError("The provided compiler node does not belong to a source file in this project or is out of date.");
+      if (throwOnInvalid)
+        throw new errors.InvalidOperationError("The provided compiler node does not belong to a source file in this project or is out of date.");
+      return undefined;
     }
 
     const isSynthesized = (compilerNode.flags & ts.NodeFlags.Synthesized) !== 0;
     const isReconstructedCandidate = isSynthesized
       && (compilerNode.kind === SyntaxKind.SyntaxList || isPunctuationOrKeywordToken(compilerNode.kind))
       && compilerNode.parent != null;
-    if ((isSynthesized && !isReconstructedCandidate) || !(compilerNode.pos >= 0) || !(compilerNode.end >= compilerNode.pos))
-      throw new errors.InvalidOperationError("Cannot get a wrapped node from a synthesized or invalid compiler node.");
+    if ((isSynthesized && !isReconstructedCandidate) || !(compilerNode.pos >= 0) || !(compilerNode.end >= compilerNode.pos)) {
+      if (throwOnInvalid)
+        throw new errors.InvalidOperationError("Cannot get a wrapped node from a synthesized or invalid compiler node.");
+      return undefined;
+    }
 
     let current: ts.Node | undefined = compilerNode.parent;
     let wrappedSourceFile: SourceFile | undefined;
@@ -616,18 +645,27 @@ export class CompilerFactory {
     if (wrappedSourceFile == null && rootSourceFile != null)
       wrappedSourceFile = this.#resolveProgramSourceFile(rootSourceFile);
 
-    if (wrappedSourceFile == null)
-      throw new errors.InvalidOperationError("The provided compiler node does not belong to a source file in this project or is out of date.");
+    if (wrappedSourceFile == null) {
+      if (throwOnInvalid)
+        throw new errors.InvalidOperationError("The provided compiler node does not belong to a source file in this project or is out of date.");
+      return undefined;
+    }
 
     const owningSourceFile = rootSourceFile ?? wrappedSourceFile.compilerNode;
-    if (isSynthesized && !isReconstructedChild(compilerNode, owningSourceFile))
-      throw new errors.InvalidOperationError("Cannot get a wrapped node from a synthesized or invalid compiler node.");
+    if (isSynthesized && !isReconstructedChild(compilerNode, owningSourceFile)) {
+      if (throwOnInvalid)
+        throw new errors.InvalidOperationError("Cannot get a wrapped node from a synthesized or invalid compiler node.");
+      return undefined;
+    }
 
     let targetCompilerNode: ts.Node = compilerNode;
     if (rootSourceFile != null && wrappedSourceFile.compilerNode !== rootSourceFile) {
       const matched = findMatchingCompilerNode(wrappedSourceFile.compilerNode, compilerNode);
-      if (matched == null)
-        throw new errors.InvalidOperationError("The provided compiler node does not belong to a source file in this project or is out of date.");
+      if (matched == null) {
+        if (throwOnInvalid)
+          throw new errors.InvalidOperationError("The provided compiler node does not belong to a source file in this project or is out of date.");
+        return undefined;
+      }
       targetCompilerNode = matched;
     }
 

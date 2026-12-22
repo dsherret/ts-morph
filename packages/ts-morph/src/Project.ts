@@ -813,6 +813,18 @@ export class Project {
   }
 
   /**
+   * Gets a wrapped node from a compiler node belonging to this project, or returns undefined if the compiler node is undefined,
+   * out of date, synthesized, or does not belong to this project.
+   * @param compilerNode - Compiler node to get the wrapped node for.
+   * @skipOrThrowCheck
+   */
+  getNodeFromCompilerNodeIfExists<NodeType extends ts.Node = ts.Node>(
+    compilerNode: NodeType | undefined,
+  ): CompilerNodeToWrappedType<NodeType> | undefined {
+    return this._context.compilerFactory.getValidatedNodeFromCompilerNodeIfExists(compilerNode);
+  }
+
+  /**
    * Formats an array of diagnostics with their color and context into a string.
    * @param diagnostics - Diagnostics to get a string of.
    * @param options - Collection of options. For example, the new line character to use (defaults to the OS' new line character).
