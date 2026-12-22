@@ -1,7 +1,7 @@
 import { nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
-import { ClassDeclaration, GetAccessorDeclaration, Scope, TypeParameterVariance } from "../../../../compiler";
-import { GetAccessorDeclarationStructure, StructureKind } from "../../../../structures";
+import { ClassDeclaration, GetAccessorDeclaration, Node, Scope, TypeParameterVariance } from "../../../../compiler";
+import { GetAccessorDeclarationStructure, Structure, StructureKind } from "../../../../structures";
 import { MakeRequired } from "../../../../typings";
 import { fillStructures, getInfoFromText, OptionalKindAndTrivia, OptionalTrivia } from "../../testHelpers";
 
@@ -110,6 +110,7 @@ describe("GetAccessorDeclaration", () => {
         statements: [{ kind: StructureKind.Class, name: "C" }, "console;"],
         decorators: [{ name: "dec" }],
         docs: [{ description: "d" }],
+        hasOverrideKeyword: true,
         isAbstract: true,
         isStatic: true,
         name: "asdf",
@@ -123,7 +124,7 @@ describe("GetAccessorDeclaration", () => {
 class Identifier {
     /** d */
     @dec
-    public static abstract get asdf<T>(p): string {
+    public static abstract override get asdf<T>(p): string {
         class C {
         }
 
@@ -135,8 +136,61 @@ class Identifier {
       doTest("\nclass Identifier {\n    get prop();\n}\n", structure, expectedCode);
     });
 
+    it("should add override keyword alongside decorators without other modifiers", () => {
+      doTest(
+        "class Identifier {\n    get prop() { return 1; }\n}",
+        { decorators: [{ name: "dec" }], hasOverrideKeyword: true },
+        "class Identifier {\n    @dec\n    override get prop() { return 1; }\n}",
+      );
+    });
+
+    it("should remove override keyword when setting false", () => {
+      doTest(
+        "class Identifier {\n    public override get prop() { return 1; }\n}",
+        { hasOverrideKeyword: false },
+        "class Identifier {\n    public get prop() { return 1; }\n}",
+      );
+    });
+
     it("should remove the body when providing undefined to statements", () => {
       doTest("class Identifier {\n    get prop(){}\n}", { statements: undefined }, "class Identifier {\n    get prop();\n}");
+    });
+  });
+
+  describe("override keyword", () => {
+    it("should inspect override keyword and type guards", () => {
+      const { firstChild } = getInfoFromText<ClassDeclaration>("class C { override get prop1() { return 1; } get prop2() { return 2; } }");
+      const [overrideAccessor, normalAccessor] = firstChild.getGetAccessors();
+
+      expect(Node.isOverrideable(overrideAccessor)).to.be.true;
+      expect(Structure.isOverrideable(overrideAccessor.getStructure())).to.be.true;
+      expect(overrideAccessor.hasOverrideKeyword()).to.be.true;
+      expect(overrideAccessor.getOverrideKeyword()!.getText()).to.equal("override");
+      expect(overrideAccessor.getOverrideKeywordOrThrow().getText()).to.equal("override");
+
+      expect(Node.isOverrideable(normalAccessor)).to.be.true;
+      expect(normalAccessor.hasOverrideKeyword()).to.be.false;
+      expect(normalAccessor.getOverrideKeyword()).to.be.undefined;
+      expect(() => normalAccessor.getOverrideKeywordOrThrow()).to.throw();
+    });
+
+    it("should set and unset override keyword in valid modifier order", () => {
+      const { getAccessor, sourceFile } = getGetAccessorInfo("abstract class C { protected abstract get prop(): number; }");
+      getAccessor.setHasOverrideKeyword(true);
+      expect(sourceFile.getFullText()).to.equal("abstract class C { protected abstract override get prop(): number; }");
+
+      getAccessor.setHasOverrideKeyword(false);
+      expect(sourceFile.getFullText()).to.equal("abstract class C { protected abstract get prop(): number; }");
+    });
+
+    it("should insert override after public static and after decorators", () => {
+      const { getAccessor: staticAccessor, sourceFile: sf1 } = getGetAccessorInfo("class C { public static get prop() { return 1; } }");
+      staticAccessor.setHasOverrideKeyword(true);
+      expect(sf1.getFullText()).to.equal("class C { public static override get prop() { return 1; } }");
+
+      const { getAccessor: decoratedAccessor, sourceFile: sf2 } = getGetAccessorInfo("class C {\n    @dec\n    get prop() { return 1; }\n}");
+      decoratedAccessor.setHasOverrideKeyword(true);
+      expect(sf2.getFullText()).to.equal("class C {\n    @dec\n    override get prop() { return 1; }\n}");
     });
   });
 
@@ -157,6 +211,7 @@ class Identifier {
         scope: undefined,
         typeParameters: [],
         decorators: [],
+        hasOverrideKeyword: false,
         isAbstract: true,
         isStatic: false,
         name: "test",
@@ -167,7 +222,7 @@ class Identifier {
       const code = `
 class T {
     /** test */
-    @dec public static get test<T>(p): number {
+    @dec public static override get test<T>(p): number {
         return 5;
     }
 }
@@ -181,6 +236,7 @@ class T {
         scope: Scope.Public,
         typeParameters: [{ name: "T", variance: TypeParameterVariance.None }],
         decorators: [{ name: "dec" }],
+        hasOverrideKeyword: true,
         isAbstract: false,
         isStatic: true,
         name: "test",

@@ -398,6 +398,7 @@ export namespace fillStructures {
     setIfNull(structure, "docs", []);
     setIfNull(structure, "parameters", []);
     setIfNull(structure, "typeParameters", []);
+    setIfNull(structure, "hasOverrideKeyword", false);
     setIfNull(structure, "isAbstract", false);
     setIfNull(structure, "isStatic", false);
     setIfNull(structure, "returnType", undefined);
@@ -418,6 +419,7 @@ export namespace fillStructures {
     setIfNull(structure, "docs", []);
     setIfNull(structure, "parameters", []);
     setIfNull(structure, "typeParameters", []);
+    setIfNull(structure, "hasOverrideKeyword", false);
     setIfNull(structure, "isAbstract", false);
     setIfNull(structure, "isStatic", false);
     setIfNull(structure, "returnType", undefined);

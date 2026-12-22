@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { printStructure, StructureKind } from "../../main";
+import { printStructure, Scope, StructureKind } from "../../main";
 
 describe("printStructure", () => {
   it("should print a class declaration", () => {
@@ -93,6 +93,59 @@ describe("printStructure", () => {
       name: "Injectable",
     });
     expect(result).to.equal("@Injectable");
+  });
+
+  it("should print get and set accessors with override modifier", () => {
+    expect(printStructure({
+      kind: StructureKind.GetAccessor,
+      hasOverrideKeyword: true,
+      name: "value",
+      returnType: "string",
+      statements: [`return "a";`],
+    })).to.equal(`override get value(): string {\n    return "a";\n}`);
+
+    expect(printStructure({
+      kind: StructureKind.GetAccessor,
+      scope: Scope.Public,
+      isStatic: true,
+      hasOverrideKeyword: true,
+      name: "value",
+      returnType: "string",
+    })).to.equal("public static override get value(): string {\n}");
+
+    expect(printStructure({
+      kind: StructureKind.GetAccessor,
+      scope: Scope.Protected,
+      isAbstract: true,
+      hasOverrideKeyword: true,
+      name: "value",
+      returnType: "string",
+    })).to.equal("protected abstract override get value(): string;");
+
+    expect(printStructure({
+      kind: StructureKind.SetAccessor,
+      hasOverrideKeyword: true,
+      name: "value",
+      parameters: [{ name: "v", type: "string" }],
+    })).to.equal("override set value(v: string) {\n}");
+
+    expect(printStructure({
+      kind: StructureKind.SetAccessor,
+      scope: Scope.Public,
+      isStatic: true,
+      hasOverrideKeyword: true,
+      name: "value",
+      parameters: [{ name: "v", type: "string" }],
+    })).to.equal("public static override set value(v: string) {\n}");
+
+    expect(printStructure({
+      kind: StructureKind.SetAccessor,
+      scope: Scope.Protected,
+      isAbstract: true,
+      hasOverrideKeyword: true,
+      name: "value",
+      parameters: [{ name: "v", type: "string" }],
+    })).to.equal("protected abstract override set value(v: string);");
   });
 
   it("should print an index signature with a writer keyType", () => {
