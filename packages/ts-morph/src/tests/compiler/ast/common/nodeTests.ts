@@ -30,12 +30,14 @@ import {
   TemplateLiteralTypeNode,
   TransformRemoveResult,
   TransformTraversalControl,
+  TreeOrder,
   TypeElement,
   TypeNode,
   TypeParameterDeclaration,
   VariableStatement,
 } from "../../../../compiler";
 import { ExtendedParser } from "../../../../compiler/ast/utils";
+import { TreeOrder as MainTreeOrder } from "../../../../main";
 import { IndentationText } from "../../../../options";
 import { Project } from "../../../../Project";
 import { WriterFunction } from "../../../../types";
@@ -1121,6 +1123,170 @@ class MyClass {
       const synthAsKind = (templateFile as Node).asKind(SyntaxKind.SyntheticExpression);
       assert<IsExact<typeof synthAsKind, Expression<ts.SyntheticExpression> | undefined>>(true);
       expect(synthAsKind).to.be.undefined;
+    });
+
+    it("should support TreeOrder.Pre explicitly", () => {
+      const { sourceFile } = getInfoFromText("foo(a(), b(c()));");
+      expect(sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression, TreeOrder.Pre).map(n => n.getText())).to.deep.equal([
+        "foo(a(), b(c()))",
+        "a()",
+        "b(c())",
+        "c()",
+      ]);
+    });
+
+    it("should get descendants of kind in post-order (left-to-right children before parent)", () => {
+      const { sourceFile } = getInfoFromText("foo(a(), b(c()));");
+      expect(sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression, TreeOrder.Post).map(n => n.getText())).to.deep.equal([
+        "a()",
+        "c()",
+        "b(c())",
+        "foo(a(), b(c()))",
+      ]);
+    });
+
+    it("should get nested class declarations in post-order without parsing tokens", () => {
+      const { sourceFile } = getInfoFromText("class A { m() { class B {} } } class C {}");
+      const classes = sourceFile.getDescendantsOfKind(SyntaxKind.ClassDeclaration, TreeOrder.Post);
+      expect(classes.map(c => c.getName())).to.deep.equal(["B", "A", "C"]);
+      expect(hasParsedTokens(sourceFile.compilerNode)).to.be.false;
+    });
+
+    it("should get descendants of kind in post-order when starting from a syntax list", () => {
+      const { sourceFile } = getInfoFromText("class A { m() { class B {} } } interface I {}");
+      const classes = sourceFile.getChildSyntaxListOrThrow().getDescendantsOfKind(SyntaxKind.ClassDeclaration, TreeOrder.Post);
+      expect(classes.map(c => c.getName())).to.deep.equal(["B", "A"]);
+    });
+
+    it("should get token and syntax list descendants of kind in post-order", () => {
+      const { sourceFile } = getInfoFromText("if (a) { if (b) {} }");
+      const syntaxLists = sourceFile.getDescendantsOfKind(SyntaxKind.SyntaxList, TreeOrder.Post);
+      // inner block syntax lists come before outer block syntax list and top-level syntax list
+      expect(syntaxLists[syntaxLists.length - 1]).to.equal(sourceFile.getChildSyntaxListOrThrow());
+      expect(sourceFile.getDescendantsOfKind(SyntaxKind.OpenBraceToken, TreeOrder.Post).map(t => t.getText())).to.deep.equal(["{", "{"]);
+    });
+
+    it("should get string literals including jsdoc comments in post-order", () => {
+      const { sourceFile } = getInfoFromText("/** @type {\"a\"} */\nconst x = fn(\"b\", [\"c\"]);");
+      expect(sourceFile.getDescendantsOfKind(SyntaxKind.StringLiteral, TreeOrder.Post).map(s => s.getLiteralValue())).to.deep.equal(["a", "b", "c"]);
+    });
+
+    it("should safely mutate nested nodes in post-order without forgetting subsequent nodes", () => {
+      const { sourceFile } = getInfoFromText("foo(bar(baz()));");
+      for (const callExpr of sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression, TreeOrder.Post))
+        callExpr.replaceWithText(`wrapped(${callExpr.getText()})`);
+
+      expect(sourceFile.getFullText()).to.equal("wrapped(foo(wrapped(bar(wrapped(baz())))));");
+    });
+
+    it("should safely remove nested class declarations in post-order", () => {
+      const { sourceFile } = getInfoFromText("class A { m() { class B {} } }");
+      for (const cls of sourceFile.getDescendantsOfKind(SyntaxKind.ClassDeclaration, TreeOrder.Post))
+        cls.remove();
+
+      expect(sourceFile.getFullText()).to.equal("");
+    });
+
+    it("should not suggest TreeOrder.Post when a node is removed or forgotten after a completed getDescendantsOfKind call", () => {
+      const { sourceFile } = getInfoFromText("class A {}");
+      sourceFile.getDescendantsOfKind(SyntaxKind.ClassDeclaration);
+      const classDec = sourceFile.getClassOrThrow("A");
+      classDec.remove();
+      let caughtError: unknown;
+      try {
+        classDec.getText();
+      } catch (err) {
+        caughtError = err;
+      }
+
+      expect(caughtError).to.be.instanceOf(errors.InvalidOperationError);
+      expect((caughtError as Error).message).to.equal(getExpectedForgottenMessage("class A {}"));
+    });
+
+    it("should throw NotImplementedError for an invalid TreeOrder", () => {
+      const { sourceFile } = getInfoFromText("");
+      expect(() => sourceFile.getDescendantsOfKind(SyntaxKind.Identifier, "invalid" as TreeOrder)).to.throw(errors.NotImplementedError);
+    });
+  });
+
+  describe(nameof<Node>("getDescendants"), () => {
+    it("should export TreeOrder from the public entry point", () => {
+      expect(MainTreeOrder).to.equal(TreeOrder);
+      expect(TreeOrder.Pre).to.equal("pre");
+      expect(TreeOrder.Post).to.equal("post");
+    });
+
+    it("should get descendants in pre-order by default and when explicitly specified", () => {
+      const { sourceFile } = getInfoFromText("class T {} interface I {}");
+      const expectedKinds = [
+        SyntaxKind.SyntaxList,
+        SyntaxKind.ClassDeclaration,
+        SyntaxKind.ClassKeyword,
+        SyntaxKind.Identifier,
+        SyntaxKind.OpenBraceToken,
+        SyntaxKind.SyntaxList,
+        SyntaxKind.CloseBraceToken,
+        SyntaxKind.InterfaceDeclaration,
+        SyntaxKind.InterfaceKeyword,
+        SyntaxKind.Identifier,
+        SyntaxKind.OpenBraceToken,
+        SyntaxKind.SyntaxList,
+        SyntaxKind.CloseBraceToken,
+        SyntaxKind.EndOfFile,
+      ];
+      expect(sourceFile.getDescendants().map(n => n.getKind())).to.deep.equal(expectedKinds);
+      expect(sourceFile.getDescendants(TreeOrder.Pre).map(n => n.getKind())).to.deep.equal(expectedKinds);
+    });
+
+    it("should get descendants in post-order (left-to-right children before parent)", () => {
+      const { sourceFile } = getInfoFromText("class T {} interface I {}");
+      expect(sourceFile.getDescendants(TreeOrder.Post).map(n => n.getKind())).to.deep.equal([
+        SyntaxKind.ClassKeyword,
+        SyntaxKind.Identifier,
+        SyntaxKind.OpenBraceToken,
+        SyntaxKind.SyntaxList,
+        SyntaxKind.CloseBraceToken,
+        SyntaxKind.ClassDeclaration,
+        SyntaxKind.InterfaceKeyword,
+        SyntaxKind.Identifier,
+        SyntaxKind.OpenBraceToken,
+        SyntaxKind.SyntaxList,
+        SyntaxKind.CloseBraceToken,
+        SyntaxKind.InterfaceDeclaration,
+        SyntaxKind.SyntaxList,
+        SyntaxKind.EndOfFile,
+      ]);
+    });
+
+    it("should safely mutate nested nodes in post-order", () => {
+      const { sourceFile } = getInfoFromText("foo(bar());");
+      for (const node of sourceFile.getDescendants(TreeOrder.Post)) {
+        if (Node.isCallExpression(node))
+          node.replaceWithText(`wrapped(${node.getText()})`);
+      }
+
+      expect(sourceFile.getFullText()).to.equal("wrapped(foo(wrapped(bar())));");
+    });
+
+    it("should not suggest TreeOrder.Post when a node is removed or forgotten after a completed getDescendants call", () => {
+      const { sourceFile } = getInfoFromText("class A {}");
+      sourceFile.getDescendants();
+      const classDec = sourceFile.getClassOrThrow("A");
+      classDec.forget();
+      let caughtError: unknown;
+      try {
+        classDec.getText();
+      } catch (err) {
+        caughtError = err;
+      }
+
+      expect(caughtError).to.be.instanceOf(errors.InvalidOperationError);
+      expect((caughtError as Error).message).to.equal(getExpectedForgottenMessage("class A {}"));
+    });
+
+    it("should throw NotImplementedError for an invalid TreeOrder", () => {
+      const { sourceFile } = getInfoFromText("");
+      expect(() => sourceFile.getDescendants("invalid" as TreeOrder)).to.throw(errors.NotImplementedError);
     });
   });
 
@@ -2238,6 +2404,573 @@ class MyClass {
         "", // end of file token
       ]);
     });
+
+    it("should iterate in pre-order when TreeOrder.Pre is explicitly passed", () => {
+      const { sourceFile } = getInfoFromText("class Test {} interface Interface {}");
+      const foundKinds: SyntaxKind[] = [];
+      const result = sourceFile.forEachDescendant(TreeOrder.Pre, node => {
+        foundKinds.push(node.getKind());
+        return undefined;
+      });
+      assert<IsExact<typeof result, undefined>>(true);
+      expect(foundKinds).to.deep.equal([
+        SyntaxKind.ClassDeclaration,
+        SyntaxKind.Identifier,
+        SyntaxKind.InterfaceDeclaration,
+        SyntaxKind.Identifier,
+        SyntaxKind.EndOfFile,
+      ]);
+    });
+
+    describe("post-order", () => {
+      function doPostOrderNodeCbSyntaxKindTest(
+        node: Node,
+        expectedKinds: SyntaxKind[],
+        callback?: (node: Node, traversal: ForEachDescendantTraversalControl) => unknown,
+        expectedReturnValue?: Node,
+      ) {
+        const foundKinds: SyntaxKind[] = [];
+        const returnValue = node.forEachDescendant<unknown>(TreeOrder.Post, (child, traversal) => {
+          foundKinds.push(child.getKind());
+          if (callback) {
+            const result = callback(child, traversal);
+            if (result)
+              return result;
+          }
+          return undefined;
+        });
+        expect(foundKinds).to.deep.equal(expectedKinds);
+        expect(returnValue).to.deep.equal(expectedReturnValue);
+      }
+
+      it("should iterate over all descendants in post-order (left-to-right children before parent)", () => {
+        const { sourceFile } = getInfoFromText("class Test { prop: string; } interface Interface {}");
+        doPostOrderNodeCbSyntaxKindTest(sourceFile, [
+          SyntaxKind.Identifier, // Test
+          SyntaxKind.Identifier, // prop
+          SyntaxKind.StringKeyword, // string
+          SyntaxKind.PropertyDeclaration,
+          SyntaxKind.ClassDeclaration,
+          SyntaxKind.Identifier, // Interface
+          SyntaxKind.InterfaceDeclaration,
+          SyntaxKind.EndOfFile,
+        ]);
+      });
+
+      it("should infer return type cleanly for overloads with TreeOrder", () => {
+        const { sourceFile } = getInfoFromText("class Test {}");
+        const found = sourceFile.forEachDescendant(TreeOrder.Post, node => {
+          if (Node.isIdentifier(node))
+            return node;
+          return undefined;
+        });
+        assert<IsExact<typeof found, Identifier | undefined>>(true);
+        expect(found?.getText()).to.equal("Test");
+      });
+
+      it("should iterate until stop is called at the child level", () => {
+        const { sourceFile } = getInfoFromText("class Test {} interface Interface {}");
+        doPostOrderNodeCbSyntaxKindTest(sourceFile, [
+          SyntaxKind.Identifier,
+          SyntaxKind.ClassDeclaration,
+        ], (node, traversal) => {
+          if (node.getKind() === SyntaxKind.ClassDeclaration)
+            traversal.stop();
+        });
+      });
+
+      it("should iterate until stop is called at the grandchild level without visiting parent", () => {
+        const { sourceFile } = getInfoFromText("class Test {} interface Interface {}");
+        doPostOrderNodeCbSyntaxKindTest(sourceFile, [
+          SyntaxKind.Identifier,
+        ], (node, traversal) => {
+          if (node.getKind() === SyntaxKind.Identifier)
+            traversal.stop();
+        });
+      });
+
+      it("should stop and return a truthy value without visiting parent or remaining siblings", () => {
+        const { sourceFile } = getInfoFromText("class Test {} interface Interface {}");
+        doPostOrderNodeCbSyntaxKindTest(sourceFile, [
+          SyntaxKind.Identifier,
+        ], node => {
+          if (node.getKind() === SyntaxKind.Identifier)
+            return node;
+          return undefined;
+        }, sourceFile.getClasses()[0].getNameNodeOrThrow());
+      });
+
+      it("should treat skip as a safe no-op in post-order", () => {
+        const { sourceFile } = getInfoFromText("class Test { prop: string; } interface Interface {}");
+        doPostOrderNodeCbSyntaxKindTest(sourceFile, [
+          SyntaxKind.Identifier,
+          SyntaxKind.Identifier,
+          SyntaxKind.StringKeyword,
+          SyntaxKind.PropertyDeclaration,
+          SyntaxKind.ClassDeclaration,
+          SyntaxKind.Identifier,
+          SyntaxKind.InterfaceDeclaration,
+          SyntaxKind.EndOfFile,
+        ], (node, traversal) => {
+          if (node.getKind() === SyntaxKind.PropertyDeclaration || node.getKind() === SyntaxKind.ClassDeclaration)
+            traversal.skip();
+        });
+      });
+
+      it("should skip remaining siblings and continue to the parent when calling up", () => {
+        const { sourceFile } = getInfoFromText("class Test { prop: string; prop2: string; } interface Interface {}");
+        doPostOrderNodeCbSyntaxKindTest(sourceFile, [
+          SyntaxKind.Identifier, // Test
+          SyntaxKind.Identifier, // prop
+          SyntaxKind.StringKeyword, // string
+          SyntaxKind.PropertyDeclaration, // prop: string; -> calls up(), skipping prop2
+          SyntaxKind.ClassDeclaration, // parent is still visited
+          SyntaxKind.Identifier, // Interface
+          SyntaxKind.InterfaceDeclaration,
+          SyntaxKind.EndOfFile,
+        ], (node, traversal) => {
+          if (node.getKind() === SyntaxKind.PropertyDeclaration)
+            traversal.up();
+        });
+      });
+
+      it("should skip remaining siblings at the great-grandchild level and visit parent property", () => {
+        const { sourceFile } = getInfoFromText("class Test { prop: string; prop2: number; }");
+        doPostOrderNodeCbSyntaxKindTest(sourceFile, [
+          SyntaxKind.Identifier, // Test
+          SyntaxKind.Identifier, // prop -> calls up(), skipping string
+          SyntaxKind.PropertyDeclaration, // prop: string;
+          SyntaxKind.Identifier, // prop2
+          SyntaxKind.NumberKeyword, // number
+          SyntaxKind.PropertyDeclaration, // prop2: number;
+          SyntaxKind.ClassDeclaration,
+          SyntaxKind.EndOfFile,
+        ], (node, traversal) => {
+          if (Node.isIdentifier(node) && node.getText() === "prop")
+            traversal.up();
+        });
+      });
+
+      it("should skip remaining top-level siblings when calling up on a direct child", () => {
+        const { sourceFile } = getInfoFromText("class Test {} interface Interface {}");
+        doPostOrderNodeCbSyntaxKindTest(sourceFile, [
+          SyntaxKind.Identifier,
+          SyntaxKind.ClassDeclaration,
+        ], (node, traversal) => {
+          if (node.getKind() === SyntaxKind.ClassDeclaration)
+            traversal.up();
+        });
+      });
+
+      function doPostOrderNodeArrayCbSyntaxKindTest(
+        node: Node,
+        expectedNodeKinds: SyntaxKind[],
+        expectedArrayKinds: SyntaxKind[][],
+        arrayCallback?: (children: Node[], traversal: ForEachDescendantTraversalControl) => unknown,
+        nodeCallback?: (node: Node, traversal: ForEachDescendantTraversalControl) => unknown,
+        expectedReturnValue?: Node,
+      ) {
+        const foundNodeKinds: SyntaxKind[] = [];
+        const foundArrayKinds: SyntaxKind[][] = [];
+        const returnValue = node.forEachDescendant<unknown>(TreeOrder.Post, (child, traversal) => {
+          foundNodeKinds.push(child.getKind());
+          if (nodeCallback) {
+            const result = nodeCallback(child, traversal);
+            if (result)
+              return result;
+          }
+          return undefined;
+        }, (childArray, traversal) => {
+          foundArrayKinds.push(childArray.map(c => c.getKind()));
+          if (arrayCallback) {
+            const result = arrayCallback(childArray, traversal);
+            if (result)
+              return result;
+          }
+          return undefined;
+        });
+
+        expect(foundNodeKinds).to.deep.equal(expectedNodeKinds);
+        expect(foundArrayKinds).to.deep.equal(expectedArrayKinds);
+        expect(returnValue).to.deep.equal(expectedReturnValue);
+      }
+
+      it("should iterate all descendants in post-order when using an array callback", () => {
+        const { sourceFile } = getInfoFromText("export class Test { prop; method() {} } interface Test { prop; }");
+        doPostOrderNodeArrayCbSyntaxKindTest(
+          sourceFile,
+          [
+            SyntaxKind.Identifier, // Test (class)
+            SyntaxKind.Identifier, // prop
+            SyntaxKind.Identifier, // method
+            SyntaxKind.Block,
+            SyntaxKind.Identifier, // Test (interface)
+            SyntaxKind.Identifier, // prop
+            SyntaxKind.EndOfFile,
+          ],
+          [
+            [SyntaxKind.ExportKeyword],
+            [SyntaxKind.PropertyDeclaration, SyntaxKind.MethodDeclaration],
+            [SyntaxKind.PropertySignature],
+            [SyntaxKind.ClassDeclaration, SyntaxKind.InterfaceDeclaration],
+          ],
+        );
+      });
+
+      it("should stop iteration when calling stop in an array callback", () => {
+        const { sourceFile } = getInfoFromText("export class Test { prop: string; method() {} } interface Test { prop: string; }");
+        doPostOrderNodeArrayCbSyntaxKindTest(
+          sourceFile,
+          [SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.StringKeyword, SyntaxKind.Identifier, SyntaxKind.Block],
+          [
+            [SyntaxKind.ExportKeyword],
+            [SyntaxKind.PropertyDeclaration, SyntaxKind.MethodDeclaration],
+          ],
+          (nodes, traversal) => {
+            if (nodes.some(n => n.getKind() === SyntaxKind.PropertyDeclaration))
+              traversal.stop();
+          },
+        );
+      });
+
+      it("should return a value from an array callback", () => {
+        const { sourceFile } = getInfoFromText("export class Test { prop: string; method() {} } interface Test { prop: string; }");
+        doPostOrderNodeArrayCbSyntaxKindTest(
+          sourceFile,
+          [SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.StringKeyword, SyntaxKind.Identifier, SyntaxKind.Block],
+          [
+            [SyntaxKind.ExportKeyword],
+            [SyntaxKind.PropertyDeclaration, SyntaxKind.MethodDeclaration],
+          ],
+          nodes => nodes.find(n => n.getKind() === SyntaxKind.PropertyDeclaration),
+          undefined,
+          sourceFile.getClassOrThrow("Test").getPropertyOrThrow("prop"),
+        );
+      });
+
+      it("should skip remaining siblings when calling up with an array callback", () => {
+        const { sourceFile } = getInfoFromText("class Test { prop: string; prop2: string; } interface Interface { prop: string; }");
+        doPostOrderNodeArrayCbSyntaxKindTest(
+          sourceFile,
+          [SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.StringKeyword, SyntaxKind.EndOfFile],
+          [
+            [SyntaxKind.PropertySignature],
+            [SyntaxKind.ClassDeclaration, SyntaxKind.InterfaceDeclaration],
+          ],
+          undefined,
+          (node, traversal) => {
+            if (node.getText() === "Test")
+              traversal.up();
+          },
+        );
+      });
+
+      it("should treat skip as a no-op in an array callback", () => {
+        const { sourceFile } = getInfoFromText("class Test { prop: string; }");
+        doPostOrderNodeArrayCbSyntaxKindTest(
+          sourceFile,
+          [SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.StringKeyword, SyntaxKind.EndOfFile],
+          [
+            [SyntaxKind.PropertyDeclaration],
+            [SyntaxKind.ClassDeclaration],
+          ],
+          (nodes, traversal) => {
+            if (nodes.some(n => n.getKind() === SyntaxKind.PropertyDeclaration))
+              traversal.skip();
+          },
+        );
+      });
+
+      it("should visit array element descendants via cbNode before calling cbNodeArray for that array", () => {
+        const { sourceFile } = getInfoFromText("export class Test { prop: string; } interface I {}");
+        const events: string[] = [];
+        sourceFile.forEachDescendant(
+          TreeOrder.Post,
+          node => {
+            events.push(`node:${node.getKindName()}:${node.getText()}`);
+          },
+          nodes => {
+            events.push(`array:[${nodes.map(n => n.getKindName()).join(",")}]`);
+          },
+        );
+
+        expect(events).to.deep.equal([
+          "array:[ExportKeyword]",
+          "node:Identifier:Test",
+          "node:Identifier:prop",
+          "node:StringKeyword:string",
+          "array:[PropertyDeclaration]",
+          "node:Identifier:I",
+          "array:[ClassDeclaration,InterfaceDeclaration]",
+          "node:EndOfFile:",
+        ]);
+      });
+
+      it("should skip remaining siblings when calling up from inside an array callback", () => {
+        const { sourceFile } = getInfoFromText("export class Test { prop: string; } interface Interface { prop: string; }");
+        doPostOrderNodeArrayCbSyntaxKindTest(
+          sourceFile,
+          [SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.StringKeyword, SyntaxKind.EndOfFile],
+          [
+            [SyntaxKind.ExportKeyword],
+            [SyntaxKind.PropertySignature],
+            [SyntaxKind.ClassDeclaration, SyntaxKind.InterfaceDeclaration],
+          ],
+          (nodes, traversal) => {
+            if (nodes.some(n => n.getKind() === SyntaxKind.ExportKeyword))
+              traversal.up();
+          },
+        );
+      });
+
+      it("should skip remaining top-level siblings when calling up from a top-level array callback", () => {
+        const { sourceFile } = getInfoFromText("class Test {} interface Interface {}");
+        doPostOrderNodeArrayCbSyntaxKindTest(
+          sourceFile,
+          [SyntaxKind.Identifier, SyntaxKind.Identifier],
+          [
+            [SyntaxKind.ClassDeclaration, SyntaxKind.InterfaceDeclaration],
+          ],
+          (nodes, traversal) => {
+            if (nodes.some(n => n.getKind() === SyntaxKind.ClassDeclaration))
+              traversal.up();
+          },
+        );
+      });
+
+      it("should filter forgotten nodes from array callbacks after child mutations", () => {
+        const { sourceFile } = getInfoFromText("class A {} class B {}");
+        const seenArrays: string[][] = [];
+        sourceFile.forEachDescendant(
+          TreeOrder.Post,
+          node => {
+            if (Node.isIdentifier(node) && node.getText() === "A")
+              node.getParentIfKindOrThrow(SyntaxKind.ClassDeclaration).remove();
+          },
+          nodes => {
+            seenArrays.push(nodes.map(n => n.getText()));
+          },
+        );
+
+        expect(seenArrays).to.deep.equal([["class B {}"]]);
+      });
+
+      it("should skip calling cbNodeArray when all nodes in the array are forgotten during child traversal", () => {
+        const { sourceFile } = getInfoFromText("class A {} class B {}");
+        const seenArrays: string[][] = [];
+        sourceFile.forEachDescendant(
+          TreeOrder.Post,
+          node => {
+            if (Node.isIdentifier(node))
+              node.getParentIfKindOrThrow(SyntaxKind.ClassDeclaration).remove();
+          },
+          nodes => {
+            seenArrays.push(nodes.map(n => n.getText()));
+          },
+        );
+
+        expect(seenArrays).to.deep.equal([]);
+      });
+
+      it("should cleanly skip a later sibling and its descendants removed while visiting an earlier sibling", () => {
+        const { sourceFile } = getInfoFromText("class A { prop: string; } interface B { prop2: number; }");
+        const visited: string[] = [];
+        sourceFile.forEachDescendant(TreeOrder.Post, node => {
+          visited.push(node.getText());
+          if (Node.isClassDeclaration(node))
+            sourceFile.getInterfaceOrThrow("B").remove();
+        });
+
+        expect(visited).to.deep.equal([
+          "A",
+          "prop",
+          "string",
+          "prop: string;",
+          "class A { prop: string; }",
+          "", // end of file token
+        ]);
+      });
+
+      it("should safely mutate nested expressions bottom-up", () => {
+        const { sourceFile } = getInfoFromText("foo(bar(baz()));");
+        sourceFile.forEachDescendant(TreeOrder.Post, node => {
+          if (Node.isCallExpression(node))
+            node.replaceWithText(`wrapped(${node.getText()})`);
+        });
+
+        expect(sourceFile.getFullText()).to.equal("wrapped(foo(wrapped(bar(wrapped(baz())))));");
+      });
+
+      it("should safely remove nested class declarations bottom-up", () => {
+        const { sourceFile } = getInfoFromText("class A { m() { class B {} } }");
+        const removedNames: (string | undefined)[] = [];
+        sourceFile.forEachDescendant(TreeOrder.Post, node => {
+          if (Node.isClassDeclaration(node)) {
+            removedNames.push(node.getName());
+            node.remove();
+          }
+        });
+
+        expect(removedNames).to.deep.equal(["B", "A"]);
+        expect(sourceFile.getFullText()).to.equal("");
+      });
+
+      it("should not visit a parent node that was forgotten while visiting its child", () => {
+        const { sourceFile } = getInfoFromText("class A {} interface B {}");
+        const visited: string[] = [];
+        sourceFile.forEachDescendant(TreeOrder.Post, node => {
+          visited.push(node.getText());
+          if (Node.isIdentifier(node) && node.getText() === "A")
+            node.getParentIfKindOrThrow(SyntaxKind.ClassDeclaration).remove();
+        });
+
+        expect(visited).to.deep.equal([
+          "A",
+          "B",
+          "interface B {}",
+          "", // end of file token
+        ]);
+      });
+    });
+
+    describe("forgotten node error suggestion", () => {
+      it("should suggest TreeOrder.Post when a forgotten-node error occurs during default pre-order traversal", () => {
+        const { sourceFile } = getInfoFromText("class A {}");
+        let caughtError: unknown;
+        try {
+          sourceFile.forEachDescendant(node => {
+            if (Node.isClassDeclaration(node)) {
+              node.remove();
+              node.getText();
+            }
+          });
+        } catch (err) {
+          caughtError = err;
+        }
+
+        expect(caughtError).to.be.instanceOf(errors.InvalidOperationError);
+        expect((caughtError as Error).message).to.equal(getExpectedPreOrderForgottenMessage("class A {}"));
+      });
+
+      it("should suggest TreeOrder.Post when a forgotten-node error occurs during explicit TreeOrder.Pre traversal", () => {
+        const { sourceFile } = getInfoFromText("foo(bar());");
+        let caughtError: unknown;
+        try {
+          sourceFile.forEachDescendant(TreeOrder.Pre, node => {
+            if (Node.isCallExpression(node)) {
+              const arg = node.getArguments()[0];
+              node.replaceWithText("baz()");
+              arg.getText();
+            }
+          });
+        } catch (err) {
+          caughtError = err;
+        }
+
+        expect(caughtError).to.be.instanceOf(errors.InvalidOperationError);
+        expect((caughtError as Error).message).to.equal(getExpectedPreOrderForgottenMessage("bar()"));
+      });
+
+      it("should not suggest TreeOrder.Post when a forgotten-node error occurs during TreeOrder.Post traversal", () => {
+        const { sourceFile } = getInfoFromText("class A {}");
+        let caughtError: unknown;
+        try {
+          sourceFile.forEachDescendant(TreeOrder.Post, node => {
+            if (Node.isClassDeclaration(node)) {
+              node.remove();
+              node.getText();
+            }
+          });
+        } catch (err) {
+          caughtError = err;
+        }
+
+        expect(caughtError).to.be.instanceOf(errors.InvalidOperationError);
+        expect((caughtError as Error).message).to.equal(getExpectedForgottenMessage("class A {}"));
+      });
+
+      it("should track nested traversal orders independently and clean up after errors", () => {
+        const { sourceFile } = getInfoFromText("class A { prop: string; } class B {}");
+        let innerError: unknown;
+        let outerError: unknown;
+
+        try {
+          sourceFile.forEachDescendant(TreeOrder.Pre, node => {
+            if (Node.isClassDeclaration(node) && node.getName() === "A") {
+              try {
+                node.forEachDescendant(TreeOrder.Post, inner => {
+                  if (Node.isPropertyDeclaration(inner)) {
+                    inner.remove();
+                    inner.getText();
+                  }
+                });
+              } catch (err) {
+                innerError = err;
+              }
+            } else if (Node.isClassDeclaration(node) && node.getName() === "B") {
+              node.remove();
+              node.getText();
+            }
+          });
+        } catch (err) {
+          outerError = err;
+        }
+
+        expect(innerError).to.be.instanceOf(errors.InvalidOperationError);
+        expect((innerError as Error).message).to.equal(getExpectedForgottenMessage("prop: string;"));
+        expect(outerError).to.be.instanceOf(errors.InvalidOperationError);
+        expect((outerError as Error).message).to.equal(getExpectedPreOrderForgottenMessage("class B {}"));
+
+        // traversal stack is cleaned up after outerError, so subsequent non-traversal forgotten errors on the same project omit the suggestion
+        const member = sourceFile.addEnum({ name: "MyEnum", members: [{ name: "member" }] }).getMembers()[0];
+        member.remove();
+        let afterError: unknown;
+        try {
+          member.getText();
+        } catch (err) {
+          afterError = err;
+        }
+        expect(afterError).to.be.instanceOf(errors.InvalidOperationError);
+        expect((afterError as Error).message).to.equal(getExpectedForgottenMessage("member"));
+      });
+
+      it("should not suggest TreeOrder.Post when calling forEachDescendant on a node forgotten before traversal", () => {
+        const { sourceFile, firstChild } = getInfoFromText<ClassDeclaration>("class A {}");
+        // even after an earlier completed read-only traversal, the pre-traversal forgotten error omits the hint
+        sourceFile.forEachDescendant(() => {});
+        firstChild.remove();
+        let caughtError: unknown;
+        try {
+          firstChild.forEachDescendant(() => {});
+        } catch (err) {
+          caughtError = err;
+        }
+
+        expect(caughtError).to.be.instanceOf(errors.InvalidOperationError);
+        expect((caughtError as Error).message).to.equal(getExpectedForgottenMessage("class A {}"));
+      });
+
+      it("should not suggest TreeOrder.Post when a node is removed or forgotten after a completed read-only forEachDescendant", () => {
+        const { sourceFile } = getInfoFromText("class A {}");
+        sourceFile.forEachDescendant(() => {});
+        const classDec = sourceFile.getClassOrThrow("A");
+        classDec.remove();
+        let caughtError: unknown;
+        try {
+          classDec.getText();
+        } catch (err) {
+          caughtError = err;
+        }
+
+        expect(caughtError).to.be.instanceOf(errors.InvalidOperationError);
+        expect((caughtError as Error).message).to.equal(getExpectedForgottenMessage("class A {}"));
+      });
+
+      it("should throw NotImplementedError for an invalid TreeOrder", () => {
+        const { sourceFile } = getInfoFromText("class A {}");
+        expect(() => sourceFile.forEachDescendant("invalid" as TreeOrder, () => {})).to.throw(errors.NotImplementedError);
+      });
+    });
   });
 
   describe(nameof<Node>("forEachChildAsArray"), () => {
@@ -2274,10 +3007,10 @@ class MyClass {
   });
 
   describe(nameof<Node>("forEachDescendantAsArray"), () => {
-    function runTest(startText: string, selectNode: (sourceFile: SourceFile) => Node, expectedKinds: SyntaxKind[]) {
+    function runTest(startText: string, selectNode: (sourceFile: SourceFile) => Node, expectedKinds: SyntaxKind[], order?: TreeOrder) {
       const { sourceFile } = getInfoFromText(startText);
       const node = selectNode(sourceFile);
-      const foundKinds = node.forEachDescendantAsArray().map(c => c.getKind());
+      const foundKinds = (order == null ? node.forEachDescendantAsArray() : node.forEachDescendantAsArray(order)).map(c => c.getKind());
       expect(foundKinds).to.deep.equal(expectedKinds);
     }
 
@@ -2287,6 +3020,50 @@ class MyClass {
         sourceFile => sourceFile,
         [SyntaxKind.ClassDeclaration, SyntaxKind.Identifier, SyntaxKind.InterfaceDeclaration, SyntaxKind.Identifier, SyntaxKind.EndOfFile],
       );
+    });
+
+    it("should iterate in pre-order when TreeOrder.Pre is explicitly passed", () => {
+      runTest(
+        "class T {} interface I {}",
+        sourceFile => sourceFile,
+        [SyntaxKind.ClassDeclaration, SyntaxKind.Identifier, SyntaxKind.InterfaceDeclaration, SyntaxKind.Identifier, SyntaxKind.EndOfFile],
+        TreeOrder.Pre,
+      );
+    });
+
+    it("should iterate in post-order when TreeOrder.Post is passed", () => {
+      runTest(
+        "class T {} interface I {}",
+        sourceFile => sourceFile,
+        [SyntaxKind.Identifier, SyntaxKind.ClassDeclaration, SyntaxKind.Identifier, SyntaxKind.InterfaceDeclaration, SyntaxKind.EndOfFile],
+        TreeOrder.Post,
+      );
+    });
+
+    it("should safely mutate nested nodes when traversing in post-order", () => {
+      const { sourceFile } = getInfoFromText("foo(bar());");
+      for (const node of sourceFile.forEachDescendantAsArray(TreeOrder.Post)) {
+        if (Node.isCallExpression(node))
+          node.replaceWithText(`wrapped(${node.getText()})`);
+      }
+
+      expect(sourceFile.getFullText()).to.equal("wrapped(foo(wrapped(bar())));");
+    });
+
+    it("should not suggest TreeOrder.Post when a node is removed or forgotten after a completed forEachDescendantAsArray call", () => {
+      const { sourceFile } = getInfoFromText("class A {}");
+      sourceFile.forEachDescendantAsArray();
+      const classDec = sourceFile.getClassOrThrow("A");
+      classDec.remove();
+      let caughtError: unknown;
+      try {
+        classDec.getText();
+      } catch (err) {
+        caughtError = err;
+      }
+
+      expect(caughtError).to.be.instanceOf(errors.InvalidOperationError);
+      expect((caughtError as Error).message).to.equal(getExpectedForgottenMessage("class A {}"));
     });
   });
 
@@ -2371,6 +3148,11 @@ class MyClass {
 
   function getExpectedForgottenMessage(nodeText: string) {
     return `Attempted to get information from a node that was removed or forgotten.\n\nNode text: ${nodeText}`;
+  }
+
+  function getExpectedPreOrderForgottenMessage(nodeText: string) {
+    return `${getExpectedForgottenMessage(nodeText)}\n\nNote: If this occurred while manipulating nodes during a pre-order tree traversal, `
+      + "consider traversing in post-order using TreeOrder.Post.";
   }
 
   describe(nameof<Node>("getIndentationLevel"), () => {

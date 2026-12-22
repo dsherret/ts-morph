@@ -43,6 +43,7 @@ import { ExtendedParser } from "../utils";
 import { SyntaxList } from "./SyntaxList";
 import { TextRange } from "./TextRange";
 import { ForEachDescendantTraversalControl, transformRemoveResult, TransformRemoveResult, TransformTraversalControl } from "./TraversalControl";
+import { TreeOrder } from "./TreeOrder";
 
 export type NodePropertyToWrappedType<NodeType extends ts.Node, KeyName extends keyof NodeType, NonNullableNodeType = NonNullable<NodeType[KeyName]>> =
   NodeType[KeyName] extends ts.NodeArray<infer ArrayNodeTypeForNullable> | undefined ? CompilerNodeToWrappedType<ArrayNodeTypeForNullable>[] | undefined
@@ -98,6 +99,10 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       let message = "Attempted to get information from a node that was removed or forgotten.";
       if (this.#forgottenText != null)
         message += `\n\nNode text: ${this.#forgottenText}`;
+      if (this._context.shouldSuggestPostOrderTraversal()) {
+        message += "\n\nNote: If this occurred while manipulating nodes during a pre-order tree traversal, "
+          + "consider traversing in post-order using TreeOrder.Post.";
+      }
       throw new errors.InvalidOperationError(message);
     }
     return this.#compilerNode;
@@ -742,7 +747,50 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   forEachDescendant<T>(
     cbNode: (node: Node, traversal: ForEachDescendantTraversalControl) => T | undefined,
     cbNodeArray?: (nodes: Node[], traversal: ForEachDescendantTraversalControl) => T | undefined,
+  ): T | undefined;
+  /**
+   * Invokes the `cbNode` callback for each descendant and the `cbNodeArray` for every array of nodes stored in properties of the node and descendant nodes
+   * in the specified tree order.
+   * If `cbNodeArray` is not defined, then it will pass every element of the array to `cbNode`.
+   *
+   * @returns The first truthy value returned by a callback.
+   * @remarks There exists a `traversal` object on the second parameter that allows various control of iteration.
+   * @param order - Order to traverse the tree.
+   * @param cbNode - Callback invoked for each descendant.
+   * @param cbNodeArray - Callback invoked for each array of nodes.
+   */
+  forEachDescendant<T>(
+    order: TreeOrder,
+    cbNode: (node: Node, traversal: ForEachDescendantTraversalControl) => T | undefined,
+    cbNodeArray?: (nodes: Node[], traversal: ForEachDescendantTraversalControl) => T | undefined,
+  ): T | undefined;
+  forEachDescendant<T>(
+    orderOrCbNode: TreeOrder | ((node: Node, traversal: ForEachDescendantTraversalControl) => T | undefined),
+    cbNodeOrArray?:
+      | ((node: Node, traversal: ForEachDescendantTraversalControl) => T | undefined)
+      | ((nodes: Node[], traversal: ForEachDescendantTraversalControl) => T | undefined),
+    maybeCbNodeArray?: (nodes: Node[], traversal: ForEachDescendantTraversalControl) => T | undefined,
   ): T | undefined {
+    let order: TreeOrder;
+    let cbNode: (node: Node, traversal: ForEachDescendantTraversalControl) => T | undefined;
+    let cbNodeArray: ((nodes: Node[], traversal: ForEachDescendantTraversalControl) => T | undefined) | undefined;
+
+    if (typeof orderOrCbNode === "function") {
+      order = TreeOrder.Pre;
+      cbNode = orderOrCbNode;
+      cbNodeArray = cbNodeOrArray as ((nodes: Node[], traversal: ForEachDescendantTraversalControl) => T | undefined) | undefined;
+    } else {
+      order = orderOrCbNode;
+      cbNode = cbNodeOrArray as (node: Node, traversal: ForEachDescendantTraversalControl) => T | undefined;
+      cbNodeArray = maybeCbNodeArray;
+    }
+
+    if (order !== TreeOrder.Pre && order !== TreeOrder.Post)
+      return errors.throwNotImplementedForNeverValueError(order);
+
+    // verify this node is not forgotten before entering traversal tracking
+    this.compilerNode;
+
     const stopReturnValue: any = {};
     const upReturnValue: any = {};
     let stop = false;
@@ -751,63 +799,140 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       stop: () => stop = true,
       up: () => up = true,
     };
-    const nodeCallback: (node: Node) => T | undefined = (node: Node) => {
-      if (stop)
-        return stopReturnValue;
-
-      let skip = false;
-
-      const returnValue = cbNode(node, {
-        ...traversal,
-        skip: () => skip = true,
-      });
-
-      if (returnValue)
-        return returnValue;
-
-      if (stop)
-        return stopReturnValue;
-
-      if (skip || up)
-        return undefined;
-
-      if (!node.wasForgotten())
-        return forEachChildForNode(node);
-      return undefined;
+    const postOrderTraversal: ForEachDescendantTraversalControl = {
+      ...traversal,
+      // descendants are already visited before the callback runs in post-order
+      skip: () => {},
     };
-    const arrayCallback: ((nodes: Node[]) => T | undefined) | undefined = cbNodeArray == null ? undefined : (nodes: Node[]) => {
-      if (stop)
-        return stopReturnValue;
-
-      let skip = false;
-
-      const returnValue = cbNodeArray(nodes, {
-        ...traversal,
-        skip: () => skip = true,
-      });
-
-      if (returnValue)
-        return returnValue;
-
-      if (skip)
-        return undefined;
-
-      for (const node of nodes) {
+    const nodeCallback: (node: Node) => T | undefined = order === TreeOrder.Pre
+      ? (node: Node) => {
         if (stop)
           return stopReturnValue;
-        if (up)
+
+        let skip = false;
+
+        const returnValue = cbNode(node, {
+          ...traversal,
+          skip: () => skip = true,
+        });
+
+        if (returnValue)
+          return returnValue;
+
+        if (stop)
+          return stopReturnValue;
+
+        if (skip || up)
           return undefined;
 
-        const innerReturnValue = forEachChildForNode(node);
-        if (innerReturnValue)
-          return innerReturnValue;
+        if (!node.wasForgotten())
+          return forEachChildForNode(node);
+        return undefined;
       }
+      : (node: Node) => {
+        if (stop)
+          return stopReturnValue;
 
-      return undefined;
-    };
+        if (!node.wasForgotten()) {
+          const childReturnValue = forEachChildForNode(node);
+          if (childReturnValue)
+            return childReturnValue;
+        }
 
-    const finalResult = forEachChildForNode(this);
-    return finalResult === stopReturnValue ? undefined : finalResult;
+        if (stop)
+          return stopReturnValue;
+
+        if (node.wasForgotten())
+          return undefined;
+
+        const returnValue = cbNode(node, postOrderTraversal);
+
+        if (returnValue)
+          return returnValue;
+
+        if (stop)
+          return stopReturnValue;
+
+        return undefined;
+      };
+    const arrayCallback: ((nodes: Node[]) => T | undefined) | undefined = cbNodeArray == null
+      ? undefined
+      : order === TreeOrder.Pre
+      ? (nodes: Node[]) => {
+        if (stop)
+          return stopReturnValue;
+
+        let skip = false;
+
+        const returnValue = cbNodeArray(nodes, {
+          ...traversal,
+          skip: () => skip = true,
+        });
+
+        if (returnValue)
+          return returnValue;
+
+        if (stop)
+          return stopReturnValue;
+
+        if (skip || up)
+          return undefined;
+
+        for (const node of nodes) {
+          if (stop)
+            return stopReturnValue;
+          if (up)
+            return undefined;
+
+          if (!node.wasForgotten()) {
+            const innerReturnValue = forEachChildForNode(node);
+            if (innerReturnValue)
+              return innerReturnValue;
+          }
+        }
+
+        return undefined;
+      }
+      : (nodes: Node[]) => {
+        if (stop)
+          return stopReturnValue;
+
+        for (const node of nodes) {
+          if (stop)
+            return stopReturnValue;
+
+          if (!node.wasForgotten()) {
+            const innerReturnValue = forEachChildForNode(node);
+            if (innerReturnValue)
+              return innerReturnValue;
+          }
+        }
+
+        if (stop)
+          return stopReturnValue;
+
+        const filteredNodes = nodes.filter(n => !n.wasForgotten());
+        if (filteredNodes.length === 0)
+          return undefined;
+
+        const returnValue = cbNodeArray(filteredNodes, postOrderTraversal);
+
+        if (returnValue)
+          return returnValue;
+
+        if (stop)
+          return stopReturnValue;
+
+        return undefined;
+      };
+
+    this._context.enterTraversal(order);
+    try {
+      const finalResult = forEachChildForNode(this);
+      return finalResult === stopReturnValue ? undefined : finalResult;
+    } finally {
+      this._context.exitTraversal();
+    }
 
     function forEachChildForNode(node: Node): T | undefined {
       const result = node.forEachChild<T>(
@@ -845,10 +970,11 @@ export class Node<NodeType extends ts.Node = ts.Node> {
 
   /**
    * Gets the descendant nodes passed to the delegate of `node.forEachDescendant(descendant => {})` as an array.
+   * @param order - Order to traverse the tree (defaults to `TreeOrder.Pre`).
    */
-  forEachDescendantAsArray() {
+  forEachDescendantAsArray(order: TreeOrder = TreeOrder.Pre) {
     const descendants: Node[] = [];
-    this.forEachDescendant(descendant => {
+    this.forEachDescendant(order, descendant => {
       descendants.push(descendant);
     });
     return descendants;
@@ -856,17 +982,18 @@ export class Node<NodeType extends ts.Node = ts.Node> {
 
   /**
    * Gets the node's descendants.
+   * @param order - Order to traverse the tree (defaults to `TreeOrder.Pre`).
    */
-  getDescendants(): Node[] {
-    return Array.from(this._getDescendantsIterator());
+  getDescendants(order: TreeOrder = TreeOrder.Pre): Node[] {
+    return Array.from(this._getDescendantsIterator(order));
   }
 
   /**
    * Gets the node's descendants as an iterator.
    * @internal
    */
-  *_getDescendantsIterator(): IterableIterator<Node> {
-    for (const descendant of this._getCompilerDescendantsIterator())
+  *_getDescendantsIterator(order: TreeOrder = TreeOrder.Pre): IterableIterator<Node> {
+    for (const descendant of this._getCompilerDescendantsIterator(order))
       yield this._getNodeFromCompilerNode(descendant);
   }
 
@@ -2196,10 +2323,11 @@ export class Node<NodeType extends ts.Node = ts.Node> {
   /**
    * Gets the descendants that match a specified syntax kind.
    * @param kind - Kind to check.
+   * @param order - Order to traverse the tree (defaults to `TreeOrder.Pre`).
    */
-  getDescendantsOfKind<TKind extends SyntaxKind>(kind: TKind): KindToNodeMappings[TKind][] {
+  getDescendantsOfKind<TKind extends SyntaxKind>(kind: TKind, order: TreeOrder = TreeOrder.Pre): KindToNodeMappings[TKind][] {
     const descendants: KindToNodeMappings[TKind][] = [];
-    for (const descendant of this._getCompilerDescendantsOfKindIterator(kind))
+    for (const descendant of this._getCompilerDescendantsOfKindIterator(kind, order))
       descendants.push(this._getNodeFromCompilerNode(descendant) as KindToNodeMappings[TKind]);
     return descendants;
   }
@@ -2263,17 +2391,35 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * Gets the node's descendant compiler nodes filtered by syntax kind, based on an iterator.
    * @internal
    */
-  *_getCompilerDescendantsOfKindIterator(kind: SyntaxKind): IterableIterator<ts.Node> {
+  *_getCompilerDescendantsOfKindIterator(kind: SyntaxKind, order: TreeOrder = TreeOrder.Pre): IterableIterator<ts.Node> {
     // if the first node is a SyntaxList then always use `.getCompilerChildren()`... after that go back to the appropriate search method
     const children = useParseTreeSearchForKind(this, kind) ? this._getCompilerForEachChildren() : this._getCompilerChildren();
 
-    for (const child of children) {
-      if (child.kind === kind)
-        yield child;
+    switch (order) {
+      case TreeOrder.Pre:
+        for (const child of children) {
+          if (child.kind === kind)
+            yield child;
 
+          yield* yieldMatchingDescendants(this, child);
+        }
+        break;
+      case TreeOrder.Post:
+        for (const child of children) {
+          yield* yieldMatchingDescendants(this, child);
+
+          if (child.kind === kind)
+            yield child;
+        }
+        break;
+      default:
+        errors.throwNotImplementedForNeverValueError(order);
+    }
+
+    function* yieldMatchingDescendants(thisNode: Node, child: ts.Node) {
       const descendants = useParseTreeSearchForKind(child.kind, kind)
-        ? getCompilerForEachDescendantsIterator(child)
-        : getCompilerDescendantsIterator(child, this._sourceFile.compilerNode);
+        ? getCompilerForEachDescendantsIterator(child, order)
+        : getCompilerDescendantsIterator(child, thisNode._sourceFile.compilerNode, order);
 
       for (const descendant of descendants) {
         if (descendant.kind === kind)
@@ -2286,16 +2432,16 @@ export class Node<NodeType extends ts.Node = ts.Node> {
    * Gets the node's descendant compiler nodes as an iterator.
    * @internal
    */
-  _getCompilerDescendantsIterator(): IterableIterator<ts.Node> {
-    return getCompilerDescendantsIterator(this.compilerNode, this._sourceFile.compilerNode);
+  _getCompilerDescendantsIterator(order: TreeOrder = TreeOrder.Pre): IterableIterator<ts.Node> {
+    return getCompilerDescendantsIterator(this.compilerNode, this._sourceFile.compilerNode, order);
   }
 
   /**
    * Gets the node's for-each descendant compiler nodes as an iterator.
    * @internal
    */
-  _getCompilerForEachDescendantsIterator(): IterableIterator<ts.Node> {
-    return getCompilerForEachDescendantsIterator(this.compilerNode);
+  _getCompilerForEachDescendantsIterator(order: TreeOrder = TreeOrder.Pre): IterableIterator<ts.Node> {
+    return getCompilerForEachDescendantsIterator(this.compilerNode, order);
   }
 
   /**
@@ -4764,10 +4910,22 @@ function insertWhiteSpaceTextAtPos(node: Node, insertPos: number, textOrWriterFu
   });
 }
 
-function* getCompilerForEachDescendantsIterator(node: ts.Node): IterableIterator<ts.Node> {
-  for (const child of getForEachChildren()) {
-    yield child;
-    yield* getCompilerForEachDescendantsIterator(child);
+function* getCompilerForEachDescendantsIterator(node: ts.Node, order: TreeOrder = TreeOrder.Pre): IterableIterator<ts.Node> {
+  switch (order) {
+    case TreeOrder.Pre:
+      for (const child of getForEachChildren()) {
+        yield child;
+        yield* getCompilerForEachDescendantsIterator(child, order);
+      }
+      break;
+    case TreeOrder.Post:
+      for (const child of getForEachChildren()) {
+        yield* getCompilerForEachDescendantsIterator(child, order);
+        yield child;
+      }
+      break;
+    default:
+      errors.throwNotImplementedForNeverValueError(order);
   }
 
   function getForEachChildren() {
@@ -4797,10 +4955,22 @@ function createKindGuard<TKind extends keyof KindToNodeMappings>(
   };
 }
 
-function* getCompilerDescendantsIterator(node: ts.Node, sourceFile: ts.SourceFile): IterableIterator<ts.Node> {
-  for (const child of ExtendedParser.getCompilerChildren(node, sourceFile)) {
-    yield child;
-    yield* getCompilerDescendantsIterator(child, sourceFile);
+function* getCompilerDescendantsIterator(node: ts.Node, sourceFile: ts.SourceFile, order: TreeOrder = TreeOrder.Pre): IterableIterator<ts.Node> {
+  switch (order) {
+    case TreeOrder.Pre:
+      for (const child of ExtendedParser.getCompilerChildren(node, sourceFile)) {
+        yield child;
+        yield* getCompilerDescendantsIterator(child, sourceFile, order);
+      }
+      break;
+    case TreeOrder.Post:
+      for (const child of ExtendedParser.getCompilerChildren(node, sourceFile)) {
+        yield* getCompilerDescendantsIterator(child, sourceFile, order);
+        yield child;
+      }
+      break;
+    default:
+      errors.throwNotImplementedForNeverValueError(order);
   }
 }
 
