@@ -39,6 +39,13 @@ export class Signature {
   }
 
   /**
+   * Gets the type arguments for a resolved signature.
+   */
+  getTypeArguments(): Type[] {
+    return this.#context.typeChecker.getTypeArgumentsForResolvedSignature(this);
+  }
+
+  /**
    * Gets the parameters.
    */
   getParameters(): Symbol[] {
@@ -109,18 +116,26 @@ export class Signature {
   }
 
   /**
-   * Gets the signature's declaration.
+   * Gets the signature's declaration or throws if it does not exist.
+   * @param message - Optional error message.
    */
-  getDeclaration() {
+  getDeclaration(message?: string | (() => string)) {
+    return errors.throwIfNullOrUndefined(this.getDeclarationIfExists(), message ?? "Expected to find a declaration for the signature.");
+  }
+
+  /**
+   * Gets the signature's declaration if it exists.
+   * @skipOrThrowCheck
+   */
+  getDeclarationIfExists() {
     const { compilerFactory } = this.#context;
-    // the compiler says this is non-nullable, but it can return undefined for an unknown signature
-    // returned by calling `TypeChecker#getResolvedType()`; however, we're returning undefined in that scenario
-    // and so this should never be null (hopefully)
-    // tsgo resolves a node handle to a bare `Node`, but a signature's declaration is
-    // always function-like, so this restates what the compiler already guarantees and
-    // keeps the wrapped return type narrow.
-    const compilerSignatureDeclaration = this.compilerSignature.declaration!.resolve()! as ts.SignatureDeclaration;
-    return compilerFactory.getNodeFromCompilerNode(compilerSignatureDeclaration, compilerFactory.getSourceFileForNode(compilerSignatureDeclaration));
+    const compilerSignatureDeclaration = this.compilerSignature.declaration?.resolve() as ts.SignatureDeclaration | undefined;
+    if (compilerSignatureDeclaration == null || (compilerSignatureDeclaration.flags & ts.NodeFlags.Synthesized) !== 0)
+      return undefined;
+    const sourceFile = compilerFactory.getSourceFileForNode(compilerSignatureDeclaration);
+    if (sourceFile == null)
+      return undefined;
+    return compilerFactory.getNodeFromCompilerNode(compilerSignatureDeclaration, sourceFile);
   }
 }
 

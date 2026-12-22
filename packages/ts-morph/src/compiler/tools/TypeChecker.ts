@@ -1,4 +1,4 @@
-import { errors, getStoredNode, IndexKind, isReconstructedNode, SymbolFlags, SyntaxKind, ts, TypeFormatFlags } from "@ts-morph/common";
+import { errors, getStoredNode, IndexKind, isReconstructedNode, SymbolFlags, SyntaxKind, ts, TypeFlags, TypeFormatFlags } from "@ts-morph/common";
 import { ProjectContext } from "../../ProjectContext";
 import { wrapStaleHandleErrors } from "../../utils/compiler/wrapStaleHandleErrors";
 import { CallLikeExpression } from "../ast/aliases";
@@ -504,7 +504,7 @@ export class TypeChecker {
    */
   getResolvedSignature(node: CallLikeExpression) {
     const resolvedSignature = this.compilerObject.getResolvedSignature(node.compilerNode);
-    if (!resolvedSignature || !resolvedSignature.declaration)
+    if (resolvedSignature == null || isUnresolvedSignature(this.compilerObject, node.compilerNode, resolvedSignature))
       return undefined;
     return this.#context.compilerFactory.getSignature(resolvedSignature);
   }
@@ -512,9 +512,19 @@ export class TypeChecker {
   /**
    * Gets the resolved signature from a node or throws if the signature cannot be resolved.
    * @param node - Node to get the signature from.
+   * @param message - Optional error message.
    */
   getResolvedSignatureOrThrow(node: CallLikeExpression, message?: string | (() => string)) {
     return errors.throwIfNullOrUndefined(this.getResolvedSignature(node), message ?? "Signature could not be resolved.", node);
+  }
+
+  /**
+   * Gets the type arguments for a resolved signature.
+   * @param signature - Resolved signature to get the type arguments for.
+   */
+  getTypeArgumentsForResolvedSignature(signature: Signature): Type[] {
+    const typeArguments = this.compilerObject.getTypeArgumentsForResolvedSignature(signature.compilerSignature);
+    return typeArguments == null ? [] : typeArguments.map(arg => this.#context.compilerFactory.getType(arg));
   }
 
   /**
@@ -823,6 +833,47 @@ function isTypeOfModuleLevelFunctionExpression(type: Type) {
     return statement != null && ts.isVariableDeclaration(declaration!.parent) && ts.isVariableDeclarationList(declaration!.parent.parent)
       && ts.isVariableStatement(statement) && (ts.isSourceFile(statement.parent) || ts.isModuleBlock(statement.parent));
   });
+}
+
+function isUnresolvedSignature(checker: ts.TypeChecker, node: ts.CallLikeExpression, signature: ts.Signature): boolean {
+  if (checker.isUnknownSignature(signature))
+    return true;
+  if (signature.declaration != null)
+    return false;
+  if (
+    signature.parameters.length > 0
+    || signature.thisParameter != null
+    || (signature.typeParameters != null && signature.typeParameters.length > 0)
+    || signature.target != null
+  ) {
+    return false;
+  }
+
+  // fallback signatures (anySignature, resolvingSignature, silentNeverSignature)
+  // lack a declaration, parameters, type parameters, and target, and return any/never
+  if ((signature.getReturnType().flags & (TypeFlags.Any | TypeFlags.Never)) === 0)
+    return false;
+
+  // synthesized mixin construct signatures can have no declaration and collapse to returning any/never
+  const constructTarget = ts.isNewExpression(node) || (ts.isCallExpression(node) && node.expression.kind === SyntaxKind.SuperKeyword)
+    ? node.expression
+    : ts.isJsxOpeningLikeElement(node)
+    ? node.tagName
+    : undefined;
+  if (constructTarget != null) {
+    const apparentType = checker.getApparentType(checker.getNonNullableType(checker.getTypeAtLocation(constructTarget)));
+    if (checker.getSignaturesOfType(apparentType, ts.SignatureKind.Construct).some(s => s.id === signature.id))
+      return false;
+  }
+
+  // union/intersection call signatures without declaration may also return any/never
+  if (ts.isCallExpression(node)) {
+    const apparentType = checker.getApparentType(checker.getNonNullableType(checker.getTypeAtLocation(node.expression)));
+    if (checker.getSignaturesOfType(apparentType, ts.SignatureKind.Call).some(s => s.id === signature.id || s.declaration == null))
+      return false;
+  }
+
+  return true;
 }
 
 function toBigInt(value: bigint | ts.PseudoBigInt): bigint {
