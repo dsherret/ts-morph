@@ -4279,6 +4279,7 @@ export class Node<NodeType extends ts.Node = ts.Node> {
       case SyntaxKind.JsxOpeningElement:
       case SyntaxKind.JsxSelfClosingElement:
       case SyntaxKind.NewExpression:
+      case SyntaxKind.TaggedTemplateExpression:
       case SyntaxKind.TypeQuery:
       case SyntaxKind.TypeReference:
         return true;
