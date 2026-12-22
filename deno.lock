@@ -1109,7 +1109,7 @@
       "packages/bootstrap": {
         "packageJson": {
           "dependencies": [
-            "npm:@ts-morph/common@~0.29.1",
+            "npm:@ts-morph/common@0.30",
             "npm:@types/chai@^5.2.1",
             "npm:@types/mocha@^10.0.10",
             "npm:@types/node@^22.14.1",
@@ -1145,7 +1145,7 @@
       "packages/ts-morph": {
         "packageJson": {
           "dependencies": [
-            "npm:@ts-morph/common@~0.29.1",
+            "npm:@ts-morph/common@0.30",
             "npm:@types/chai@^5.2.1",
             "npm:@types/diff@^7.0.2",
             "npm:@types/mocha@^10.0.10",
