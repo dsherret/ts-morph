@@ -1,4 +1,5 @@
 import { RuntimeDirEntry, ts } from "@ts-morph/common";
+declare const DisposableBase: new () => (SymbolConstructor extends { readonly dispose: infer S extends symbol } ? { [K in S]: () => void } : {});
 
 /**
  * A compiled `WebAssembly.Module`, ready to instantiate.
@@ -310,7 +311,7 @@ export interface ProjectOptions {
 }
 
 /** Project that holds source files. */
-export declare class Project {
+export declare class Project extends DisposableBase {
     #private;
     private constructor();
     /** Gets the compiler options for modification. */
@@ -491,10 +492,6 @@ export declare class Project {
      * Safe to call multiple times.
      */
     dispose(): void;
-    /**
-     * Disposes the project, releasing the language service, cached program, and cached source files.
-     */
-    [Symbol.dispose](): void;
 }
 
 export { ts };
