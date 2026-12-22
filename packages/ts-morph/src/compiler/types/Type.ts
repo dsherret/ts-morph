@@ -273,6 +273,36 @@ export class Type<TType extends ts.Type = ts.Type> {
   }
 
   /**
+   * Gets the discriminant properties of a union type.
+   *
+   * Returns an empty array if this is not a union type or has no discriminant properties.
+   * For nullable unions (ex. `Shape | undefined`), call `getNonNullableType().getDiscriminantProperties()`
+   * to inspect the non-nullable constituents.
+   */
+  getDiscriminantProperties(): Symbol[] {
+    if (!this.isUnion() || this.isBoolean())
+      return [];
+
+    const checker = this._context.typeChecker.compilerObject;
+    const constituents = getActiveUnionConstituents(checker, this.compilerType);
+    if (constituents.length < 2)
+      return [];
+
+    const internalPropCache: InternalPropertyLookupCache = {};
+    const candidateProperties = getCandidateUnionProperties(checker, this.compilerType, constituents, internalPropCache);
+    if (candidateProperties.length === 0)
+      return [];
+
+    const result: Symbol[] = [];
+    for (const candidate of candidateProperties) {
+      if (isDiscriminantProperty(checker, candidate.symbol, candidate.isUnionSymbol, constituents, internalPropCache))
+        result.push(this._context.compilerFactory.getSymbol(candidate.symbol));
+    }
+
+    return result;
+  }
+
+  /**
    * Gets if the type is possibly null or undefined.
    */
   isNullable() {
@@ -927,3 +957,305 @@ export class Type<TType extends ts.Type = ts.Type> {
 
 // a type is a handle into the program that produced it, and any method here can be the one that finds it stale
 wrapStaleHandleErrors(Type.prototype);
+
+interface InternalPropertyLookupCache {
+  augmentedMaps?: (Map<ts.__String, ts.Symbol> | undefined)[];
+  globalObjectMap?: Map<ts.__String, ts.Symbol>;
+}
+
+function getActiveUnionConstituents(checker: ts.TypeChecker, unionType: ts.UnionType): ts.Type[] {
+  const neverType = checker.getNeverType();
+  const seen = new Set<number>();
+  const constituents: ts.Type[] = [];
+
+  for (const constituent of unionType.getTypes()) {
+    const apparent = checker.getApparentType(constituent);
+    if ((apparent.flags & TypeFlags.Never) !== 0)
+      continue;
+    if ((apparent.flags & TypeFlags.Intersection) !== 0 && checker.isTypeAssignableTo(apparent, neverType))
+      continue;
+    if (!seen.has(apparent.id)) {
+      seen.add(apparent.id);
+      constituents.push(apparent);
+    }
+  }
+
+  return constituents;
+}
+
+function getCandidateUnionProperties(
+  checker: ts.TypeChecker,
+  unionType: ts.UnionType,
+  constituents: readonly ts.Type[],
+  internalPropCache: InternalPropertyLookupCache,
+): { symbol: ts.Symbol; isUnionSymbol: boolean }[] {
+  const unionProperties = unionType.getProperties();
+  const result: { symbol: ts.Symbol; isUnionSymbol: boolean }[] = unionProperties.map(symbol => ({ symbol, isUnionSymbol: true }));
+  const seen = new Set<ts.__String>(unionProperties.map(p => p.escapedName));
+
+  // tsgo's getProperties() on a union only inspects the smallest constituent's own properties,
+  // skipping properties overridden on one constituent and inherited from Object/Function on others
+  for (let i = 0; i < constituents.length; i++) {
+    for (const prop of constituents[i].getApparentProperties()) {
+      if (seen.has(prop.escapedName))
+        continue;
+      seen.add(prop.escapedName);
+
+      const canLookupByName = ts.escapeLeadingUnderscores(prop.name) === prop.escapedName;
+      const presentOnAll = constituents.every((c, cIndex) => {
+        if (canLookupByName)
+          return checker.getPropertyOfType(c, prop.name) != null;
+        return getInternalConstituentProperty(checker, c, cIndex, constituents.length, prop.escapedName, internalPropCache) != null;
+      });
+      if (!presentOnAll)
+        continue;
+
+      if (canLookupByName) {
+        const unionProp = checker.getPropertyOfType(unionType, prop.name);
+        if (unionProp != null)
+          result.push({ symbol: unionProp, isUnionSymbol: true });
+      } else {
+        result.push({ symbol: prop, isUnionSymbol: false });
+      }
+    }
+  }
+
+  return result;
+}
+
+function isDiscriminantProperty(
+  checker: ts.TypeChecker,
+  unionProp: ts.Symbol,
+  isUnionSymbol: boolean,
+  constituents: readonly ts.Type[],
+  internalPropCache: InternalPropertyLookupCache,
+): boolean {
+  const escapedName = unionProp.escapedName;
+  const unescapedName = unionProp.name;
+  // checker.getPropertyOfType escapes leading underscores, so internal names (ex. unique symbols) need augmented property lookup
+  const canLookupByName = ts.escapeLeadingUnderscores(unescapedName) === escapedName;
+
+  let firstType: ts.Type | undefined;
+  let hasNonUniformType = false;
+  let hasLiteralType = false;
+  let hasNonMethodProp = false;
+  const constituentTypes: ts.Type[] = [];
+
+  for (let i = 0; i < constituents.length; i++) {
+    const prop = canLookupByName
+      ? checker.getPropertyOfType(constituents[i], unescapedName)
+      : getInternalConstituentProperty(checker, constituents[i], i, constituents.length, escapedName, internalPropCache);
+    if (prop == null)
+      continue;
+
+    if ((prop.flags & SymbolFlags.Method) === 0)
+      hasNonMethodProp = true;
+
+    const propType = checker.getTypeOfSymbol(prop);
+    if (!isUnionSymbol)
+      constituentTypes.push(propType);
+    if (firstType === undefined)
+      firstType = propType;
+    else if (!hasNonUniformType && !areSamePropertyType(propType, firstType))
+      hasNonUniformType = true;
+
+    if (!hasLiteralType && (isLiteralType(propType) || isPatternLiteralType(propType)))
+      hasLiteralType = true;
+
+    if (isUnionSymbol && hasNonMethodProp && hasNonUniformType && hasLiteralType)
+      break;
+  }
+
+  if (!hasNonMethodProp || !hasNonUniformType || !hasLiteralType)
+    return false;
+
+  if (isUnionSymbol)
+    return !isGenericType(checker, checker.getTypeOfSymbol(unionProp));
+  return !constituentTypes.some(t => isGenericType(checker, t));
+}
+
+function getInternalConstituentProperty(
+  checker: ts.TypeChecker,
+  constituent: ts.Type,
+  index: number,
+  constituentCount: number,
+  escapedName: ts.__String,
+  cache: InternalPropertyLookupCache,
+): ts.Symbol | undefined {
+  if (cache.augmentedMaps == null)
+    cache.augmentedMaps = new Array(constituentCount);
+
+  let map = cache.augmentedMaps[index];
+  if (map == null) {
+    map = new Map<ts.__String, ts.Symbol>();
+    for (const prop of constituent.getApparentProperties())
+      map.set(prop.escapedName, prop);
+    cache.augmentedMaps[index] = map;
+  }
+
+  const prop = map.get(escapedName);
+  if (prop != null)
+    return prop;
+
+  if (!canInheritGlobalObjectProperty(checker, constituent))
+    return undefined;
+
+  if (cache.globalObjectMap == null)
+    cache.globalObjectMap = getGlobalObjectPropertyMap(checker);
+  return cache.globalObjectMap.get(escapedName);
+}
+
+function canInheritGlobalObjectProperty(checker: ts.TypeChecker, type: ts.Type, visited?: Set<number>): boolean {
+  const apparent = checker.getApparentType(type);
+  if ((apparent.flags & TypeFlags.Object) !== 0)
+    return true;
+  if ((apparent.flags & TypeFlags.UnionOrIntersection) !== 0) {
+    if (visited != null) {
+      if (visited.has(apparent.id))
+        return false;
+      visited.add(apparent.id);
+    } else {
+      visited = new Set([apparent.id]);
+    }
+
+    try {
+      if ((apparent.flags & TypeFlags.Intersection) !== 0)
+        return (apparent as ts.IntersectionType).getTypes().some(t => canInheritGlobalObjectProperty(checker, t, visited));
+      return (apparent as ts.UnionType).getTypes().every(t => canInheritGlobalObjectProperty(checker, t, visited));
+    } finally {
+      visited.delete(apparent.id);
+    }
+  }
+  return false;
+}
+
+function getGlobalObjectPropertyMap(checker: ts.TypeChecker): Map<ts.__String, ts.Symbol> {
+  const map = new Map<ts.__String, ts.Symbol>();
+  const globalObjectSymbol = checker.resolveName("Object", SymbolFlags.Type, undefined, false);
+  if (globalObjectSymbol == null)
+    return map;
+
+  const globalObjectType = checker.getDeclaredTypeOfSymbol(globalObjectSymbol);
+  if (
+    (globalObjectType.flags & TypeFlags.Object) === 0
+    || ((((globalObjectType as ts.ObjectType).objectFlags & ObjectFlags.ClassOrInterface) !== 0)
+      && (globalObjectType as ts.InterfaceType).getTypeParameters().length !== 0)
+  ) {
+    return map;
+  }
+
+  for (const prop of checker.getPropertiesOfType(globalObjectType))
+    map.set(prop.escapedName, prop);
+  return map;
+}
+
+function areSamePropertyType(a: ts.Type, b: ts.Type): boolean {
+  const regA = getRegularType(a);
+  const regB = getRegularType(b);
+  if (regA.id === regB.id)
+    return true;
+
+  // unions containing fresh literals do not pointer-equal unions of the corresponding regular literals
+  if ((regA.flags & TypeFlags.Union) !== 0 && (regB.flags & TypeFlags.Union) !== 0) {
+    const typesA = (regA as ts.UnionType).getTypes();
+    const typesB = (regB as ts.UnionType).getTypes();
+    if (typesA.length !== typesB.length)
+      return false;
+
+    const regularTypesA = new Set<number>();
+    for (const type of typesA)
+      regularTypesA.add(getRegularType(type).id);
+
+    const regularTypesB = new Set<number>();
+    for (const type of typesB) {
+      const regularTypeId = getRegularType(type).id;
+      if (!regularTypesA.has(regularTypeId))
+        return false;
+      regularTypesB.add(regularTypeId);
+    }
+
+    return regularTypesA.size === regularTypesB.size;
+  }
+
+  return false;
+}
+
+function getRegularType(type: ts.Type): ts.Type {
+  return (type.flags & TypeFlags.Freshable) !== 0
+    ? ((type as ts.FreshableType).getRegularType() ?? type)
+    : type;
+}
+
+function isLiteralType(type: ts.Type): boolean {
+  if ((type.flags & TypeFlags.Boolean) !== 0)
+    return true;
+  if ((type.flags & TypeFlags.Union) !== 0) {
+    if ((type.flags & TypeFlags.EnumLiteral) !== 0)
+      return true;
+    return (type as ts.UnionType).getTypes().every(isUnitType);
+  }
+  return isUnitType(type);
+}
+
+function isUnitType(type: ts.Type): boolean {
+  return (type.flags & TypeFlags.Unit) !== 0;
+}
+
+function isPatternLiteralType(type: ts.Type): boolean {
+  if ((type.flags & TypeFlags.TemplateLiteral) !== 0)
+    return (type as ts.TemplateLiteralType).getTypes().every(isPatternLiteralPlaceholderType);
+  if ((type.flags & TypeFlags.StringMapping) !== 0)
+    return isPatternLiteralPlaceholderType((type as ts.StringMappingType).getTarget());
+  return false;
+}
+
+function isPatternLiteralPlaceholderType(type: ts.Type): boolean {
+  if ((type.flags & TypeFlags.Intersection) !== 0) {
+    let seenPlaceholder = false;
+    for (const t of (type as ts.IntersectionType).getTypes()) {
+      if ((t.flags & (TypeFlags.Literal | TypeFlags.Undefined | TypeFlags.Null)) !== 0 || isPatternLiteralPlaceholderType(t))
+        seenPlaceholder = true;
+      else if ((t.flags & TypeFlags.Object) === 0)
+        return false;
+    }
+    return seenPlaceholder;
+  }
+  return (type.flags & (TypeFlags.Any | TypeFlags.String | TypeFlags.Number | TypeFlags.BigInt)) !== 0
+    || isPatternLiteralType(type);
+}
+
+function isGenericType(checker: ts.TypeChecker, type: ts.Type, visited?: Set<number>): boolean {
+  if ((type.flags & (TypeFlags.UnionOrIntersection | TypeFlags.Substitution)) !== 0) {
+    if (visited != null) {
+      if (visited.has(type.id))
+        return false;
+      visited.add(type.id);
+    } else {
+      visited = new Set([type.id]);
+    }
+
+    if ((type.flags & TypeFlags.UnionOrIntersection) !== 0)
+      return (type as ts.UnionOrIntersectionType).getTypes().some(t => isGenericType(checker, t, visited));
+
+    const substitutionType = type as ts.SubstitutionType;
+    return isGenericType(checker, substitutionType.getBaseType(), visited)
+      || isGenericType(checker, substitutionType.getConstraint(), visited);
+  }
+  if ((type.flags & (TypeFlags.InstantiableNonPrimitive | TypeFlags.Index)) !== 0)
+    return true;
+  if ((type.flags & (TypeFlags.TemplateLiteral | TypeFlags.StringMapping)) !== 0)
+    return !isPatternLiteralType(type);
+  if (checker.isTupleType(type))
+    return (type as ts.TupleTypeReference).getTarget().elementFlags.some(f => (f & ElementFlags.Variadic) !== 0);
+  if ((type.flags & TypeFlags.Object) !== 0 && ((type as ts.ObjectType).objectFlags & ObjectFlags.Mapped) !== 0) {
+    // resolved mapped types expand to type literals under InTypeAlias, preserving MappedTypeNode only for generic ones
+    const typeNode = checker.typeToTypeNode(
+      type,
+      undefined,
+      ts.NodeBuilderFlags.InTypeAlias | ts.NodeBuilderFlags.IgnoreErrors | ts.NodeBuilderFlags.AllowUniqueESSymbolType,
+    );
+    return typeNode != null && ts.isMappedTypeNode(typeNode);
+  }
+
+  return false;
+}

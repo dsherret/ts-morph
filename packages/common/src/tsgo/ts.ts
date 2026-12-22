@@ -1100,6 +1100,8 @@ export type {
   NumberLiteralType,
   ObjectType,
   StringLiteralType,
+  StringMappingType,
+  SubstitutionType,
   TemplateLiteralType,
   ThisTypePredicate,
   TupleType,

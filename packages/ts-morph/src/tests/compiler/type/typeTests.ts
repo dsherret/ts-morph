@@ -3483,4 +3483,541 @@ function f<
       expect(() => paramType.getBaseConstraintOrThrow(() => "Custom lazy message.")).to.throw(errors.InvalidOperationError, "Custom lazy message.");
     });
   });
+
+  describe(nameof<Type>("getDiscriminantProperties"), () => {
+    const text = `
+enum Kind { A, B }
+enum SingleEnum { A = 1 }
+declare function getNum(): number;
+enum ComputedEnum { A = getNum(), B = getNum() }
+enum ComputedEnum2 { C = getNum(), D = getNum() }
+const sym1 = Symbol("sym1");
+const sym2 = Symbol("sym2");
+const tagKey = Symbol("tagKey");
+declare const cond: boolean;
+
+type StringDisc = { kind: "a"; x: number } | { kind: "b"; y: string };
+type NumberDisc = { kind: 1; x: number } | { kind: 2; y: string };
+type BooleanDisc = { ok: true; data: number } | { ok: false; err: string };
+type BigIntDisc = { kind: 1n; x: number } | { kind: 2n; y: string };
+type EnumDisc = { kind: Kind.A; x: number } | { kind: Kind.B; y: string };
+type SingleEnumDisc = { kind: SingleEnum; x: number } | { kind: "other"; y: string };
+type ComputedEnumDisc = { kind: ComputedEnum; x: number } | { kind: ComputedEnum2; y: string };
+type UniqueSymbolDisc = { kind: typeof sym1; x: number } | { kind: typeof sym2; y: string };
+type NullDisc = { data: null; err: string } | { data: number; err: null };
+type UndefinedDisc = { data: undefined; err: string } | { data: number; err: undefined };
+type VoidNonDisc = { data: void; err: string } | { data: number; err: void };
+
+type MultiPropDisc = { a: "x"; b: 1; p: string } | { a: "x"; b: 2; q: number } | { a: "y"; b: 1; r: boolean };
+type DisjointMultiPropDisc = { a: "x"; b: 1 } | { a: "y"; b: 2 };
+type MixedDiscAndConstant = { kind: "a"; version: 1; x: number } | { kind: "b"; version: 1; y: string };
+
+type UnionOfLiteralsDisc = { kind: "a" | "b"; x: number } | { kind: "c"; y: string };
+type OverlappingLiteralsDisc = { kind: "a" | "b"; x: number } | { kind: "b" | "c"; y: string };
+type SubsetLiteralsDisc = { kind: "a"; x: number } | { kind: "a" | "b"; y: string };
+type MixedUnitAndBroadOne = { kind: "a" | number; x: number } | { kind: "b"; y: string };
+type MixedUnitAndBroadBoth = { kind: "a" | number; x: number } | { kind: "b" | string; y: string };
+
+type LitVsString = { kind: "a"; x: number } | { kind: string; y: string };
+type LitVsNumber = { kind: "a"; x: number } | { kind: number; y: string };
+type BoolVsString = { ok: boolean; x: number } | { ok: string; y: string };
+type LitVsUnknown = { kind: "a"; x: number } | { kind: unknown; y: string };
+type LitVsNever = { kind: "a"; x: number } | { kind: never; y: string };
+type TemplateLiteralDisc = { id: \`user_\${string}\`; a: 1 } | { id: \`post_\${string}\`; b: 2 };
+type TemplateLiteralNumDisc = { id: \`foo_\${number}\`; a: 1 } | { id: \`bar_\${number}\`; b: 2 };
+type TemplateLiteralBareString = { id: \`\${string}\`; a: 1 } | { id: number; b: 2 };
+type TemplateLiteralSame = { id: \`user_\${string}\`; a: 1 } | { id: \`user_\${string}\`; b: 2 };
+type StringMappingDisc = { k: Uppercase<string>; a: 1 } | { k: Lowercase<string>; b: 2 };
+type NoInferDisc = { kind: NoInfer<"a">; a: 1 } | { kind: "b"; b: 2 };
+
+type IdenticalLiteral = { kind: "a"; x: number } | { kind: "a"; y: string };
+type IdenticalLiteralUnion = { kind: "a" | "b"; x: number } | { kind: "b" | "a"; y: string };
+type IdenticalBoolean = { ok: boolean; x: number } | { ok: boolean; y: string };
+type BroadStringVsNumber = { kind: string; x: number } | { kind: number; y: string };
+type BroadObjectVsString = { kind: object; x: number } | { kind: string; y: string };
+type BroadAnyVsString = { kind: any; x: number } | { kind: string; y: string };
+type BroadUnknownVsString = { kind: unknown; x: number } | { kind: string; y: string };
+type BroadNeverVsString = { kind: never; x: number } | { kind: string; y: string };
+type MethodsOnly = { kind(): "a" } | { kind(): "b" };
+type FunctionPropsOnly = { kind: () => "a" } | { kind: () => "b" };
+type LitVsMethod = { kind: "a" } | { kind(): void };
+type AccessorsDisc = { get kind(): "a" } | { get kind(): "b" };
+type BrandedNonLit = { id: string & { __brand: 1 }; x: 1 } | { id: string & { __brand: 2 }; y: 2 };
+type BrandedLitIntersection = { id: "a" & { __brand: 1 }; x: 1 } | { id: "b" & { __brand: 2 }; y: 2 };
+
+type BaseShared = { shared: "same" };
+type IntersectionConstituents = ({ kind: "a"; x: 1 } & BaseShared) | ({ kind: "b"; y: 2 } & BaseShared);
+interface BaseBroad { kind: string; }
+type NarrowedIntersection = (BaseBroad & { kind: "a"; x: 1 }) | (BaseBroad & { kind: "b"; y: 2 });
+type NeverReducedWithTwoOthers = ({ kind: "a" } & { kind: "b" }) | { kind: "c"; x: 1 } | { kind: "d"; y: 2 };
+type NeverReducedWithOneOther = ({ kind: "a" } & { kind: "b" }) | { kind: "c"; x: 1 };
+
+class ClassA { readonly kind = "a"; x = 1; }
+class ClassB { readonly kind = "b"; y = "s"; }
+type ClassUnion = ClassA | ClassB;
+class FreshLitClass { readonly kind = "a"; x = 1; }
+class RegularLitClass { readonly kind: "a" = "a"; y = 2; }
+type FreshVsRegularSameLit = FreshLitClass | RegularLitClass;
+class FreshUnionClass { readonly kind = cond ? "a" : "b"; x = 1; }
+class RegularUnionClass { readonly kind: "a" | "b" = "a"; y = 2; }
+type FreshVsRegularSameUnion = FreshUnionClass | RegularUnionClass;
+class BaseLit { readonly kind = "base"; }
+class SubSameA extends BaseLit { x = 1; }
+class SubSameB extends BaseLit { y = 2; }
+type InheritedSameLit = SubSameA | SubSameB;
+class BaseStrClass { readonly kind: string = "base"; }
+class SubDiffA extends BaseStrClass { readonly kind = "a"; }
+class SubDiffB extends BaseStrClass { readonly kind = "b"; }
+type InheritedDiffLit = SubDiffA | SubDiffB;
+class PrivateA { private kind: "a" = "a"; }
+class PrivateB { private kind: "b" = "b"; }
+type PrivateConflict = PrivateA | PrivateB;
+
+interface GenericBox<T> { kind: T; }
+type GenericInstDiff = GenericBox<"a"> | GenericBox<"b">;
+interface GenericBoxFixed<T> { kind: "fixed"; value: T; }
+type GenericInstSame = GenericBoxFixed<number> | GenericBoxFixed<string>;
+
+type OptionalDisc = { ok: true; data: number } | { ok?: false; error: string };
+type OptionalUndefinedDisc = { ok: true; data: number } | { ok?: undefined; error: string };
+type OptionalVsRequiredSameLit = { ok: "a"; x: 1 } | { ok?: "a"; y: 2 };
+type IdenticalOptionalLit = { ok?: "a"; x: 1 } | { ok?: "a"; y: 2 };
+type DisjointProperties = { a: "x" } | { b: "y" };
+type PartialThreeWay = { kind: "a"; x: 1 } | { kind: "b"; y: 2 } | { other: 3 };
+type NullableDiscUnion = StringDisc | undefined;
+type NullDiscUnion = StringDisc | null;
+type IndexSigOneExplicit = { kind: "a"; x: 1 } | { [k: string]: number };
+type IndexSigTwoExplicit = { kind: "a"; x: 1 } | { kind: "b"; y: 2 } | { [k: string]: string };
+
+type ReadonlyDisc = Readonly<StringDisc>;
+type PartialDisc = Partial<StringDisc>;
+type TupleElementDisc = ["a", number] | ["b", string];
+type TupleLengthDisc = [string] | [string, number];
+
+type RecursiveExpr = { kind: "lit"; val: number } | { kind: "add"; left: RecursiveExpr; right: RecursiveExpr };
+type RecursiveNullableSelf = { kind: "a"; self: RecursiveNullableSelf } | { kind: "b"; self: null };
+
+type SymbolKeyDisc = { [tagKey]: "a"; x: number } | { [tagKey]: "b"; y: string };
+type WellKnownSymbolCallableDisc = { [Symbol.hasInstance]: "a" } | (() => void);
+type QuotedKeyDisc = { "foo-bar": "a"; x: number } | { "foo-bar": "b"; y: string };
+type UnderscoreKeyDisc = { __kind: "a"; x: number } | { __kind: "b"; y: string };
+type OverrideObjectProto = { valueOf: "a"; x: 1 } | { valueOf: "b"; y: 2 };
+type OverrideObjectProtoOne = { toString: "a"; x: 1 } | { y: 2 };
+
+let vStringDisc: StringDisc;
+let vNumberDisc: NumberDisc;
+let vBooleanDisc: BooleanDisc;
+let vBigIntDisc: BigIntDisc;
+let vEnumDisc: EnumDisc;
+let vSingleEnumDisc: SingleEnumDisc;
+let vComputedEnumDisc: ComputedEnumDisc;
+let vUniqueSymbolDisc: UniqueSymbolDisc;
+let vNullDisc: NullDisc;
+let vUndefinedDisc: UndefinedDisc;
+let vVoidNonDisc: VoidNonDisc;
+let vMultiPropDisc: MultiPropDisc;
+let vDisjointMultiPropDisc: DisjointMultiPropDisc;
+let vMixedDiscAndConstant: MixedDiscAndConstant;
+let vUnionOfLiteralsDisc: UnionOfLiteralsDisc;
+let vOverlappingLiteralsDisc: OverlappingLiteralsDisc;
+let vSubsetLiteralsDisc: SubsetLiteralsDisc;
+let vMixedUnitAndBroadOne: MixedUnitAndBroadOne;
+let vMixedUnitAndBroadBoth: MixedUnitAndBroadBoth;
+let vLitVsString: LitVsString;
+let vLitVsNumber: LitVsNumber;
+let vBoolVsString: BoolVsString;
+let vLitVsUnknown: LitVsUnknown;
+let vLitVsNever: LitVsNever;
+let vTemplateLiteralDisc: TemplateLiteralDisc;
+let vTemplateLiteralNumDisc: TemplateLiteralNumDisc;
+let vTemplateLiteralBareString: TemplateLiteralBareString;
+let vTemplateLiteralSame: TemplateLiteralSame;
+let vStringMappingDisc: StringMappingDisc;
+let vNoInferDisc: NoInferDisc;
+let vIdenticalLiteral: IdenticalLiteral;
+let vIdenticalLiteralUnion: IdenticalLiteralUnion;
+let vIdenticalBoolean: IdenticalBoolean;
+let vBroadStringVsNumber: BroadStringVsNumber;
+let vBroadObjectVsString: BroadObjectVsString;
+let vBroadAnyVsString: BroadAnyVsString;
+let vBroadUnknownVsString: BroadUnknownVsString;
+let vBroadNeverVsString: BroadNeverVsString;
+let vMethodsOnly: MethodsOnly;
+let vFunctionPropsOnly: FunctionPropsOnly;
+let vLitVsMethod: LitVsMethod;
+let vAccessorsDisc: AccessorsDisc;
+let vBrandedNonLit: BrandedNonLit;
+let vBrandedLitIntersection: BrandedLitIntersection;
+let vIntersectionConstituents: IntersectionConstituents;
+let vNarrowedIntersection: NarrowedIntersection;
+let vNeverReducedWithTwoOthers: NeverReducedWithTwoOthers;
+let vNeverReducedWithOneOther: NeverReducedWithOneOther;
+let vClassUnion: ClassUnion;
+let vFreshVsRegularSameLit: FreshVsRegularSameLit;
+let vFreshVsRegularSameUnion: FreshVsRegularSameUnion;
+let vInheritedSameLit: InheritedSameLit;
+let vInheritedDiffLit: InheritedDiffLit;
+let vPrivateConflict: PrivateConflict;
+let vGenericInstDiff: GenericInstDiff;
+let vGenericInstSame: GenericInstSame;
+let vOptionalDisc: OptionalDisc;
+let vOptionalUndefinedDisc: OptionalUndefinedDisc;
+let vOptionalVsRequiredSameLit: OptionalVsRequiredSameLit;
+let vIdenticalOptionalLit: IdenticalOptionalLit;
+let vDisjointProperties: DisjointProperties;
+let vPartialThreeWay: PartialThreeWay;
+let vNullableDiscUnion: NullableDiscUnion;
+let vNullDiscUnion: NullDiscUnion;
+let vIndexSigOneExplicit: IndexSigOneExplicit;
+let vIndexSigTwoExplicit: IndexSigTwoExplicit;
+let vReadonlyDisc: ReadonlyDisc;
+let vPartialDisc: PartialDisc;
+let vTupleElementDisc: TupleElementDisc;
+let vTupleLengthDisc: TupleLengthDisc;
+let vRecursiveExpr: RecursiveExpr;
+let vRecursiveNullableSelf: RecursiveNullableSelf;
+let vSymbolKeyDisc: SymbolKeyDisc;
+let vWellKnownSymbolCallableDisc: WellKnownSymbolCallableDisc;
+let vQuotedKeyDisc: QuotedKeyDisc;
+let vUnderscoreKeyDisc: UnderscoreKeyDisc;
+let vOverrideObjectProto: OverrideObjectProto;
+let vOverrideObjectProtoOne: OverrideObjectProtoOne;
+const vObjectLiteralDisjoint = cond ? { a: "x" as const } : { b: "y" as const };
+const vObjectLiteralSameKind = cond ? { kind: "a" as const, x: 1 } : { kind: "a" as const, y: 2 };
+
+let vString: string;
+let vNumber: number;
+let vBoolean: boolean;
+let vAny: any;
+let vUnknown: unknown;
+let vNever: never;
+let vNull: null;
+let vUndefined: undefined;
+let vSingleObject: { kind: "a"; x: number };
+let vIntersectionOnly: { kind: "a" } & { x: number };
+let vPrimitiveUnion: string | number;
+let vLiteralPrimitiveUnion: "a" | "b";
+let vNumberLiteralUnion: 1 | 2;
+let vEnumUnion: Kind;
+
+function genericCases<
+  T,
+  U extends "a" | "b",
+  S extends string,
+  V extends { kind: "a" },
+  W extends StringDisc,
+  Arr extends unknown[],
+  Obj extends { a: "x" },
+>(
+  gPayload: { kind: "a"; v: T } | { kind: "b"; v: number },
+  gGenericDisc: { kind: "a"; v: 1 } | { kind: T; v: 2 },
+  gConstrainedDisc: { kind: U; v: 1 } | { kind: "c"; v: 2 },
+  gLitOrTypeParam: { kind: "a" | T; a: 1 } | { kind: "b"; b: 2 },
+  gUppercaseGeneric: { kind: Uppercase<S>; a: 1 } | { kind: "a"; b: 2 },
+  gNoInferLit: { kind: NoInfer<"a">; a: 1 } | { kind: "b"; b: 2 },
+  gNoInferTypeParam: { kind: NoInfer<S>; a: 1 } | { kind: "b"; b: 2 },
+  gTypeParamConstituent: V | { kind: "b" },
+  gUnionParamConstituent: W | { kind: "c"; z: 3 },
+  gTypeParamSelf: W,
+  gGenericTemplate: { id: \`a_\${U}\`; m: 1 } | { id: \`b_\${U}\`; n: 2 },
+  gGenericTuple: { kind: [...Arr]; a: 1 } | { kind: "b"; b: 2 },
+  gConcreteTupleWithT: { kind: [T]; a: 1 } | { kind: "b"; b: 2 },
+  gGenericMapped: { kind: { [K in keyof T]: 1 }; a: 1 } | { kind: "b"; b: 2 },
+  gReadonlyT: { kind: Readonly<T>; a: 1 } | { kind: "c"; b: 2 },
+  gReadonlyConcrete: { kind: Readonly<{ a: number }>; a: 1 } | { kind: "c"; b: 2 },
+  gPartialEmpty: { kind: Partial<{}>; a: 1 } | { kind: "c"; b: 2 },
+  gRecordStringT: { kind: Record<string, T>; a: 1 } | { kind: "c"; b: 2 },
+  gConditional: { kind: T extends string ? "a" : "b"; a: 1 } | { kind: "c"; b: 2 },
+  gKeyofT: { kind: keyof T; a: 1 } | { kind: "c"; b: 2 },
+  gIndexedAccess: { kind: Obj["a"]; a: 1 } | { kind: "c"; b: 2 },
+  gObjectWithT: { kind: { x: T }; a: 1 } | { kind: "c"; b: 2 },
+) {}
+`;
+    const { sourceFile } = getInfoFromTextWithTypeChecking(text);
+    const typesByName: { [name: string]: Type } = {};
+    for (const dec of sourceFile.getVariableDeclarations())
+      typesByName[dec.getName()] = dec.getType();
+    for (const param of sourceFile.getFunctionOrThrow("genericCases").getParameters())
+      typesByName[param.getName()] = param.getType();
+
+    function expectDiscriminants(name: string, expected: string[]) {
+      expect(typesByName[name].getDiscriminantProperties().map(s => s.getName()), name).to.deep.equal(expected);
+    }
+
+    it("should discover discriminant properties for literal, unit, and enum unions", () => {
+      expectDiscriminants("vStringDisc", ["kind"]);
+      expectDiscriminants("vNumberDisc", ["kind"]);
+      expectDiscriminants("vBooleanDisc", ["ok"]);
+      expectDiscriminants("vBigIntDisc", ["kind"]);
+      expectDiscriminants("vEnumDisc", ["kind"]);
+      expectDiscriminants("vSingleEnumDisc", ["kind"]);
+      expectDiscriminants("vComputedEnumDisc", ["kind"]);
+      expectDiscriminants("vUniqueSymbolDisc", ["kind"]);
+      expectDiscriminants("vNullDisc", ["data", "err"]);
+      expectDiscriminants("vUndefinedDisc", ["data", "err"]);
+      expectDiscriminants("vVoidNonDisc", []);
+    });
+
+    it("should discover multiple discriminant properties and exclude constant literal properties", () => {
+      expectDiscriminants("vMultiPropDisc", ["a", "b"]);
+      expectDiscriminants("vDisjointMultiPropDisc", ["a", "b"]);
+      expectDiscriminants("vMixedDiscAndConstant", ["kind"]);
+    });
+
+    it("should handle unions of literals, partial overlaps, catch-all broad types, and template patterns", () => {
+      expectDiscriminants("vUnionOfLiteralsDisc", ["kind"]);
+      expectDiscriminants("vOverlappingLiteralsDisc", ["kind"]);
+      expectDiscriminants("vSubsetLiteralsDisc", ["kind"]);
+      expectDiscriminants("vMixedUnitAndBroadOne", ["kind"]);
+      expectDiscriminants("vMixedUnitAndBroadBoth", []);
+      expectDiscriminants("vLitVsString", ["kind"]);
+      expectDiscriminants("vLitVsNumber", ["kind"]);
+      expectDiscriminants("vBoolVsString", ["ok"]);
+      expectDiscriminants("vLitVsUnknown", ["kind"]);
+      expectDiscriminants("vLitVsNever", ["kind"]);
+      expectDiscriminants("vTemplateLiteralDisc", ["id"]);
+      expectDiscriminants("vTemplateLiteralNumDisc", ["id"]);
+      expectDiscriminants("vTemplateLiteralBareString", []);
+      expectDiscriminants("vTemplateLiteralSame", []);
+      expectDiscriminants("vStringMappingDisc", ["k"]);
+      expectDiscriminants("vNoInferDisc", ["kind"]);
+    });
+
+    it("should return an empty array for non-discriminants, non-unions, primitives, and methods", () => {
+      for (
+        const name of [
+          "vIdenticalLiteral",
+          "vIdenticalLiteralUnion",
+          "vIdenticalBoolean",
+          "vBroadStringVsNumber",
+          "vBroadObjectVsString",
+          "vBroadAnyVsString",
+          "vBroadUnknownVsString",
+          "vBroadNeverVsString",
+          "vMethodsOnly",
+          "vFunctionPropsOnly",
+          "vBrandedNonLit",
+          "vBrandedLitIntersection",
+          "vString",
+          "vNumber",
+          "vBoolean",
+          "vAny",
+          "vUnknown",
+          "vNever",
+          "vNull",
+          "vUndefined",
+          "vSingleObject",
+          "vIntersectionOnly",
+          "vPrimitiveUnion",
+          "vLiteralPrimitiveUnion",
+          "vNumberLiteralUnion",
+          "vEnumUnion",
+        ]
+      ) {
+        expectDiscriminants(name, []);
+      }
+
+      expectDiscriminants("vLitVsMethod", ["kind"]);
+      expectDiscriminants("vAccessorsDisc", ["kind"]);
+    });
+
+    it("should handle intersections, classes, inheritance, generic instantiations, mapped types, and tuples", () => {
+      expectDiscriminants("vIntersectionConstituents", ["kind"]);
+      expectDiscriminants("vNarrowedIntersection", ["kind"]);
+      expectDiscriminants("vNeverReducedWithTwoOthers", ["kind"]);
+      expectDiscriminants("vNeverReducedWithOneOther", []);
+      expectDiscriminants("vClassUnion", ["kind"]);
+      expectDiscriminants("vFreshVsRegularSameLit", []);
+      expectDiscriminants("vFreshVsRegularSameUnion", []);
+      expectDiscriminants("vInheritedSameLit", []);
+      expectDiscriminants("vInheritedDiffLit", ["kind"]);
+      expectDiscriminants("vPrivateConflict", []);
+      expectDiscriminants("vGenericInstDiff", ["kind"]);
+      expectDiscriminants("vGenericInstSame", []);
+      expectDiscriminants("vReadonlyDisc", ["kind"]);
+      expectDiscriminants("vPartialDisc", ["kind"]);
+      expectDiscriminants("vTupleElementDisc", ["0"]);
+      expectDiscriminants("vTupleLengthDisc", ["length"]);
+    });
+
+    it("should handle optional, missing, nullable, object literal, and index-signature unions", () => {
+      expectDiscriminants("vOptionalDisc", ["ok"]);
+      expectDiscriminants("vOptionalUndefinedDisc", ["ok"]);
+      expectDiscriminants("vOptionalVsRequiredSameLit", ["ok"]);
+      expectDiscriminants("vIdenticalOptionalLit", []);
+      expectDiscriminants("vDisjointProperties", []);
+      expectDiscriminants("vPartialThreeWay", []);
+      expectDiscriminants("vNullableDiscUnion", []);
+      expectDiscriminants("vNullDiscUnion", []);
+      expect(typesByName["vNullableDiscUnion"].getNonNullableType().getDiscriminantProperties().map(s => s.getName())).to.deep.equal(["kind"]);
+      expect(typesByName["vNullDiscUnion"].getNonNullableType().getDiscriminantProperties().map(s => s.getName())).to.deep.equal(["kind"]);
+      expectDiscriminants("vIndexSigOneExplicit", []);
+      expectDiscriminants("vIndexSigTwoExplicit", ["kind"]);
+      expectDiscriminants("vObjectLiteralDisjoint", ["a", "b"]);
+      expectDiscriminants("vObjectLiteralSameKind", ["x", "y"]);
+    });
+
+    it("should handle generics according to TypeScript discriminant rules", () => {
+      expectDiscriminants("gPayload", ["kind"]);
+      expectDiscriminants("gGenericDisc", ["v"]);
+      expectDiscriminants("gConstrainedDisc", ["v"]);
+      expectDiscriminants("gLitOrTypeParam", []);
+      expectDiscriminants("gUppercaseGeneric", []);
+      expectDiscriminants("gNoInferLit", ["kind"]);
+      expectDiscriminants("gNoInferTypeParam", []);
+      expectDiscriminants("gTypeParamConstituent", ["kind"]);
+      expectDiscriminants("gUnionParamConstituent", ["kind"]);
+      expectDiscriminants("gTypeParamSelf", []);
+      expect(typesByName["gTypeParamSelf"].getBaseConstraintOrThrow().getDiscriminantProperties().map(s => s.getName())).to.deep.equal(["kind"]);
+      expectDiscriminants("gGenericTemplate", []);
+      expectDiscriminants("gGenericTuple", []);
+      expectDiscriminants("gConcreteTupleWithT", ["kind"]);
+      expectDiscriminants("gGenericMapped", []);
+      expectDiscriminants("gReadonlyT", []);
+      expectDiscriminants("gReadonlyConcrete", ["kind"]);
+      expectDiscriminants("gPartialEmpty", ["kind"]);
+      expectDiscriminants("gRecordStringT", ["kind"]);
+      expectDiscriminants("gConditional", []);
+      expectDiscriminants("gKeyofT", []);
+      expectDiscriminants("gIndexedAccess", []);
+      expectDiscriminants("gObjectWithT", ["kind"]);
+    });
+
+    it("should handle recursive unions, special property names, and Object.prototype overrides", () => {
+      expectDiscriminants("vRecursiveExpr", ["kind"]);
+      expectDiscriminants("vRecursiveNullableSelf", ["kind", "self"]);
+      expectDiscriminants("vQuotedKeyDisc", ["foo-bar"]);
+      expectDiscriminants("vUnderscoreKeyDisc", ["__kind"]);
+      expectDiscriminants("vOverrideObjectProto", ["valueOf"]);
+      expectDiscriminants("vOverrideObjectProtoOne", ["toString"]);
+
+      const symKeyProps = typesByName["vSymbolKeyDisc"].getDiscriminantProperties();
+      expect(symKeyProps.length).to.equal(1);
+      expect(symKeyProps[0].getName()).to.match(/^__@tagKey@/);
+
+      const hasInstanceProps = typesByName["vWellKnownSymbolCallableDisc"].getDiscriminantProperties();
+      expect(hasInstanceProps.length).to.equal(1);
+      expect(hasInstanceProps[0].getName()).to.match(/^__@hasInstance@/);
+    });
+
+    it("should handle generic mapped types referencing this in object literals and anonymous class expressions", () => {
+      const { sourceFile: mappedFile } = getInfoFromTextWithTypeChecking(`
+const objWithThisMapped = {
+  v: 1,
+  m<T>(p: { kind: { [K in keyof T]: { self: this } }; a: 1 } | { kind: "b"; b: 2 }) {
+    return p;
+  },
+};
+
+function withAnonClass<T>() {
+  const localSym = Symbol("local");
+  const Hidden = class {
+    #secret = 1;
+    m(p: { kind: { [K in keyof T]: this }; a: 1 } | { kind: "b"; b: 2 }) {
+      return p;
+    }
+  };
+  let unionWithAnonClass!: { kind: { [K in keyof T]: InstanceType<typeof Hidden> }; a: 1 } | { kind: "b"; b: 2 };
+  let unionWithLocalSym!: { kind: { [K in keyof T]: typeof localSym }; a: 1 } | { kind: "b"; b: 2 };
+  return { Hidden, unionWithAnonClass, unionWithLocalSym };
+}
+`);
+      const objMethodParam = mappedFile.getVariableDeclarationOrThrow("objWithThisMapped")
+        .getInitializerIfKindOrThrow(ts.SyntaxKind.ObjectLiteralExpression)
+        .getPropertyOrThrow("m")
+        .asKindOrThrow(ts.SyntaxKind.MethodDeclaration)
+        .getParameters()[0];
+      expect(objMethodParam.getType().getDiscriminantProperties()).to.deep.equal([]);
+
+      const fn = mappedFile.getFunctionOrThrow("withAnonClass");
+      const classMethodParam = fn.getVariableDeclarationOrThrow("Hidden")
+        .getInitializerIfKindOrThrow(ts.SyntaxKind.ClassExpression)
+        .getMethodOrThrow("m")
+        .getParameters()[0];
+      expect(classMethodParam.getType().getDiscriminantProperties()).to.deep.equal([]);
+
+      const anonClassVar = fn.getVariableDeclarationOrThrow("unionWithAnonClass");
+      expect(anonClassVar.getType().getDiscriminantProperties()).to.deep.equal([]);
+
+      const localSymVar = fn.getVariableDeclarationOrThrow("unionWithLocalSym");
+      expect(localSymVar.getType().getDiscriminantProperties()).to.deep.equal([]);
+    });
+
+    it("should handle symbol-keyed properties merged onto global Object", () => {
+      const { sourceFile: globalObjFile } = getInfoFromTextWithTypeChecking(`
+declare const globalSym: unique symbol;
+interface Object {
+  [globalSym]: string;
+}
+let diffGlobalSym: { [globalSym]: "a"; x: 1 } | { y: 2 };
+let sameGlobalSym: { [globalSym]: "a"; x: 1 } | { [globalSym]: "a"; y: 2 };
+function unionConstituents<T, W extends string | number>(
+  withKeyof: { [globalSym]: "a"; x: 1 } | keyof T,
+  withPrimitiveUnionParam: { [globalSym]: "a"; x: 1 } | W,
+) {}
+`);
+      const diffProps = globalObjFile.getVariableDeclarationOrThrow("diffGlobalSym").getType().getDiscriminantProperties();
+      expect(diffProps.length).to.equal(1);
+      expect(diffProps[0].getName()).to.match(/^__@globalSym@/);
+
+      const sameProps = globalObjFile.getVariableDeclarationOrThrow("sameGlobalSym").getType().getDiscriminantProperties();
+      expect(sameProps).to.deep.equal([]);
+
+      const fn = globalObjFile.getFunctionOrThrow("unionConstituents");
+      const keyofProps = fn.getParameterOrThrow("withKeyof").getType().getDiscriminantProperties();
+      expect(keyofProps.length).to.equal(1);
+      expect(keyofProps[0].getName()).to.match(/^__@globalSym@/);
+
+      const primUnionProps = fn.getParameterOrThrow("withPrimitiveUnionParam").getType().getDiscriminantProperties();
+      expect(primUnionProps.length).to.equal(1);
+      expect(primUnionProps[0].getName()).to.match(/^__@globalSym@/);
+    });
+
+    it("should return usable union property symbols matching getProperty", () => {
+      const varDecl = sourceFile.getVariableDeclarationOrThrow("vStringDisc");
+      const unionType = varDecl.getType();
+      const discriminants = unionType.getDiscriminantProperties();
+      expect(discriminants.length).to.equal(1);
+      expect(discriminants[0]).to.equal(unionType.getProperty("kind"));
+      expect(discriminants[0].getName()).to.equal("kind");
+      expect(discriminants[0].getDeclarations().length).to.equal(2);
+      expect(discriminants[0].getTypeAtLocation(varDecl).getText()).to.equal(`"a" | "b"`);
+    });
+
+    it("should respect strictNullChecks and exactOptionalPropertyTypes compiler options", () => {
+      const code = `
+type OptVsReq = { ok: "a"; x: 1 } | { ok?: "a"; y: 2 };
+type OptVsUndef = { ok?: "a"; x: 1 } | { ok: "a" | undefined; y: 2 };
+type OptBool = { ok: true } | { ok?: false };
+type NullDisc = { data: null; err: string } | { data: number; err: null };
+type NullableStringDisc = ({ kind: "a"; x: 1 } | { kind: "b"; y: 2 }) | undefined;
+let a: OptVsReq;
+let b: OptVsUndef;
+let c: OptBool;
+let d: NullDisc;
+let e: NullableStringDisc;
+`;
+      const nonStrict = getInfoFromText(code, {
+        host: new InMemoryFileSystemHost(),
+        includeLibDts: true,
+        compilerOptions: { strictNullChecks: false },
+      });
+      expect(nonStrict.sourceFile.getVariableDeclarationOrThrow("a").getType().getDiscriminantProperties()).to.deep.equal([]);
+      expect(nonStrict.sourceFile.getVariableDeclarationOrThrow("b").getType().getDiscriminantProperties()).to.deep.equal([]);
+      expect(nonStrict.sourceFile.getVariableDeclarationOrThrow("c").getType().getDiscriminantProperties().map(s => s.getName())).to.deep.equal(["ok"]);
+      expect(nonStrict.sourceFile.getVariableDeclarationOrThrow("d").getType().getDiscriminantProperties().map(s => s.getName())).to.deep.equal([
+        "data",
+        "err",
+      ]);
+      expect(nonStrict.sourceFile.getVariableDeclarationOrThrow("e").getType().getDiscriminantProperties().map(s => s.getName())).to.deep.equal(["kind"]);
+
+      const exactOpt = getInfoFromText(code, {
+        host: new InMemoryFileSystemHost(),
+        includeLibDts: true,
+        compilerOptions: { strictNullChecks: true, exactOptionalPropertyTypes: true },
+      });
+      expect(exactOpt.sourceFile.getVariableDeclarationOrThrow("a").getType().getDiscriminantProperties().map(s => s.getName())).to.deep.equal(["ok"]);
+      expect(exactOpt.sourceFile.getVariableDeclarationOrThrow("b").getType().getDiscriminantProperties().map(s => s.getName())).to.deep.equal(["ok"]);
+    });
+  });
 });
