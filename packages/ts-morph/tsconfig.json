@@ -3,6 +3,7 @@
   "compilerOptions": {
     "declaration": false,
     "strict": true,
+    "types": ["mocha", "node"],
     "rootDir": "./src",
     "outDir": "./dist"
   },

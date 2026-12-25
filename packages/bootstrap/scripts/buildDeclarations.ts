@@ -3,7 +3,7 @@ import { createDeclarationProject, folders, makeConstructorsPrivate, path, tsMor
 const declarationProject = createDeclarationProject({
   tsConfigFilePath: path.join(folders.bootstrap, "tsconfig.json"),
 });
-const emitMainFile = declarationProject.getSourceFileOrThrow("./dist/index.d.ts");
+const emitMainFile = declarationProject.getSourceFileOrThrow("./dist-declarations/index.d.ts");
 const writeProject = new tsMorph.Project({
   compilerOptions: {
     target: tsMorph.ts.ScriptTarget.ES2023,
