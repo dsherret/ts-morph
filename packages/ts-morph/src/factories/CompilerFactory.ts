@@ -225,7 +225,10 @@ export class CompilerFactory {
     if (options.overwrite === true)
       return this.#createOrOverwriteSourceFileFromText(filePath, sourceText, options as MakeOptionalUndefined<typeof options>);
     this.#throwIfStandardizedFileExists(filePath, "Did you mean to provide the overwrite option?");
-    return this.#createSourceFileFromTextInternal(filePath, sourceText, options as MakeOptionalUndefined<typeof options>);
+    return this.#createSourceFileFromTextInternal(filePath, sourceText, {
+      ...(options as MakeOptionalUndefined<typeof options>),
+      queueMkdir: true,
+    });
   }
 
   /**
@@ -259,7 +262,10 @@ export class CompilerFactory {
       return existingSourceFile;
     }
 
-    return this.#createSourceFileFromTextInternal(filePath, sourceText, options);
+    return this.#createSourceFileFromTextInternal(filePath, sourceText, {
+      ...options,
+      queueMkdir: true,
+    });
   }
 
   /**
@@ -293,6 +299,7 @@ export class CompilerFactory {
           markInProject: options.markInProject,
           scriptKind: options.scriptKind,
           sourceFileOptions: impliedNodeFormatOption,
+          queueMkdir: false,
         });
         sourceFile._setIsSaved(true); // source files loaded from the disk are saved to start with
       }
@@ -397,7 +404,12 @@ export class CompilerFactory {
   #createSourceFileFromTextInternal(
     filePath: StandardizedFilePath,
     text: string,
-    options: { markInProject: boolean; scriptKind: ScriptKind | undefined; sourceFileOptions?: ts.CreateSourceFileOptions | ts.ScriptTarget },
+    options: {
+      markInProject: boolean;
+      scriptKind: ScriptKind | undefined;
+      sourceFileOptions?: ts.CreateSourceFileOptions | ts.ScriptTarget;
+      queueMkdir: boolean;
+    },
   ): SourceFile {
     const hasBom = StringUtils.hasBom(text);
     if (hasBom)
@@ -427,7 +439,7 @@ export class CompilerFactory {
    * Gets a wrapped source file from a compiler source file.
    * @param sourceFile - Compiler source file.
    */
-  getSourceFile(compilerSourceFile: ts.SourceFile, options: { markInProject: boolean }): SourceFile {
+  getSourceFile(compilerSourceFile: ts.SourceFile, options: { markInProject: boolean; queueMkdir?: boolean }): SourceFile {
     let wasAdded = false;
     // check the file path cache first in case this source file object is for an old manipulation (see issue 1164)
     let sourceFile = this.#sourceFileCacheByFilePath.get(compilerSourceFile.fileName as StandardizedFilePath)
@@ -438,7 +450,7 @@ export class CompilerFactory {
       if (!options.markInProject)
         this.#context.inProjectCoordinator.setSourceFileNotInProject(sourceFile);
 
-      this.#addSourceFileToCache(sourceFile);
+      this.#addSourceFileToCache(sourceFile, options.queueMkdir === true);
       this.#nodeCache.setAndTrack(compilerSourceFile, sourceFile);
       wasAdded = true;
     }
@@ -452,11 +464,11 @@ export class CompilerFactory {
     return sourceFile;
   }
 
-  #addSourceFileToCache(sourceFile: SourceFile) {
+  #addSourceFileToCache(sourceFile: SourceFile, queueMkdir: boolean) {
     const filePath = sourceFile.getFilePath();
     this.#sourceFileCacheByFilePath.set(filePath, sourceFile);
     this.#context.fileSystemWrapper.removeFileDelete(filePath);
-    this.#directoryCache.addSourceFile(sourceFile);
+    this.#directoryCache.addSourceFile(sourceFile, queueMkdir);
     this.refreshImpliedNodeFormatsIfPackageJson(filePath);
   }
 
@@ -469,7 +481,7 @@ export class CompilerFactory {
     let directory = this.#directoryCache.get(dirPath);
 
     if (directory == null && this.#context.fileSystemWrapper.directoryExistsSync(dirPath))
-      directory = this.#directoryCache.createOrAddIfExists(dirPath);
+      directory = this.#directoryCache.createOrAddIfExists(dirPath, false);
 
     if (directory != null && options.markInProject)
       directory._markAsInProject();
@@ -747,7 +759,7 @@ export class CompilerFactory {
       // register newNode in #nodeCache before firing onModified so re-entrant edits can replaceKey(newNode, ...)
       this.#nodeCache.set(newNode, sourceFile);
       sourceFile._replaceCompilerNodeFromFactory(newNode as ts.SourceFile);
-      this.#addSourceFileToCache(sourceFile);
+      this.#addSourceFileToCache(sourceFile, true);
       this.#sourceFileMovedEventContainer.fire(sourceFile);
     } else {
       this.#nodeCache.replaceKey(nodeToReplace, newNode);
