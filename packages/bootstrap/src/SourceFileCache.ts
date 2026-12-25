@@ -75,10 +75,11 @@ export class SourceFileCache implements TsSourceFileContainer {
     if (sourceFile == null) {
       const fileText = await this.#fileSystemWrapper.readFileIfExists(filePath, this.#compilerOptions.getEncoding());
       if (fileText != null) {
-        sourceFile = this.createSourceFileFromText(
+        sourceFile = this.#createSourceFileFromTextInternal(
           filePath,
           fileText,
           { scriptKind: options.scriptKind, sourceFileOptions: impliedNodeFormatOption },
+          false,
         );
       }
     } else if (impliedNodeFormatOption != null && sourceFile.impliedNodeFormat !== impliedNodeFormatOption.impliedNodeFormat) {
@@ -97,10 +98,11 @@ export class SourceFileCache implements TsSourceFileContainer {
     if (sourceFile == null) {
       const fileText = this.#fileSystemWrapper.readFileIfExistsSync(filePath, this.#compilerOptions.getEncoding());
       if (fileText != null) {
-        sourceFile = this.createSourceFileFromText(
+        sourceFile = this.#createSourceFileFromTextInternal(
           filePath,
           fileText,
           { scriptKind: options.scriptKind, sourceFileOptions: impliedNodeFormatOption },
+          false,
         );
       }
     } else if (impliedNodeFormatOption != null && sourceFile.impliedNodeFormat !== impliedNodeFormatOption.impliedNodeFormat) {
@@ -115,25 +117,13 @@ export class SourceFileCache implements TsSourceFileContainer {
     text: string,
     options: { scriptKind: ScriptKind | undefined; sourceFileOptions?: ts.CreateSourceFileOptions | ts.ScriptTarget },
   ): ts.SourceFile {
-    filePath = this.#fileSystemWrapper.getStandardizedAbsolutePath(filePath);
-    const hasBom = StringUtils.hasBom(text);
-    if (hasBom)
-      text = StringUtils.stripBom(text);
-    const sourceFile = this.documentRegistry.createOrUpdateSourceFile(
-      filePath,
-      this.#compilerOptions.get(),
-      ts.ScriptSnapshot.fromString(text),
-      options.scriptKind,
-      options.sourceFileOptions,
-    );
-    this.#setSourceFileInternal(filePath, sourceFile, false);
-    return sourceFile;
+    return this.#createSourceFileFromTextInternal(filePath, text, options, true);
   }
 
   setSourceFile(sourceFile: ts.SourceFile) {
     const standardizedFilePath = this.#fileSystemWrapper.getStandardizedAbsolutePath(sourceFile.fileName);
     sourceFile.fileName = standardizedFilePath;
-    this.#setSourceFileInternal(standardizedFilePath, sourceFile, true);
+    this.#setSourceFileInternal(standardizedFilePath, sourceFile, true, true);
   }
 
   removeSourceFile(filePath: StandardizedFilePath) {
@@ -168,7 +158,33 @@ export class SourceFileCache implements TsSourceFileContainer {
     }
   }
 
-  #setSourceFileInternal(standardizedFilePath: StandardizedFilePath, sourceFile: ts.SourceFile, updateDocumentRegistry: boolean) {
+  #createSourceFileFromTextInternal(
+    filePath: StandardizedFilePath,
+    text: string,
+    options: { scriptKind: ScriptKind | undefined; sourceFileOptions?: ts.CreateSourceFileOptions | ts.ScriptTarget },
+    queueMkdir: boolean,
+  ): ts.SourceFile {
+    filePath = this.#fileSystemWrapper.getStandardizedAbsolutePath(filePath);
+    const hasBom = StringUtils.hasBom(text);
+    if (hasBom)
+      text = StringUtils.stripBom(text);
+    const sourceFile = this.documentRegistry.createOrUpdateSourceFile(
+      filePath,
+      this.#compilerOptions.get(),
+      ts.ScriptSnapshot.fromString(text),
+      options.scriptKind,
+      options.sourceFileOptions,
+    );
+    this.#setSourceFileInternal(filePath, sourceFile, false, queueMkdir);
+    return sourceFile;
+  }
+
+  #setSourceFileInternal(
+    standardizedFilePath: StandardizedFilePath,
+    sourceFile: ts.SourceFile,
+    updateDocumentRegistry: boolean,
+    queueMkdir: boolean,
+  ) {
     if (updateDocumentRegistry) {
       this.documentRegistry.updateDocument(
         standardizedFilePath,
@@ -179,9 +195,11 @@ export class SourceFileCache implements TsSourceFileContainer {
       );
     }
 
-    const dirPath = FileUtils.getDirPath(standardizedFilePath);
-    if (!this.#fileSystemWrapper.directoryExistsSync(dirPath))
-      this.#fileSystemWrapper.queueMkdir(dirPath);
+    if (queueMkdir) {
+      const dirPath = FileUtils.getDirPath(standardizedFilePath);
+      if (!this.#fileSystemWrapper.directoryExistsSync(dirPath))
+        this.#fileSystemWrapper.queueMkdir(dirPath);
+    }
 
     this.#sourceFilesByFilePath.set(standardizedFilePath, sourceFile);
     this.#projectVersion++;
