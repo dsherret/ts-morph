@@ -179,7 +179,7 @@ function rewriteInlineImports(text: string) {
  * a second place to drift from.
  */
 function writeTsNamespace() {
-  const emitted = declarationProject.getSourceFileOrThrow("./dist/tsgo/ts.d.ts");
+  const emitted = declarationProject.getSourceFileOrThrow("./dist-declarations/tsgo/ts.d.ts");
   Deno.writeTextFileSync(path.join(folders.common, "lib/tsNamespace.d.ts"), rewriteInlineImports(emitted.getFullText()));
   Deno.writeTextFileSync(
     path.join(folders.common, "lib/typescript.d.ts"),
@@ -189,7 +189,7 @@ function writeTsNamespace() {
 
 /** Every name the `ts` namespace provides. */
 function getTsNamespaceExports() {
-  const tsFile = declarationProject.getSourceFileOrThrow("./dist/tsgo/ts.d.ts");
+  const tsFile = declarationProject.getSourceFileOrThrow("./dist-declarations/tsgo/ts.d.ts");
   return new Set(tsFile.getExportedDeclarations().keys());
 }
 
@@ -206,7 +206,7 @@ function getTsNamespaceExports() {
  * writes `SyntaxKind.ClassDeclaration`.
  */
 function getTypeOnlyTsExports() {
-  const tsFile = declarationProject.getSourceFileOrThrow("./dist/tsgo/ts.d.ts");
+  const tsFile = declarationProject.getSourceFileOrThrow("./dist-declarations/tsgo/ts.d.ts");
   const typeOnly = new Set<string>();
   const values = new Set<string>();
 
@@ -289,7 +289,7 @@ function addClientReExport(name: string, sourceFile: tsMorph.SourceFile) {
 
 function isFromCompiler(sourceFile: tsMorph.SourceFile) {
   const filePath = sourceFile.getFilePath();
-  if (filePath.includes(clientDistSpecifier) || filePath.endsWith("/dist/tsgo/ts.d.ts"))
+  if (filePath.includes(clientDistSpecifier) || filePath.endsWith("/dist-declarations/tsgo/ts.d.ts"))
     return true;
   if (sourceFile.isInNodeModules())
     throw new Error(`Unexpected scenario where source file was from: ${filePath}`);
