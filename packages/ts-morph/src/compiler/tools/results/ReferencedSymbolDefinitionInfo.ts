@@ -15,14 +15,15 @@ export class ReferencedSymbolDefinitionInfo extends DefinitionInfo<ts.Referenced
 
   /**
    * Gets the display parts.
+   *
+   * A part's `getKind()` is an LSP classification name.
    */
   getDisplayParts() {
     if (this.#displayParts == null) {
       const parts = this.compilerObject.displayParts;
       const result = new Array<SymbolDisplayPart>(parts.length);
-      const { compilerFactory } = this._context;
       for (let i = 0; i < parts.length; i++)
-        result[i] = compilerFactory.getSymbolDisplayPart(parts[i]);
+        result[i] = new SymbolDisplayPart(parts[i]);
       this.#displayParts = result;
     }
     return this.#displayParts;

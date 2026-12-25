@@ -157,8 +157,8 @@ export function removeCommaSeparatedChild(child: Node) {
   }
 
   if (lastRemovedIndex === compilerChildren.length - 1 && childIndex > 0 && compilerChildren[childIndex - 1].kind === SyntaxKind.CommaToken) {
-    // keep the comma when it belongs to a preceding omitted expression (e.g. `[, a]` -> `[,]`)
-    if (childIndex < 2 || compilerChildren[childIndex - 2].kind !== SyntaxKind.OmittedExpression) {
+    // keep the comma when it belongs to a preceding omitted element (e.g. `[, a]` -> `[,]`)
+    if (childIndex < 2 || !isOmittedCompilerElement(compilerChildren[childIndex - 2])) {
       childrenToRemove.unshift(syntaxList._getNodeFromCompilerNode(compilerChildren[childIndex - 1]));
       firstRemovedIndex = childIndex - 1;
     }
@@ -167,8 +167,8 @@ export function removeCommaSeparatedChild(child: Node) {
   let customRemovalPos: number | undefined;
   const isRemovingAllChildren = compilerChildren.length === childrenToRemove.length;
   let removePrecedingSpaces = !isRemovingFirstChild || (isRemovingAllChildren && childrenToRemove[0].isFirstNodeOnLine());
-  // an omitted expression sits at zero width before its comma's leading whitespace, so anchor on the comma
-  if (Node.isOmittedExpression(childrenToRemove[0]) && childrenToRemove.length > 1) {
+  // an omitted element sits at zero width before its comma's leading whitespace, so anchor on the comma
+  if (isOmittedElement(childrenToRemove[0]) && childrenToRemove.length > 1) {
     const comma = childrenToRemove[1];
     if (isRemovingFirstChild) {
       if (isRemovingAllChildren) {
@@ -201,6 +201,17 @@ export function removeCommaSeparatedChild(child: Node) {
     firstRemovedIndex,
     compilerChildren.length,
   );
+}
+
+function isOmittedCompilerElement(node: ts.Node) {
+  if (node.kind === SyntaxKind.OmittedExpression)
+    return true;
+  // tsgo represents omitted array binding elements as empty BindingElements with no name
+  return node.kind === SyntaxKind.BindingElement && (node as ts.BindingElement).name == null;
+}
+
+function isOmittedElement(node: Node | undefined) {
+  return node != null && isOmittedCompilerElement(node.compilerNode);
 }
 
 export function removeOverloadableStatementedNodeChild(node: Node & OverloadableNode) {

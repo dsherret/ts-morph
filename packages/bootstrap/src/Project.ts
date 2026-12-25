@@ -1,15 +1,15 @@
 import {
   CompilerOptionsContainer,
-  createHosts,
   createModuleResolutionHost,
   errors,
   FileSystemHost,
   FileUtils,
   getNormalizedCompilerOptions,
+  initializeWasm,
   InMemoryFileSystemHost,
-  Memoize,
+  isCompilerOwnedPath,
   RealFileSystemHost,
-  ResolutionHostFactory,
+  type ResolutionHostFactory,
   runtime,
   StandardizedFilePath,
   TransactionalFileSystem,
@@ -17,6 +17,18 @@ import {
   TsConfigResolver,
 } from "@ts-morph/common";
 import { SourceFileCache } from "./SourceFileCache";
+
+/**
+ * Options for adding or creating a source file.
+ *
+ * The compiler owns parsing and derives the script kind from the file
+ * extension, with no way to be told otherwise, so the one option here has no
+ * effect and is kept only so existing calls still compile.
+ */
+export interface SourceFileOptions {
+  /** @deprecated Has no effect — the script kind comes from the file extension. */
+  scriptKind?: ts.ScriptKind;
+}
 
 // fall back to Symbol.for("Symbol.dispose") on older runtimes to match TypeScript's downleveled using helper
 const disposeSymbol: typeof Symbol.dispose = (Symbol as any).dispose ?? Symbol.for("Symbol.dispose");
@@ -32,14 +44,18 @@ export interface ProjectOptions {
   /** Skip resolving file dependencies when providing a ts config file path and adding the files from tsconfig. @default false */
   skipFileDependencyResolution?: boolean;
   /**
-   * Skip loading the lib files. Unlike the compiler API, ts-morph does not load these
-   * from the node_modules folder, but instead loads them from some other JS code
-   * and uses a fake path for their existence. If you want to use a custom lib files
-   * folder path, then provide one using the libFolderPath options.
+   * Leave the lib files out of the project, so that nothing is in scope that a
+   * file did not declare or import. The compiler reports the missing global types
+   * as diagnostics, which is the point of the option rather than a side effect.
    * @default false
    */
   skipLoadingLibFiles?: boolean;
-  /** The folder to use for loading lib files. */
+  /**
+   * Folder to read the lib files from, through this project's file system.
+   *
+   * Defaults to the compiler's own copies, which are embedded in the wasm module
+   * and so have no path on any file system.
+   */
   libFolderPath?: string;
   /** Whether to use an in-memory file system. */
   useInMemoryFileSystem?: boolean;
@@ -48,14 +64,22 @@ export interface ProjectOptions {
    * @remarks Consider using `useInMemoryFileSystem` instead.
    */
   fileSystem?: FileSystemHost;
-  /** Creates a resolution host for specifying custom module and/or type reference directive resolution. */
+  /**
+   * Resolves module specifiers in place of the compiler.
+   *
+   * The compiler asks the host before resolving anything itself, so a project
+   * can resolve by rules the compiler does not implement. See
+   * `ResolutionHosts.deno` for the ready-made one.
+   *
+   * Type reference directives are not covered — they resolve down a separate
+   * path in the compiler that has no hook.
+   */
   resolutionHost?: ResolutionHostFactory;
   /**
-   * Unstable and will probably be removed in the future.
-   * I believe this option should be internal to the library and if you know how to achieve
-   * that then please consider submitting a PR.
+   * Bytes of linear memory reserved for the compiler's heap before it starts.
+   * Defaults to 512 MiB; pass `0` to skip pre-allocation.
    */
-  isKnownTypesPackageName?: ts.LanguageServiceHost["isKnownTypesPackageName"];
+  initialHeapSize?: number;
 }
 
 /**
@@ -63,6 +87,7 @@ export interface ProjectOptions {
  * @param options Options for creating the project.
  */
 export async function createProject(options: ProjectOptions = {}): Promise<Project> {
+  await initializeWasm();
   const { project, tsConfigResolver } = createProjectCommon(options);
 
   // add any file paths from the tsconfig if necessary
@@ -100,8 +125,6 @@ function createProjectCommon(options: ProjectOptions) {
   const fileSystem = getFileSystem();
   const fileSystemWrapper = new TransactionalFileSystem({
     fileSystem,
-    libFolderPath: options.libFolderPath,
-    skipLoadingLibFiles: options.skipLoadingLibFiles,
   });
 
   // get tsconfig info
@@ -110,7 +133,7 @@ function createProjectCommon(options: ProjectOptions) {
     : new TsConfigResolver(
       fileSystemWrapper,
       fileSystemWrapper.getStandardizedAbsolutePath(options.tsConfigFilePath),
-      getEncodingFromProvidedOptions(),
+      new CompilerOptionsContainer().getEncoding(),
     );
 
   const project = new Project({
@@ -131,25 +154,20 @@ function createProjectCommon(options: ProjectOptions) {
       return new InMemoryFileSystemHost();
     return options.fileSystem ?? new RealFileSystemHost();
   }
-
-  function getEncodingFromProvidedOptions() {
-    const defaultEncoding = "utf-8";
-    if (options.compilerOptions != null)
-      return options.compilerOptions.charset || defaultEncoding;
-    return defaultEncoding;
-  }
 }
 
 /** Project that holds source files. */
 export class Project {
   readonly #sourceFileCache: SourceFileCache;
-  readonly #fileSystemWrapper: TransactionalFileSystem;
-  readonly #languageServiceHost: ts.LanguageServiceHost;
-  readonly #compilerHost: ts.CompilerHost;
-  readonly #configFileParsingDiagnostics: ts.Diagnostic[];
-  readonly #projectReferences: ReadonlyArray<ts.ProjectReference> | undefined;
-  #oldProgram: ts.Program | undefined;
+  /** Stands in for the compiler program; see createProgram. */
+  #program: ts.Program | undefined;
+  /** Stands in for the compiler type checker; see getTypeChecker. */
+  #typeChecker: ts.TypeChecker | undefined;
+  /** Stands in for the compiler language service; see getLanguageService. */
   #languageService: ts.LanguageService | undefined;
+  #moduleResolutionHost: ts.ModuleResolutionHost | undefined;
+  readonly #fileSystemWrapper: TransactionalFileSystem;
+  readonly #configFileParsingDiagnostics: ts.Diagnostic[];
   #isDisposed = false;
 
   /** @private */
@@ -159,7 +177,6 @@ export class Project {
     tsConfigResolver: TsConfigResolver | undefined;
   }, options: ProjectOptions) {
     const { tsConfigResolver } = objs;
-    this.fileSystem = objs.fileSystem;
     this.#fileSystemWrapper = objs.fileSystemWrapper;
 
     // initialize the compiler options
@@ -169,30 +186,18 @@ export class Project {
     if (options.compilerOptions != null)
       this.compilerOptions.set(options.compilerOptions);
 
-    // initialize the source file cache
-    this.#sourceFileCache = new SourceFileCache(this.#fileSystemWrapper, this.compilerOptions);
-
-    // initialize the compiler resolution host
-    const resolutionHost = !options.resolutionHost
-      ? undefined
-      : options.resolutionHost(this.getModuleResolutionHost(), () => getNormalizedCompilerOptions(this.compilerOptions.get(), this.#fileSystemWrapper));
-    // setup context
-    const newLineKind = "\n";
-    this.#projectReferences = tsConfigResolver?.getProjectReferences();
-    const { languageServiceHost, compilerHost } = createHosts({
-      transactionalFileSystem: this.#fileSystemWrapper,
-      sourceFileContainer: this.#sourceFileCache,
-      compilerOptions: this.compilerOptions,
-      getNewLine: () => newLineKind,
-      resolutionHost: resolutionHost || {},
-      getProjectVersion: () => this.#sourceFileCache.getProjectVersion().toString(),
-      getProjectReferences: this.#projectReferences != null ? () => this.#projectReferences : undefined,
-      isKnownTypesPackageName: options.isKnownTypesPackageName,
+    // initialize the source file cache, which owns the compiler session
+    this.#sourceFileCache = new SourceFileCache(this.#fileSystemWrapper, this.compilerOptions, {
       libFolderPath: options.libFolderPath,
       skipLoadingLibFiles: options.skipLoadingLibFiles,
+      resolutionHost: options.resolutionHost?.(() => getNormalizedCompilerOptions(this.compilerOptions.get(), this.#fileSystemWrapper)),
+      projectReferences: tsConfigResolver?.getProjectReferences(),
+      initialHeapSize: options.initialHeapSize,
     });
-    this.#languageServiceHost = languageServiceHost;
-    this.#compilerHost = compilerHost;
+    this.fileSystem = createInvalidatingFileSystemProxy(
+      objs.fileSystem,
+      () => this.#sourceFileCache.documentRegistry.invalidateFileSystem(),
+    );
     this.#configFileParsingDiagnostics = tsConfigResolver?.getErrors() ?? [];
   }
 
@@ -210,7 +215,7 @@ export class Project {
    * @param options - Options for adding the file.
    * @throws FileNotFoundError when the file is not found.
    */
-  async addSourceFileAtPath(filePath: string, options?: { scriptKind?: ts.ScriptKind }): Promise<ts.SourceFile> {
+  async addSourceFileAtPath(filePath: string, options?: SourceFileOptions): Promise<ts.SourceFile> {
     const sourceFile = await this.addSourceFileAtPathIfExists(filePath, options);
     if (sourceFile == null)
       throw new errors.FileNotFoundError(this.#fileSystemWrapper.getStandardizedAbsolutePath(filePath));
@@ -225,7 +230,7 @@ export class Project {
    * @param options - Options for adding the file.
    * @throws FileNotFoundError when the file is not found.
    */
-  addSourceFileAtPathSync(filePath: string, options?: { scriptKind?: ts.ScriptKind }): ts.SourceFile {
+  addSourceFileAtPathSync(filePath: string, options?: SourceFileOptions): ts.SourceFile {
     const sourceFile = this.addSourceFileAtPathIfExistsSync(filePath, options);
     if (sourceFile == null)
       throw new errors.FileNotFoundError(this.#fileSystemWrapper.getStandardizedAbsolutePath(filePath));
@@ -240,10 +245,8 @@ export class Project {
    * @param options - Options for adding the file.
    * @skipOrThrowCheck
    */
-  addSourceFileAtPathIfExists(filePath: string, options?: { scriptKind?: ts.ScriptKind }): Promise<ts.SourceFile | undefined> {
-    return this.#sourceFileCache.addOrGetSourceFileFromFilePath(this.#fileSystemWrapper.getStandardizedAbsolutePath(filePath), {
-      scriptKind: options && options.scriptKind,
-    });
+  addSourceFileAtPathIfExists(filePath: string, options?: SourceFileOptions): Promise<ts.SourceFile | undefined> {
+    return this.#sourceFileCache.addOrGetSourceFileFromFilePath(this.#fileSystemWrapper.getStandardizedAbsolutePath(filePath));
   }
 
   /**
@@ -254,10 +257,8 @@ export class Project {
    * @param options - Options for adding the file.
    * @skipOrThrowCheck
    */
-  addSourceFileAtPathIfExistsSync(filePath: string, options?: { scriptKind?: ts.ScriptKind }): ts.SourceFile | undefined {
-    return this.#sourceFileCache.addOrGetSourceFileFromFilePathSync(this.#fileSystemWrapper.getStandardizedAbsolutePath(filePath), {
-      scriptKind: options && options.scriptKind,
-    });
+  addSourceFileAtPathIfExistsSync(filePath: string, options?: SourceFileOptions): ts.SourceFile | undefined {
+    return this.#sourceFileCache.addOrGetSourceFileFromFilePathSync(this.#fileSystemWrapper.getStandardizedAbsolutePath(filePath));
   }
 
   /**
@@ -347,12 +348,11 @@ export class Project {
   createSourceFile(
     filePath: string,
     sourceFileText?: string,
-    options?: { scriptKind?: ts.ScriptKind },
+    options?: SourceFileOptions,
   ): ts.SourceFile {
     return this.#sourceFileCache.createSourceFileFromText(
       this.#fileSystemWrapper.getStandardizedAbsolutePath(filePath),
       sourceFileText || "",
-      { scriptKind: options && options.scriptKind },
     );
   }
 
@@ -362,37 +362,21 @@ export class Project {
    * @param sourceFileText - Text of the source file.
    * @param options - Options for updating the source file.
    */
-  updateSourceFile(filePath: string, sourceFileText: string, options?: { scriptKind?: ts.ScriptKind }): ts.SourceFile;
+  updateSourceFile(filePath: string, sourceFileText: string, options?: SourceFileOptions): ts.SourceFile;
   /**
    * Updates the source file stored in the project. The `fileName` of the source file object is used to tell which file to update.
+   *
+   * The file is re-created from the provided file's text rather than stored
+   * as-is, so the returned file is a new object: the compiler owns parsing, and
+   * a tree it did not produce cannot be put into a project.
    * @param newSourceFile - The new source file.
    */
   updateSourceFile(newSourceFile: ts.SourceFile): ts.SourceFile;
-  updateSourceFile(filePathOrSourceFile: string | ts.SourceFile, sourceFileText?: string, options?: { scriptKind?: ts.ScriptKind }) {
+  updateSourceFile(filePathOrSourceFile: string | ts.SourceFile, sourceFileText?: string, options?: SourceFileOptions) {
     if (typeof filePathOrSourceFile === "string")
       return this.createSourceFile(filePathOrSourceFile, sourceFileText, options);
 
-    // ensure this has the language service properties set
-    incrementVersion(filePathOrSourceFile);
-    ensureScriptSnapshot(filePathOrSourceFile);
-
-    return this.#sourceFileCache.setSourceFile(filePathOrSourceFile);
-
-    function incrementVersion(sourceFile: ts.SourceFile) {
-      let version = (sourceFile as any).version || "-1";
-      const parsedVersion = parseInt(version, 10);
-      if (isNaN(parsedVersion))
-        version = "0";
-      else
-        version = (parsedVersion + 1).toString();
-
-      (sourceFile as any).version = version;
-    }
-
-    function ensureScriptSnapshot(sourceFile: ts.SourceFile) {
-      if ((sourceFile as any).scriptSnapshot == null)
-        (sourceFile as any).scriptSnapshot = ts.ScriptSnapshot.fromString(sourceFile.text);
-    }
+    return this.createSourceFile(filePathOrSourceFile.fileName, filePathOrSourceFile.text);
   }
 
   /**
@@ -420,47 +404,105 @@ export class Project {
    * not specifying to not add the source files.
    */
   resolveSourceFileDependencies() {
-    // creating a program will resolve any dependencies
-    this.createProgram();
+    const addedSourceFiles: ts.SourceFile[] = [];
+    const seen = new Set<string>();
+    let addedAny: boolean;
+
+    // tsgo resolves modules, `/// <reference>`s and type directives inside the
+    // compiler, and there is no host callback to report a file it loaded, so the
+    // program is asked what it ended up with. Adding a file can pull in more, so
+    // this repeats until the program stops growing.
+    do {
+      addedAny = false;
+      for (const fileName of this.createProgram().getSourceFileNames()) {
+        // the lib files live in the compiler's own bundle rather than on a file system
+        if (isCompilerOwnedPath(fileName) || !seen.add(fileName))
+          continue;
+        const filePath = this.#fileSystemWrapper.getStandardizedAbsolutePath(fileName);
+        if (this.#sourceFileCache.containsSourceFileAtPath(filePath))
+          continue;
+        const sourceFile = this.addSourceFileAtPathIfExistsSync(filePath);
+        if (sourceFile != null) {
+          addedSourceFiles.push(sourceFile);
+          addedAny = true;
+        }
+      }
+    } while (addedAny);
+
+    return addedSourceFiles;
   }
 
   /**
-   * Creates a new program.
-   * Note: You should get a new program any time source files are added, removed, or changed.
+   * Gets the program.
+   *
+   * Despite the name this does not create one. The compiler keeps a single
+   * program per project and updates it as files change, so this returns that
+   * program for the project's current state, and there is nothing to override
+   * it with.
    */
-  createProgram(options?: ts.CreateProgramOptions): ts.Program {
+  createProgram(): ts.Program {
     if (this.#isDisposed)
       throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Project.");
-    const oldProgram = this.#oldProgram;
-    const projectReferences = options && "projectReferences" in options ? options.projectReferences : this.#projectReferences;
-    const { compilerOptions, host } = prepareProgramOptionsAndHost(
-      options?.options ?? getNormalizedCompilerOptions(this.compilerOptions.get(), this.#fileSystemWrapper),
-      options?.options != null,
-      projectReferences,
-      options?.host ?? this.#compilerHost,
-    );
-    const program = ts.createProgram({
-      rootNames: Array.from(this.#sourceFileCache.getSourceFilePaths()),
-      oldProgram,
-      configFileParsingDiagnostics: this.#configFileParsingDiagnostics,
-      ...options,
-      options: compilerOptions,
-      host,
-      projectReferences,
+    return this.#program ??= new Proxy({} as ts.Program, {
+      get: (_target, property) => {
+        if (this.#isDisposed)
+          throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Project.");
+        // The registry opens the project against a tsconfig it writes itself, so
+        // the compiler's own config diagnostics are about that synthetic file and
+        // say nothing about the caller's. The ones from the caller's tsconfig were
+        // read when the project was created, and are what belongs here.
+        if (property === "getConfigFileParsingDiagnostics")
+          return () => this.#configFileParsingDiagnostics;
+        const program = this.#sourceFileCache.documentRegistry.program as unknown as Record<PropertyKey, unknown>;
+        const value = program[property];
+        return typeof value === "function" ? value.bind(program) : value;
+      },
     });
-    this.#oldProgram = program;
-    return program;
+  }
+
+  /** Gets the diagnostics from parsing the project's tsconfig, if it had one. */
+  getConfigFileParsingDiagnostics(): readonly ts.Diagnostic[] {
+    return this.#configFileParsingDiagnostics;
+  }
+
+  /**
+   * Gets the type checker.
+   *
+   * The returned object proxies the current snapshot's type checker on each
+   * call so the same reference remains valid across file edits.
+   */
+  getTypeChecker(): ts.TypeChecker {
+    if (this.#isDisposed)
+      throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Project.");
+    return this.#typeChecker ??= new Proxy({} as ts.TypeChecker, {
+      get: (_target, property) => {
+        if (this.#isDisposed)
+          throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Project.");
+        const checker = this.#sourceFileCache.documentRegistry.checker as unknown as Record<PropertyKey, unknown>;
+        const value = checker[property];
+        return typeof value === "function" ? value.bind(checker) : value;
+      },
+    });
   }
 
   /**
    * Gets the language service.
+   *
+   * The returned object proxies the current snapshot's language service on each
+   * call so the same reference remains valid across file edits.
    */
   getLanguageService(): ts.LanguageService {
     if (this.#isDisposed)
       throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Project.");
-    if (this.#languageService == null)
-      this.#languageService = ts.createLanguageService(this.#languageServiceHost, this.#sourceFileCache.documentRegistry);
-    return this.#languageService;
+    return this.#languageService ??= new Proxy({} as ts.LanguageService, {
+      get: (_target, property) => {
+        if (this.#isDisposed)
+          throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Project.");
+        const languageService = this.#sourceFileCache.documentRegistry.languageService as unknown as Record<PropertyKey, unknown>;
+        const value = languageService[property];
+        return typeof value === "function" ? value.bind(languageService) : value;
+      },
+    });
   }
 
   /**
@@ -555,22 +597,30 @@ export class Project {
    * @param options - Collection of options. For example, the new line character to use (defaults to the OS' new line character).
    */
   formatDiagnosticsWithColorAndContext(diagnostics: ReadonlyArray<ts.Diagnostic>, opts: { newLineChar?: "\n" | "\r\n" } = {}) {
+    const isCaseSensitive = this.#fileSystemWrapper.getFileSystem().isCaseSensitive();
     return ts.formatDiagnosticsWithColorAndContext(diagnostics, {
       getCurrentDirectory: () => this.#fileSystemWrapper.getCurrentDirectory(),
-      getCanonicalFileName: fileName => fileName,
-      getNewLine: () => opts.newLineChar || runtime.getEndOfLine(),
+      getCanonicalFileName: fileName => isCaseSensitive ? fileName : fileName.toLowerCase(),
+      getNewLine: () => opts.newLineChar ?? runtime.getEndOfLine(),
     });
   }
 
   /**
    * Gets a ts.ModuleResolutionHost for the project.
    */
-  @Memoize
   getModuleResolutionHost(): ts.ModuleResolutionHost {
-    return createModuleResolutionHost({
+    return this.#moduleResolutionHost ??= createModuleResolutionHost({
       transactionalFileSystem: this.#fileSystemWrapper,
       getEncoding: () => this.compilerOptions.getEncoding(),
-      sourceFileContainer: this.#sourceFileCache,
+      sourceFileContainer: {
+        containsDirectoryAtPath: dirPath => this.#sourceFileCache.containsDirectoryAtPath(dirPath),
+        containsSourceFileAtPath: filePath => this.#sourceFileCache.containsSourceFileAtPath(filePath),
+        getSourceFileFromCacheFromFilePath: filePath => {
+          const sourceFile = this.#sourceFileCache.getSourceFileFromCacheFromFilePath(filePath);
+          return sourceFile == null ? undefined : { getFullText: () => sourceFile.text };
+        },
+        getChildDirectoriesOfDirectory: dirPath => this.#sourceFileCache.getChildDirectoriesOfDirectory(dirPath),
+      },
     });
   }
 
@@ -583,14 +633,11 @@ export class Project {
       return;
 
     this.#isDisposed = true;
-    const languageService = this.#languageService;
+    this.#program = undefined;
+    this.#typeChecker = undefined;
     this.#languageService = undefined;
-    this.#oldProgram = undefined;
-    try {
-      languageService?.dispose();
-    } finally {
-      this.#sourceFileCache.dispose();
-    }
+    this.#moduleResolutionHost = undefined;
+    this.#sourceFileCache.clear();
   }
 
   /**
@@ -614,74 +661,30 @@ function addSourceFilesForTsConfigResolverSync(project: Project, tsConfigResolve
   return tsConfigResolver.getPaths(compilerOptions).filePaths.map(p => project.addSourceFileAtPathSync(p));
 }
 
-function prepareProgramOptionsAndHost(
-  compilerOptions: ts.CompilerOptions,
-  isCallerSuppliedOptions: boolean,
-  projectReferences: ReadonlyArray<ts.ProjectReference> | undefined,
-  host: ts.CompilerHost,
-): { compilerOptions: ts.CompilerOptions; host: ts.CompilerHost } {
-  if (
-    projectReferences == null
-    || projectReferences.length === 0
-    || typeof compilerOptions.configFilePath !== "string"
-    || compilerOptions.configFile != null
-  ) {
-    return { compilerOptions, host };
-  }
-  const configFilePath = compilerOptions.configFilePath;
-  const parsedCommandLine = host.getParsedCommandLine?.(configFilePath);
-  const baseConfigFile = parsedCommandLine?.options.configFile as ts.TsConfigSourceFile | undefined;
-  if (parsedCommandLine == null || baseConfigFile == null)
-    return { compilerOptions, host };
+const syncMutatingFileSystemMethods = new Set<PropertyKey>(["writeFileSync", "deleteSync", "mkdirSync", "moveSync", "copySync"]);
+const asyncMutatingFileSystemMethods = new Set<PropertyKey>(["writeFile", "delete", "mkdir", "move", "copy"]);
 
-  if (!isCallerSuppliedOptions) {
-    Object.defineProperty(compilerOptions, "configFile", {
-      enumerable: false,
-      writable: false,
-      value: baseConfigFile,
-    });
-    return { compilerOptions, host };
-  }
-
-  // create a fresh configFile for caller-supplied options so TypeScript does not treat
-  // oldProgram's compiler options as identical and skip verifyCompilerOptions()
-  const freshConfigFile = ts.parseJsonText(baseConfigFile.fileName, baseConfigFile.text) as ts.TsConfigSourceFile;
-  if ("configFileSpecs" in baseConfigFile)
-    (freshConfigFile as any).configFileSpecs = (baseConfigFile as any).configFileSpecs;
-  if (baseConfigFile.extendedSourceFiles != null)
-    freshConfigFile.extendedSourceFiles = baseConfigFile.extendedSourceFiles;
-
-  const freshParsedCommandLine: ts.ParsedCommandLine = {
-    ...parsedCommandLine,
-    options: { ...parsedCommandLine.options },
-  };
-  Object.defineProperty(freshParsedCommandLine.options, "configFile", {
-    enumerable: false,
-    writable: false,
-    value: freshConfigFile,
-  });
-
-  const clonedOptions: ts.CompilerOptions = { ...compilerOptions };
-  Object.defineProperty(clonedOptions, "configFile", {
-    enumerable: false,
-    writable: false,
-    value: freshConfigFile,
-  });
-
-  const canonicalConfigPath = host.getCanonicalFileName(configFilePath);
-  const wrappedHost = new Proxy(host, {
-    get(target, prop) {
-      if (prop === "getParsedCommandLine") {
-        return (fileName: string) => {
-          if (target.getCanonicalFileName(fileName) === canonicalConfigPath)
-            return freshParsedCommandLine;
-          return target.getParsedCommandLine?.(fileName);
+function createInvalidatingFileSystemProxy(fileSystem: FileSystemHost, invalidate: () => void): FileSystemHost {
+  return new Proxy(fileSystem, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver);
+      if (typeof value !== "function")
+        return value;
+      if (syncMutatingFileSystemMethods.has(prop)) {
+        return (...args: unknown[]) => {
+          const result = value.apply(target, args);
+          invalidate();
+          return result;
         };
       }
-      const value = Reflect.get(target, prop, target);
-      return typeof value === "function" ? value.bind(target) : value;
+      if (asyncMutatingFileSystemMethods.has(prop)) {
+        return (...args: unknown[]) =>
+          Promise.resolve(value.apply(target, args)).then(result => {
+            invalidate();
+            return result;
+          });
+      }
+      return value.bind(target);
     },
   });
-
-  return { compilerOptions: clonedOptions, host: wrappedHost };
 }

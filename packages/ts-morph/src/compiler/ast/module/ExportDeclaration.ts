@@ -508,7 +508,7 @@ export class ExportDeclaration extends ExportDeclarationBase<ts.ExportDeclaratio
       namespaceExport: exportClause != null && ts.isNamespaceExport(exportClause)
         ? getCompilerNodeText(exportClause.name, this._sourceFile.compilerNode)
         : undefined,
-      attributes: attributes ? attributes.elements.map(e => this._getNodeFromCompilerNode(e).getStructure()) : undefined,
+      attributes: attributes ? attributes.attributes.map(e => this._getNodeFromCompilerNode(e).getStructure()) : undefined,
     });
   }
 }

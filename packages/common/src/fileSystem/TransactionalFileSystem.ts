@@ -1,7 +1,6 @@
 import { SortedKeyValueArray } from "../collections";
 import { LocaleStringComparer } from "../comparers";
 import { errors } from "../errors";
-import { getLibFiles, getLibFolderPath, libFolderInMemoryPath } from "../getLibFiles";
 import { ArrayUtils } from "../utils";
 import { FileSystemHost } from "./FileSystemHost";
 import { FileUtils } from "./FileUtils";
@@ -241,8 +240,6 @@ export interface DirEntry {
 
 export interface TransactionalFileSystemOptions {
   fileSystem: FileSystemHost;
-  skipLoadingLibFiles: boolean | undefined;
-  libFolderPath: string | undefined;
 }
 
 /**
@@ -252,7 +249,6 @@ export class TransactionalFileSystem {
   readonly #directories = new Map<StandardizedFilePath, Directory>();
   readonly #pathCasingMaintainer: PathCasingMaintainer;
   readonly #fileSystem: FileSystemHost;
-  readonly #libFileMap: ReadonlyMap<StandardizedFilePath, string> | undefined;
   #hasQueuedDeletions = false;
 
   /**
@@ -262,30 +258,9 @@ export class TransactionalFileSystem {
   constructor(options: TransactionalFileSystemOptions) {
     this.#fileSystem = options.fileSystem;
     this.#pathCasingMaintainer = new PathCasingMaintainer(options.fileSystem);
-
-    if (!options.skipLoadingLibFiles && options.libFolderPath == null) {
-      // add the lib files into the map for use later
-      const standardizedLibFolderPath = this.getStandardizedAbsolutePath(getLibFolderPath(options));
-      if (this.#pathCasingMaintainer.isCaseSensitive() && standardizedLibFolderPath === libFolderInMemoryPath)
-        this.#libFileMap = getDefaultLibFileMap();
-      else {
-        const libFolderPrefix = standardizedLibFolderPath.endsWith("/") ? standardizedLibFolderPath : standardizedLibFolderPath + "/";
-        const libFileMap = new Map<StandardizedFilePath, string>();
-        const libFiles = getLibFiles();
-        for (let i = 0; i < libFiles.length; i++) {
-          const libFile = libFiles[i];
-          libFileMap.set(
-            this.#pathCasingMaintainer.getPath((libFolderPrefix + libFile.fileName) as StandardizedFilePath),
-            libFile.text,
-          );
-        }
-        this.#libFileMap = libFileMap;
-      }
-    }
   }
 
   queueFileDelete(filePath: StandardizedFilePath) {
-    this.#throwIfLibFile(filePath);
     const parentDir = this.#getOrCreateParentDirectory(filePath);
     parentDir.queueFileDelete({
       kind: "deleteFile",
@@ -477,7 +452,6 @@ export class TransactionalFileSystem {
   }
 
   async moveFileImmediately(oldFilePath: StandardizedFilePath, newFilePath: StandardizedFilePath, fileText: string) {
-    this.#throwIfLibFile(newFilePath);
     this.#throwIfHasExternalOperations(this.#getOrCreateParentDirectory(oldFilePath), "move file");
     this.#throwIfHasExternalOperations(this.#getOrCreateParentDirectory(newFilePath), "move file");
 
@@ -486,7 +460,6 @@ export class TransactionalFileSystem {
   }
 
   moveFileImmediatelySync(oldFilePath: StandardizedFilePath, newFilePath: StandardizedFilePath, fileText: string) {
-    this.#throwIfLibFile(newFilePath);
     this.#throwIfHasExternalOperations(this.#getOrCreateParentDirectory(oldFilePath), "move file");
     this.#throwIfHasExternalOperations(this.#getOrCreateParentDirectory(newFilePath), "move file");
 
@@ -495,7 +468,6 @@ export class TransactionalFileSystem {
   }
 
   async deleteFileImmediately(filePath: StandardizedFilePath) {
-    this.#throwIfLibFile(filePath);
     const dir = this.#getOrCreateParentDirectory(filePath);
 
     this.#throwIfHasExternalOperations(dir, "delete file");
@@ -511,7 +483,6 @@ export class TransactionalFileSystem {
   }
 
   deleteFileImmediatelySync(filePath: StandardizedFilePath) {
-    this.#throwIfLibFile(filePath);
     const dir = this.#getOrCreateParentDirectory(filePath);
 
     this.#throwIfHasExternalOperations(dir, "delete file");
@@ -631,7 +602,6 @@ export class TransactionalFileSystem {
   }
 
   async #deleteSuppressNotFound(path: StandardizedFilePath) {
-    this.#throwIfLibFile(path);
     try {
       await this.#fileSystem.delete(path);
     } catch (err) {
@@ -641,7 +611,6 @@ export class TransactionalFileSystem {
   }
 
   #deleteSuppressNotFoundSync(path: StandardizedFilePath) {
-    this.#throwIfLibFile(path);
     try {
       this.#fileSystem.deleteSync(path);
     } catch (err) {
@@ -650,17 +619,13 @@ export class TransactionalFileSystem {
     }
   }
 
-  fileExists(filePath: StandardizedFilePath) {
-    if (this.#libFileExists(filePath))
-      return true;
+  fileExists(filePath: StandardizedFilePath): boolean | Promise<boolean> {
     if (this.#fileDeletedInMemory(filePath))
       return false;
     return this.#fileSystem.fileExists(filePath);
   }
 
-  fileExistsSync(filePath: StandardizedFilePath) {
-    if (this.#libFileExists(filePath))
-      return true;
+  fileExistsSync(filePath: StandardizedFilePath): boolean {
     if (this.#fileDeletedInMemory(filePath))
       return false;
     return this.#fileSystem.fileExistsSync(filePath);
@@ -704,10 +669,6 @@ export class TransactionalFileSystem {
   }
 
   readFileSync(filePath: StandardizedFilePath, encoding: string | undefined) {
-    const libFileText = this.#readLibFile(filePath);
-    if (libFileText != null)
-      return libFileText;
-
     this.#verifyCanReadFile(filePath);
     return this.#fileSystem.readFileSync(filePath, encoding);
   }
@@ -725,10 +686,6 @@ export class TransactionalFileSystem {
   }
 
   readFile(filePath: StandardizedFilePath, encoding: string | undefined) {
-    const libFileText = this.#readLibFile(filePath);
-    if (libFileText != null)
-      return Promise.resolve(libFileText);
-
     this.#verifyCanReadFile(filePath);
     return this.#fileSystem.readFile(filePath, encoding);
   }
@@ -814,9 +771,6 @@ export class TransactionalFileSystem {
   }
 
   realpathSync(path: StandardizedFilePath) {
-    if (this.#libFileExists(path))
-      return path;
-
     // The TypeScript compiler does a try catch in ts.sys.realpathSync, so do that here too.
     // (See issue #827 for more details)
     try {
@@ -832,25 +786,18 @@ export class TransactionalFileSystem {
   }
 
   readFileOrNotExists(filePath: StandardizedFilePath, encoding: string) {
-    const libFileText = this.#readLibFile(filePath);
-    if (libFileText != null)
-      return Promise.resolve(libFileText);
     if (this.#fileDeletedInMemory(filePath))
       return false;
     return FileUtils.readFileOrNotExists(this.#fileSystem, filePath, encoding);
   }
 
   readFileOrNotExistsSync(filePath: StandardizedFilePath, encoding: string) {
-    const libFileText = this.#readLibFile(filePath);
-    if (libFileText != null)
-      return libFileText;
     if (this.#fileDeletedInMemory(filePath))
       return false;
     return FileUtils.readFileOrNotExistsSync(this.#fileSystem, filePath, encoding);
   }
 
   async writeFile(filePath: StandardizedFilePath, fileText: string) {
-    this.#throwIfLibFile(filePath);
     const parentDir = this.#getOrCreateParentDirectory(filePath);
     this.#throwIfHasExternalOperations(parentDir, "write file");
     parentDir.dequeueFileDelete(filePath);
@@ -859,7 +806,6 @@ export class TransactionalFileSystem {
   }
 
   writeFileSync(filePath: StandardizedFilePath, fileText: string) {
-    this.#throwIfLibFile(filePath);
     const parentDir = this.#getOrCreateParentDirectory(filePath);
     this.#throwIfHasExternalOperations(parentDir, "write file");
     parentDir.dequeueFileDelete(filePath);
@@ -948,6 +894,10 @@ export class TransactionalFileSystem {
 
     while (!FileUtils.isRootDirPath(currentDirPath)) {
       const nextDirPath = FileUtils.getDirPath(currentDirPath);
+      // a path whose parent is itself is its own root — without this a directory
+      // would become its own parent and every ancestor walk would never end
+      if (nextDirPath === currentDirPath)
+        return dir;
       let nextDir = this.#directories.get(nextDirPath);
       const hadNextDir = nextDir != null;
       if (nextDir == null) {
@@ -1030,22 +980,6 @@ export class TransactionalFileSystem {
       parentDir = parentDir.getParent();
     }
   }
-
-  #libFileExists(filePath: StandardizedFilePath) {
-    return this.#libFileMap != null && this.#libFileMap.has(filePath);
-  }
-
-  #readLibFile(filePath: StandardizedFilePath) {
-    if (this.#libFileMap != null)
-      return this.#libFileMap.get(filePath);
-    else
-      return undefined;
-  }
-
-  #throwIfLibFile(filePath: StandardizedFilePath) {
-    if (this.#libFileExists(filePath))
-      throw new errors.InvalidOperationError(`This operation is not permitted on an in memory lib folder file.`);
-  }
 }
 
 function getOperationIndex(operation: Operation) {
@@ -1054,22 +988,6 @@ function getOperationIndex(operation: Operation) {
 
 function getDirEntryPath(entry: DirEntry) {
   return entry.path;
-}
-
-let defaultLibFileMap: ReadonlyMap<StandardizedFilePath, string> | undefined;
-
-function getDefaultLibFileMap() {
-  if (defaultLibFileMap == null) {
-    const map = new Map<StandardizedFilePath, string>();
-    const prefix = libFolderInMemoryPath + "/";
-    const libFiles = getLibFiles();
-    for (let i = 0; i < libFiles.length; i++) {
-      const libFile = libFiles[i];
-      map.set((prefix + libFile.fileName) as StandardizedFilePath, libFile.text);
-    }
-    defaultLibFileMap = map;
-  }
-  return defaultLibFileMap;
 }
 
 /** Maintains the file or dir path casing by using the first file path found for case insensistive file systems. */

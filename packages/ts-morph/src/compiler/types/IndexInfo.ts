@@ -38,7 +38,7 @@ export class IndexInfo {
    * Gets the value type of the index signature.
    */
   getType(): Type {
-    return this.#context.compilerFactory.getType(this.compilerObject.type);
+    return this.#context.compilerFactory.getType(this.compilerObject.valueType);
   }
 
   /**
@@ -52,7 +52,7 @@ export class IndexInfo {
    * Gets the index signature declaration if it exists.
    */
   getDeclaration(): IndexSignatureDeclaration | undefined {
-    const declaration = this.compilerObject.declaration;
+    const declaration = this.compilerObject.declaration?.resolve();
     if (declaration == null)
       return undefined;
     const { compilerFactory } = this.#context;

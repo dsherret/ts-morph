@@ -282,8 +282,7 @@ function getPathsBasePath(
 ): StandardizedFilePath | undefined {
   if (compilerOptions.paths == null)
     return undefined;
-  const rawBasePath = compilerOptions.baseUrl
-    ?? (compilerOptions as { pathsBasePath?: string }).pathsBasePath
+  const rawBasePath = compilerOptions.pathsBasePath
     ?? fileSystemWrapper.getCurrentDirectory();
   return fileSystemWrapper.getStandardizedAbsolutePath(FileUtils.standardizeSlashes(rawBasePath));
 }
@@ -588,7 +587,6 @@ function verifyOldPathsSubstitution(
 
   const singlePathOptions: CompilerOptions = {
     ...compilerOptions,
-    baseUrl: undefined,
     paths: { [pattern]: [rawSubstitution] },
     pathsBasePath,
   };
@@ -1142,73 +1140,121 @@ function getResolutionModeForLiteral(
   moduleResolutionHost: ts.ModuleResolutionHost,
   isCaseSensitive: boolean,
   packageJsonScopeCache: Map<string, PackageJsonScope | null>,
-  packageJsonInfoCache: ts.PackageJsonInfoCache | undefined,
+  _packageJsonInfoCache: ts.PackageJsonInfoCache | undefined,
   overrideFileInfo?: { filePath: StandardizedFilePath; impliedNodeFormat: ts.ResolutionMode; packageJsonScope?: unknown },
 ): ts.ResolutionMode {
-  const currentPackageJsonScope = (sourceFile.compilerNode as { packageJsonScope?: unknown }).packageJsonScope;
   const effectiveFilePath = overrideFileInfo?.filePath ?? sourceFile.getFilePath();
-  const effectiveImpliedNodeFormat = overrideFileInfo != null
-    ? overrideFileInfo.impliedNodeFormat
-    : sourceFile.compilerNode.impliedNodeFormat;
-  let effectivePackageJsonScope = overrideFileInfo != null
-    ? overrideFileInfo.packageJsonScope
-    : currentPackageJsonScope;
-
-  // freshly moved compiler source files do not have packageJsonScope populated until the next program build
-  if (effectivePackageJsonScope === undefined && shouldResolvePackageJsonScope(effectiveFilePath, effectiveImpliedNodeFormat, compilerOptions))
-    effectivePackageJsonScope = lookupPackageJsonScope(effectiveFilePath, moduleResolutionHost, isCaseSensitive, packageJsonScopeCache);
-
-  const needsProxy = effectiveFilePath !== sourceFile.getFilePath()
-    || effectiveImpliedNodeFormat !== sourceFile.compilerNode.impliedNodeFormat
-    || effectivePackageJsonScope !== currentPackageJsonScope;
-  const compilerFile = needsProxy
-    ? Object.create(sourceFile.compilerNode, {
-      fileName: { value: effectiveFilePath },
-      impliedNodeFormat: { value: effectiveImpliedNodeFormat },
-      packageJsonScope: { value: effectivePackageJsonScope },
-    }) as ts.SourceFile
-    : sourceFile.compilerNode;
-
-  let mode: ts.ResolutionMode;
-  if (typeof (ts as { getModeForUsageLocation?: unknown }).getModeForUsageLocation === "function")
-    mode = ts.getModeForUsageLocation(compilerFile, literal.compilerNode, compilerOptions);
-  else
-    mode = compilerFile.impliedNodeFormat;
-
-  if (mode != null)
-    return mode;
+  const explicitMode = getExplicitResolutionModeForUsage(literal.compilerNode);
+  if (explicitMode != null)
+    return explicitMode;
 
   const moduleResolution = getEmitModuleResolutionKind(compilerOptions);
-  if (moduleResolution === ModuleResolutionKind.Node16 || moduleResolution === ModuleResolutionKind.NodeNext) {
-    return ts.getImpliedNodeFormatForFile(
-      effectiveFilePath,
-      packageJsonInfoCache,
-      moduleResolutionHost,
-      compilerOptions,
-    );
+  if (moduleResolution !== ModuleResolutionKind.Node16 && moduleResolution !== ModuleResolutionKind.NodeNext) {
+    const moduleKind = compilerOptions.module;
+    if (moduleKind == null || moduleKind < ts.ModuleKind.Node16 || moduleKind > ts.ModuleKind.NodeNext)
+      return undefined;
+  }
+
+  const syntacticMode = getSyntacticResolutionModeForUsage(literal.compilerNode);
+  if (syntacticMode != null)
+    return syntacticMode;
+
+  if (overrideFileInfo?.impliedNodeFormat != null)
+    return overrideFileInfo.impliedNodeFormat;
+
+  return getImpliedNodeFormatForPath(effectiveFilePath, moduleResolutionHost, isCaseSensitive, packageJsonScopeCache);
+}
+
+function getExplicitResolutionModeForUsage(literal: ts.StringLiteral): ts.ResolutionMode {
+  const parent = literal.parent;
+  if (parent == null)
+    return undefined;
+
+  // import("...", { with: { "resolution-mode": "import" | "require" } })
+  if (ts.isCallExpression(parent) && parent.expression.kind === ts.SyntaxKind.ImportKeyword && parent.arguments[0] === literal) {
+    const optionsArg = parent.arguments[1];
+    if (optionsArg != null && ts.isObjectLiteralExpression(optionsArg)) {
+      const attrsProp = optionsArg.properties.find(p =>
+        ts.isPropertyAssignment(p) && getPropertyNameText(p.name) === "with"
+      );
+      if (attrsProp != null && ts.isPropertyAssignment(attrsProp) && ts.isObjectLiteralExpression(attrsProp.initializer)) {
+        const modeProp = attrsProp.initializer.properties.find(p =>
+          ts.isPropertyAssignment(p) && getPropertyNameText(p.name) === "resolution-mode"
+        );
+        if (modeProp != null && ts.isPropertyAssignment(modeProp) && ts.isStringLiteral(modeProp.initializer))
+          return parseResolutionModeValue(modeProp.initializer.text);
+      }
+    }
+    return undefined;
+  }
+
+  // import type ... from "..." with { "resolution-mode": "import" | "require" }
+  // export type ... from "..." with { "resolution-mode": "import" | "require" }
+  if (ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent))
+    return getResolutionModeFromImportAttributes(parent.attributes);
+
+  // type T = import("...", { with: { "resolution-mode": "import" | "require" } })
+  if (ts.isLiteralTypeNode(parent) && parent.parent != null && ts.isImportTypeNode(parent.parent))
+    return getResolutionModeFromImportAttributes(parent.parent.attributes);
+
+  return undefined;
+}
+
+function getResolutionModeFromImportAttributes(attributes: ts.ImportAttributes | undefined): ts.ResolutionMode {
+  if (attributes == null)
+    return undefined;
+  for (const attr of attributes.attributes) {
+    if (getPropertyNameText(attr.name) === "resolution-mode" && ts.isStringLiteral(attr.value))
+      return parseResolutionModeValue(attr.value.text);
   }
   return undefined;
 }
 
-function shouldResolvePackageJsonScope(
+function getPropertyNameText(name: ts.Node): string | undefined {
+  if (ts.isIdentifier(name) || ts.isStringLiteral(name))
+    return name.text;
+  return undefined;
+}
+
+function parseResolutionModeValue(text: string): ts.ResolutionMode {
+  if (text === "import")
+    return ts.ModuleKind.ESNext;
+  if (text === "require")
+    return ts.ModuleKind.CommonJS;
+  return undefined;
+}
+
+function getSyntacticResolutionModeForUsage(literal: ts.StringLiteral): ts.ResolutionMode {
+  const parent = literal.parent;
+  if (parent == null)
+    return undefined;
+  if (ts.isExternalModuleReference(parent))
+    return ts.ModuleKind.CommonJS;
+  if (ts.isCallExpression(parent) && parent.arguments[0] === literal) {
+    if (parent.expression.kind === ts.SyntaxKind.ImportKeyword)
+      return ts.ModuleKind.ESNext;
+    if (ts.isIdentifier(parent.expression) && parent.expression.text === "require")
+      return ts.ModuleKind.CommonJS;
+  }
+  return undefined;
+}
+
+function getImpliedNodeFormatForPath(
   filePath: StandardizedFilePath,
-  impliedNodeFormat: ts.ResolutionMode,
-  compilerOptions: CompilerOptions,
-) {
-  if (impliedNodeFormat == null)
-    return false;
-  const moduleKind = compilerOptions.module;
-  if (moduleKind != null && moduleKind >= ts.ModuleKind.Node16 && moduleKind <= ts.ModuleKind.NodeNext)
-    return false;
-  const moduleResolution = getEmitModuleResolutionKind(compilerOptions);
-  const affectsResolution = moduleResolution === ModuleResolutionKind.Node16
-    || moduleResolution === ModuleResolutionKind.NodeNext
-    || moduleResolution === ModuleResolutionKind.Bundler
-    || compilerOptions.resolvePackageJsonExports === true
-    || compilerOptions.resolvePackageJsonImports === true;
-  if (!affectsResolution)
-    return false;
-  return /\.(d\.ts|[jt]sx?)$/i.test(filePath);
+  moduleResolutionHost: ts.ModuleResolutionHost,
+  isCaseSensitive: boolean,
+  packageJsonScopeCache: Map<string, PackageJsonScope | null>,
+): ts.ResolutionMode {
+  const lower = filePath.toLowerCase();
+  if (lower.endsWith(".d.mts") || lower.endsWith(".mts") || lower.endsWith(".mjs"))
+    return ts.ModuleKind.ESNext;
+  if (lower.endsWith(".d.cts") || lower.endsWith(".cts") || lower.endsWith(".cjs"))
+    return ts.ModuleKind.CommonJS;
+  if (lower.endsWith(".d.ts") || lower.endsWith(".ts") || lower.endsWith(".tsx") || lower.endsWith(".js") || lower.endsWith(".jsx")) {
+    const scope = lookupPackageJsonScope(filePath, moduleResolutionHost, isCaseSensitive, packageJsonScopeCache);
+    return scope?.contents.packageJsonContent.type === "module" ? ts.ModuleKind.ESNext : ts.ModuleKind.CommonJS;
+  }
+  return undefined;
 }
 
 function lookupPackageJsonScope(

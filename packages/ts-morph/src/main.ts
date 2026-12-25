@@ -1,5 +1,6 @@
 import { errors } from "@ts-morph/common";
 export {
+  type CompiledWasmModule,
   type CompilerOptions,
   CompilerOptionsContainer,
   DiagnosticCategory,
@@ -9,10 +10,14 @@ export {
   type FileSystemHost,
   type ImportPhaseModifierSyntaxKind,
   IndexKind,
+  initializeWasm,
+  type InitializeWasmOptions,
   InMemoryFileSystemHost,
   LanguageVariant,
   ModuleKind,
+  type ModuleResolutionAnswer,
   ModuleResolutionKind,
+  type ModuleResolutionRequest,
   NewLineKind,
   NodeFlags,
   ObjectFlags,
@@ -74,7 +79,7 @@ export {
 export { Directory, type DirectoryAddOptions, type DirectoryCopyOptions, DirectoryEmitResult, type DirectoryMoveOptions } from "./fileSystem";
 export { ManipulationError } from "./manipulation";
 export * from "./options";
-export { Project, type ProjectOptions, type ProjectResolveModuleSpecifierOptions, type SourceFileCreateOptions } from "./Project";
+export { Project, type ProjectOptions, type ProjectResolveModuleSpecifierOptions, type SourceFileCreateEntry, type SourceFileCreateOptions } from "./Project";
 export * from "./structures";
 export { type Constructor, type InstanceOf as Instance, type WriterFunction } from "./types";
 export { createWrappedNode, type CreateWrappedNodeOptions } from "./utils/compiler/createWrappedNode";

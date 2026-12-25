@@ -20,7 +20,9 @@ describe("IndexInfo", () => {
     it("should get the underlying compiler index info", () => {
       const { project, type, indexInfos } = getIndexInfos("let t: { [key: string]: number };");
       const compilerIndexInfo = project.getTypeChecker().compilerObject.getIndexInfoOfType(type.compilerType, IndexKind.String);
-      expect(indexInfos[0].compilerObject).to.equal(compilerIndexInfo);
+      expect(indexInfos[0].compilerObject.keyType).to.equal(compilerIndexInfo!.keyType);
+      expect(indexInfos[0].compilerObject.valueType).to.equal(compilerIndexInfo!.valueType);
+      expect(indexInfos[0].compilerObject.isReadonly).to.equal(compilerIndexInfo!.isReadonly);
     });
   });
 

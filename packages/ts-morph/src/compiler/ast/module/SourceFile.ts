@@ -4,8 +4,9 @@ import {
   EventContainer,
   FileUtils,
   getEmitModuleResolutionKind,
+  getParseScriptTarget,
+  isCompilerOwnedPath,
   LanguageVariant,
-  libFolderInMemoryPath,
   ModuleResolutionKind,
   ResolutionMode,
   ScriptKind,
@@ -30,7 +31,7 @@ import { ProjectContext } from "../../../ProjectContext";
 import { SourceFileSpecificStructure, SourceFileStructure, StructureKind } from "../../../structures";
 import { Constructor } from "../../../types";
 import { CharCodes, ModuleUtils, PathsModuleSpecifierUpdater, SourceFileReferenceContainer, SourceFileReferencingNodes } from "../../../utils";
-import { Diagnostic, EmitOptionsBase, EmitOutput, EmitResult, FormatCodeSettings, TextChange, UserPreferences } from "../../tools";
+import { Diagnostic, EmitOptionsBase, EmitOutput, EmitResult, FormatCodeSettings, TextChange } from "../../tools";
 import { PreModificationSpanCache } from "../../tools/results/PreModificationSpanCache";
 import { ModuledNode, TextInsertableNode } from "../base";
 import { callBaseGetStructure } from "../callBaseGetStructure";
@@ -88,6 +89,7 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
   #referencedFiles: FileReference[] | undefined;
   #libReferenceDirectives: FileReference[] | undefined;
   #typeReferenceDirectives: FileReference[] | undefined;
+  #filePath: StandardizedFilePath | undefined;
   #directoryPath: StandardizedFilePath | undefined;
   #directoryPathFileName: string | undefined;
 
@@ -98,13 +100,19 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    * Initializes a new instance.
    * @private
    * @param context - Project context.
-   * @param node - Underlying node.
+   * @param node - Underlying node, or a function producing it the first time it is
+   * asked for — see the Node constructor.
+   * @param filePath - Where the file is, for a file whose node has not been parsed
+   * yet. The path is the one thing about a source file that is known before it is
+   * parsed, and the one thing the caches it goes into ask for.
    */
   constructor(
     context: ProjectContext,
-    node: ts.SourceFile,
+    node: ts.SourceFile | (() => ts.SourceFile),
+    filePath?: StandardizedFilePath,
   ) {
     super(context, node, undefined);
+    this.#filePath = filePath;
     // typescript doesn't allow calling `super` with `this`, so set this after
     this.__sourceFile = this;
   }
@@ -114,16 +122,18 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    *
    * WARNING: This should only be called by the compiler factory!
    */
-  _replaceCompilerNodeFromFactory(compilerNode: ts.SourceFile) {
+  _replaceCompilerNodeFromFactory(compilerNode: ts.SourceFile, fireModified = true) {
     super._replaceCompilerNodeFromFactory(compilerNode);
+    this.#filePath = compilerNode.fileName as string as StandardizedFilePath; // a file that moved is a new node at a new path
     this._context.resetProgram(); // make sure the program has the latest source file
     this.#isSaved = false;
-    this.#modifiedEventContainer?.fire(this);
+    if (fireModified)
+      this.#modifiedEventContainer?.fire(this);
   }
 
   /** @internal */
-  _replaceCompilerNodeForMetadataUpdateFromFactory(compilerNode: ts.SourceFile) {
-    super._replaceCompilerNodeFromFactory(compilerNode);
+  _fireModified() {
+    this.#modifiedEventContainer?.fire(this);
   }
 
   /**
@@ -141,6 +151,9 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
   /** @internal */
   protected _clearInternals() {
     super._clearInternals();
+    // a forgotten file has no path either, so asking for one says so rather than
+    // answering from what was cached before it was forgotten
+    this.#filePath = undefined;
     forgetTextRanges(this.#referencedFiles);
     forgetTextRanges(this.#typeReferenceDirectives);
     forgetTextRanges(this.#libReferenceDirectives);
@@ -153,7 +166,7 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    * Gets the file path.
    */
   getFilePath() {
-    return this.compilerNode.fileName as StandardizedFilePath;
+    return this.#filePath ??= this.compilerNode.fileName as string as StandardizedFilePath;
   }
 
   /**
@@ -183,6 +196,7 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    * Gets the directory that the source file is contained in.
    */
   getDirectory(): Directory {
+    this.#throwIfCompilerOwned();
     return this._context.compilerFactory.getDirectoryFromCache(this.getDirectoryPath())!;
   }
 
@@ -190,7 +204,7 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    * Gets the directory path that the source file is contained in.
    */
   getDirectoryPath(): StandardizedFilePath {
-    const fileName = this.compilerNode.fileName;
+    const fileName = this.getFilePath();
     if (this.#directoryPathFileName !== fileName) {
       this.#directoryPath = this._context.fileSystemWrapper.getStandardizedAbsolutePath(FileUtils.getDirPath(fileName));
       this.#directoryPathFileName = fileName;
@@ -264,7 +278,7 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    * @param options - Options for copying.
    */
   copy(filePath: string, options: SourceFileCopyOptions = {}): SourceFile {
-    this._throwIfIsInMemoryLibFile();
+    this.#throwIfCompilerOwned();
     const result = this._copyInternal(filePath, options);
     if (result === false)
       return this;
@@ -316,7 +330,7 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
   _updateReferencesForCopyInternal(literalReferences: ReadonlyArray<[StringLiteral, SourceFile]>) {
     // update the nodes in this list to point to the nodes in this copied source file
     for (const reference of literalReferences)
-      reference[0] = this.getChildSyntaxListOrThrow().getDescendantAtStartWithWidth(reference[0].getStart(), reference[0].getWidth())! as StringLiteral;
+      reference[0] = this.getDescendantAtStartWithWidth(reference[0].getStart(), reference[0].getWidth())! as StringLiteral;
     // update the string literals in the copied file
     updateStringLiteralReferences(literalReferences.map(([stringLiteral, sourceFile]) => ({ stringLiteral, sourceFile })));
   }
@@ -367,7 +381,7 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    * @param options - Options for moving.
    */
   move(filePath: string, options: SourceFileMoveOptions = {}): SourceFile {
-    this._throwIfIsInMemoryLibFile();
+    this.#throwIfCompilerOwned();
     const oldFilePath = this.getFilePath();
     const oldDirPath = this.getDirectoryPath();
     const standardizedNewFilePath = this._context.fileSystemWrapper.getStandardizedAbsolutePath(filePath, oldDirPath);
@@ -375,22 +389,19 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
       return this;
 
     const oldExt = ModuleUtils.getModuleFileExtension(oldFilePath);
+    const oldImpliedNodeFormat = this._getImpliedNodeFormat();
     const sourceFileReferences = this._getReferencesForMoveInternal();
-    const oldImpliedNodeFormat = this.compilerNode.impliedNodeFormat;
-    const oldPackageJsonScope = (this.compilerNode as { packageJsonScope?: unknown }).packageJsonScope;
 
     if (!this._moveInternal(standardizedNewFilePath, options))
       return this;
 
     this._context.fileSystemWrapper.queueFileDelete(oldFilePath);
-    this._context.compilerFactory.refreshImpliedNodeFormatsIfPackageJson(oldFilePath);
     SourceFile._updateReferencesForBatchMoveInternal([{
       sourceFile: this,
       oldFilePath,
       oldDirPath,
       oldExt,
       oldImpliedNodeFormat,
-      oldPackageJsonScope,
       references: sourceFileReferences,
     }]);
     this._context.lazyReferenceCoordinator.finalizeMovedSourceFile({
@@ -418,7 +429,9 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
       const existingSourceFile = this._context.compilerFactory.getSourceFileFromCacheFromFilePath(filePath);
       if (existingSourceFile != null) {
         markAsInProject = existingSourceFile._isInProject();
-        existingSourceFile.forget();
+        // the moved file takes the path next, so the copy on the file system must
+        // not be read back in the meantime
+        existingSourceFile._forgetDiscardingContents();
       }
     } else {
       this._context.compilerFactory.throwIfFileExists(filePath, "Did you mean to provide the overwrite option?");
@@ -448,14 +461,18 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
   }
 
   /** @internal */
+  _getImpliedNodeFormat(): ts.ResolutionMode {
+    return getImpliedNodeFormatForFile(this.getFilePath(), this._context.getModuleResolutionHost());
+  }
+
+  /** @internal */
   _updateReferencesForMoveInternal(sourceFileReferences: SourceFileReferences, oldDirPath: string) {
     SourceFile._updateReferencesForBatchMoveInternal([{
       sourceFile: this,
       oldFilePath: FileUtils.pathJoin(oldDirPath, this.getBaseName()) as StandardizedFilePath,
       oldDirPath,
       oldExt: ModuleUtils.getModuleFileExtension(this.getFilePath()),
-      oldImpliedNodeFormat: this.compilerNode.impliedNodeFormat,
-      oldPackageJsonScope: (this.compilerNode as { packageJsonScope?: unknown }).packageJsonScope,
+      oldImpliedNodeFormat: this._getImpliedNodeFormat(),
       references: sourceFileReferences,
     }]);
   }
@@ -508,7 +525,7 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
     // process referencing literals first so self-imports and intra-directory moves update via target move info
     for (const { sourceFile, oldFilePath, oldExt, oldImpliedNodeFormat, references } of entries) {
       const targetChangedFormatOrExt = oldExt !== ModuleUtils.getModuleFileExtension(sourceFile.getFilePath())
-        || oldImpliedNodeFormat !== sourceFile.compilerNode.impliedNodeFormat;
+        || oldImpliedNodeFormat !== sourceFile._getImpliedNodeFormat();
 
       // update the string literals in other files
       for (const referencingLiteral of references.referencingLiterals) {
@@ -606,40 +623,55 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    * The file will be deleted when you call ast.save(). If you wish to immediately delete the file, then use deleteImmediately().
    */
   delete() {
-    this._throwIfIsInMemoryLibFile();
+    this.#throwIfCompilerOwned();
     const filePath = this.getFilePath();
-    this.forget();
+    this._forgetDiscardingContents();
     this._context.fileSystemWrapper.queueFileDelete(filePath);
-    this._context.compilerFactory.refreshImpliedNodeFormatsIfPackageJson(filePath);
   }
 
   /**
    * Asynchronously deletes the file from the file system.
    */
   async deleteImmediately() {
-    this._throwIfIsInMemoryLibFile();
+    this.#throwIfCompilerOwned();
     const filePath = this.getFilePath();
-    this.forget();
+    this._forgetDiscardingContents();
     await this._context.fileSystemWrapper.deleteFileImmediately(filePath);
-    this._context.compilerFactory.refreshImpliedNodeFormatsIfPackageJson(filePath);
   }
 
   /**
    * Synchronously deletes the file from the file system.
    */
   deleteImmediatelySync() {
-    this._throwIfIsInMemoryLibFile();
+    this.#throwIfCompilerOwned();
     const filePath = this.getFilePath();
-    this.forget();
+    this._forgetDiscardingContents();
     this._context.fileSystemWrapper.deleteFileImmediatelySync(filePath);
-    this._context.compilerFactory.refreshImpliedNodeFormatsIfPackageJson(filePath);
+  }
+
+  /**
+   * Forgets the file and lets the compiler drop what it holds for the path, rather
+   * than leaving the file system's copy to speak for it.
+   *
+   * This is what a caller who is vacating the path wants — deleting the file, or
+   * putting a different one there. A plain `forget()` means the opposite: ts-morph
+   * has stopped tracking a file that is still on the file system, and an import of
+   * it has to keep resolving.
+   * @internal
+   */
+  _forgetDiscardingContents() {
+    if (this.wasForgotten())
+      return;
+
+    this.forgetDescendants();
+    this._forgetOnlyThis({ discardContents: true });
   }
 
   /**
    * Asynchronously saves this file with any changes.
    */
   async save() {
-    if (this._isLibFileInMemory())
+    if (this.#isCompilerOwned())
       return;
 
     await this._context.fileSystemWrapper.writeFile(this.getFilePath(), this.#getTextForSave());
@@ -650,7 +682,7 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    * Synchronously saves this file with any changes.
    */
   saveSync() {
-    if (this._isLibFileInMemory())
+    if (this.#isCompilerOwned())
       return;
 
     this._context.fileSystemWrapper.writeFileSync(this.getFilePath(), this.#getTextForSave());
@@ -761,21 +793,39 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
     const literals = (this.compilerNode as any).imports as ts.StringLiteral[] | undefined;
     if (literals == null || literals.length === 0)
       return [];
+    let jsDocImportSpecifiers: Map<string, ts.StringLiteral> | undefined;
     const result: StringLiteral[] = [];
     for (let i = 0; i < literals.length; i++) {
       const literal = literals[i];
-      // exclude import helpers
-      if (literal.pos !== -1)
-        result.push(this._getNodeFromCompilerNode(literal));
+      if (literal.pos === -1)
+        continue;
+      // tsgo surfaces JSDoc @import specifiers in `sourceFile.imports` under synthetic
+      // JSImportDeclaration nodes rather than the JSDocImportTag AST nodes; map them back
+      // to the JSDocImportTag's moduleSpecifier without forcing token parsing on host nodes
+      if (literal.parent?.kind === ts.SyntaxKind.JSImportDeclaration) {
+        jsDocImportSpecifiers ??= collectJSDocImportModuleSpecifiers(this.compilerNode);
+        const realLiteral = jsDocImportSpecifiers.get(`${literal.pos}:${literal.end}`);
+        if (realLiteral != null) {
+          result.push(this._getNodeFromCompilerNode(realLiteral));
+          continue;
+        }
+      }
+      result.push(this._getNodeFromCompilerNode(literal));
     }
     return result;
   }
 
   /**
-   * Gets the script target of the source file.
+   * Gets the language version the source file is parsed and emitted as.
+   *
+   * @remarks tsgo does not record a language version on the source file, so this
+   * resolves the project's configured `target` instead, defaulting to
+   * `ScriptTarget.Latest` the way ts-morph's parser always has. That was always the
+   * value the previous per-file property held, but it now follows later changes to
+   * the compiler options rather than being fixed when the file was parsed.
    */
   getLanguageVersion(): ScriptTarget {
-    return this.compilerNode.languageVersion;
+    return getParseScriptTarget(this._context.compilerOptions.get());
   }
 
   /**
@@ -798,7 +848,29 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    * Gets the implied module format of the source file (ex. `ModuleKind.ESNext` or `ModuleKind.CommonJS`), if any.
    */
   getImpliedNodeFormat(): ResolutionMode {
-    return this.compilerNode.impliedNodeFormat;
+    const compilerNode = this.compilerNode;
+    if (!this._context.hasLanguageService())
+      return undefined;
+    const metadata = this._context.program.compilerObject.getSourceFileMetadata(compilerNode.fileName);
+    if (metadata == null)
+      return undefined;
+    const format = metadata.impliedNodeFormat;
+    if (format !== ts.ModuleKind.ESNext && format !== ts.ModuleKind.CommonJS)
+      return undefined;
+    const compilerOptions = this._context.compilerOptions.get();
+    const moduleResolution = getEmitModuleResolutionKind(compilerOptions);
+    if (moduleResolution === ModuleResolutionKind.Node16 || moduleResolution === ModuleResolutionKind.NodeNext)
+      return format;
+    const moduleKind = compilerOptions.module;
+    if (moduleKind != null && moduleKind >= ts.ModuleKind.Node16 && moduleKind <= ts.ModuleKind.NodeNext)
+      return format;
+    // tsgo populates impliedNodeFormat for all .ts/.js files even outside Node16/NodeNext; restrict to explicit extensions or package.json types
+    const lower = compilerNode.fileName.toLowerCase();
+    if (format === ts.ModuleKind.ESNext && (metadata.packageJsonType === "module" || lower.endsWith(".d.mts") || lower.endsWith(".mts") || lower.endsWith(".mjs")))
+      return format;
+    if (format === ts.ModuleKind.CommonJS && (metadata.packageJsonType === "commonjs" || lower.endsWith(".d.cts") || lower.endsWith(".cts") || lower.endsWith(".cjs")))
+      return format;
+    return undefined;
   }
 
   /**
@@ -837,26 +909,25 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
     // So the compiler node will become out of date after a manipulation occurs and
     // this will return false.
 
-    // do not create the program if not created before... if neither program is
-    // created then we know this source file wasn't discovered by the program
-    const compilerProgram = this._context.program._isCompilerProgramCreated()
-      ? this._context.program.compilerObject
-      : this._context.languageService._getSynchronizedProgram();
-    if (compilerProgram == null)
+    // asked of the registry rather than of the program, so that the project is not
+    // opened to answer it: a file no open snapshot holds was discovered by nothing,
+    // and how a file that is held got there does not change when it is edited
+    const registry = this._context.compilerFactory.documentRegistry;
+    if (registry.snapshotsOpened === 0)
       return false;
 
-    return this.#isFromExternalLibrary = compilerProgram.isSourceFileFromExternalLibrary(this.compilerNode);
+    return this.#isFromExternalLibrary = registry.isSourceFileFromExternalLibrary(this.getFilePath());
   }
 
   /**
-   * Caches `isFromExternalLibrary()` as true when the provided compiler program discovered this file as external.
+   * Caches `isFromExternalLibrary()` as true when the current compiler program discovered this file as external.
    * @internal
    */
-  _memoizeIsFromExternalLibraryIfTrue(compilerProgram: ts.Program) {
+  _memoizeIsFromExternalLibraryIfTrue() {
     if (this.#isFromExternalLibrary != null)
       return;
 
-    if (compilerProgram.isSourceFileFromExternalLibrary(this.compilerNode))
+    if (this._context.compilerFactory.documentRegistry.isSourceFileFromExternalLibrary(this.getFilePath()))
       this.#isFromExternalLibrary = true;
   }
 
@@ -864,10 +935,7 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    * Gets if the source file is a default library.
    */
   isFromDefaultLibrary(): boolean {
-    const compilerProgram = this._context.program._isCompilerProgramCreated()
-      ? this._context.program.compilerObject
-      : this._context.languageService._getSynchronizedProgram() ?? this._context.program.compilerObject;
-    return compilerProgram.isSourceFileDefaultLibrary(this.compilerNode);
+    return this._context.program.compilerObject.isSourceFileDefaultLibrary(this.compilerNode);
   }
 
   /**
@@ -879,9 +947,12 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
 
   /**
    * Gets if this source file has been saved or if the latest changes have been saved.
+   *
+   * A lib file the compiler carries always reports `false`: `save()` cannot write
+   * it, so its changes are never persisted anywhere.
    */
   isSaved() {
-    return this.#isSaved && !this._isLibFileInMemory();
+    return this.#isSaved && !this.#isCompilerOwned();
   }
 
   /**
@@ -979,6 +1050,7 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    * @param options - Emit options.
    */
   getEmitOutput(options: { emitOnlyDtsFiles?: boolean; forceDtsEmit?: boolean } = {}): EmitOutput {
+    this.#throwIfCompilerOwned();
     return this._context.languageService.getEmitOutput(this, options.emitOnlyDtsFiles || false, options.forceDtsEmit || false);
   }
 
@@ -987,6 +1059,7 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    * @param settings - Format code settings.
    */
   formatText(settings: FormatCodeSettings = {}) {
+    this.#throwIfCompilerOwned();
     replaceSourceFileTextForFormatting({
       sourceFile: this,
       newText: this._context.languageService.getFormattedDocumentText(this.getFilePath(), settings),
@@ -1189,38 +1262,25 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
    * Organizes the imports in the file.
    *
    * WARNING! This will forget all the nodes in the file! It's best to do this after you're all done with the file.
-   * @param formatSettings - Format code settings.
-   * @param userPreferences - User preferences for refactoring.
-   */
-  organizeImports(formatSettings: FormatCodeSettings = {}, userPreferences: UserPreferences = {}) {
-    this._context.languageService.organizeImports(this, formatSettings, userPreferences).forEach(fileTextChanges => fileTextChanges.applyChanges());
-    return this;
-  }
-
-  /**
-   * Removes all unused declarations like interfaces, classes, enums, functions, variables, parameters,
-   * methods, properties, imports, etc. from this file.
    *
-   * Tip: For optimal results, sometimes this method needs to be called more than once. There could be nodes
-   * that are only referenced in unused declarations and in this case, another call will also remove them.
-   *
-   * WARNING! This will forget all the nodes in the file! It's best to do this after you're all done with the file.
-   * @param formatSettings - Format code settings.
-   * @param userPreferences - User preferences for refactoring.
+   * Takes no format settings or user preferences: the compiler's
+   * organize-imports accepts neither.
    */
-  fixUnusedIdentifiers(formatSettings: FormatCodeSettings = {}, userPreferences: UserPreferences = {}) {
-    this._context.languageService.getCombinedCodeFix(this, "unusedIdentifier_delete", formatSettings, userPreferences).applyChanges();
-    this._context.languageService.getCombinedCodeFix(this, "unusedIdentifier_deleteImports", formatSettings, userPreferences).applyChanges();
+  organizeImports() {
+    this.#throwIfCompilerOwned();
+    this._context.languageService.organizeImports(this).forEach(fileTextChanges => fileTextChanges.applyChanges());
     return this;
   }
 
   /**
    * Code fix to add import declarations for identifiers that are referenced, but not imported in the source file.
    * @param formatSettings - Format code settings.
-   * @param userPreferences - User preferences for refactoring.
+   *
+   * There is no user preferences parameter — the compiler's code fixes do not
+   * take one.
    */
-  fixMissingImports(formatSettings: FormatCodeSettings = {}, userPreferences: UserPreferences = {}) {
-    const combinedCodeFix = this._context.languageService.getCombinedCodeFix(this, "fixMissingImport", formatSettings, userPreferences);
+  fixMissingImports(formatSettings: FormatCodeSettings = {}) {
+    const combinedCodeFix = this._context.languageService.getCombinedCodeFix(this, "fixMissingImport", formatSettings);
     const sourceFile = this;
 
     for (const fileTextChanges of combinedCodeFix.getChanges()) {
@@ -1386,6 +1446,7 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
   }
 
   #refreshFromFileSystemInternal(fileReadResult: string | false): FileSystemRefreshResult {
+    this.#throwIfCompilerOwned();
     if (fileReadResult === false) {
       this.forget();
       return FileSystemRefreshResult.Deleted;
@@ -1400,15 +1461,19 @@ export class SourceFile extends SourceFileBase<ts.SourceFile> {
     return FileSystemRefreshResult.Updated;
   }
 
-  /** @internal */
-  _isLibFileInMemory() {
-    return this.compilerNode.fileName.startsWith(libFolderInMemoryPath);
+  /**
+   * Gets if this is a lib file the compiler carries inside the wasm module.
+   *
+   * Those have no path on any file system — see `isCompilerOwnedPath` — so every
+   * operation that would read or write one is refused.
+   */
+  #isCompilerOwned() {
+    return isCompilerOwnedPath(this.getFilePath());
   }
 
-  /** @internal */
-  _throwIfIsInMemoryLibFile() {
-    if (this._isLibFileInMemory())
-      throw new errors.InvalidOperationError(`This operation is not permitted on an in memory lib folder file.`);
+  #throwIfCompilerOwned() {
+    if (this.#isCompilerOwned())
+      throw new errors.InvalidOperationError(`This operation is not permitted on a lib file the compiler carries.`);
   }
 
   /** @internal */
@@ -1575,13 +1640,47 @@ function isModuleSpecifierExtensionRequired(sourceFile: SourceFile) {
     return true;
   if (CJS_EXTENSION_REGEX.test(filePath))
     return false;
-  const format = ts.getImpliedNodeFormatForFile(
+  const format = getImpliedNodeFormatForFile(
     filePath,
-    undefined,
     sourceFile._context.getModuleResolutionHost(),
-    compilerOptions,
   );
   return format === ts.ModuleKind.ESNext;
+}
+
+function getImpliedNodeFormatForFile(filePath: StandardizedFilePath, host: ts.ModuleResolutionHost): ts.ResolutionMode {
+  const lower = filePath.toLowerCase();
+  if (lower.endsWith(".d.mts") || lower.endsWith(".mts") || lower.endsWith(".mjs"))
+    return ts.ModuleKind.ESNext;
+  if (lower.endsWith(".d.cts") || lower.endsWith(".cts") || lower.endsWith(".cjs"))
+    return ts.ModuleKind.CommonJS;
+  if (lower.endsWith(".d.ts") || lower.endsWith(".ts") || lower.endsWith(".tsx") || lower.endsWith(".js") || lower.endsWith(".jsx"))
+    return getPackageJsonTypeForFile(filePath, host) === "module" ? ts.ModuleKind.ESNext : ts.ModuleKind.CommonJS;
+  return undefined;
+}
+
+function getPackageJsonTypeForFile(filePath: StandardizedFilePath, host: ts.ModuleResolutionHost): string | undefined {
+  let dir = FileUtils.getDirPath(filePath);
+  while (true) {
+    if (FileUtils.getBaseName(dir) === "node_modules")
+      return undefined;
+    const pkgPath = FileUtils.pathJoin(dir, "package.json");
+    if (host.fileExists(pkgPath)) {
+      const content = host.readFile(pkgPath);
+      if (content != null) {
+        try {
+          const parsed = JSON.parse(content);
+          return typeof parsed?.type === "string" ? parsed.type : undefined;
+        } catch {
+          return undefined;
+        }
+      }
+      return undefined;
+    }
+    const parent = FileUtils.getDirPath(dir);
+    if (parent === dir)
+      return undefined;
+    dir = parent;
+  }
 }
 
 function getReferencingNodeFromStringLiteral(literal: StringLiteral) {
@@ -1592,4 +1691,24 @@ function getReferencingNodeFromStringLiteral(literal: StringLiteral) {
   if (compilerGrandParent != null && compilerGrandParent.kind === SyntaxKind.ImportEqualsDeclaration)
     return literal._getNodeFromCompilerNode(compilerGrandParent) as SourceFileReferencingNodes;
   return literal._getNodeFromCompilerNode(compilerParent) as SourceFileReferencingNodes;
+}
+
+function collectJSDocImportModuleSpecifiers(sourceFile: ts.SourceFile): Map<string, ts.StringLiteral> {
+  const result = new Map<string, ts.StringLiteral>();
+  const visit = (node: ts.Node) => {
+    const jsDocs = (node as ts.Node & { jsDoc?: readonly ts.JSDoc[] }).jsDoc;
+    if (jsDocs != null) {
+      for (const jsDoc of jsDocs) {
+        if (jsDoc.tags == null)
+          continue;
+        for (const tag of jsDoc.tags) {
+          if (ts.isJSDocImportTag(tag) && ts.isStringLiteral(tag.moduleSpecifier))
+            result.set(`${tag.moduleSpecifier.pos}:${tag.moduleSpecifier.end}`, tag.moduleSpecifier);
+        }
+      }
+    }
+    node.forEachChild(visit);
+  };
+  visit(sourceFile);
+  return result;
 }

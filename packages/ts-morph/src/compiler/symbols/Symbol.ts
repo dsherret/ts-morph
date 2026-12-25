@@ -1,5 +1,7 @@
-import { errors, SymbolFlags, ts } from "@ts-morph/common";
+import { errors, SymbolFlags, SyntaxKind, ts } from "@ts-morph/common";
 import { ProjectContext } from "../../ProjectContext";
+import { toSymbolDisplayParts } from "../../utils";
+import { wrapStaleHandleErrors } from "../../utils/compiler/wrapStaleHandleErrors";
 import { JSDocTagInfo, Node } from "../ast";
 import { SymbolDisplayPart } from "../tools";
 import { Type } from "../types";
@@ -32,14 +34,14 @@ export class Symbol {
 
     // wrap these immediately, but do not memoize because the underlying symbol might be mutated
     const { compilerFactory } = context;
-    const valueDeclaration = symbol.valueDeclaration;
+    const valueDeclaration = symbol.valueDeclaration?.resolve();
     if (valueDeclaration != null && !compilerFactory.hasCompilerNode(valueDeclaration))
       compilerFactory.getNodeFromCompilerNode(valueDeclaration, compilerFactory.getSourceFileForNode(valueDeclaration));
     const declarations = symbol.declarations;
     if (declarations != null) {
       for (let i = 0; i < declarations.length; i++) {
-        const declaration = declarations[i];
-        if (declaration !== valueDeclaration && !compilerFactory.hasCompilerNode(declaration))
+        const declaration = declarations[i].resolve();
+        if (declaration != null && declaration !== valueDeclaration && !compilerFactory.hasCompilerNode(declaration))
           compilerFactory.getNodeFromCompilerNode(declaration, compilerFactory.getSourceFileForNode(declaration));
       }
     }
@@ -49,14 +51,23 @@ export class Symbol {
    * Gets the symbol name.
    */
   getName() {
-    return this.compilerSymbol.getName();
+    // a private identifier class member lives in the symbol table under a mangled
+    // name (ex. `__#1@#prop`), so recover the declared name from the declaration the
+    // way the compiler's `symbolName` does
+    const valueDeclaration = this.compilerSymbol.valueDeclaration;
+    if (valueDeclaration != null && isPrivateIdentifierClassElementKind(valueDeclaration.kind)) {
+      const name = (valueDeclaration.resolve() as { name?: ts.Node } | undefined)?.name;
+      if (name != null && ts.isPrivateIdentifier(name))
+        return name.text;
+    }
+    return this.compilerSymbol.name;
   }
 
   /**
    * Gets the escaped name.
    */
   getEscapedName() {
-    return this.compilerSymbol.getEscapedName() as string;
+    return this.compilerSymbol.escapedName as string;
   }
 
   /**
@@ -92,20 +103,6 @@ export class Symbol {
   }
 
   /**
-   * Gets the export symbol of the symbol if its a local symbol with a corresponding export symbol. Otherwise returns the current symbol.
-   *
-   * The following is from the compiler API documentation:
-   *
-   * For example, at `export type T = number;`:
-   *     - `getSymbolAtLocation` at the location `T` will return the exported symbol for `T`.
-   *     - But the result of `getSymbolsInScope` will contain the *local* symbol for `T`, not the exported symbol.
-   *     - Calling `getExportSymbol` on that local symbol will return the exported symbol.
-   */
-  getExportSymbol() {
-    return this.#context.typeChecker.getExportSymbolOfSymbol(this);
-  }
-
-  /**
    * Gets if the symbol is an alias.
    */
   isAlias() {
@@ -123,7 +120,7 @@ export class Symbol {
    * Gets the symbol flags.
    */
   getFlags(): SymbolFlags {
-    return this.compilerSymbol.getFlags();
+    return this.compilerSymbol.flags;
   }
 
   /**
@@ -150,7 +147,7 @@ export class Symbol {
    * Gets the value declaration of the symbol or returns undefined if it doesn't exist.
    */
   getValueDeclaration(): Node | undefined {
-    const declaration = this.#compilerSymbol.valueDeclaration;
+    const declaration = this.#compilerSymbol.valueDeclaration?.resolve();
     if (declaration == null)
       return undefined;
     const { compilerFactory } = this.#context;
@@ -162,49 +159,45 @@ export class Symbol {
    * Gets the symbol declarations.
    */
   getDeclarations(): Node[] {
-    const declarations = this.#compilerSymbol.declarations;
-    if (declarations == null || declarations.length === 0)
+    // A handle resolves to undefined when the file it points at has left the
+    // program, which is not a declaration this project can hand back.
+    const handles = this.#compilerSymbol.declarations;
+    if (handles == null || handles.length === 0)
       return [];
     const { compilerFactory } = this.#context;
-    const result = new Array<Node>(declarations.length);
-    for (let i = 0; i < declarations.length; i++) {
-      const declaration = declarations[i];
-      result[i] = compilerFactory.getExistingNodeFromCompilerNode(declaration)
-        ?? compilerFactory.getNodeFromCompilerNode(declaration, compilerFactory.getSourceFileForNode(declaration));
+    const declarations: Node[] = [];
+    for (let i = 0; i < handles.length; i++) {
+      const declaration = handles[i].resolve();
+      if (declaration != null) {
+        declarations.push(
+          compilerFactory.getExistingNodeFromCompilerNode(declaration)
+            ?? compilerFactory.getNodeFromCompilerNode(declaration, compilerFactory.getSourceFileForNode(declaration)),
+        );
+      }
     }
-    return result;
+    return declarations;
   }
 
   /**
-   * Gets the export of the symbol by the specified name or throws if not exists.
-   * @param name - Name of the export.
+   * Gets the export symbol of the symbol if its a local symbol with a corresponding export symbol.
+   * Otherwise returns the current symbol.
+   *
+   * The following is from the compiler API documentation:
+   *
+   * For example, at `export type T = number;`:
+   *     - `getSymbolAtLocation` at the location `T` will return the exported symbol for `T`.
+   *     - But the result of `getSymbolsInScope` will contain the *local* symbol for `T`, not the exported symbol.
+   *     - Calling `getExportSymbolOfSymbol` on that local symbol will return the exported symbol.
    */
-  getExportOrThrow(name: string, message?: string | (() => string)): Symbol {
-    const symbol = this.getExport(name);
-    if (symbol != null)
-      return symbol;
-    throw new errors.InvalidOperationError(
-      typeof message === "function" ? message() : message ?? `Expected to find export with name: ${name}`,
-    );
+  getExportSymbol(): Symbol {
+    return this.#context.compilerFactory.getSymbol(this.compilerSymbol.getExportSymbol());
   }
 
   /**
-   * Gets the export of the symbol by the specified name or returns undefined if not exists.
-   * @param name - Name of the export.
+   * Gets the fully qualified name, that is the symbol's name qualified by each of its parents.
    */
-  getExport(name: string): Symbol | undefined {
-    if (this.compilerSymbol.exports == null)
-      return undefined;
-
-    const tsSymbol = this.compilerSymbol.exports.get(ts.escapeLeadingUnderscores(name));
-    return tsSymbol == null ? undefined : this.#context.compilerFactory.getSymbol(tsSymbol);
-  }
-
-  /**
-   * Gets the exports from the symbol.
-   */
-  getExports(): Symbol[] {
-    return this.#getSymbolsFromSymbolTable(this.compilerSymbol.exports);
+  getFullyQualifiedName(): string {
+    return this.#context.typeChecker.getFullyQualifiedName(this);
   }
 
   /**
@@ -225,18 +218,45 @@ export class Symbol {
    * @param name - Name of the global export.
    */
   getGlobalExport(name: string): Symbol | undefined {
-    if (this.compilerSymbol.globalExports == null)
-      return undefined;
-
-    const tsSymbol = this.compilerSymbol.globalExports.get(ts.escapeLeadingUnderscores(name));
+    const tsSymbol = this.compilerSymbol.getGlobalExports().get(ts.escapeLeadingUnderscores(name));
     return tsSymbol == null ? undefined : this.#context.compilerFactory.getSymbol(tsSymbol);
   }
 
   /**
-   * Gets the global exports from the symbol.
+   * Gets the global exports from the symbol, that is the names it introduces with
+   * `export as namespace X`.
    */
   getGlobalExports(): Symbol[] {
-    return this.#getSymbolsFromSymbolTable(this.compilerSymbol.globalExports);
+    return this.#getSymbolsFromSymbolTable(this.compilerSymbol.getGlobalExports());
+  }
+
+  /**
+   * Gets the export of the symbol by the specified name or throws if not exists.
+   * @param name - Name of the export.
+   */
+  getExportOrThrow(name: string, message?: string | (() => string)): Symbol {
+    const symbol = this.getExport(name);
+    if (symbol != null)
+      return symbol;
+    throw new errors.InvalidOperationError(
+      typeof message === "function" ? message() : message ?? `Expected to find export with name: ${name}`,
+    );
+  }
+
+  /**
+   * Gets the export of the symbol by the specified name or returns undefined if not exists.
+   * @param name - Name of the export.
+   */
+  getExport(name: string): Symbol | undefined {
+    const tsSymbol = this.compilerSymbol.getExports().get(ts.escapeLeadingUnderscores(name));
+    return tsSymbol == null ? undefined : this.#context.compilerFactory.getSymbol(tsSymbol);
+  }
+
+  /**
+   * Gets the exports from the symbol.
+   */
+  getExports(): Symbol[] {
+    return this.#getSymbolsFromSymbolTable(this.compilerSymbol.getExports());
   }
 
   /**
@@ -257,10 +277,7 @@ export class Symbol {
    * @param name - Name of the member.
    */
   getMember(name: string): Symbol | undefined {
-    if (this.compilerSymbol.members == null)
-      return undefined;
-
-    const tsSymbol = this.compilerSymbol.members.get(ts.escapeLeadingUnderscores(name));
+    const tsSymbol = this.compilerSymbol.getMembers().get(ts.escapeLeadingUnderscores(name));
     return tsSymbol == null ? undefined : this.#context.compilerFactory.getSymbol(tsSymbol);
   }
 
@@ -268,7 +285,7 @@ export class Symbol {
    * Gets the members of the symbol
    */
   getMembers(): Symbol[] {
-    return this.#getSymbolsFromSymbolTable(this.compilerSymbol.members);
+    return this.#getSymbolsFromSymbolTable(this.compilerSymbol.getMembers());
   }
 
   /**
@@ -287,24 +304,15 @@ export class Symbol {
   }
 
   /**
-   * Gets the fully qualified name.
-   */
-  getFullyQualifiedName() {
-    return this.#context.typeChecker.getFullyQualifiedName(this);
-  }
-
-  /**
    * Gets the documentation comment of the symbol.
    */
   getDocumentationComment(): SymbolDisplayPart[] {
-    const typeChecker = this.#context.hasTypeChecker() ? this.#context.typeChecker.compilerObject : undefined;
-    const docs = this.compilerSymbol.getDocumentationComment(typeChecker);
+    const docs = toSymbolDisplayParts(this.compilerSymbol.getDocumentationComment(this.#context.typeChecker.compilerObject));
     if (docs.length === 0)
       return [];
-    const { compilerFactory } = this.#context;
     const result = new Array<SymbolDisplayPart>(docs.length);
     for (let i = 0; i < docs.length; i++)
-      result[i] = compilerFactory.getSymbolDisplayPart(docs[i]);
+      result[i] = new SymbolDisplayPart(docs[i]);
     return result;
   }
 
@@ -320,7 +328,7 @@ export class Symbol {
   }
 
   /** @internal */
-  #getSymbolsFromSymbolTable(symbolTable: ts.SymbolTable | undefined): Symbol[] {
+  #getSymbolsFromSymbolTable(symbolTable: ReadonlyMap<ts.__String, ts.Symbol> | undefined): Symbol[] {
     if (symbolTable == null || symbolTable.size === 0)
       return [];
     const { compilerFactory } = this.#context;
@@ -331,3 +339,19 @@ export class Symbol {
     return result;
   }
 }
+
+/** The declaration kinds classic TypeScript's `isPrivateIdentifierClassElementDeclaration` accepts. */
+function isPrivateIdentifierClassElementKind(kind: SyntaxKind) {
+  switch (kind) {
+    case SyntaxKind.PropertyDeclaration:
+    case SyntaxKind.MethodDeclaration:
+    case SyntaxKind.GetAccessor:
+    case SyntaxKind.SetAccessor:
+      return true;
+    default:
+      return false;
+  }
+}
+
+// a symbol is a handle into the snapshot that produced it, and any method here can be the one that finds it stale
+wrapStaleHandleErrors(Symbol.prototype);

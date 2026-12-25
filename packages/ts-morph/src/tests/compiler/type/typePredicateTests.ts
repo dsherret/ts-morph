@@ -30,7 +30,7 @@ describe("TypePredicate", () => {
     it("should get the underlying compiler type predicate", () => {
       const { project, signature, typePredicate } = getTypePredicate("function isStr(x: unknown): x is string { return typeof x === 'string'; }");
       const compilerTypePredicate = project.getTypeChecker().compilerObject.getTypePredicateOfSignature(signature.compilerSignature);
-      expect(typePredicate.compilerObject).to.equal(compilerTypePredicate);
+      expect(typePredicate.compilerObject).to.deep.equal(compilerTypePredicate);
     });
 
     it("should cache wrapped TypePredicate instances", () => {

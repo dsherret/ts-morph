@@ -1,4 +1,4 @@
-import { SyntaxKind, ts } from "@ts-morph/common";
+import { getChildren, SyntaxKind, ts } from "@ts-morph/common";
 import { CompilerCommentNode } from "../comment/CompilerComments";
 import { CommentNodeParser, ContainerNodes } from "./CommentNodeParser";
 
@@ -86,14 +86,14 @@ export class ExtendedParser {
 
   static getCompilerChildren(node: ts.Node, sourceFile: ts.SourceFile): readonly ts.Node[] {
     // non-eof tokens never have child nodes in TypeScript's getChildren()
-    if (node.kind < SyntaxKind.FirstNode && node.kind !== SyntaxKind.EndOfFileToken)
+    if (node.kind < SyntaxKind.FirstNode && node.kind !== SyntaxKind.EndOfFile)
       return emptyArray;
 
     let result = getChildrenSaver.get(node);
     if (result == null) {
       if (isStatementMemberOrPropertyHoldingSyntaxList(node, sourceFile)) {
         // @code-fence-allow(getChildren): This merges in comment nodes.
-        const compilerChildren = node.getChildren(sourceFile);
+        const compilerChildren = getChildren(node, sourceFile);
         const parent = node.parent as ContainerNodes;
         const containerChildren = CommentNodeParser.getOrParseChildren(parent, sourceFile);
         const commentCount = containerChildren.length - CommentNodeParser.getContainerChildren(parent).length;
@@ -102,7 +102,7 @@ export class ExtendedParser {
           : compilerChildren;
       } else {
         // @code-fence-allow(getChildren): No need to merge in comment nodes.
-        result = node.getChildren(sourceFile);
+        result = getChildren(node, sourceFile);
       }
       if (result.length > 0 || node.kind === SyntaxKind.SyntaxList)
         getChildrenSaver.set(node, result);

@@ -5,6 +5,7 @@ import {
   FileSystemHost,
   FileUtils,
   InMemoryFileSystemHost,
+  isCompilerOwnedPath,
   matchGlobs,
   RealFileSystemHost,
   ResolutionHostFactory,
@@ -49,15 +50,27 @@ export interface ProjectOptions {
   /** Skip resolving file dependencies when providing a ts config file path and adding the files from tsconfig. @default false */
   skipFileDependencyResolution?: boolean;
   /**
-   * Skip loading the lib files. Unlike the compiler API, ts-morph does not load these
-   * from the node_modules folder, but instead loads them from some other JS code
-   * and uses a fake path for their existence. If you want to use a custom lib files
-   * folder path, then provide one using the libFolderPath options.
+   * Leave the lib files out of the project, so that nothing is in scope that a
+   * file did not declare or import. The compiler reports the missing global types
+   * as diagnostics, which is the point of the option rather than a side effect.
    * @default false
    */
   skipLoadingLibFiles?: boolean;
-  /** The folder to use for loading lib files. */
+  /**
+   * Folder to read the lib files from, through this project's file system.
+   *
+   * Defaults to the compiler's own copies, which are embedded in the wasm module
+   * and so have no path on any file system.
+   */
   libFolderPath?: string;
+  /**
+   * Resolves module specifiers in place of the compiler.
+   *
+   * The compiler asks the host before resolving anything itself, so a project
+   * can resolve by rules the compiler does not implement. See
+   * `ResolutionHosts.deno` for the ready-made one.
+   */
+  resolutionHost?: ResolutionHostFactory;
   /** Manipulation settings */
   manipulationSettings?: Partial<ManipulationSettings>;
   /** Whether to use an in-memory file system. @default false */
@@ -67,8 +80,11 @@ export interface ProjectOptions {
    * @remarks Consider using `useInMemoryFileSystem` instead.
    */
   fileSystem?: FileSystemHost;
-  /** Creates a resolution host for specifying custom module and/or type reference directive resolution. */
-  resolutionHost?: ResolutionHostFactory;
+  /**
+   * Bytes of linear memory reserved for the compiler's heap before it starts.
+   * Defaults to 512 MiB; pass `0` to skip pre-allocation.
+   */
+  initialHeapSize?: number;
 }
 
 /** Options for creating a source file. */
@@ -82,6 +98,14 @@ export interface SourceFileCreateOptions {
    * Specifies the script kind of the source file.
    */
   scriptKind?: ScriptKind;
+}
+
+/** One of the source files to create in a call to `createSourceFiles`. */
+export interface SourceFileCreateEntry {
+  /** File path of the source file. */
+  filePath: string;
+  /** Text, structure, or writer function for the source file text. Defaults to an empty file. */
+  text?: string | OptionalKind<SourceFileStructure> | WriterFunction;
 }
 
 /** Options for resolving a module specifier from a project. */
@@ -99,6 +123,7 @@ export interface ProjectResolveModuleSpecifierOptions extends ResolveModuleSpeci
 export class Project {
   /** @internal */
   readonly _context: ProjectContext;
+  #fileSystemProxy: FileSystemHost | undefined;
 
   /**
    * Initializes a new instance.
@@ -114,8 +139,6 @@ export class Project {
       : options.fileSystem ?? new RealFileSystemHost();
     const fileSystemWrapper = new TransactionalFileSystem({
       fileSystem,
-      skipLoadingLibFiles: options.skipLoadingLibFiles,
-      libFolderPath: options.libFolderPath,
     });
 
     // get tsconfig info
@@ -124,7 +147,7 @@ export class Project {
       : new TsConfigResolver(
         fileSystemWrapper,
         fileSystemWrapper.getStandardizedAbsolutePath(options.tsConfigFilePath),
-        options.compilerOptions?.charset ?? "utf-8",
+        "utf-8",
       );
 
     // compiler options initialization
@@ -140,11 +163,12 @@ export class Project {
       compilerOptionsContainer,
       fileSystemWrapper,
       createLanguageService: true,
-      resolutionHost: options.resolutionHost,
       configFileParsingDiagnostics: tsConfigResolver?.getErrors() ?? [],
       projectReferences: tsConfigResolver?.getProjectReferences(),
       skipLoadingLibFiles: options.skipLoadingLibFiles,
       libFolderPath: options.libFolderPath,
+      resolutionHost: options.resolutionHost,
+      initialHeapSize: options.initialHeapSize,
     });
 
     // initialize manipulation settings
@@ -188,7 +212,8 @@ export class Project {
 
     let compilerProgram: ts.Program;
     try {
-      compilerProgram = this.getProgram().compilerObject; // create the program
+      this.#addProgramSourceFiles();
+      compilerProgram = this.getProgram().compilerObject;
     } finally {
       compilerFactory.onSourceFileAdded(onSourceFileAdded, false); // unsubscribe
     }
@@ -199,21 +224,41 @@ export class Project {
     for (const sourceFile of result.unchangedSourceFiles)
       sourceFiles.delete(sourceFile);
 
-    if (result.changedSourceFiles.length > 0) {
-      if (result.changedSourceFiles.some(sf => compilerProgram.getSourceFile(sf.getFilePath()) == null))
-        this._context.resetProgram();
-      else {
-        const synchronizedProgram = this._context.languageService._getSynchronizedProgram();
-        if (
-          synchronizedProgram != null
-          && result.changedSourceFiles.some(sf => synchronizedProgram.getSourceFile(sf.getFilePath()) == null)
-        ) {
-          this._context.languageService._incrementProjectVersion();
-        }
-      }
-    }
+    if (result.changedSourceFiles.length > 0 && result.changedSourceFiles.some(sf => compilerProgram.getSourceFile(sf.getFilePath()) == null))
+      this._context.resetProgram();
 
     return Array.from(sourceFiles.values());
+  }
+
+  /**
+   * Adds every file the compiler pulled into the program.
+   *
+   * tsgo resolves modules, `/// <reference>`s and type directives inside the
+   * compiler, and there is no host callback to report a file it loaded, so the
+   * program is asked what it ended up with instead. Adding a file can pull in
+   * more, so this repeats until the program stops growing.
+   *
+   * The files are wrapped without their trees. Most of what turns up here is never
+   * looked at — a project of 300 files pulls in 63 lib files — and fetching a tree
+   * to wrap it made this cost more than the program build it follows.
+   */
+  #addProgramSourceFiles() {
+    const { compilerFactory, fileSystemWrapper } = this._context;
+    const seen = new Set<string>();
+    let addedAny: boolean;
+    do {
+      addedAny = false;
+      for (const fileName of this.getProgram().compilerObject.getSourceFileNames()) {
+        // a lib file read from the compiler's own bundle has no path on any file system
+        if (isCompilerOwnedPath(fileName) || !seen.add(fileName))
+          continue;
+        const filePath = fileSystemWrapper.getStandardizedAbsolutePath(fileName);
+        if (compilerFactory.containsSourceFileAtPath(filePath))
+          continue;
+        compilerFactory.addKnownProgramSourceFile(filePath);
+        addedAny = true;
+      }
+    } while (addedAny);
   }
 
   /**
@@ -408,7 +453,10 @@ export class Project {
   #addSourceFilesForTsConfigResolver(tsConfigResolver: TsConfigResolver, compilerOptions: CompilerOptions) {
     const paths = tsConfigResolver.getPaths(compilerOptions);
 
-    const addedSourceFiles = paths.filePaths.map(p => this.addSourceFileAtPath(p));
+    // added in one batch rather than one at a time, which for a tsconfig with many
+    // files parses them all against one project rather than wrapping each around a
+    // parse of its own — see DirectoryCoordinator#addSourceFilesAtFilePaths
+    const addedSourceFiles = this._context.directoryCoordinator.addSourceFilesAtFilePaths(paths.filePaths, { markInProject: true });
     for (const dirPath of paths.directoryPaths)
       this.addDirectoryAtPathIfExists(dirPath);
     return addedSourceFiles;
@@ -432,6 +480,28 @@ export class Project {
       this._context.fileSystemWrapper.getStandardizedAbsolutePath(filePath),
       sourceFileText ?? "",
       options != null ? { ...options, markInProject: true } : MARK_IN_PROJECT_OPTIONS,
+    );
+  }
+
+  /**
+   * Creates many source files at once and returns them in the order they were given.
+   *
+   * Note: The files will not be created and saved to the file system until .save() is called on them.
+   * @param sourceFiles - File paths and the text, structure, or writer function for each.
+   * @param options - Options that apply to every file in the batch.
+   * @throws - InvalidOperationError if a source file already exists at one of the provided file paths.
+   * @remarks Creating the same files one at a time produces the same files. Prefer this when
+   * generating many of them: every file's text is written before any of them is reported as added,
+   * so anything that reacts to a file being added — an unresolved import re-resolving, say — asks
+   * the compiler its question once for the whole batch rather than once for each file.
+   */
+  createSourceFiles(sourceFiles: ReadonlyArray<SourceFileCreateEntry>, options?: SourceFileCreateOptions): SourceFile[] {
+    return this._context.compilerFactory.createSourceFiles(
+      sourceFiles.map(entry => ({
+        filePath: this._context.fileSystemWrapper.getStandardizedAbsolutePath(entry.filePath),
+        sourceFileText: entry.text ?? "",
+      })),
+      { ...(options ?? {}), markInProject: true },
     );
   }
 
@@ -502,7 +572,9 @@ export class Project {
     if (FileUtils.pathIsAbsolute(fileNameOrPath) || fileNameOrPath.indexOf("/") >= 0) {
       // when a file path is specified, return even source files not in the project
       const filePath = this._context.fileSystemWrapper.getStandardizedAbsolutePath(fileNameOrPath);
-      return this._context.compilerFactory.getSourceFileFromCacheFromFilePath(filePath);
+      const { compilerFactory } = this._context;
+      return compilerFactory.getSourceFileFromCacheFromFilePath(filePath)
+        ?? compilerFactory.addSourceFileFromProgramFromFilePath(filePath);
     }
 
     const nameLen = fileNameOrPath.length;
@@ -570,44 +642,6 @@ export class Project {
       if (inProjectCoordinator.isDirectoryInProject(directory))
         yield directory;
     }
-  }
-
-  /**
-   * Gets the specified ambient module symbol or returns undefined if not found.
-   * @param moduleName - The ambient module name with or without quotes.
-   */
-  getAmbientModule(moduleName: string) {
-    moduleName = normalizeAmbientModuleName(moduleName);
-    const ambientModules = this.getAmbientModules();
-    for (let i = 0; i < ambientModules.length; i++) {
-      if (ambientModules[i].getName() === moduleName)
-        return ambientModules[i];
-    }
-    return undefined;
-  }
-
-  /**
-   * Gets the specified ambient module symbol or throws if not found.
-   * @param moduleName - The ambient module name with or without quotes.
-   */
-  getAmbientModuleOrThrow(moduleName: string, message?: string | (() => string)) {
-    const ambientModule = this.getAmbientModule(moduleName);
-    if (ambientModule != null)
-      return ambientModule;
-    throw new errors.InvalidOperationError(
-      message == null
-        ? `Could not find ambient module with name: ${normalizeAmbientModuleName(moduleName)}`
-        : typeof message === "string"
-        ? message
-        : message(),
-    );
-  }
-
-  /**
-   * Gets the ambient module symbols (ex. modules in the @types folder or node_modules).
-   */
-  getAmbientModules() {
-    return this.getTypeChecker().getAmbientModules();
   }
 
   /**
@@ -681,7 +715,10 @@ export class Project {
    * Gets the file system.
    */
   getFileSystem(): FileSystemHost {
-    return this._context.fileSystemWrapper.getFileSystem();
+    return this.#fileSystemProxy ??= createInvalidatingFileSystemProxy(
+      this._context.fileSystemWrapper.getFileSystem(),
+      () => this._context.compilerFactory.documentRegistry.invalidateFileSystem(),
+    );
   }
 
   /**
@@ -776,11 +813,15 @@ export class Project {
    * @param options - Collection of options. For example, the new line character to use (defaults to the OS' new line character).
    */
   formatDiagnosticsWithColorAndContext(diagnostics: ReadonlyArray<Diagnostic>, opts: { newLineChar?: "\n" | "\r\n" } = {}) {
-    return ts.formatDiagnosticsWithColorAndContext(diagnostics.map(d => d.compilerObject), {
-      getCurrentDirectory: () => this._context.fileSystemWrapper.getCurrentDirectory(),
-      getCanonicalFileName: fileName => fileName,
-      getNewLine: () => opts.newLineChar ?? runtime.getEndOfLine(),
-    });
+    const isCaseSensitive = this._context.fileSystemWrapper.getFileSystem().isCaseSensitive();
+    return ts.formatDiagnosticsWithColorAndContext(
+      diagnostics.map(d => d.compilerObject),
+      {
+        getCurrentDirectory: () => this._context.fileSystemWrapper.getCurrentDirectory(),
+        getCanonicalFileName: fileName => isCaseSensitive ? fileName : fileName.toLowerCase(),
+        getNewLine: () => opts.newLineChar ?? runtime.getEndOfLine(),
+      },
+    );
   }
 
   /**
@@ -788,6 +829,44 @@ export class Project {
    */
   getModuleResolutionHost(): ts.ModuleResolutionHost {
     return this._context.getModuleResolutionHost();
+  }
+
+  /**
+   * Gets the specified ambient module symbol or returns undefined if not found.
+   * @param moduleName - The ambient module name with or without quotes.
+   */
+  getAmbientModule(moduleName: string) {
+    moduleName = normalizeAmbientModuleName(moduleName);
+    const ambientModules = this.getAmbientModules();
+    for (let i = 0; i < ambientModules.length; i++) {
+      if (ambientModules[i].getName() === moduleName)
+        return ambientModules[i];
+    }
+    return undefined;
+  }
+
+  /**
+   * Gets the specified ambient module symbol or throws if not found.
+   * @param moduleName - The ambient module name with or without quotes.
+   */
+  getAmbientModuleOrThrow(moduleName: string, message?: string | (() => string)) {
+    const ambientModule = this.getAmbientModule(moduleName);
+    if (ambientModule != null)
+      return ambientModule;
+    throw new errors.InvalidOperationError(
+      message == null
+        ? `Could not find ambient module with name: ${normalizeAmbientModuleName(moduleName)}`
+        : typeof message === "string"
+        ? message
+        : message(),
+    );
+  }
+
+  /**
+   * Gets the ambient module symbols (ex. modules in the @types folder or node_modules).
+   */
+  getAmbientModules() {
+    return this.getTypeChecker().getAmbientModules();
   }
 
   /**
@@ -827,4 +906,32 @@ function normalizeAmbientModuleName(moduleName: string) {
 
 function isQuoteCharCode(charCode: number) {
   return charCode === CharCodes.DOUBLE_QUOTE || charCode === CharCodes.SINGLE_QUOTE;
+}
+
+const syncMutatingFileSystemMethods = new Set<PropertyKey>(["writeFileSync", "deleteSync", "mkdirSync", "moveSync", "copySync"]);
+const asyncMutatingFileSystemMethods = new Set<PropertyKey>(["writeFile", "delete", "mkdir", "move", "copy"]);
+
+function createInvalidatingFileSystemProxy(fileSystem: FileSystemHost, invalidate: () => void): FileSystemHost {
+  return new Proxy(fileSystem, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver);
+      if (typeof value !== "function")
+        return value;
+      if (syncMutatingFileSystemMethods.has(prop)) {
+        return (...args: unknown[]) => {
+          const result = value.apply(target, args);
+          invalidate();
+          return result;
+        };
+      }
+      if (asyncMutatingFileSystemMethods.has(prop)) {
+        return (...args: unknown[]) =>
+          Promise.resolve(value.apply(target, args)).then(result => {
+            invalidate();
+            return result;
+          });
+      }
+      return value.bind(target);
+    },
+  });
 }

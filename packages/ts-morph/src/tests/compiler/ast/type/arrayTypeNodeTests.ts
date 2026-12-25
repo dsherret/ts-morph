@@ -68,8 +68,6 @@ describe("ArrayTypeNode", () => {
       doTest("var t: string[];", "(A | B) | C", "var t: ((A | B) | C)[];", "((A | B) | C)");
       doTest("var t: string[];", "?string", "var t: (?string)[];", "(?string)");
       doTest("var t: string[];", "!?string", "var t: (!?string)[];", "(!?string)");
-      doTest("var t: string[];", "function(number): string", "var t: (function(number): string)[];", "(function(number): string)");
-      doTest("var t: string[];", "function(number)", "var t: function(number)[];", "function(number)");
       doTest("var t: string[];", "string?", "var t: ((string)?)[];", "((string)?)");
       doTest("var t: string[];", "string[]?", "var t: (string[]?)[];", "(string[]?)");
     });

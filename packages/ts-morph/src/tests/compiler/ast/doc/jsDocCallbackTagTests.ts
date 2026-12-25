@@ -1,6 +1,6 @@
 import { nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
-import { Identifier, JSDocCallbackTag, JSDocSignature, ModuleDeclaration } from "../../../../compiler";
+import { Identifier, JSDocCallbackTag, JSDocParameterTag, JSDocSignature, ModuleDeclaration } from "../../../../compiler";
 import { getInfoFromTextWithDescendant } from "../../testHelpers";
 
 describe("JSDocCallbackTag", () => {
@@ -95,7 +95,7 @@ describe("JSDocCallbackTag", () => {
       const { descendant } = getInfo("/**\n * @callback MyCb\n * @param {string} a\n * @returns {boolean}\n */\nlet x;");
       const signature = descendant.getTypeExpression();
       expect(signature).to.be.instanceOf(JSDocSignature);
-      expect(signature.getParameters().map(p => p.getName())).to.deep.equal(["a"]);
+      expect(signature.getParameters().map(p => (p as JSDocParameterTag).getName())).to.deep.equal(["a"]);
       expect(signature.getTypeNodeOrThrow().getTypeExpressionOrThrow().getTypeNode().getText()).to.equal("boolean");
     });
 

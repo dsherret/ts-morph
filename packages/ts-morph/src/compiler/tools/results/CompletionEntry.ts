@@ -1,8 +1,6 @@
 import { errors, ts } from "@ts-morph/common";
 import { ProjectContext } from "../../../ProjectContext";
 import { Symbol } from "../../symbols";
-import { SymbolDisplayPart } from "./SymbolDisplayPart";
-import { TextSpan } from "./TextSpan";
 
 /**
  * Represents a single completion entry.
@@ -12,10 +10,6 @@ export class CompletionEntry {
   readonly #context: ProjectContext;
   /** @internal */
   readonly #compilerObject: ts.CompletionEntry;
-  /** @internal */
-  #replacementSpan: TextSpan | null | undefined;
-  /** @internal */
-  #sourceDisplay: SymbolDisplayPart[] | undefined;
   /** @internal */
   #symbol: Symbol | null | undefined;
 
@@ -38,24 +32,33 @@ export class CompletionEntry {
   }
 
   /**
-   * Gets the script element kind.
+   * Gets the completion item kind, if present.
    */
-  getKind(): ts.ScriptElementKind {
+  getKind(): ts.CompletionItemKind | undefined {
     return this.compilerObject.kind;
   }
 
   /**
-   * Gets the comma-separated kind modifiers (ex. `"export,declare"`).
+   * Gets the completion item kind or throws if it does not exist.
+   * @param message - Optional error message.
    */
-  getKindModifiers(): string {
-    return this.compilerObject.kindModifiers ?? "";
+  getKindOrThrow(message?: string | (() => string)): ts.CompletionItemKind {
+    return errors.throwIfNullOrUndefined(this.getKind(), message ?? "Expected completion entry to have a kind.");
   }
 
   /**
-   * Gets the string used for sorting completion items.
+   * Gets the string used for sorting completion items, if present.
    */
-  getSortText(): string {
+  getSortText(): string | undefined {
     return this.compilerObject.sortText;
+  }
+
+  /**
+   * Gets the string used for sorting completion items or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getSortTextOrThrow(message?: string | (() => string)): string {
+    return errors.throwIfNullOrUndefined(this.getSortText(), message ?? "Expected completion entry to have sort text.");
   }
 
   /**
@@ -89,70 +92,18 @@ export class CompletionEntry {
   }
 
   /**
-   * Gets whether the insert text should be interpreted as a snippet.
+   * Gets the detail string for this completion item, if present.
    */
-  isSnippet(): boolean {
-    return Boolean(this.compilerObject.isSnippet);
+  getDetail(): string | undefined {
+    return this.compilerObject.detail;
   }
 
   /**
-   * Gets the optional replacement span for this completion entry, if present.
-   */
-  getReplacementSpan(): TextSpan | undefined {
-    if (this.#replacementSpan === undefined) {
-      const span = this.compilerObject.replacementSpan;
-      this.#replacementSpan = span == null ? null : new TextSpan(span);
-    }
-    return this.#replacementSpan ?? undefined;
-  }
-
-  /**
-   * Gets the replacement span for this completion entry or throws if it does not exist.
+   * Gets the detail string for this completion item or throws if it does not exist.
    * @param message - Optional error message.
    */
-  getReplacementSpanOrThrow(message?: string | (() => string)): TextSpan {
-    return errors.throwIfNullOrUndefined(this.getReplacementSpan(), message ?? "Expected completion entry to have a replacement span.");
-  }
-
-  /**
-   * Gets whether committing this completion entry requires additional code actions.
-   */
-  hasAction(): boolean {
-    return Boolean(this.compilerObject.hasAction);
-  }
-
-  /**
-   * Gets the identifier indicating where this completion came from, if present.
-   */
-  getSource(): string | undefined {
-    return this.compilerObject.source;
-  }
-
-  /**
-   * Gets the identifier indicating where this completion came from or throws if it does not exist.
-   * @param message - Optional error message.
-   */
-  getSourceOrThrow(message?: string | (() => string)): string {
-    return errors.throwIfNullOrUndefined(this.getSource(), message ?? "Expected completion entry to have a source.");
-  }
-
-  /**
-   * Gets the human-readable description of the source.
-   */
-  getSourceDisplay(): SymbolDisplayPart[] {
-    if (this.#sourceDisplay == null) {
-      const parts = this.compilerObject.sourceDisplay;
-      if (parts == null || parts.length === 0)
-        this.#sourceDisplay = [];
-      else {
-        const { compilerFactory } = this.#context;
-        const result = new Array<SymbolDisplayPart>(parts.length);
-        for (let i = 0; i < parts.length; i++)
-          result[i] = compilerFactory.getSymbolDisplayPart(parts[i]);
-        this.#sourceDisplay = result;
-      }
-    }
-    return this.#sourceDisplay;
+  getDetailOrThrow(message?: string | (() => string)): string {
+    return errors.throwIfNullOrUndefined(this.getDetail(), message ?? "Expected completion entry to have detail.");
   }
 
   /**
@@ -168,34 +119,6 @@ export class CompletionEntry {
    */
   getLabelDetailsOrThrow(message?: string | (() => string)): ts.CompletionEntryLabelDetails {
     return errors.throwIfNullOrUndefined(this.getLabelDetails(), message ?? "Expected completion entry to have label details.");
-  }
-
-  /**
-   * Gets whether this completion should be highlighted as recommended.
-   */
-  isRecommended(): boolean {
-    return Boolean(this.compilerObject.isRecommended);
-  }
-
-  /**
-   * Gets whether this completion was generated from traversing the name table of an unchecked JS file.
-   */
-  isFromUncheckedFile(): boolean {
-    return Boolean(this.compilerObject.isFromUncheckedFile);
-  }
-
-  /**
-   * Gets whether this completion is an auto-import from a package.json dependency.
-   */
-  isPackageJsonImport(): boolean {
-    return Boolean(this.compilerObject.isPackageJsonImport);
-  }
-
-  /**
-   * Gets whether this completion is an import statement completion.
-   */
-  isImportStatementCompletion(): boolean {
-    return Boolean(this.compilerObject.isImportStatementCompletion);
   }
 
   /**
@@ -215,36 +138,5 @@ export class CompletionEntry {
    */
   getSymbolOrThrow(message?: string | (() => string)): Symbol {
     return errors.throwIfNullOrUndefined(this.getSymbol(), message ?? "Expected completion entry to have a symbol.");
-  }
-
-  /**
-   * Gets the opaque completion entry data to pass back to `getCompletionEntryDetails`, if present.
-   */
-  getData(): ts.CompletionEntryData | undefined {
-    return this.compilerObject.data;
-  }
-
-  /**
-   * Gets the completion entry data or throws if it does not exist.
-   * @param message - Optional error message.
-   */
-  getDataOrThrow(message?: string | (() => string)): ts.CompletionEntryData {
-    return errors.throwIfNullOrUndefined(this.getData(), message ?? "Expected completion entry to have data.");
-  }
-
-  /**
-   * Gets the commit characters for this completion entry, if present.
-   */
-  getCommitCharacters(): string[] | undefined {
-    const characters = this.compilerObject.commitCharacters;
-    return characters == null ? undefined : [...characters];
-  }
-
-  /**
-   * Gets the commit characters for this completion entry or throws if they do not exist.
-   * @param message - Optional error message.
-   */
-  getCommitCharactersOrThrow(message?: string | (() => string)): string[] {
-    return errors.throwIfNullOrUndefined(this.getCommitCharacters(), message ?? "Expected completion entry to have commit characters.");
   }
 }

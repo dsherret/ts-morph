@@ -49,7 +49,6 @@ describe("IndexedAccessTypeNode", () => {
       doTest("var t: MyObject['k'];", "keyof T", "var t: (keyof T)['k'];", "(keyof T)");
       doTest("var t: MyObject['k'];", "readonly T[]", "var t: (readonly T[])['k'];", "(readonly T[])");
       doTest("var t: MyObject['k'];", "(A | B)", "var t: (A | B)['k'];", "(A | B)");
-      doTest("var t: MyObject['k'];", "function(number): string", "var t: (function(number): string)['k'];", "(function(number): string)");
     });
 
     it("should forget the replaced object type when its syntax kind changes", () => {

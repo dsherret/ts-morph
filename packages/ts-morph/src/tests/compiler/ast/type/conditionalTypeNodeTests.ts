@@ -60,12 +60,6 @@ describe("ConditionalTypeNode", () => {
       doTest("type T = A extends B ? C : D;", "?string", "type T = (?string) extends B ? C : D;", "(?string)");
       doTest("type T = A extends B ? C : D;", "X | ?string", "type T = (X | ?string) extends B ? C : D;", "(X | ?string)");
       doTest("type T = A extends B ? C : D;", "!?string", "type T = (!?string) extends B ? C : D;", "(!?string)");
-      doTest(
-        "type T = A extends B ? C : D;",
-        "function(number): string",
-        "type T = (function(number): string) extends B ? C : D;",
-        "(function(number): string)",
-      );
     });
 
     it("should prevent token merging with extends and handle trailing comments", () => {

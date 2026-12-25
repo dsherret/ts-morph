@@ -51,7 +51,6 @@ describe("OptionalTypeNode", () => {
       doTest("type T = [number?];", "readonly T[]", "type T = [(readonly T[])?];", "(readonly T[])");
       doTest("type T = [number?];", "(A | B)", "type T = [(A | B)?];", "(A | B)");
       doTest("type T = [number?];", "?string", "type T = [(?string)?];", "(?string)");
-      doTest("type T = [number?];", "function(number): string", "type T = [(function(number): string)?];", "(function(number): string)");
       doTest("type T = [number?];", "string?", "type T = [((string)?)?];", "((string)?)");
       doTest("type T = [number?];", "string[]?", "type T = [(string[]?)?];", "(string[]?)");
     });

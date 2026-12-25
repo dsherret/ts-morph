@@ -7,8 +7,8 @@ const HASH = "#".charCodeAt(0);
 const VERTICAL_TAB = 0x0B;
 const FORM_FEED = 0x0C;
 
-const scanner = ts.createScanner(ts.ScriptTarget.Latest, true);
-const triviaScanner = ts.createScanner(ts.ScriptTarget.Latest, false);
+const scanner = ts.createScanner(true);
+const triviaScanner = ts.createScanner(false);
 // A stack to track nested template literals and their inner brace expressions
 // otherwise, the scanner will interpret text in template literals as actual tokens,
 // e.g. the /* in `${p}/*` will be interpreted as a comment, not inside the template literal
@@ -58,10 +58,10 @@ export function getAppendCommaPos(text: string) {
   try {
     let token = scanner.scan();
 
-    if (token === ts.SyntaxKind.EndOfFileToken)
+    if (token === ts.SyntaxKind.EndOfFile)
       return -1;
 
-    while (token !== ts.SyntaxKind.EndOfFileToken) {
+    while (token !== ts.SyntaxKind.EndOfFile) {
       switch (token) {
         case ts.SyntaxKind.TemplateHead:
           templateStack.push(token);
@@ -115,7 +115,7 @@ export function isOnlyTrivia(text: string) {
 
   scanner.setText(text);
   try {
-    return scanner.scan() === ts.SyntaxKind.EndOfFileToken;
+    return scanner.scan() === ts.SyntaxKind.EndOfFile;
   } finally {
     scanner.setText(undefined);
   }
@@ -138,7 +138,7 @@ export function endsWithSingleLineComment(text: string) {
     let token = triviaScanner.scan();
     let lastToken = token;
 
-    while (token !== ts.SyntaxKind.EndOfFileToken) {
+    while (token !== ts.SyntaxKind.EndOfFile) {
       switch (token) {
         case ts.SyntaxKind.TemplateHead:
           templateStack.push(token);

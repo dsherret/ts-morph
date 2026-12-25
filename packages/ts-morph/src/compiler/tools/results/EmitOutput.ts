@@ -56,10 +56,10 @@ export class EmitOutput {
    */
   getOutputFiles() {
     if (this.#outputFiles == null) {
-      const files = this.compilerObject.outputFiles;
-      const result = new Array<OutputFile>(files.length);
-      for (let i = 0; i < files.length; i++)
-        result[i] = new OutputFile(this.#context, files[i]);
+      // tsgo keys output files by their path rather than storing it on the file.
+      const result: OutputFile[] = [];
+      for (const [filePath, file] of this.compilerObject.outputFiles)
+        result.push(new OutputFile(this.#context, filePath, file));
       this.#outputFiles = result;
     }
     return this.#outputFiles;

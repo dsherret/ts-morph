@@ -1,4 +1,4 @@
-import { errors, getSyntaxKindName, StringUtils, SyntaxKind, ts } from "@ts-morph/common";
+import { errors, getChildren, getSyntaxKindName, StringUtils, SyntaxKind, ts } from "@ts-morph/common";
 import { CharCodes } from "../../../utils";
 import {
   CommentNodeKind,
@@ -158,7 +158,7 @@ export class CommentNodeParser {
 
 function getTokenEnd(node: ts.Node, kind: SyntaxKind.OpenBraceToken | SyntaxKind.ColonToken, sourceFile: ts.SourceFile) {
   // @code-fence-allow(getChildren): Ok, not searching for comments.
-  const children = node.getChildren(sourceFile);
+  const children = getChildren(node, sourceFile);
   for (let i = 0; i < children.length; i++) {
     if (children[i].kind === kind)
       return children[i].end;

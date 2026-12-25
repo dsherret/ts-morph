@@ -175,7 +175,7 @@ function bindingNameHasName(nameNode: ts.BindingName, name: string): boolean {
     const elements = nameNode.elements;
     for (let i = 0; i < elements.length; i++) {
       const element = elements[i];
-      if (!ts.isOmittedExpression(element) && bindingNameHasName(element.name, name))
+      if (!ts.isOmittedExpression(element) && element.name != null && bindingNameHasName(element.name, name))
         return true;
     }
     return false;

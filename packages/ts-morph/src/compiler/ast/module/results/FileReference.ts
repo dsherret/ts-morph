@@ -15,7 +15,8 @@ export class FileReference extends TextRange<ts.FileReference> {
 
   /** Gets the resolution mode specified on the reference directive, if any. */
   getResolutionMode(): ResolutionMode {
-    return this.compilerObject.resolutionMode;
+    const mode = this.compilerObject.resolutionMode;
+    return mode === ts.ModuleKind.ESNext || mode === ts.ModuleKind.CommonJS ? mode : undefined;
   }
 
   /**

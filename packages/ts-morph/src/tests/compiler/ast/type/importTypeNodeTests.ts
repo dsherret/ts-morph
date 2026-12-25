@@ -312,7 +312,7 @@ describe("ImportTypeNode", () => {
       text: string,
       elements: ReadonlyArray<OptionalKind<ImportAttributeStructure>> | undefined,
       expected: string,
-      options?: { quoteKind?: QuoteKind; insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces?: boolean },
+      options?: { quoteKind?: QuoteKind; insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces?: boolean; expectedDiagnosticCodes?: number[] },
     ) {
       const { descendant, sourceFile, project } = getNode(text);
       if (options?.quoteKind != null)
@@ -324,7 +324,7 @@ describe("ImportTypeNode", () => {
       }
       expect(descendant.setAttributes(elements)).to.equal(descendant);
       expect(sourceFile.getFullText()).to.equal(expected);
-      expect(project.getProgram().getSyntacticDiagnostics(sourceFile)).to.deep.equal([]);
+      expect(project.getProgram().getSyntacticDiagnostics(sourceFile).map(d => d.getCode())).to.deep.equal(options?.expectedDiagnosticCodes ?? []);
     }
 
     it("should add attributes when none exist", () => {
@@ -422,6 +422,7 @@ describe("ImportTypeNode", () => {
         `var t: import("foo", { assert: { type: "json" } });`,
         [{ name: "type", value: `"css"` }],
         `var t: import("foo", { assert: { type: "css" } });`,
+        { expectedDiagnosticCodes: [2880] },
       );
     });
 

@@ -9,8 +9,6 @@ describe("TsConfigResolver", () => {
   function getResolver(fileSystem: FileSystemHost, tsConfigPath = "/tsconfig.json") {
     const fileSystemWrapper = new TransactionalFileSystem({
       fileSystem,
-      libFolderPath: undefined,
-      skipLoadingLibFiles: false,
     });
     return new TsConfigResolver(
       fileSystemWrapper,
@@ -69,13 +67,11 @@ describe("TsConfigResolver", () => {
         {
           path: "/packages/lib",
           originalPath: "../lib",
-          prepend: undefined,
-          circular: undefined,
+          circular: false,
         },
         {
           path: "/packages/shared/tsconfig.shared.json",
           originalPath: "../shared/tsconfig.shared.json",
-          prepend: undefined,
           circular: true,
         },
       ]);
@@ -133,8 +129,7 @@ describe("TsConfigResolver", () => {
         {
           path: "/repo/lib",
           originalPath: "../lib",
-          prepend: undefined,
-          circular: undefined,
+          circular: false,
         },
       ]);
     });
@@ -180,7 +175,7 @@ describe("TsConfigResolver", () => {
       const resolver = getResolver(fs);
       const defaultParsed = resolver.getParsedCommandLine();
       expect(defaultParsed.options).to.deep.equal({
-        target: ts.ScriptTarget.ES5,
+        target: 1,
         strict: false,
         configFilePath: "/tsconfig.json",
       });
@@ -188,7 +183,7 @@ describe("TsConfigResolver", () => {
 
       const customParsed = resolver.getParsedCommandLine({ allowJs: true, strict: true });
       expect(customParsed.options).to.deep.equal({
-        target: ts.ScriptTarget.ES5,
+        target: 1,
         strict: true,
         allowJs: true,
         configFilePath: "/tsconfig.json",
@@ -277,16 +272,14 @@ describe("TsConfigResolver", () => {
       expect(getCompilerOptions(fs)).to.deep.equal({ rootDir: "/test", target: 1, configFilePath: "/tsconfig.json" });
     });
 
-    it("should get paths, pathsBasePath, and baseUrl compiler options", () => {
+    it("should get paths and pathsBasePath compiler options", () => {
       const fs = new InMemoryFileSystemHost();
       fs.writeFileSync(
         "/repo/src/tsconfig.json",
-        `{ "compilerOptions": { "baseUrl": ".", "paths": { "vs/*": ["./vs/*"] } } }`,
+        `{ "compilerOptions": { "paths": { "vs/*": ["./vs/*"] } } }`,
       );
       const fileSystemWrapper = new TransactionalFileSystem({
         fileSystem: fs,
-        libFolderPath: undefined,
-        skipLoadingLibFiles: false,
       });
       const resolver = new TsConfigResolver(
         fileSystemWrapper,
@@ -294,7 +287,6 @@ describe("TsConfigResolver", () => {
         "utf-8",
       );
       expect(resolver.getCompilerOptions()).to.deep.equal({
-        baseUrl: "/repo/src",
         paths: { "vs/*": ["./vs/*"] },
         pathsBasePath: "/repo/src",
         configFilePath: "/repo/src/tsconfig.json",
@@ -307,8 +299,6 @@ describe("TsConfigResolver", () => {
       fs.writeFileSync("/repo/src/tsconfig.json", `{ "extends": "../tsconfig.base.json" }`);
       const fileSystemWrapper = new TransactionalFileSystem({
         fileSystem: fs,
-        libFolderPath: undefined,
-        skipLoadingLibFiles: false,
       });
       const resolver = new TsConfigResolver(
         fileSystemWrapper,
@@ -347,8 +337,6 @@ describe("TsConfigResolver", () => {
     function getProjectReferences(fileSystem: FileSystemHost, tsConfigPath = "/tsconfig.json") {
       const fileSystemWrapper = new TransactionalFileSystem({
         fileSystem,
-        libFolderPath: undefined,
-        skipLoadingLibFiles: false,
       });
       const resolver = new TsConfigResolver(
         fileSystemWrapper,
@@ -385,13 +373,11 @@ describe("TsConfigResolver", () => {
         {
           path: "/packages/lib",
           originalPath: "../lib",
-          prepend: undefined,
-          circular: undefined,
+          circular: false,
         },
         {
           path: "/packages/shared/tsconfig.shared.json",
           originalPath: "../shared/tsconfig.shared.json",
-          prepend: undefined,
           circular: true,
         },
       ]);

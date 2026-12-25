@@ -861,7 +861,7 @@ function findNamedMemberByKind<TNode extends Node>(
       const member = members[i];
       if (member.kind !== kind)
         continue;
-      const nameNode = member.name;
+      const nameNode = (member as { name?: ts.PropertyName }).name;
       if (nameNode != null) {
         const name = ts.isIdentifier(nameNode) || ts.isPrivateIdentifier(nameNode)
           ? nameNode.text

@@ -1,6 +1,10 @@
 import { errors, ts } from "@ts-morph/common";
 declare const DisposableBase: new () => (SymbolConstructor extends { readonly dispose: infer S extends symbol } ? { [K in S]: () => void } : {});
 
+/** A compiled `WebAssembly.Module`, ready to instantiate. */
+export interface CompiledWasmModule {
+}
+
 /** Holds the compiler options. */
 export declare class CompilerOptionsContainer extends SettingsContainer<ts.CompilerOptions> {
   constructor(defaultSettings?: ts.CompilerOptions);
@@ -72,6 +76,38 @@ export interface FileSystemHost {
   globSync(patterns: ReadonlyArray<string>): string[];
 }
 
+export type ImportPhaseModifierSyntaxKind = ts.ImportPhaseModifierSyntaxKind;
+/**
+ * Compiles the TypeScript compiler so that everything after it can be
+ * synchronous.
+ *
+ * Required in a browser (inside a Web Worker) and when loaded over HTTP/HTTPS
+ * (such as JSR in Deno) before creating a `Project`. Calling it on local Node
+ * or Deno (`file:` URL) is optional and front-loads the synchronous read.
+ * Calling it with an explicit `wasm` replaces whatever was compiled before.
+ */
+export declare function initializeWasm(options?: InitializeWasmOptions): Promise<void>;
+
+export interface InitializeWasmOptions {
+  /**
+   * Where the compiler comes from. Defaults to `typescript.wasm` beside this
+   * bundle, fetched from the same place the bundle was served from.
+   *
+   * A `Response` is accepted so a cached copy (e.g. from `caches.match(...)`)
+   * can be compiled off the stream. A compiled `WebAssembly.Module` is accepted
+   * so one thread can compile the reactor once and `postMessage` it to workers.
+   */
+  wasm?: (typeof globalThis extends {
+        Response: {
+            prototype: infer TResponse;
+        };
+    } ? TResponse | Promise<TResponse> : never) | (typeof globalThis extends {
+        URL: {
+            prototype: infer TUrl;
+        };
+    } ? TUrl : never) | Uint8Array | ArrayBuffer | CompiledWasmModule;
+}
+
 /** An implementation of a file system that exists in memory only. */
 export declare class InMemoryFileSystemHost implements FileSystemHost {
   #private;
@@ -123,21 +159,45 @@ export declare class InMemoryFileSystemHost implements FileSystemHost {
   globSync(patterns: ReadonlyArray<string>): string[];
 }
 
-/** Host for implementing custom module and/or type reference directive resolution. */
-export interface ResolutionHost {
-  resolveModuleNames?: ts.LanguageServiceHost["resolveModuleNames"];
-  getResolvedModuleWithFailedLookupLocationsFromCache?: ts.LanguageServiceHost["getResolvedModuleWithFailedLookupLocationsFromCache"];
-  resolveTypeReferenceDirectives?: ts.LanguageServiceHost["resolveTypeReferenceDirectives"];
+/**
+ * How a host answers.
+ *
+ * Returning nothing declines the question and leaves the specifier to the
+ * compiler, so a host that only handles some specifiers says nothing about the
+ * rest.
+ */
+export type ModuleResolutionAnswer = {
+      resolvedFileName: string;
+  }
+  /** Resolve to nothing, and do not let the compiler try. */
+   | {
+      resolvedFileName: null;
+  }
+  /** Resolve this specifier instead, using the compiler's own rules. */
+   | {
+      moduleName: string;
+  } | undefined;
+
+/** What a host is told about a specifier it is asked to resolve. */
+export interface ModuleResolutionRequest {
+  /** The specifier as written, e.g. `./mod.ts` or `lodash`. */
+  moduleName: string;
+  /** The file the specifier was written in. */
+  containingFile: string;
+  /** How the containing file imports, when the compiler has an opinion. */
+  resolutionMode: ts.ModuleKind | undefined;
 }
 
-/**
- * Factory used to create a resolution host.
- * @remarks The compiler options are retrieved via a function in order to get the project's current compiler options.
- */
-export type ResolutionHostFactory = (moduleResolutionHost: ts.ModuleResolutionHost, getCompilerOptions: () => ts.CompilerOptions) => ResolutionHost;
-/** Collection of reusable resolution hosts. */
+/** Resolves module specifiers in place of the compiler. */
+export interface ResolutionHost {
+  resolveModuleName?(request: ModuleResolutionRequest): ModuleResolutionAnswer;
+}
+
+/** Creates a resolution host for a project. */
+export type ResolutionHostFactory = (getCompilerOptions: () => ts.CompilerOptions) => ResolutionHost;
+/** Ready-made resolution hosts. */
 export declare const ResolutionHosts: {
-      deno: ResolutionHostFactory;
+      deno: () => ResolutionHost;
   };
 
 export interface RuntimeDirEntry {
@@ -651,6 +711,19 @@ export declare class Project extends DisposableBase {
    */
   createSourceFile(filePath: string, sourceFileText?: string | OptionalKind<SourceFileStructure> | WriterFunction, options?: SourceFileCreateOptions): SourceFile;
   /**
+   * Creates many source files at once and returns them in the order they were given.
+   *
+   * Note: The files will not be created and saved to the file system until .save() is called on them.
+   * @param sourceFiles - File paths and the text, structure, or writer function for each.
+   * @param options - Options that apply to every file in the batch.
+   * @throws - InvalidOperationError if a source file already exists at one of the provided file paths.
+   * @remarks Creating the same files one at a time produces the same files. Prefer this when
+   * generating many of them: every file's text is written before any of them is reported as added,
+   * so anything that reacts to a file being added — an unresolved import re-resolving, say — asks
+   * the compiler its question once for the whole batch rather than once for each file.
+   */
+  createSourceFiles(sourceFiles: ReadonlyArray<SourceFileCreateEntry>, options?: SourceFileCreateOptions): SourceFile[];
+  /**
    * Removes a source file from the project.
    * @param sourceFile - Source file to remove.
    * @returns True if removed.
@@ -688,21 +761,6 @@ export declare class Project extends DisposableBase {
    * @param globPatterns - Glob patterns for filtering out the source files.
    */
   getSourceFiles(globPatterns: ReadonlyArray<string>): SourceFile[];
-  /**
-   * Gets the specified ambient module symbol or returns undefined if not found.
-   * @param moduleName - The ambient module name with or without quotes.
-   */
-  getAmbientModule(moduleName: string): Symbol | undefined;
-  /**
-   * Gets the specified ambient module symbol or throws if not found.
-   * @param moduleName - The ambient module name with or without quotes.
-   */
-  getAmbientModuleOrThrow(moduleName: string, message?: string | (() => string)): Symbol;
-  /**
-   * Gets the ambient module symbols (ex. modules in the
-   * @types folder or node_modules).
-   */
-  getAmbientModules(): Symbol[];
   /** Saves all the unsaved source files to the file system and deletes all deleted files. */
   save(): Promise<void>;
   /**
@@ -791,6 +849,21 @@ export declare class Project extends DisposableBase {
   /** Gets a ts.ModuleResolutionHost for the project. */
   getModuleResolutionHost(): ts.ModuleResolutionHost;
   /**
+   * Gets the specified ambient module symbol or returns undefined if not found.
+   * @param moduleName - The ambient module name with or without quotes.
+   */
+  getAmbientModule(moduleName: string): Symbol | undefined;
+  /**
+   * Gets the specified ambient module symbol or throws if not found.
+   * @param moduleName - The ambient module name with or without quotes.
+   */
+  getAmbientModuleOrThrow(moduleName: string, message?: string | (() => string)): Symbol;
+  /**
+   * Gets the ambient module symbols (ex. modules in the
+   * @types folder or node_modules).
+   */
+  getAmbientModules(): Symbol[];
+  /**
    * Disposes the project, releasing the language service, program, cached nodes, and other compiler resources.
    * Safe to call multiple times.
    */
@@ -816,15 +889,27 @@ export interface ProjectOptions {
    */
   skipFileDependencyResolution?: boolean;
   /**
-   * Skip loading the lib files. Unlike the compiler API, ts-morph does not load these
-   * from the node_modules folder, but instead loads them from some other JS code
-   * and uses a fake path for their existence. If you want to use a custom lib files
-   * folder path, then provide one using the libFolderPath options.
+   * Leave the lib files out of the project, so that nothing is in scope that a
+   * file did not declare or import. The compiler reports the missing global types
+   * as diagnostics, which is the point of the option rather than a side effect.
    * @default false
    */
   skipLoadingLibFiles?: boolean;
-  /** The folder to use for loading lib files. */
+  /**
+   * Folder to read the lib files from, through this project's file system.
+   *
+   * Defaults to the compiler's own copies, which are embedded in the wasm module
+   * and so have no path on any file system.
+   */
   libFolderPath?: string;
+  /**
+   * Resolves module specifiers in place of the compiler.
+   *
+   * The compiler asks the host before resolving anything itself, so a project
+   * can resolve by rules the compiler does not implement. See
+   * `ResolutionHosts.deno` for the ready-made one.
+   */
+  resolutionHost?: ResolutionHostFactory;
   /** Manipulation settings */
   manipulationSettings?: Partial<ManipulationSettings>;
   /**
@@ -837,8 +922,11 @@ export interface ProjectOptions {
    * @remarks Consider using `useInMemoryFileSystem` instead.
    */
   fileSystem?: FileSystemHost;
-  /** Creates a resolution host for specifying custom module and/or type reference directive resolution. */
-  resolutionHost?: ResolutionHostFactory;
+  /**
+   * Bytes of linear memory reserved for the compiler's heap before it starts.
+   * Defaults to 512 MiB; pass `0` to skip pre-allocation.
+   */
+  initialHeapSize?: number;
 }
 
 /** Options for resolving a module specifier from a project. */
@@ -848,6 +936,14 @@ export interface ProjectResolveModuleSpecifierOptions extends ResolveModuleSpeci
    * Defaults to a virtual file in the project's tsconfig directory, or the current directory when no tsconfig is used.
    */
   containingFile?: SourceFile | string;
+}
+
+/** One of the source files to create in a call to `createSourceFiles`. */
+export interface SourceFileCreateEntry {
+  /** File path of the source file. */
+  filePath: string;
+  /** Text, structure, or writer function for the source file text. Defaults to an empty file. */
+  text?: string | OptionalKind<SourceFileStructure> | WriterFunction;
 }
 
 /** Options for creating a source file. */
@@ -884,8 +980,9 @@ export interface CreateWrappedNodeOptions {
  * Prints the provided node using the compiler's printer.
  * @param node - Compiler node.
  * @param options - Options.
- * @remarks If the node was not constructed with the compiler API factory methods and the node
- * does not have parents set, then use the other overload that accepts a source file.
+ * @remarks A node that was parsed is printed against the file it came from, so it
+ * keeps its comments and original token text. A node built with the compiler API
+ * factory methods has no such file and is printed on its own.
  */
 export declare function printNode(node: ts.Node, options?: PrintNodeOptions): string;
 /**
@@ -896,36 +993,41 @@ export declare function printNode(node: ts.Node, options?: PrintNodeOptions): st
  */
 export declare function printNode(node: ts.Node, sourceFile: ts.SourceFile, options?: PrintNodeOptions): string;
 
-/** Options for printing a node. */
+/**
+ * Options for printing a node.
+ *
+ * There is no `emitHint`: the compiler's printer dispatches on the node's kind
+ * and has no hint parameter to pass one to.
+ */
 export interface PrintNodeOptions {
   /** Whether to remove comments or not. */
   removeComments?: boolean;
   /**
    * New line kind.
    *
-   * Defaults to line feed.
+   * Defaults to the manipulation settings' new line kind for `Node#print()`, and
+   * to line feed for the standalone `printNode`.
    */
   newLineKind?: NewLineKind;
   /**
-   * From the compiler api: "A value indicating the purpose of a node. This is primarily used to
-   * distinguish between an `Identifier` used in an expression position, versus an
-   * `Identifier` used as an `IdentifierName` as part of a declaration. For most nodes you
-   * should just pass `Unspecified`."
-   *
-   * Defaults to `Unspecified`.
-   */
-  emitHint?: EmitHint;
-  /**
    * The script kind.
    *
-   * @remarks This is only useful when passing in a compiler node that was constructed
-   * with the compiler API factory methods.
+   * @remarks This names the file the node's source text is read back under. tsgo
+   * prints by node kind, so it no longer decides whether, say, `<T>x` prints as a
+   * type assertion or as JSX.
+   *
+   * It has nothing to say when a source file is supplied, because that file names
+   * itself; without one it overrides the name of the file the node was parsed from.
    *
    * Defaults to TSX.
    */
   scriptKind?: ScriptKind;
-  /** Print handlers to pass to the compiler's printer. */
-  handlers?: ts.PrintHandlers;
+  /** Whether to keep the line breaks the node's source text has. */
+  preserveSourceNewlines?: boolean;
+  /** Whether to leave non-ASCII characters unescaped. */
+  neverAsciiEscape?: boolean;
+  /** Whether to close a literal that the source leaves unterminated. */
+  terminateUnterminatedLiterals?: boolean;
 }
 
 export type SourceFileReferencingNodes = ImportDeclaration | ExportDeclaration | ImportEqualsDeclaration | CallExpression | JSDocImportTag;
@@ -1287,6 +1389,7 @@ export interface ExclamationTokenableNode {
 
 type ExclamationTokenableNodeExtensionType = Node<ts.Node & {
       exclamationToken?: ts.ExclamationToken;
+      postfixToken?: ts.QuestionToken | ts.ExclamationToken;
   }>;
 export declare function ExportableNode<T extends Constructor<ExportableNodeExtensionType>>(Base: T): Constructor<ExportableNode> & T;
 
@@ -1334,27 +1437,27 @@ export declare function ExtendsClauseableNode<T extends Constructor<ExtendsClaus
 
 export interface ExtendsClauseableNode {
   /** Gets the extends clauses. */
-  getExtends(): ExpressionWithTypeArguments[];
+  getExtends(): HeritageClauseTypeNode[];
   /**
    * Adds multiple extends clauses.
    * @param texts - Texts to add for the extends clause.
    */
-  addExtends(texts: ReadonlyArray<string | WriterFunction> | WriterFunction): ExpressionWithTypeArguments[];
+  addExtends(texts: ReadonlyArray<string | WriterFunction> | WriterFunction): HeritageClauseTypeNode[];
   /**
    * Adds an extends clause.
    * @param text - Text to add for the extends clause.
    */
-  addExtends(text: string): ExpressionWithTypeArguments;
+  addExtends(text: string): HeritageClauseTypeNode;
   /**
    * Inserts multiple extends clauses.
    * @param texts - Texts to insert for the extends clause.
    */
-  insertExtends(index: number, texts: ReadonlyArray<string | WriterFunction> | WriterFunction): ExpressionWithTypeArguments[];
+  insertExtends(index: number, texts: ReadonlyArray<string | WriterFunction> | WriterFunction): HeritageClauseTypeNode[];
   /**
    * Inserts an extends clause.
    * @param text - Text to insert for the extends clause.
    */
-  insertExtends(index: number, text: string): ExpressionWithTypeArguments;
+  insertExtends(index: number, text: string): HeritageClauseTypeNode;
   /**
    * Removes the extends at the specified index.
    * @param index - Index to remove.
@@ -1364,7 +1467,7 @@ export interface ExtendsClauseableNode {
    * Removes the specified extends.
    * @param extendsNode - Node of the extend to remove.
    */
-  removeExtends(extendsNode: ExpressionWithTypeArguments): this;
+  removeExtends(extendsNode: HeritageClauseTypeNode): this;
 }
 
 type ExtendsClauseableNodeExtensionType = Node & HeritageClauseableNode;
@@ -1411,27 +1514,27 @@ export declare function ImplementsClauseableNode<T extends Constructor<Implement
 
 export interface ImplementsClauseableNode {
   /** Gets the implements clauses. */
-  getImplements(): ExpressionWithTypeArguments[];
+  getImplements(): HeritageClauseTypeNode[];
   /**
    * Adds an implements clause.
    * @param text - Text to add for the implements clause.
    */
-  addImplements(text: string): ExpressionWithTypeArguments;
+  addImplements(text: string): HeritageClauseTypeNode;
   /**
    * Adds multiple implements clauses.
    * @param text - Texts to add for the implements clause.
    */
-  addImplements(text: ReadonlyArray<string | WriterFunction> | WriterFunction): ExpressionWithTypeArguments[];
+  addImplements(text: ReadonlyArray<string | WriterFunction> | WriterFunction): HeritageClauseTypeNode[];
   /**
    * Inserts an implements clause.
    * @param text - Text to insert for the implements clause.
    */
-  insertImplements(index: number, texts: ReadonlyArray<string | WriterFunction> | WriterFunction): ExpressionWithTypeArguments[];
+  insertImplements(index: number, texts: ReadonlyArray<string | WriterFunction> | WriterFunction): HeritageClauseTypeNode[];
   /**
    * Inserts multiple implements clauses.
    * @param text - Texts to insert for the implements clause.
    */
-  insertImplements(index: number, text: string): ExpressionWithTypeArguments;
+  insertImplements(index: number, text: string): HeritageClauseTypeNode;
   /**
    * Removes the implements at the specified index.
    * @param index - Index to remove.
@@ -1441,7 +1544,7 @@ export interface ImplementsClauseableNode {
    * Removes the specified implements.
    * @param implementsNode - Node of the implements to remove.
    */
-  removeImplements(implementsNode: ExpressionWithTypeArguments): this;
+  removeImplements(implementsNode: HeritageClauseTypeNode): this;
 }
 
 type ImplementsClauseableNodeExtensionType = Node & HeritageClauseableNode;
@@ -1507,9 +1610,7 @@ export interface JSDocableNode {
   insertJsDocs(index: number, structures: ReadonlyArray<OptionalKind<JSDocStructure> | string | WriterFunction>): JSDoc[];
 }
 
-type JSDocableNodeExtensionType = Node<ts.Node & {
-      jsDoc?: ts.NodeArray<ts.JSDoc>;
-  }>;
+type JSDocableNodeExtensionType = Node<ts.Node>;
 export declare function LiteralLikeNode<T extends Constructor<LiteralLikeNodeExtensionType>>(Base: T): Constructor<LiteralLikeNode> & T;
 
 export interface LiteralLikeNode {
@@ -1950,6 +2051,7 @@ export interface QuestionTokenableNode {
 
 type QuestionTokenableNodeExtensionType = Node<ts.Node & {
       questionToken?: ts.QuestionToken;
+      postfixToken?: ts.QuestionToken | ts.ExclamationToken;
   }>;
 export declare function ReadonlyableNode<T extends Constructor<ReadonlyableNodeExtensionType>>(Base: T): Constructor<ReadonlyableNode> & T;
 
@@ -2512,7 +2614,7 @@ type UnwrappableNodeExtensionType = Node;
 
 export declare class ArrayBindingPattern extends Node<ts.ArrayBindingPattern> {
   /** Gets the array binding pattern's elements. */
-  getElements(): ArrayBindingElement[];
+  getElements(): BindingElement[];
   /**
    * Adds an element to the array binding pattern.
    *
@@ -2522,7 +2624,7 @@ export declare class ArrayBindingPattern extends Node<ts.ArrayBindingPattern> {
    */
   addElement(structureOrText: OptionalKind<BindingElementStructure> | string | WriterFunction, options?: {
         useNewLines?: boolean;
-    }): ArrayBindingElement;
+    }): BindingElement;
   /**
    * Adds elements to the array binding pattern.
    * @param structuresOrTexts - Structures, texts, or writer function to add as elements.
@@ -2530,7 +2632,7 @@ export declare class ArrayBindingPattern extends Node<ts.ArrayBindingPattern> {
    */
   addElements(structuresOrTexts: ReadonlyArray<OptionalKind<BindingElementStructure> | string | WriterFunction> | WriterFunction, options?: {
         useNewLines?: boolean;
-    }): ArrayBindingElement[];
+    }): BindingElement[];
   /**
    * Inserts an element into the array binding pattern.
    *
@@ -2541,7 +2643,7 @@ export declare class ArrayBindingPattern extends Node<ts.ArrayBindingPattern> {
    */
   insertElement(index: number, structureOrText: OptionalKind<BindingElementStructure> | string | WriterFunction, options?: {
         useNewLines?: boolean;
-    }): ArrayBindingElement;
+    }): BindingElement;
   /**
    * Inserts elements into the array binding pattern.
    * @param index - Child index to insert at.
@@ -2550,7 +2652,7 @@ export declare class ArrayBindingPattern extends Node<ts.ArrayBindingPattern> {
    */
   insertElements(index: number, structuresOrTexts: ReadonlyArray<OptionalKind<BindingElementStructure> | string | WriterFunction> | WriterFunction, options?: {
         useNewLines?: boolean;
-    }): ArrayBindingElement[];
+    }): BindingElement[];
   /**
    * Removes an element from the array binding pattern.
    * @param index - Index to remove from.
@@ -2560,7 +2662,7 @@ export declare class ArrayBindingPattern extends Node<ts.ArrayBindingPattern> {
    * Removes an element from the array binding pattern.
    * @param element - Element to remove.
    */
-  removeElement(element: ArrayBindingElement): this;
+  removeElement(element: BindingElement): this;
   /** Gets the indentation level of the current node. */
   getIndentationLevel(): number;
   /** @inheritdoc **/
@@ -2572,6 +2674,30 @@ export declare class ArrayBindingPattern extends Node<ts.ArrayBindingPattern> {
 declare const BindingElementBase: Constructor<ChildOrderableNode> & Constructor<DotDotDotTokenableNode> & Constructor<InitializerExpressionableNode> & Constructor<BindingNamedNode> & typeof Node;
 
 export declare class BindingElement extends BindingElementBase<ts.BindingElement> {
+  #private;
+  /**
+   * Gets if this is an elision — the hole in `const [, a] = x`.
+   *
+   * The `typescript` package parsed a hole as an `OmittedExpression`; tsgo emits
+   * a zero-width binding element with no name, initializer or dot-dot-dot token,
+   * so `ArrayBindingPattern#getElements()` can return one of these and asking it
+   * for its name throws.
+   */
+  isElision(): boolean;
+  /**
+   * Gets the name node, throwing on an elision.
+   *
+   * The base implementation would fail with a `TypeError` instead. See
+   * {@link BindingElement#isElision}.
+   */
+  getNameNode(): BindingName;
+  /**
+   * Gets the name as a string, throwing on an elision.
+   *
+   * The base implementation would fail with a `TypeError` instead. See
+   * {@link BindingElement#isElision}.
+   */
+  getName(): string;
   /**
    * Gets binding element's property name node or throws if not found.
    *
@@ -3412,9 +3538,11 @@ export declare abstract class CompilerCommentNode implements ts.Node {
   parent: ts.Node;
   protected constructor();
   getSourceFile(): ts.SourceFile;
+  getModifiers(): undefined;
   getChildCount(sourceFile?: ts.SourceFile | undefined): number;
   getChildAt(index: number, sourceFile?: ts.SourceFile | undefined): ts.Node;
   getChildren(sourceFile?: ts.SourceFile | undefined): ts.Node[];
+  childrenIter<TNext = void>(): Generator<ts.Node, TNext | undefined, TNext>;
   getStart(sourceFile?: ts.SourceFile | undefined, includeJsDocComment?: boolean | undefined): number;
   getFullStart(): number;
   getEnd(): number;
@@ -3521,8 +3649,6 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isBooleanKeyword: (node: Node | undefined) => node is Expression;
   /** Gets if the node is a BreakStatement. */
   static readonly isBreakStatement: (node: Node | undefined) => node is BreakStatement;
-  /** Gets if the node is a Bundle. */
-  static readonly isBundle: (node: Node | undefined) => node is Node<ts.Bundle>;
   /** Gets if the node is a CallExpression. */
   static readonly isCallExpression: (node: Node | undefined) => node is CallExpression;
   /** Gets if the node is a CaseBlock. */
@@ -3537,8 +3663,6 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isClassExpression: (node: Node | undefined) => node is ClassExpression;
   /** Gets if the node is a ClassStaticBlockDeclaration. */
   static readonly isClassStaticBlockDeclaration: (node: Node | undefined) => node is ClassStaticBlockDeclaration;
-  /** Gets if the node is a CommaListExpression. */
-  static readonly isCommaListExpression: (node: Node | undefined) => node is CommaListExpression;
   /** Gets if the node is a ComputedPropertyName. */
   static readonly isComputedPropertyName: (node: Node | undefined) => node is ComputedPropertyName;
   /** Gets if the node is a ConditionalExpression. */
@@ -3615,18 +3739,10 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isJSDocAllType: (node: Node | undefined) => node is JSDocAllType;
   /** Gets if the node is a JSDocAugmentsTag. */
   static readonly isJSDocAugmentsTag: (node: Node | undefined) => node is JSDocAugmentsTag;
-  /** Gets if the node is a JSDocAuthorTag. */
-  static readonly isJSDocAuthorTag: (node: Node | undefined) => node is JSDocAuthorTag;
   /** Gets if the node is a JSDocCallbackTag. */
   static readonly isJSDocCallbackTag: (node: Node | undefined) => node is JSDocCallbackTag;
-  /** Gets if the node is a JSDocClassTag. */
-  static readonly isJSDocClassTag: (node: Node | undefined) => node is JSDocClassTag;
   /** Gets if the node is a JSDocDeprecatedTag. */
   static readonly isJSDocDeprecatedTag: (node: Node | undefined) => node is JSDocDeprecatedTag;
-  /** Gets if the node is a JSDocEnumTag. */
-  static readonly isJSDocEnumTag: (node: Node | undefined) => node is JSDocEnumTag;
-  /** Gets if the node is a JSDocFunctionType. */
-  static readonly isJSDocFunctionType: (node: Node | undefined) => node is JSDocFunctionType;
   /** Gets if the node is a JSDocImplementsTag. */
   static readonly isJSDocImplementsTag: (node: Node | undefined) => node is JSDocImplementsTag;
   /** Gets if the node is a JSDocImportTag. */
@@ -3637,10 +3753,6 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isJSDocLinkCode: (node: Node | undefined) => node is JSDocLinkCode;
   /** Gets if the node is a JSDocLinkPlain. */
   static readonly isJSDocLinkPlain: (node: Node | undefined) => node is JSDocLinkPlain;
-  /** Gets if the node is a JSDocMemberName. */
-  static readonly isJSDocMemberName: (node: Node | undefined) => node is JSDocMemberName;
-  /** Gets if the node is a JSDocNamepathType. */
-  static readonly isJSDocNamepathType: (node: Node | undefined) => node is JSDocNamepathType;
   /** Gets if the node is a JSDocNameReference. */
   static readonly isJSDocNameReference: (node: Node | undefined) => node is JSDocNameReference;
   /** Gets if the node is a JSDocNonNullableType. */
@@ -3689,8 +3801,6 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   static readonly isJSDocTypeLiteral: (node: Node | undefined) => node is JSDocTypeLiteral;
   /** Gets if the node is a JSDocTypeTag. */
   static readonly isJSDocTypeTag: (node: Node | undefined) => node is JSDocTypeTag;
-  /** Gets if the node is a JSDocUnknownType. */
-  static readonly isJSDocUnknownType: (node: Node | undefined) => node is JSDocUnknownType;
   /** Gets if the node is a JSDocVariadicType. */
   static readonly isJSDocVariadicType: (node: Node | undefined) => node is JSDocVariadicType;
   /** Gets if the node is a JsxAttribute. */
@@ -3894,31 +4004,23 @@ export declare class Node<NodeType extends ts.Node = ts.Node> {
   /** Gets the compiler symbol or undefined if it doesn't exist. */
   getSymbol(): Symbol | undefined;
   /**
-   * Gets the symbols in the scope of the node.
-   *
-   * Note: This will always return the local symbols. If you want the export symbol from a local symbol, then
-   * use the `#getExportSymbol()` method on the symbol.
+   * Gets the symbols within the current scope that match the provided meaning.
    * @param meaning - Meaning of symbol to filter by.
    */
   getSymbolsInScope(meaning: SymbolFlags): Symbol[];
   /**
    * Gets the specified local symbol by name or throws if it doesn't exist.
-   *
-   * WARNING: The symbol table of locals is not exposed publicly by the compiler. Use this at your own risk knowing it may break.
    * @param name - Name of the local symbol.
    */
   getLocalOrThrow(name: string, message?: string | (() => string)): Symbol;
   /**
    * Gets the specified local symbol by name or returns undefined if it doesn't exist.
-   *
-   * WARNING: The symbol table of locals is not exposed publicly by the compiler. Use this at your own risk knowing it may break.
    * @param name - Name of the local symbol.
    */
   getLocal(name: string): Symbol | undefined;
   /**
-   * Gets the symbols within the current scope.
-   *
-   * WARNING: The symbol table of locals is not exposed publicly by the compiler. Use this at your own risk knowing it may break.
+   * Gets the symbols the binder placed in this node's own local scope, in declaration order.
+   * Nodes that do not hold locals return an empty array.
    */
   getLocals(): Symbol[];
   /** Gets the type of the node. */
@@ -4872,7 +4974,7 @@ export declare enum TreeOrder {
   Post = "post"
 }
 
-export type CompilerNodeToWrappedType<T extends ts.Node> = T extends ts.ObjectDestructuringAssignment ? ObjectDestructuringAssignment : T extends ts.ArrayDestructuringAssignment ? ArrayDestructuringAssignment : T extends ts.SuperElementAccessExpression ? SuperElementAccessExpression : T extends ts.SuperPropertyAccessExpression ? SuperPropertyAccessExpression : T extends ts.AssignmentExpression<infer U> ? AssignmentExpression<ts.AssignmentExpression<U>> : T["kind"] extends keyof ImplementedKindToNodeMappings ? ImplementedKindToNodeMappings[T["kind"]] : T extends ts.SyntaxList ? SyntaxList : T extends ts.JSDocTypeExpression ? JSDocTypeExpression : T extends ts.JSDocType ? JSDocType : T extends ts.NodeWithTypeArguments ? NodeWithTypeArguments : T extends ts.TypeNode ? TypeNode : T extends ts.JSDocTag ? JSDocTag : T extends ts.LiteralExpression ? LiteralExpression : T extends ts.PrimaryExpression ? PrimaryExpression : T extends ts.MemberExpression ? MemberExpression : T extends ts.LeftHandSideExpression ? LeftHandSideExpression : T extends ts.UpdateExpression ? UpdateExpression : T extends ts.UnaryExpression ? UnaryExpression : T extends ts.Expression ? Expression : T extends ts.IterationStatement ? IterationStatement : T extends CompilerCommentStatement ? CommentStatement : T extends CompilerCommentClassElement ? CommentClassElement : T extends CompilerCommentTypeElement ? CommentTypeElement : T extends CompilerCommentObjectLiteralElement ? CommentObjectLiteralElement : T extends CompilerCommentEnumMember ? CommentEnumMember : T extends ts.TypeElement ? TypeElement : T extends ts.Statement ? Statement : T extends ts.ClassElement ? ClassElement : T extends ts.ObjectLiteralElement ? ObjectLiteralElement : Node<T>;
+export type CompilerNodeToWrappedType<T extends ts.Node> = T extends ts.ObjectDestructuringAssignment ? ObjectDestructuringAssignment : T extends ts.ArrayDestructuringAssignment ? ArrayDestructuringAssignment : T extends ts.SuperElementAccessExpression ? SuperElementAccessExpression : T extends ts.SuperPropertyAccessExpression ? SuperPropertyAccessExpression : T extends ts.AssignmentExpression<infer U> ? AssignmentExpression<ts.AssignmentExpression<U>> : T["kind"] extends keyof ImplementedKindToNodeMappings ? ImplementedKindToNodeMappings[T["kind"]] : T extends ts.SyntaxList ? SyntaxList : T extends ts.JSDocTypeExpression ? JSDocTypeExpression : T extends ts.JSDocType ? JSDocType : T extends ts.TypeNode ? TypeNode : T extends ts.NodeWithTypeArguments ? NodeWithTypeArguments : T extends ts.JSDocTag ? JSDocTag : T extends ts.LiteralExpression ? LiteralExpression : T extends ts.PrimaryExpression ? PrimaryExpression : T extends ts.MemberExpression ? MemberExpression : T extends ts.LeftHandSideExpression ? LeftHandSideExpression : T extends ts.UpdateExpression ? UpdateExpression : T extends ts.UnaryExpression ? UnaryExpression : T extends ts.Expression ? Expression : T extends ts.IterationStatement ? IterationStatement : T extends CompilerCommentStatement ? CommentStatement : T extends CompilerCommentClassElement ? CommentClassElement : T extends CompilerCommentTypeElement ? CommentTypeElement : T extends CompilerCommentObjectLiteralElement ? CommentObjectLiteralElement : T extends CompilerCommentEnumMember ? CommentEnumMember : T extends ts.TypeElement ? TypeElement : T extends ts.Statement ? Statement : T extends ts.ClassElement ? ClassElement : T extends ts.ObjectLiteralElement ? ObjectLiteralElement : Node<T>;
 declare const DecoratorBase: Constructor<LeftHandSideExpressionedNode> & typeof Node;
 
 export declare class Decorator extends DecoratorBase<ts.Decorator> {
@@ -4903,24 +5005,24 @@ export declare class Decorator extends DecoratorBase<ts.Decorator> {
    * Adds a type argument.
    * @param argumentTexts - Argument text.
    */
-  addTypeArgument(argumentText: string): TypeNode<ts.TypeNode>;
+  addTypeArgument(argumentText: string): TypeNode<ts.TypeNodeBase>;
   /**
    * Adds type arguments.
    * @param argumentTexts - Argument texts.
    */
-  addTypeArguments(argumentTexts: ReadonlyArray<string>): TypeNode<ts.TypeNode>[];
+  addTypeArguments(argumentTexts: ReadonlyArray<string>): TypeNode<ts.TypeNodeBase>[];
   /**
    * Inserts a type argument.
    * @param index - Child index to insert at.
    * @param argumentTexts - Argument text.
    */
-  insertTypeArgument(index: number, argumentText: string): TypeNode<ts.TypeNode>;
+  insertTypeArgument(index: number, argumentText: string): TypeNode<ts.TypeNodeBase>;
   /**
    * Inserts type arguments.
    * @param index - Child index to insert at.
    * @param argumentTexts - Argument texts.
    */
-  insertTypeArguments(index: number, argumentTexts: ReadonlyArray<string>): TypeNode<ts.TypeNode>[];
+  insertTypeArguments(index: number, argumentTexts: ReadonlyArray<string>): TypeNode<ts.TypeNodeBase>[];
   /**
    * Removes a type argument.
    * @param typeArg - Type argument to remove.
@@ -5068,24 +5170,24 @@ export declare class JSDoc extends JSDocBase<ts.JSDoc> {
    * Adds a JS doc tag.
    * @param structure - Tag structure to add.
    */
-  addTag(structure: OptionalKind<JSDocTagStructure>): JSDocTag<ts.JSDocTag>;
+  addTag(structure: OptionalKind<JSDocTagStructure>): JSDocTag<ts.JSDocTagBase>;
   /**
    * Adds JS doc tags.
    * @param structures - Tag structures to add.
    */
-  addTags(structures: ReadonlyArray<OptionalKind<JSDocTagStructure>>): JSDocTag<ts.JSDocTag>[];
+  addTags(structures: ReadonlyArray<OptionalKind<JSDocTagStructure>>): JSDocTag<ts.JSDocTagBase>[];
   /**
    * Inserts a JS doc tag at the specified index.
    * @param index - Index to insert at.
    * @param structure - Tag structure to insert.
    */
-  insertTag(index: number, structure: OptionalKind<JSDocTagStructure>): JSDocTag<ts.JSDocTag>;
+  insertTag(index: number, structure: OptionalKind<JSDocTagStructure>): JSDocTag<ts.JSDocTagBase>;
   /**
    * Inserts JS doc tags at the specified index.
    * @param index - Index to insert at.
    * @param structures - Tag structures to insert.
    */
-  insertTags(index: number, structures: ReadonlyArray<OptionalKind<JSDocTagStructure>>): JSDocTag<ts.JSDocTag>[];
+  insertTags(index: number, structures: ReadonlyArray<OptionalKind<JSDocTagStructure>>): JSDocTag<ts.JSDocTagBase>[];
   /** Removes this JSDoc. */
   remove(): void;
   /**
@@ -5112,19 +5214,11 @@ export declare class JSDocAllType extends JSDocType<ts.JSDocAllType> {
 /** JS doc augments tag node. */
 export declare class JSDocAugmentsTag extends JSDocTag<ts.JSDocAugmentsTag> {
   /** Gets the class expression with type arguments of the JS doc augments tag. */
-  getClass(): ExpressionWithTypeArguments;
+  getClass(): TypeReferenceNode;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocAugmentsTag>;
   /** @inheritdoc **/
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.JSDocAugmentsTag>>;
-}
-
-/** JS doc author tag node. */
-export declare class JSDocAuthorTag extends JSDocTag<ts.JSDocAuthorTag> {
-  /** @inheritdoc **/
-  getParent(): NodeParentType<ts.JSDocAuthorTag>;
-  /** @inheritdoc **/
-  getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.JSDocAuthorTag>>;
 }
 
 /** JS doc callback tag node. */
@@ -5153,14 +5247,6 @@ export declare class JSDocCallbackTag extends JSDocTag<ts.JSDocCallbackTag> {
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.JSDocCallbackTag>>;
 }
 
-/** JS doc class tag node. */
-export declare class JSDocClassTag extends JSDocTag<ts.JSDocClassTag> {
-  /** @inheritdoc **/
-  getParent(): NodeParentType<ts.JSDocClassTag>;
-  /** @inheritdoc **/
-  getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.JSDocClassTag>>;
-}
-
 /** JS doc deprecated tag node. */
 export declare class JSDocDeprecatedTag extends JSDocTag<ts.JSDocDeprecatedTag> {
   /** @inheritdoc **/
@@ -5169,30 +5255,10 @@ export declare class JSDocDeprecatedTag extends JSDocTag<ts.JSDocDeprecatedTag> 
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.JSDocDeprecatedTag>>;
 }
 
-declare const JSDocEnumTagBase: Constructor<JSDocTypeExpressionableTag> & typeof JSDocTag;
-
-/** JS doc enum tag node. */
-export declare class JSDocEnumTag extends JSDocEnumTagBase<ts.JSDocEnumTag> {
-  /** @inheritdoc **/
-  getParent(): NodeParentType<ts.JSDocEnumTag>;
-  /** @inheritdoc **/
-  getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.JSDocEnumTag>>;
-}
-
-declare const JSDocFunctionTypeBase: Constructor<SignaturedDeclaration> & typeof JSDocType;
-
-/** JS doc function type. */
-export declare class JSDocFunctionType extends JSDocFunctionTypeBase<ts.JSDocFunctionType> {
-  /** @inheritdoc **/
-  getParent(): NodeParentType<ts.JSDocFunctionType>;
-  /** @inheritdoc **/
-  getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.JSDocFunctionType>>;
-}
-
 /** JS doc implements tag node. */
 export declare class JSDocImplementsTag extends JSDocTag<ts.JSDocImplementsTag> {
   /** Gets the class expression with type arguments of the JS doc implements tag. */
-  getClass(): ExpressionWithTypeArguments;
+  getClass(): TypeReferenceNode;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocImplementsTag>;
   /** @inheritdoc **/
@@ -5257,9 +5323,9 @@ export declare class JSDocLink extends Node<ts.JSDocLink> {
   /** Gets the name of the JS doc link or throws if it doesn't exist. */
   getNameOrThrow(message?: string | (() => string)): string;
   /** Gets the name node of the JS doc link if it exists. */
-  getNameNode(): Identifier | QualifiedName | JSDocMemberName | undefined;
+  getNameNode(): Identifier | QualifiedName | undefined;
   /** Gets the name node of the JS doc link or throws if it doesn't exist. */
-  getNameNodeOrThrow(message?: string | (() => string)): Identifier | QualifiedName | JSDocMemberName;
+  getNameNodeOrThrow(message?: string | (() => string)): Identifier | QualifiedName;
   /** Gets the link text following the target name. */
   getLinkText(): string;
   /** @inheritdoc **/
@@ -5275,9 +5341,9 @@ export declare class JSDocLinkCode extends Node<ts.JSDocLinkCode> {
   /** Gets the name of the JS doc link code or throws if it doesn't exist. */
   getNameOrThrow(message?: string | (() => string)): string;
   /** Gets the name node of the JS doc link code if it exists. */
-  getNameNode(): Identifier | QualifiedName | JSDocMemberName | undefined;
+  getNameNode(): Identifier | QualifiedName | undefined;
   /** Gets the name node of the JS doc link code or throws if it doesn't exist. */
-  getNameNodeOrThrow(message?: string | (() => string)): Identifier | QualifiedName | JSDocMemberName;
+  getNameNodeOrThrow(message?: string | (() => string)): Identifier | QualifiedName;
   /** Gets the link text following the target name. */
   getLinkText(): string;
   /** @inheritdoc **/
@@ -5293,9 +5359,9 @@ export declare class JSDocLinkPlain extends Node<ts.JSDocLinkPlain> {
   /** Gets the name of the JS doc link plain or throws if it doesn't exist. */
   getNameOrThrow(message?: string | (() => string)): string;
   /** Gets the name node of the JS doc link plain if it exists. */
-  getNameNode(): Identifier | QualifiedName | JSDocMemberName | undefined;
+  getNameNode(): Identifier | QualifiedName | undefined;
   /** Gets the name node of the JS doc link plain or throws if it doesn't exist. */
-  getNameNodeOrThrow(message?: string | (() => string)): Identifier | QualifiedName | JSDocMemberName;
+  getNameNodeOrThrow(message?: string | (() => string)): Identifier | QualifiedName;
   /** Gets the link text following the target name. */
   getLinkText(): string;
   /** @inheritdoc **/
@@ -5304,32 +5370,10 @@ export declare class JSDocLinkPlain extends Node<ts.JSDocLinkPlain> {
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.JSDocLinkPlain>>;
 }
 
-/** JS doc member name node. */
-export declare class JSDocMemberName extends Node<ts.JSDocMemberName> {
-  /** Gets the left side of the JS doc member name. */
-  getLeft(): EntityName | JSDocMemberName;
-  /** Gets the right identifier of the JS doc member name. */
-  getRight(): Identifier;
-  /** @inheritdoc **/
-  getParent(): NodeParentType<ts.JSDocMemberName>;
-  /** @inheritdoc **/
-  getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.JSDocMemberName>>;
-}
-
-/** JS doc namepath type. */
-export declare class JSDocNamepathType extends JSDocType<ts.JSDocNamepathType> {
-  /** Gets the type node of the JS doc namepath node. */
-  getTypeNode(): TypeNode<ts.TypeNode>;
-  /** @inheritdoc **/
-  getParent(): NodeParentType<ts.JSDocNamepathType>;
-  /** @inheritdoc **/
-  getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.JSDocNamepathType>>;
-}
-
 /** JS doc name reference. */
 export declare class JSDocNameReference extends Node<ts.JSDocNameReference> {
   /** Gets the name of the JS doc name reference. */
-  getName(): Identifier | QualifiedName | JSDocMemberName;
+  getName(): Identifier | QualifiedName;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocNameReference>;
   /** @inheritdoc **/
@@ -5339,8 +5383,7 @@ export declare class JSDocNameReference extends Node<ts.JSDocNameReference> {
 /** JS doc non-nullable type. */
 export declare class JSDocNonNullableType extends JSDocType<ts.JSDocNonNullableType> {
   /** Gets the type node of the JS doc non-nullable type node. */
-  getTypeNode(): TypeNode<ts.TypeNode>;
-  isPostfix(): boolean;
+  getTypeNode(): TypeNode<ts.TypeNodeBase>;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocNonNullableType>;
   /** @inheritdoc **/
@@ -5350,8 +5393,7 @@ export declare class JSDocNonNullableType extends JSDocType<ts.JSDocNonNullableT
 /** JS doc nullable type. */
 export declare class JSDocNullableType extends JSDocType<ts.JSDocNullableType> {
   /** Gets the type node of the JS doc nullable type node. */
-  getTypeNode(): TypeNode<ts.TypeNode>;
-  isPostfix(): boolean;
+  getTypeNode(): TypeNode<ts.TypeNodeBase>;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocNullableType>;
   /** @inheritdoc **/
@@ -5361,7 +5403,7 @@ export declare class JSDocNullableType extends JSDocType<ts.JSDocNullableType> {
 /** JS doc optional type. */
 export declare class JSDocOptionalType extends JSDocType<ts.JSDocOptionalType> {
   /** Gets the type node of the JS doc optional type node. */
-  getTypeNode(): TypeNode<ts.TypeNode>;
+  getTypeNode(): TypeNode<ts.TypeNodeBase>;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocOptionalType>;
   /** @inheritdoc **/
@@ -5486,7 +5528,7 @@ export declare class JSDocSignature extends JSDocType<ts.JSDocSignature> {
   /** Gets the type parameters of the JS doc signature. */
   getTypeParameters(): JSDocTemplateTag[];
   /** Gets the parameters of the JS doc signature. */
-  getParameters(): JSDocParameterTag[];
+  getParameters(): (JSDocParameterTag | JSDocThisTag)[];
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocSignature>;
   /** @inheritdoc **/
@@ -5617,7 +5659,7 @@ export declare class JSDocTypedefTag extends JSDocTag<ts.JSDocTypedefTag> {
 /** JS doc type expression node. */
 export declare class JSDocTypeExpression extends TypeNode<ts.JSDocTypeExpression> {
   /** Gets the type node of the JS doc type expression. */
-  getTypeNode(): TypeNode<ts.TypeNode>;
+  getTypeNode(): TypeNode<ts.TypeNodeBase>;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocTypeExpression>;
   /** @inheritdoc **/
@@ -5678,18 +5720,10 @@ export declare class JSDocUnknownTag extends JSDocTag<ts.JSDocUnknownTag> {
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.JSDocUnknownTag>>;
 }
 
-/** JS doc unknown type. */
-export declare class JSDocUnknownType extends JSDocType<ts.JSDocUnknownType> {
-  /** @inheritdoc **/
-  getParent(): NodeParentType<ts.JSDocUnknownType>;
-  /** @inheritdoc **/
-  getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.JSDocUnknownType>>;
-}
-
 /** JS doc variadic type. */
 export declare class JSDocVariadicType extends JSDocType<ts.JSDocVariadicType> {
   /** Gets the type node of the JS doc variadic type node. */
-  getTypeNode(): TypeNode<ts.TypeNode>;
+  getTypeNode(): TypeNode<ts.TypeNodeBase>;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.JSDocVariadicType>;
   /** @inheritdoc **/
@@ -5842,7 +5876,7 @@ export declare class ArrayLiteralExpression extends PrimaryExpression<ts.ArrayLi
    */
   addElement(textOrWriterFunction: string | WriterFunction, options?: {
         useNewLines?: boolean;
-    }): Expression<ts.Expression>;
+    }): Expression<ts.ExpressionBase>;
   /**
    * Adds elements to the array.
    * @param textsOrWriterFunction - Texts to add as elements.
@@ -5850,7 +5884,7 @@ export declare class ArrayLiteralExpression extends PrimaryExpression<ts.ArrayLi
    */
   addElements(textsOrWriterFunction: ReadonlyArray<string | WriterFunction> | WriterFunction, options?: {
         useNewLines?: boolean;
-    }): Expression<ts.Expression>[];
+    }): Expression<ts.ExpressionBase>[];
   /**
    * Insert an element into the array.
    * @param index - Child index to insert at.
@@ -5859,7 +5893,7 @@ export declare class ArrayLiteralExpression extends PrimaryExpression<ts.ArrayLi
    */
   insertElement(index: number, textOrWriterFunction: string | WriterFunction, options?: {
         useNewLines?: boolean;
-    }): Expression<ts.Expression>;
+    }): Expression<ts.ExpressionBase>;
   /**
    * Insert elements into the array.
    * @param index - Child index to insert at.
@@ -5868,7 +5902,7 @@ export declare class ArrayLiteralExpression extends PrimaryExpression<ts.ArrayLi
    */
   insertElements(index: number, textsOrWriterFunction: ReadonlyArray<string | WriterFunction> | WriterFunction, options?: {
         useNewLines?: boolean;
-    }): Expression<ts.Expression>[];
+    }): Expression<ts.ExpressionBase>[];
   /**
    * Removes an element from the array.
    * @param index - Index to remove from.
@@ -5933,17 +5967,6 @@ export declare class CallExpression<T extends ts.CallExpression = ts.CallExpress
   getReturnType(): Type;
 }
 
-declare const CommaListExpressionBase: typeof Expression;
-
-export declare class CommaListExpression extends CommaListExpressionBase<ts.CommaListExpression> {
-  /** Gets the elements. */
-  getElements(): Expression[];
-  /** @inheritdoc **/
-  getParent(): NodeParentType<ts.CommaListExpression>;
-  /** @inheritdoc **/
-  getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.CommaListExpression>>;
-}
-
 declare const ConditionalExpressionBase: typeof Expression;
 
 export declare class ConditionalExpression extends ConditionalExpressionBase<ts.ConditionalExpression> {
@@ -5978,7 +6001,7 @@ export declare class ElementAccessExpression<T extends ts.ElementAccessExpressio
   /** Gets this element access expression's argument expression or undefined if none exists. */
   getArgumentExpression(): Expression | undefined;
   /** Gets this element access expression's argument expression or throws if none exists. */
-  getArgumentExpressionOrThrow(message?: string | (() => string)): Expression<ts.Expression>;
+  getArgumentExpressionOrThrow(message?: string | (() => string)): Expression<ts.ExpressionBase>;
 }
 
 export declare class Expression<T extends ts.Expression = ts.Expression> extends Node<T> {
@@ -6447,7 +6470,7 @@ export declare class ShorthandPropertyAssignment extends ShorthandPropertyAssign
   /** Gets if the shorthand property assignment has an object assignment initializer. */
   hasObjectAssignmentInitializer(): boolean;
   /** Gets the object assignment initializer or throws if it doesn't exist. */
-  getObjectAssignmentInitializerOrThrow(message?: string | (() => string)): Expression<ts.Expression>;
+  getObjectAssignmentInitializerOrThrow(message?: string | (() => string)): Expression<ts.ExpressionBase>;
   /** Gets the object assignment initializer if it exists. */
   getObjectAssignmentInitializer(): Expression | undefined;
   /** Gets the equals token or throws if it doesn't exist. */
@@ -6536,7 +6559,7 @@ declare const PostfixUnaryExpressionBase: typeof UnaryExpression;
 
 export declare class PostfixUnaryExpression extends PostfixUnaryExpressionBase<ts.PostfixUnaryExpression> {
   /** Gets the operator token of the postfix unary expression. */
-  getOperatorToken(): ts.PostfixUnaryOperator;
+  getOperatorToken(): SyntaxKind.PlusPlusToken | SyntaxKind.MinusMinusToken;
   /** Gets the operand of the postfix unary expression. */
   getOperand(): LeftHandSideExpression;
   /** @inheritdoc **/
@@ -6549,7 +6572,7 @@ declare const PrefixUnaryExpressionBase: typeof UnaryExpression;
 
 export declare class PrefixUnaryExpression extends PrefixUnaryExpressionBase<ts.PrefixUnaryExpression> {
   /** Gets the operator token of the prefix unary expression. */
-  getOperatorToken(): ts.PrefixUnaryOperator;
+  getOperatorToken(): SyntaxKind.PlusToken | SyntaxKind.MinusToken | SyntaxKind.PlusPlusToken | SyntaxKind.MinusMinusToken | SyntaxKind.ExclamationToken | SyntaxKind.TildeToken;
   /** Gets the operand of the prefix unary expression. */
   getOperand(): UnaryExpression;
   /** @inheritdoc **/
@@ -6798,9 +6821,15 @@ export declare class ParameterDeclaration extends ParameterDeclarationBase<ts.Pa
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.ParameterDeclaration>>;
 }
 
+/**
+ * A node in a heritage clause. A class's `extends` names an expression; `implements`
+ * and an interface's `extends` name types, which the compiler parses as type references.
+ */
+export type HeritageClauseTypeNode = ExpressionWithTypeArguments | TypeReferenceNode;
+
 export declare class HeritageClause extends Node<ts.HeritageClause> {
   /** Gets all the type nodes for the heritage clause. */
-  getTypeNodes(): ExpressionWithTypeArguments[];
+  getTypeNodes(): HeritageClauseTypeNode[];
   /** Gets the heritage clause token. */
   getToken(): SyntaxKind.ExtendsKeyword | SyntaxKind.ImplementsKeyword;
   /**
@@ -6812,7 +6841,7 @@ export declare class HeritageClause extends Node<ts.HeritageClause> {
    * Removes the expression from the heritage clause.
    * @param expressionNode - Expression to remove.
    */
-  removeExpression(expressionNode: ExpressionWithTypeArguments): this;
+  removeExpression(expressionNode: HeritageClauseTypeNode): this;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.HeritageClause>;
   /** @inheritdoc **/
@@ -6929,9 +6958,9 @@ export declare class MethodSignature extends MethodSignatureBase<ts.MethodSignat
   /** Gets the structure equivalent to this node. */
   getStructure(): MethodSignatureStructure;
   /** @inheritdoc **/
-  getParent(): NodeParentType<ts.MethodSignature>;
+  getParent(): NodeParentType<ts.MethodSignatureDeclaration>;
   /** @inheritdoc **/
-  getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.MethodSignature>>;
+  getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.MethodSignatureDeclaration>>;
 }
 
 declare const PropertySignatureBase: Constructor<ChildOrderableNode> & Constructor<JSDocableNode> & Constructor<ReadonlyableNode> & Constructor<QuestionTokenableNode> & Constructor<InitializerExpressionableNode> & Constructor<TypedNode> & Constructor<PropertyNamedNode> & Constructor<ModifierableNode> & typeof TypeElement;
@@ -6945,9 +6974,9 @@ export declare class PropertySignature extends PropertySignatureBase<ts.Property
   /** Gets the structure equivalent to this node. */
   getStructure(): PropertySignatureStructure;
   /** @inheritdoc **/
-  getParent(): NodeParentType<ts.PropertySignature>;
+  getParent(): NodeParentType<ts.PropertySignatureDeclaration>;
   /** @inheritdoc **/
-  getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.PropertySignature>>;
+  getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.PropertySignatureDeclaration>>;
 }
 
 export declare class TypeElement<TNode extends ts.TypeElement = ts.TypeElement> extends Node<TNode> {
@@ -7463,7 +7492,6 @@ export interface ImplementedKindToNodeMappings {
   [SyntaxKind.ConstructorType]: ConstructorTypeNode;
   [SyntaxKind.ConstructSignature]: ConstructSignatureDeclaration;
   [SyntaxKind.ContinueStatement]: ContinueStatement;
-  [SyntaxKind.CommaListExpression]: CommaListExpression;
   [SyntaxKind.ComputedPropertyName]: ComputedPropertyName;
   [SyntaxKind.ConditionalExpression]: ConditionalExpression;
   [SyntaxKind.DebuggerStatement]: DebuggerStatement;
@@ -7506,19 +7534,13 @@ export interface ImplementedKindToNodeMappings {
   [SyntaxKind.IntersectionType]: IntersectionTypeNode;
   [SyntaxKind.JSDocAllType]: JSDocAllType;
   [SyntaxKind.JSDocAugmentsTag]: JSDocAugmentsTag;
-  [SyntaxKind.JSDocAuthorTag]: JSDocAuthorTag;
   [SyntaxKind.JSDocCallbackTag]: JSDocCallbackTag;
-  [SyntaxKind.JSDocClassTag]: JSDocClassTag;
   [SyntaxKind.JSDocDeprecatedTag]: JSDocDeprecatedTag;
-  [SyntaxKind.JSDocEnumTag]: JSDocEnumTag;
-  [SyntaxKind.JSDocFunctionType]: JSDocFunctionType;
   [SyntaxKind.JSDocImplementsTag]: JSDocImplementsTag;
   [SyntaxKind.JSDocImportTag]: JSDocImportTag;
   [SyntaxKind.JSDocLink]: JSDocLink;
   [SyntaxKind.JSDocLinkCode]: JSDocLinkCode;
   [SyntaxKind.JSDocLinkPlain]: JSDocLinkPlain;
-  [SyntaxKind.JSDocMemberName]: JSDocMemberName;
-  [SyntaxKind.JSDocNamepathType]: JSDocNamepathType;
   [SyntaxKind.JSDocNameReference]: JSDocNameReference;
   [SyntaxKind.JSDocNonNullableType]: JSDocNonNullableType;
   [SyntaxKind.JSDocNullableType]: JSDocNullableType;
@@ -7536,7 +7558,7 @@ export interface ImplementedKindToNodeMappings {
   [SyntaxKind.JSDocSatisfiesTag]: JSDocSatisfiesTag;
   [SyntaxKind.JSDocSeeTag]: JSDocSeeTag;
   [SyntaxKind.JSDocSignature]: JSDocSignature;
-  [SyntaxKind.JSDocTag]: JSDocUnknownTag;
+  [SyntaxKind.JSDocUnknownTag]: JSDocUnknownTag;
   [SyntaxKind.JSDocTemplateTag]: JSDocTemplateTag;
   [SyntaxKind.JSDocText]: JSDocText;
   [SyntaxKind.JSDocThisTag]: JSDocThisTag;
@@ -7544,7 +7566,6 @@ export interface ImplementedKindToNodeMappings {
   [SyntaxKind.JSDocTypeLiteral]: JSDocTypeLiteral;
   [SyntaxKind.JSDocTypeTag]: JSDocTypeTag;
   [SyntaxKind.JSDocTypedefTag]: JSDocTypedefTag;
-  [SyntaxKind.JSDocUnknownType]: JSDocUnknownType;
   [SyntaxKind.JSDocVariadicType]: JSDocVariadicType;
   [SyntaxKind.JsxAttribute]: JsxAttribute;
   [SyntaxKind.JsxClosingElement]: JsxClosingElement;
@@ -7639,7 +7660,6 @@ export interface ImplementedKindToNodeMappings {
   [SyntaxKind.NeverKeyword]: Node<ts.Token<SyntaxKind.NeverKeyword>>;
   [SyntaxKind.UnknownKeyword]: Node<ts.Token<SyntaxKind.UnknownKeyword>>;
   [SyntaxKind.VoidKeyword]: Node<ts.Token<SyntaxKind.VoidKeyword>>;
-  [SyntaxKind.Bundle]: Node<ts.Bundle>;
   [SyntaxKind.JsxAttributes]: Node<ts.JsxAttributes>;
   [SyntaxKind.MissingDeclaration]: Node<ts.MissingDeclaration>;
   [SyntaxKind.AnyKeyword]: Expression;
@@ -7675,7 +7695,6 @@ export interface KindToExpressionMappings {
   [SyntaxKind.BinaryExpression]: BinaryExpression;
   [SyntaxKind.CallExpression]: CallExpression;
   [SyntaxKind.ClassExpression]: ClassExpression;
-  [SyntaxKind.CommaListExpression]: CommaListExpression;
   [SyntaxKind.ConditionalExpression]: ConditionalExpression;
   [SyntaxKind.DeleteExpression]: DeleteExpression;
   [SyntaxKind.ElementAccessExpression]: ElementAccessExpression;
@@ -8853,7 +8872,15 @@ export declare class SourceFile extends SourceFileBase<ts.SourceFile> {
   getLiteralsReferencingOtherSourceFiles(): StringLiteral[];
   /** Gets all the descendant string literals that reference a module. */
   getImportStringLiterals(): StringLiteral[];
-  /** Gets the script target of the source file. */
+  /**
+   * Gets the language version the source file is parsed and emitted as.
+   *
+   * @remarks tsgo does not record a language version on the source file, so this
+   * resolves the project's configured `target` instead, defaulting to
+   * `ScriptTarget.Latest` the way ts-morph's parser always has. That was always the
+   * value the previous per-file property held, but it now follows later changes to
+   * the compiler options rather than being fixed when the file was parsed.
+   */
   getLanguageVersion(): ScriptTarget;
   /** Gets the language variant of the source file. */
   getLanguageVariant(): LanguageVariant;
@@ -8874,7 +8901,12 @@ export declare class SourceFile extends SourceFileBase<ts.SourceFile> {
   isFromDefaultLibrary(): boolean;
   /** Gets if the source file is a descendant of a node_modules directory. */
   isInNodeModules(): boolean;
-  /** Gets if this source file has been saved or if the latest changes have been saved. */
+  /**
+   * Gets if this source file has been saved or if the latest changes have been saved.
+   *
+   * A lib file the compiler carries always reports `false`: `save()` cannot write
+   * it, so its changes are never persisted anywhere.
+   */
   isSaved(): boolean;
   /**
    * Gets the pre-emit diagnostics of the specified source file.
@@ -9017,28 +9049,19 @@ export declare class SourceFile extends SourceFileBase<ts.SourceFile> {
    * Organizes the imports in the file.
    *
    * WARNING! This will forget all the nodes in the file! It's best to do this after you're all done with the file.
-   * @param formatSettings - Format code settings.
-   * @param userPreferences - User preferences for refactoring.
-   */
-  organizeImports(formatSettings?: FormatCodeSettings, userPreferences?: UserPreferences): this;
-  /**
-   * Removes all unused declarations like interfaces, classes, enums, functions, variables, parameters,
-   * methods, properties, imports, etc. from this file.
    *
-   * Tip: For optimal results, sometimes this method needs to be called more than once. There could be nodes
-   * that are only referenced in unused declarations and in this case, another call will also remove them.
-   *
-   * WARNING! This will forget all the nodes in the file! It's best to do this after you're all done with the file.
-   * @param formatSettings - Format code settings.
-   * @param userPreferences - User preferences for refactoring.
+   * Takes no format settings or user preferences: the compiler's
+   * organize-imports accepts neither.
    */
-  fixUnusedIdentifiers(formatSettings?: FormatCodeSettings, userPreferences?: UserPreferences): this;
+  organizeImports(): this;
   /**
    * Code fix to add import declarations for identifiers that are referenced, but not imported in the source file.
    * @param formatSettings - Format code settings.
-   * @param userPreferences - User preferences for refactoring.
+   *
+   * There is no user preferences parameter — the compiler's code fixes do not
+   * take one.
    */
-  fixMissingImports(formatSettings?: FormatCodeSettings, userPreferences?: UserPreferences): this;
+  fixMissingImports(formatSettings?: FormatCodeSettings): this;
   /**
    * Applies the text changes to the source file.
    *
@@ -9377,15 +9400,15 @@ export declare class ForStatement extends ForStatementBase<ts.ForStatement> {
   /** Gets this for statement's initializer or undefined if none exists. */
   getInitializer(): VariableDeclarationList | Expression | undefined;
   /** Gets this for statement's initializer or throws if none exists. */
-  getInitializerOrThrow(message?: string | (() => string)): Expression<ts.Expression> | VariableDeclarationList;
+  getInitializerOrThrow(message?: string | (() => string)): Expression<ts.ExpressionBase> | VariableDeclarationList;
   /** Gets this for statement's condition or undefined if none exists. */
   getCondition(): Expression | undefined;
   /** Gets this for statement's condition or throws if none exists. */
-  getConditionOrThrow(message?: string | (() => string)): Expression<ts.Expression>;
+  getConditionOrThrow(message?: string | (() => string)): Expression<ts.ExpressionBase>;
   /** Gets this for statement's incrementor. */
   getIncrementor(): Expression | undefined;
   /** Gets this for statement's incrementor or throws if none exists. */
-  getIncrementorOrThrow(message?: string | (() => string)): Expression<ts.Expression>;
+  getIncrementorOrThrow(message?: string | (() => string)): Expression<ts.ExpressionBase>;
   /** @inheritdoc **/
   getParent(): NodeParentType<ts.ForStatement>;
   /** @inheritdoc **/
@@ -10091,7 +10114,7 @@ export declare class ConditionalTypeNode extends TypeNode<ts.ConditionalTypeNode
    *
    * Ex. In `CheckType extends ExtendsType ? TrueType : FalseType` returns `CheckType`.
    */
-  getCheckType(): TypeNode<ts.TypeNode>;
+  getCheckType(): TypeNode<ts.TypeNodeBase>;
   /**
    * Sets the conditional type node's check type.
    * @param textOrWriterFunction - Text or writer function to set the check type with.
@@ -10102,7 +10125,7 @@ export declare class ConditionalTypeNode extends TypeNode<ts.ConditionalTypeNode
    *
    * Ex. In `CheckType extends ExtendsType ? TrueType : FalseType` returns `ExtendsType`.
    */
-  getExtendsType(): TypeNode<ts.TypeNode>;
+  getExtendsType(): TypeNode<ts.TypeNodeBase>;
   /**
    * Sets the conditional type node's extends type.
    * @param textOrWriterFunction - Text or writer function to set the extends type with.
@@ -10113,7 +10136,7 @@ export declare class ConditionalTypeNode extends TypeNode<ts.ConditionalTypeNode
    *
    * Ex. In `CheckType extends ExtendsType ? TrueType : FalseType` returns `TrueType`.
    */
-  getTrueType(): TypeNode<ts.TypeNode>;
+  getTrueType(): TypeNode<ts.TypeNodeBase>;
   /**
    * Sets the conditional type node's true type.
    * @param textOrWriterFunction - Text or writer function to set the true type with.
@@ -10124,7 +10147,7 @@ export declare class ConditionalTypeNode extends TypeNode<ts.ConditionalTypeNode
    *
    * Ex. In `CheckType extends ExtendsType ? TrueType : FalseType` returns `FalseType`.
    */
-  getFalseType(): TypeNode<ts.TypeNode>;
+  getFalseType(): TypeNode<ts.TypeNodeBase>;
   /**
    * Sets the conditional type node's false type.
    * @param textOrWriterFunction - Text or writer function to set the false type with.
@@ -10339,9 +10362,9 @@ export declare class MappedTypeNode extends TypeNode<ts.MappedTypeNode> {
   /** Removes the mapped type's readonly modifier (`readonly`, `+readonly`, or `-readonly`). */
   removeReadonlyToken(): this;
   /** Gets the mapped type's question token. */
-  getQuestionToken(): Node<ts.PlusToken> | Node<ts.MinusToken> | Node<ts.QuestionToken> | undefined;
+  getQuestionToken(): Node<ts.QuestionToken> | Node<ts.PlusToken> | Node<ts.MinusToken> | undefined;
   /** Gets the mapped type's question token or throws if not exist. */
-  getQuestionTokenOrThrow(message?: string | (() => string)): Node<ts.PlusToken> | Node<ts.MinusToken> | Node<ts.QuestionToken>;
+  getQuestionTokenOrThrow(message?: string | (() => string)): Node<ts.QuestionToken> | Node<ts.PlusToken> | Node<ts.MinusToken>;
   /**
    * Sets the mapped type's question modifier (`?`, `+?`, `-?`, or removes it when `false`).
    * @param value - `true` for `?`, `"+"` for `+?`, `"-"` for `-?`, or `false` to remove.
@@ -10377,7 +10400,7 @@ declare const NamedTupleMemberBase: Constructor<TypedNode> & Constructor<Questio
  */
 export declare class NamedTupleMember extends NamedTupleMemberBase<ts.NamedTupleMember> {
   /** Gets the named tuple type's type. */
-  getTypeNode(): TypeNode<ts.TypeNode>;
+  getTypeNode(): TypeNode<ts.TypeNodeBase>;
   /** Throws. This is not supported for NamedTupleMember. */
   removeType(): never;
   /** @inheritdoc **/
@@ -10388,7 +10411,7 @@ export declare class NamedTupleMember extends NamedTupleMemberBase<ts.NamedTuple
 
 export declare class OptionalTypeNode extends TypeNode<ts.OptionalTypeNode> {
   /** Gets the optional type node's inner type. */
-  getTypeNode(): TypeNode<ts.TypeNode>;
+  getTypeNode(): TypeNode<ts.TypeNodeBase>;
   /**
    * Sets the optional type node's inner type.
    * @param textOrWriterFunction - Text or writer function to set the type with.
@@ -10416,7 +10439,7 @@ export declare class ParenthesizedTypeNode extends TypeNode<ts.ParenthesizedType
 
 export declare class RestTypeNode extends TypeNode<ts.RestTypeNode> {
   /** Gets the rest type node's inner type. */
-  getTypeNode(): TypeNode<ts.TypeNode>;
+  getTypeNode(): TypeNode<ts.TypeNodeBase>;
   /**
    * Sets the rest type node's inner type.
    * @param textOrWriterFunction - Text or writer function to set the type with.
@@ -10472,7 +10495,7 @@ export declare class ThisTypeNode extends TypeNode<ts.ThisTypeNode> {
 
 export declare class TupleTypeNode extends TypeNode<ts.TupleTypeNode> {
   /** Gets the tuple element type nodes. */
-  getElements(): (TypeNode<ts.TypeNode> | NamedTupleMember)[];
+  getElements(): (TypeNode<ts.TypeNodeBase> | NamedTupleMember)[];
   /**
    * Adds an element to the tuple type.
    * @param textOrWriterFunction - Text or writer function to add as an element.
@@ -10480,7 +10503,7 @@ export declare class TupleTypeNode extends TypeNode<ts.TupleTypeNode> {
    */
   addElement(textOrWriterFunction: string | WriterFunction, options?: {
         useNewLines?: boolean;
-    }): TypeNode<ts.TypeNode> | NamedTupleMember;
+    }): TypeNode<ts.TypeNodeBase> | NamedTupleMember;
   /**
    * Adds elements to the tuple type.
    * @param textsOrWriterFunction - Texts or writer function to add as elements.
@@ -10488,7 +10511,7 @@ export declare class TupleTypeNode extends TypeNode<ts.TupleTypeNode> {
    */
   addElements(textsOrWriterFunction: ReadonlyArray<string | WriterFunction> | WriterFunction, options?: {
         useNewLines?: boolean;
-    }): (TypeNode<ts.TypeNode> | NamedTupleMember)[];
+    }): (TypeNode<ts.TypeNodeBase> | NamedTupleMember)[];
   /**
    * Inserts an element into the tuple type.
    * @param index - Child index to insert at.
@@ -10497,7 +10520,7 @@ export declare class TupleTypeNode extends TypeNode<ts.TupleTypeNode> {
    */
   insertElement(index: number, textOrWriterFunction: string | WriterFunction, options?: {
         useNewLines?: boolean;
-    }): TypeNode<ts.TypeNode> | NamedTupleMember;
+    }): TypeNode<ts.TypeNodeBase> | NamedTupleMember;
   /**
    * Inserts elements into the tuple type.
    * @param index - Child index to insert at.
@@ -10506,7 +10529,7 @@ export declare class TupleTypeNode extends TypeNode<ts.TupleTypeNode> {
    */
   insertElements(index: number, textsOrWriterFunction: ReadonlyArray<string | WriterFunction> | WriterFunction, options?: {
         useNewLines?: boolean;
-    }): (TypeNode<ts.TypeNode> | NamedTupleMember)[];
+    }): (TypeNode<ts.TypeNodeBase> | NamedTupleMember)[];
   /**
    * Removes an element from the tuple type.
    * @param index - Index of the element to remove.
@@ -10599,7 +10622,7 @@ export declare class TypeParameterDeclaration extends TypeParameterDeclarationBa
   /** Gets the constraint of the type parameter. */
   getConstraint(): TypeNode | undefined;
   /** Gets the constraint of the type parameter or throws if it doesn't exist. */
-  getConstraintOrThrow(message?: string | (() => string)): TypeNode<ts.TypeNode>;
+  getConstraintOrThrow(message?: string | (() => string)): TypeNode<ts.TypeNodeBase>;
   /**
    * Sets the type parameter constraint.
    * @param text - Text to set as the constraint.
@@ -10610,7 +10633,7 @@ export declare class TypeParameterDeclaration extends TypeParameterDeclarationBa
   /** Gets the default node of the type parameter. */
   getDefault(): TypeNode | undefined;
   /** Gets the default node of the type parameter or throws if it doesn't exist. */
-  getDefaultOrThrow(message?: string | (() => string)): TypeNode<ts.TypeNode>;
+  getDefaultOrThrow(message?: string | (() => string)): TypeNode<ts.TypeNodeBase>;
   /**
    * Sets the type parameter default type node.
    * @param text - Text to set as the default type node.
@@ -10694,7 +10717,9 @@ export declare class TypeQueryNode extends NodeWithTypeArguments<ts.TypeQueryNod
   getParentOrThrow(message?: string | (() => string)): NonNullable<NodeParentType<ts.TypeQueryNode>>;
 }
 
-export declare class TypeReferenceNode extends NodeWithTypeArguments<ts.TypeReferenceNode> {
+declare const TypeReferenceNodeBase: Constructor<ChildOrderableNode> & typeof NodeWithTypeArguments;
+
+export declare class TypeReferenceNode extends TypeReferenceNodeBase<ts.TypeReferenceNode> {
   /** Gets the type name. */
   getTypeName(): EntityName;
   /**
@@ -10868,7 +10893,7 @@ export declare class Signature {
    * @param flags - Format flags for the signature text.
    */
   getText(enclosingNode?: Node, flags?: TypeFormatFlags): string;
-  /** Get the documentation comments. */
+  /** Gets the documentation comments. */
   getDocumentationComments(): SymbolDisplayPart[];
   /** Gets the JS doc tags. */
   getJsDocTags(): JSDocTagInfo[];
@@ -10876,11 +10901,11 @@ export declare class Signature {
    * Gets the signature's declaration or throws if it does not exist.
    * @param message - Optional error message.
    */
-  getDeclaration(message?: string | (() => string)): MethodSignature | MethodDeclaration | ConstructorDeclaration | GetAccessorDeclaration | SetAccessorDeclaration | CallSignatureDeclaration | ConstructSignatureDeclaration | IndexSignatureDeclaration | FunctionTypeNode | ConstructorTypeNode | FunctionExpression | ArrowFunction | FunctionDeclaration | JSDocFunctionType;
+  getDeclaration(message?: string | (() => string)): MethodSignature | MethodDeclaration | ConstructorDeclaration | GetAccessorDeclaration | SetAccessorDeclaration | CallSignatureDeclaration | ConstructSignatureDeclaration | IndexSignatureDeclaration | FunctionTypeNode | ConstructorTypeNode | FunctionExpression | ArrowFunction | FunctionDeclaration;
   /**
    * Gets the signature's declaration if it exists.
    */
-  getDeclarationIfExists(): MethodSignature | MethodDeclaration | ConstructorDeclaration | GetAccessorDeclaration | SetAccessorDeclaration | CallSignatureDeclaration | ConstructSignatureDeclaration | IndexSignatureDeclaration | FunctionTypeNode | ConstructorTypeNode | FunctionExpression | ArrowFunction | FunctionDeclaration | JSDocFunctionType | undefined;
+  getDeclarationIfExists(): MethodSignature | MethodDeclaration | ConstructorDeclaration | GetAccessorDeclaration | SetAccessorDeclaration | CallSignatureDeclaration | ConstructSignatureDeclaration | IndexSignatureDeclaration | FunctionTypeNode | ConstructorTypeNode | FunctionExpression | ArrowFunction | FunctionDeclaration | undefined;
 }
 
 export declare class Symbol {
@@ -10908,17 +10933,6 @@ export declare class Symbol {
    * @remarks Use `getImmediatelyAliasedSymbol()` to follow only a single alias.
    */
   getAliasedSymbol(): Symbol | undefined;
-  /**
-   * Gets the export symbol of the symbol if its a local symbol with a corresponding export symbol. Otherwise returns the current symbol.
-   *
-   * The following is from the compiler API documentation:
-   *
-   * For example, at `export type T = number;`:
-   *     - `getSymbolAtLocation` at the location `T` will return the exported symbol for `T`.
-   *     - But the result of `getSymbolsInScope` will contain the *local* symbol for `T`, not the exported symbol.
-   *     - Calling `getExportSymbol` on that local symbol will return the exported symbol.
-   */
-  getExportSymbol(): Symbol;
   /** Gets if the symbol is an alias. */
   isAlias(): boolean;
   /** Gets if the symbol is optional. */
@@ -10937,6 +10951,35 @@ export declare class Symbol {
   /** Gets the symbol declarations. */
   getDeclarations(): Node[];
   /**
+   * Gets the export symbol of the symbol if its a local symbol with a corresponding export symbol.
+   * Otherwise returns the current symbol.
+   *
+   * The following is from the compiler API documentation:
+   *
+   * For example, at `export type T = number;`:
+   *     - `getSymbolAtLocation` at the location `T` will return the exported symbol for `T`.
+   *     - But the result of `getSymbolsInScope` will contain the *local* symbol for `T`, not the exported symbol.
+   *     - Calling `getExportSymbolOfSymbol` on that local symbol will return the exported symbol.
+   */
+  getExportSymbol(): Symbol;
+  /** Gets the fully qualified name, that is the symbol's name qualified by each of its parents. */
+  getFullyQualifiedName(): string;
+  /**
+   * Gets the global export of the symbol by the specified name or throws if not exists.
+   * @param name - Name of the global export.
+   */
+  getGlobalExportOrThrow(name: string, message?: string | (() => string)): Symbol;
+  /**
+   * Gets the global export of the symbol by the specified name or returns undefined if not exists.
+   * @param name - Name of the global export.
+   */
+  getGlobalExport(name: string): Symbol | undefined;
+  /**
+   * Gets the global exports from the symbol, that is the names it introduces with
+   * `export as namespace X`.
+   */
+  getGlobalExports(): Symbol[];
+  /**
    * Gets the export of the symbol by the specified name or throws if not exists.
    * @param name - Name of the export.
    */
@@ -10948,18 +10991,6 @@ export declare class Symbol {
   getExport(name: string): Symbol | undefined;
   /** Gets the exports from the symbol. */
   getExports(): Symbol[];
-  /**
-   * Gets the global export of the symbol by the specified name or throws if not exists.
-   * @param name - Name of the global export.
-   */
-  getGlobalExportOrThrow(name: string, message?: string | (() => string)): Symbol;
-  /**
-   * Gets the global export of the symbol by the specified name or returns undefined if not exists.
-   * @param name - Name of the global export.
-   */
-  getGlobalExport(name: string): Symbol | undefined;
-  /** Gets the global exports from the symbol. */
-  getGlobalExports(): Symbol[];
   /**
    * Gets the member of the symbol by the specified name or throws if not exists.
    * @param name - Name of the export.
@@ -10979,20 +11010,20 @@ export declare class Symbol {
    * @param node - Location to get the type at for this symbol.
    */
   getTypeAtLocation(node: Node): Type<ts.Type>;
-  /** Gets the fully qualified name. */
-  getFullyQualifiedName(): string;
   /** Gets the documentation comment of the symbol. */
   getDocumentationComment(): SymbolDisplayPart[];
   /** Gets the JS doc tag infos of the symbol. */
   getJsDocTags(): JSDocTagInfo[];
 }
 
+/** Format settings accepted by ts-morph's formatting operations. */
 export interface FormatCodeSettings extends ts.FormatCodeSettings {
+  /** Whether to ensure the file ends with a newline. Applied after formatting. */
   ensureNewLineAtEndOfFile?: boolean;
 }
 
 /** Options for getting completions at a position. */
-export interface GetCompletionsAtPositionOptions extends ts.GetCompletionsAtPositionOptions {
+export interface GetCompletionsAtPositionOptions extends ts.CompletionOptions {
 }
 
 /** Options for renaming a node. */
@@ -11019,6 +11050,7 @@ export interface RenameOptions {
 export interface UserPreferences extends ts.UserPreferences {
 }
 
+/** Wrapper around the language service operations. */
 export declare class LanguageService extends DisposableBase {
   #private;
   private constructor();
@@ -11081,54 +11113,12 @@ export declare class LanguageService extends DisposableBase {
    */
   getFileReferences(filePathOrSourceFile: string | SourceFile): ReferenceEntry[];
   /**
-   * Gets quick info for the specified node.
-   * @param node - Node.
-   * @param maximumLength - Maximum length of quick info text before truncation.
-   */
-  getQuickInfo(node: Node, maximumLength?: number): QuickInfo | undefined;
-  /**
-   * Gets quick info for the specified node or throws if it does not exist.
-   * @param node - Node.
-   * @param message - Optional error message.
-   */
-  getQuickInfoOrThrow(node: Node, message?: string | (() => string)): QuickInfo;
-  /**
-   * Gets quick info for the specified node or throws if it does not exist.
-   * @param node - Node.
-   * @param maximumLength - Maximum length of quick info text before truncation.
-   * @param message - Optional error message.
-   */
-  getQuickInfoOrThrow(node: Node, maximumLength: number | undefined, message?: string | (() => string)): QuickInfo;
-  /**
-   * Gets quick info at the specified position.
-   * @param filePathOrSourceFile - File path or source file.
-   * @param position - Position.
-   * @param maximumLength - Maximum length of quick info text before truncation.
-   */
-  getQuickInfoAtPosition(filePathOrSourceFile: string | SourceFile, position: number, maximumLength?: number): QuickInfo | undefined;
-  /**
-   * Gets quick info at the specified position or throws if it does not exist.
-   * @param filePathOrSourceFile - File path or source file.
-   * @param position - Position.
-   * @param message - Optional error message.
-   */
-  getQuickInfoAtPositionOrThrow(filePathOrSourceFile: string | SourceFile, position: number, message?: string | (() => string)): QuickInfo;
-  /**
-   * Gets quick info at the specified position or throws if it does not exist.
-   * @param filePathOrSourceFile - File path or source file.
-   * @param position - Position.
-   * @param maximumLength - Maximum length of quick info text before truncation.
-   * @param message - Optional error message.
-   */
-  getQuickInfoAtPositionOrThrow(filePathOrSourceFile: string | SourceFile, position: number, maximumLength: number | undefined, message?: string | (() => string)): QuickInfo;
-  /**
    * Gets completion entries at the specified position in a source file.
    * @param filePathOrSourceFile - File path or source file.
    * @param position - Position in the source file.
    * @param options - Options for getting completions.
-   * @param formattingSettings - Format code settings.
    */
-  getCompletionsAtPosition(filePathOrSourceFile: string | SourceFile, position: number, options?: GetCompletionsAtPositionOptions, formattingSettings?: FormatCodeSettings): CompletionInfo | undefined;
+  getCompletionsAtPosition(filePathOrSourceFile: string | SourceFile, position: number, options?: GetCompletionsAtPositionOptions): CompletionInfo | undefined;
   /**
    * Gets completion entries at the specified position in a source file or throws if none exist.
    * @param filePathOrSourceFile - File path or source file.
@@ -11145,89 +11135,21 @@ export declare class LanguageService extends DisposableBase {
    */
   getCompletionsAtPositionOrThrow(filePathOrSourceFile: string | SourceFile, position: number, options: GetCompletionsAtPositionOptions | undefined, message?: string | (() => string)): CompletionInfo;
   /**
-   * Gets completion entries at the specified position in a source file or throws if none exist.
-   * @param filePathOrSourceFile - File path or source file.
-   * @param position - Position in the source file.
-   * @param options - Options for getting completions.
-   * @param formattingSettings - Format code settings.
-   * @param message - Optional error message.
-   */
-  getCompletionsAtPositionOrThrow(filePathOrSourceFile: string | SourceFile, position: number, options: GetCompletionsAtPositionOptions | undefined, formattingSettings: FormatCodeSettings | undefined, message?: string | (() => string)): CompletionInfo;
-  /**
-   * Gets the extended details for a completion entry retrieved from `getCompletionsAtPosition`.
-   * @param filePathOrSourceFile - File path or source file.
-   * @param position - Position in the source file.
-   * @param entryName - Completion entry name.
-   * @param formatOptions - Format code settings.
-   * @param source - `source` property from the completion entry.
-   * @param preferences - User preferences.
-   * @param data - `data` property from the completion entry.
-   */
-  getCompletionEntryDetails(filePathOrSourceFile: string | SourceFile, position: number, entryName: string, formatOptions?: FormatCodeSettings, source?: string, preferences?: UserPreferences, data?: ts.CompletionEntryData): CompletionEntryDetails | undefined;
-  /**
-   * Gets the extended details for a completion entry or throws if they do not exist.
-   * @param filePathOrSourceFile - File path or source file.
-   * @param position - Position in the source file.
-   * @param entryName - Completion entry name.
-   * @param message - Optional error message.
-   */
-  getCompletionEntryDetailsOrThrow(filePathOrSourceFile: string | SourceFile, position: number, entryName: string, message?: string | (() => string)): CompletionEntryDetails;
-  /**
-   * Gets the extended details for a completion entry or throws if they do not exist.
-   * @param filePathOrSourceFile - File path or source file.
-   * @param position - Position in the source file.
-   * @param entryName - Completion entry name.
-   * @param formatOptions - Format code settings.
-   * @param source - `source` property from the completion entry.
-   * @param preferences - User preferences.
-   * @param data - `data` property from the completion entry.
-   * @param message - Optional error message.
-   */
-  getCompletionEntryDetailsOrThrow(filePathOrSourceFile: string | SourceFile, position: number, entryName: string, formatOptions: FormatCodeSettings | undefined, source?: string, preferences?: UserPreferences, data?: ts.CompletionEntryData, message?: string | (() => string)): CompletionEntryDetails;
-  /**
-   * Prepares a call hierarchy for the specified node.
-   * @param node - Node.
-   */
-  prepareCallHierarchy(node: Node): CallHierarchyItem[];
-  /**
-   * Prepares a call hierarchy at the specified position.
-   * @param filePathOrSourceFile - File path or source file.
-   * @param position - Position.
-   */
-  prepareCallHierarchyAtPosition(filePathOrSourceFile: string | SourceFile, position: number): CallHierarchyItem[];
-  /**
-   * Gets the incoming calls for the specified node.
-   * @param node - Node.
-   */
-  provideCallHierarchyIncomingCalls(node: Node): CallHierarchyIncomingCall[];
-  /**
-   * Gets the incoming calls at the specified position.
-   * @param filePathOrSourceFile - File path or source file.
-   * @param position - Position.
-   */
-  provideCallHierarchyIncomingCalls(filePathOrSourceFile: string | SourceFile, position: number): CallHierarchyIncomingCall[];
-  /**
-   * Gets the outgoing calls for the specified node.
-   * @param node - Node.
-   */
-  provideCallHierarchyOutgoingCalls(node: Node): CallHierarchyOutgoingCall[];
-  /**
-   * Gets the outgoing calls at the specified position.
-   * @param filePathOrSourceFile - File path or source file.
-   * @param position - Position.
-   */
-  provideCallHierarchyOutgoingCalls(filePathOrSourceFile: string | SourceFile, position: number): CallHierarchyOutgoingCall[];
-  /**
    * Find the rename locations for the specified node.
+   *
+   * `newName` is required: the compiler computes a rename as the edits that
+   * perform it, so the locations cannot be found without knowing what the node
+   * is being renamed to.
    * @param node - Node to get the rename locations for.
+   * @param newName - New name the node is being renamed to.
    * @param options - Options for renaming.
    */
-  findRenameLocations(node: Node, options?: RenameOptions): RenameLocation[];
+  findRenameLocations(node: Node, newName: string, options?: RenameOptions): RenameLocation[];
   /**
    * Gets the suggestion diagnostics.
    * @param filePathOrSourceFile - The source file or file path to get suggestions for.
    */
-  getSuggestionDiagnostics(filePathOrSourceFile: SourceFile | string): DiagnosticWithLocation[];
+  getSuggestionDiagnostics(filePathOrSourceFile: SourceFile | string): Diagnostic[];
   /**
    * Gets the formatting edits for a range.
    * @param filePath - File path.
@@ -11278,75 +11200,33 @@ export declare class LanguageService extends DisposableBase {
   /**
    * Gets the file text changes for organizing the imports in a source file.
    *
-   * @param sourceFile - Source file.
-   * @param formatSettings - Format code settings.
-   * @param userPreferences - User preferences for refactoring.
+   * Takes no format settings or user preferences: the compiler's
+   * organize-imports takes only a mode, which selects between sorting,
+   * combining and removing unused imports.
+   * @param filePathOrSourceFile - File path or source file to organize.
+   * @param mode - Which of sorting, combining and removing unused to do.
    */
-  organizeImports(sourceFile: SourceFile, formatSettings?: FormatCodeSettings, userPreferences?: UserPreferences): FileTextChanges[];
-  /**
-   * Gets the file text changes for organizing the imports in a source file.
-   *
-   * @param filePath - File path of the source file.
-   * @param formatSettings - Format code settings.
-   * @param userPreferences - User preferences for refactoring.
-   */
-  organizeImports(filePath: string, formatSettings?: FormatCodeSettings, userPreferences?: UserPreferences): FileTextChanges[];
-  /**
-   * Gets the applicable refactors for the specified node.
-   * @param node - Node to get applicable refactors for.
-   * @param preferences - User preferences for refactoring.
-   * @param triggerReason - Trigger reason.
-   * @param kind - Refactor kind filter.
-   * @param includeInteractiveActions - Whether to include interactive refactor actions.
-   */
-  getApplicableRefactors(node: Node, preferences?: UserPreferences, triggerReason?: ts.RefactorTriggerReason, kind?: string, includeInteractiveActions?: boolean): ApplicableRefactorInfo[];
-  /**
-   * Gets the applicable refactors at the provided position or range in a source file.
-   * @param filePathOrSourceFile - File path or source file to get applicable refactors for.
-   * @param positionOrRange - Position or range in the source file.
-   * @param preferences - User preferences for refactoring.
-   * @param triggerReason - Trigger reason.
-   * @param kind - Refactor kind filter.
-   * @param includeInteractiveActions - Whether to include interactive refactor actions.
-   */
-  getApplicableRefactors(filePathOrSourceFile: string | SourceFile, positionOrRange: number | {
-        getPos(): number;
-        getEnd(): number;
-    } | {
-        getStart(): number;
-        getEnd(): number;
-    } | ts.TextRange, preferences?: UserPreferences, triggerReason?: ts.RefactorTriggerReason, kind?: string, includeInteractiveActions?: boolean): ApplicableRefactorInfo[];
-  /**
-   * Gets the edit information for applying a refactor at a the provided position in a source file.
-   * @param filePathOrSourceFile - File path or source file to get the edits for.
-   * @param formatSettings - Fomat code settings.
-   * @param positionOrRange - Position in the source file where to apply given refactor.
-   * @param refactorName - Refactor name.
-   * @param actionName - Refactor action name.
-   * @param preferences - User preferences for refactoring.
-   */
-  getEditsForRefactor(filePathOrSourceFile: string | SourceFile, formatSettings: FormatCodeSettings, positionOrRange: number | {
-        getPos(): number;
-        getEnd(): number;
-    }, refactorName: string, actionName: string, preferences?: UserPreferences): RefactorEditInfo | undefined;
+  organizeImports(filePathOrSourceFile: string | SourceFile, mode?: ts.OrganizeImportsMode): FileTextChanges[];
   /**
    * Gets file changes and actions to perform for the provided fixId.
    * @param filePathOrSourceFile - File path or source file to get the combined code fixes for.
-   * @param fixId - Identifier for the code fix (ex. "fixMissingImport"). These ids are found in the `ts.codefix` namespace in the compiler api source.
+   * @param fixId - Identifier for the code fix (ex. "fixMissingImport").
    * @param formatSettings - Format code settings.
-   * @param preferences - User preferences for refactoring.
+   *
+   * There is no user preferences parameter, and three fix ids exist:
+   * `"fixMissingImport"`, `"fixMissingTypeAnnotationOnExports"` and
+   * `"fixClassIncorrectlyImplementsInterface"`.
    */
-  getCombinedCodeFix(filePathOrSourceFile: string | SourceFile, fixId: {}, formatSettings?: FormatCodeSettings, preferences?: UserPreferences): CombinedCodeActions;
+  getCombinedCodeFix(filePathOrSourceFile: string | SourceFile, fixId: string, formatSettings?: FormatCodeSettings): CombinedCodeActions;
   /**
    * Gets the edit information for applying a code fix at the provided text range in a source file.
    * @param filePathOrSourceFile - File path or source file to get the code fixes for.
    * @param start - Start position of the text range to be fixed.
    * @param end - End position of the text range to be fixed.
    * @param errorCodes - One or more error codes associated with the code fixes to retrieve.
-   * @param formatOptions - Format code settings.
-   * @param preferences - User preferences for refactoring.
+   * @param formatSettings - Format code settings.
    */
-  getCodeFixesAtPosition(filePathOrSourceFile: string | SourceFile, start: number, end: number, errorCodes: ReadonlyArray<number>, formatOptions?: FormatCodeSettings, preferences?: UserPreferences): CodeFixAction[];
+  getCodeFixesAtPosition(filePathOrSourceFile: string | SourceFile, start: number, end: number, errorCodes: ReadonlyArray<number>, formatSettings?: FormatCodeSettings): CodeFixAction[];
   /**
    * Disposes the language service, releasing the underlying compiler language service and program resources.
    * Safe to call multiple times.
@@ -11356,6 +11236,13 @@ export declare class LanguageService extends DisposableBase {
 
 /** Options for emitting from a Program. */
 export interface ProgramEmitOptions extends EmitOptions {
+  /**
+   * Called for each output file instead of writing it to the file system.
+   *
+   * `sourceFiles` holds at most the one file the output came from: the compiler
+   * reports a single originating file per output, so a bundled output cannot
+   * list every file that fed it.
+   */
   writeFile?: ts.WriteFileCallback;
 }
 
@@ -11365,11 +11252,15 @@ export interface EmitOptions extends EmitOptionsBase {
   targetSourceFile?: SourceFile;
 }
 
+/**
+ * Options common to every emit.
+ *
+ * There is no hook for custom transformers: the emitter runs inside the
+ * compiler and does not accept JavaScript transforms.
+ */
 export interface EmitOptionsBase {
   /** Whether only .d.ts files should be emitted. */
   emitOnlyDtsFiles?: boolean;
-  /** Transformers to act on the files when emitting. */
-  customTransformers?: ts.CustomTransformers;
   /** Optional cancellation token. */
   cancellationToken?: ts.CancellationToken;
 }
@@ -11406,10 +11297,13 @@ export declare class Program {
   emitToMemory(options?: EmitOptions): MemoryEmitResult;
   /**
    * Gets the syntactic diagnostics.
+   *
+   * These are `Diagnostic`s — there is no separate `DiagnosticWithLocation`
+   * type; see {@link Diagnostic#getSourceFile}.
    * @param sourceFile - Optional source file to filter by.
    * @param cancellationToken - Optional cancellation token.
    */
-  getSyntacticDiagnostics(sourceFile?: SourceFile, cancellationToken?: ts.CancellationToken): DiagnosticWithLocation[];
+  getSyntacticDiagnostics(sourceFile?: SourceFile, cancellationToken?: ts.CancellationToken): Diagnostic[];
   /**
    * Gets the semantic diagnostics.
    * @param sourceFile - Optional source file to filter by.
@@ -11421,9 +11315,14 @@ export declare class Program {
    * @param sourceFile - Optional source file to filter by.
    * @param cancellationToken - Optional cancellation token.
    */
-  getDeclarationDiagnostics(sourceFile?: SourceFile, cancellationToken?: ts.CancellationToken): DiagnosticWithLocation[];
+  getDeclarationDiagnostics(sourceFile?: SourceFile, cancellationToken?: ts.CancellationToken): Diagnostic[];
   /**
    * Gets the global diagnostics.
+   *
+   * These are the checker's — a missing global type and the like. tsgo's own
+   * global category also carries the options diagnostics that
+   * `Program#getProgramDiagnostics` reports, which the `typescript` package kept
+   * out of this one.
    * @param cancellationToken - Optional cancellation token.
    */
   getGlobalDiagnostics(cancellationToken?: ts.CancellationToken): Diagnostic[];
@@ -11432,7 +11331,13 @@ export declare class Program {
    * @param cancellationToken - Optional cancellation token.
    */
   getOptionsDiagnostics(cancellationToken?: ts.CancellationToken): Diagnostic[];
-  /** Gets the diagnostics found when parsing the tsconfig.json file. */
+  /**
+   * Gets the diagnostics found when parsing the tsconfig.json file.
+   *
+   * These are the ones the project's own tsconfig produced. Asking the compiler
+   * object would instead report on the synthetic config the document registry
+   * opens its project from, which the user never wrote.
+   */
   getConfigFileParsingDiagnostics(): Diagnostic[];
   /** Gets the emit module resolution kind. */
   getEmitModuleResolutionKind(): ModuleResolutionKind;
@@ -11454,75 +11359,6 @@ export declare class Program {
   isSourceFileDefaultLibrary(sourceFile: SourceFile): boolean;
 }
 
-/** Set of one or more available refactoring actions, grouped under a parent refactoring. */
-export declare class ApplicableRefactorInfo {
-  #private;
-  private constructor();
-  /** Gets the compiler applicable refactor info. */
-  get compilerObject(): ts.ApplicableRefactorInfo;
-  /** Gets the programmatic name of the refactoring. */
-  getName(): string;
-  /** Gets the description of the refactoring category. */
-  getDescription(): string;
-  /** Gets whether the refactoring actions can be hoisted to the top level of a context menu. */
-  isInlineable(): boolean;
-  /** Gets the refactoring actions. */
-  getActions(): RefactorActionInfo[];
-}
-
-/** Represents an incoming call in a call hierarchy. */
-export declare class CallHierarchyIncomingCall {
-  #private;
-  private constructor();
-  /** Gets the compiler call hierarchy incoming call. */
-  get compilerObject(): ts.CallHierarchyIncomingCall;
-  /** Gets the item that makes the call. */
-  getFrom(): CallHierarchyItem;
-  /** Gets the text spans where the calls appear within the caller. */
-  getFromSpans(): TextSpan[];
-}
-
-/** Represents an item in a call hierarchy. */
-export declare class CallHierarchyItem {
-  #private;
-  private constructor();
-  /** Gets the compiler call hierarchy item. */
-  get compilerObject(): ts.CallHierarchyItem;
-  /** Gets the source file containing this call hierarchy item. */
-  getSourceFile(): SourceFile;
-  /** Gets the standardized file path containing this call hierarchy item. */
-  getFilePath(): StandardizedFilePath;
-  /** Gets the name of this call hierarchy item. */
-  getName(): string;
-  /** Gets the script element kind. */
-  getKind(): ts.ScriptElementKind;
-  /** Gets the comma-separated kind modifiers (ex. `"export,declare"`). */
-  getKindModifiers(): string;
-  /** Gets the name of the containing symbol, if present. */
-  getContainerName(): string | undefined;
-  /**
-   * Gets the name of the containing symbol or throws if it does not exist.
-   * @param message - Optional error message.
-   */
-  getContainerNameOrThrow(message?: string | (() => string)): string;
-  /** Gets the span enclosing this call hierarchy item. */
-  getSpan(): TextSpan;
-  /** Gets the selection span of this call hierarchy item (ex. the declaration name). */
-  getSelectionSpan(): TextSpan;
-}
-
-/** Represents an outgoing call in a call hierarchy. */
-export declare class CallHierarchyOutgoingCall {
-  #private;
-  private constructor();
-  /** Gets the compiler call hierarchy outgoing call. */
-  get compilerObject(): ts.CallHierarchyOutgoingCall;
-  /** Gets the item that is called. */
-  getTo(): CallHierarchyItem;
-  /** Gets the text spans where the calls appear within the caller. */
-  getFromSpans(): TextSpan[];
-}
-
 /** Represents a code action. */
 export declare class CodeAction<TCompilerObject extends ts.CodeAction = ts.CodeAction> {
   #private;
@@ -11537,13 +11373,11 @@ export declare class CodeAction<TCompilerObject extends ts.CodeAction = ts.CodeA
 
 /** Represents a code fix action. */
 export declare class CodeFixAction extends CodeAction<ts.CodeFixAction> {
-  /** Short name to identify the fix, for use by telemetry. */
-  getFixName(): string;
   /**
-   * If present, one may call 'getCombinedCodeFix' with this fixId.
-   * This may be omitted to indicate that the code fix can't be applied in a group.
+   * If present, one may call `getCombinedCodeFix` with this fix id.
+   * Omitted when the code fix cannot be applied as a fix-all.
    */
-  getFixId(): {} | undefined;
+  getFixId(): string | undefined;
   /** Gets the description of the code fix when fixing everything. */
   getFixAllDescription(): string | undefined;
 }
@@ -11551,7 +11385,8 @@ export declare class CodeFixAction extends CodeAction<ts.CodeFixAction> {
 /**
  * Represents file changes.
  *
- * @remarks Commands are currently not implemented.
+ * There are no `commands`: the compiler's combined code fixes are edits only,
+ * so there is nothing to run alongside them.
  */
 export declare class CombinedCodeActions {
   #private;
@@ -11577,12 +11412,20 @@ export declare class CompletionEntry {
   get compilerObject(): ts.CompletionEntry;
   /** Gets the completion entry name. */
   getName(): string;
-  /** Gets the script element kind. */
-  getKind(): ts.ScriptElementKind;
-  /** Gets the comma-separated kind modifiers (ex. `"export,declare"`). */
-  getKindModifiers(): string;
-  /** Gets the string used for sorting completion items. */
-  getSortText(): string;
+  /** Gets the completion item kind, if present. */
+  getKind(): ts.CompletionItemKind | undefined;
+  /**
+   * Gets the completion item kind or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getKindOrThrow(message?: string | (() => string)): ts.CompletionItemKind;
+  /** Gets the string used for sorting completion items, if present. */
+  getSortText(): string | undefined;
+  /**
+   * Gets the string used for sorting completion items or throws if it does not exist.
+   * @param message - Optional error message.
+   */
+  getSortTextOrThrow(message?: string | (() => string)): string;
   /** Gets the text to insert instead of the name, if present. */
   getInsertText(): string | undefined;
   /**
@@ -11597,26 +11440,13 @@ export declare class CompletionEntry {
    * @param message - Optional error message.
    */
   getFilterTextOrThrow(message?: string | (() => string)): string;
-  /** Gets whether the insert text should be interpreted as a snippet. */
-  isSnippet(): boolean;
-  /** Gets the optional replacement span for this completion entry, if present. */
-  getReplacementSpan(): TextSpan | undefined;
+  /** Gets the detail string for this completion item, if present. */
+  getDetail(): string | undefined;
   /**
-   * Gets the replacement span for this completion entry or throws if it does not exist.
+   * Gets the detail string for this completion item or throws if it does not exist.
    * @param message - Optional error message.
    */
-  getReplacementSpanOrThrow(message?: string | (() => string)): TextSpan;
-  /** Gets whether committing this completion entry requires additional code actions. */
-  hasAction(): boolean;
-  /** Gets the identifier indicating where this completion came from, if present. */
-  getSource(): string | undefined;
-  /**
-   * Gets the identifier indicating where this completion came from or throws if it does not exist.
-   * @param message - Optional error message.
-   */
-  getSourceOrThrow(message?: string | (() => string)): string;
-  /** Gets the human-readable description of the source. */
-  getSourceDisplay(): SymbolDisplayPart[];
+  getDetailOrThrow(message?: string | (() => string)): string;
   /** Gets additional details for the label, if present. */
   getLabelDetails(): ts.CompletionEntryLabelDetails | undefined;
   /**
@@ -11624,14 +11454,6 @@ export declare class CompletionEntry {
    * @param message - Optional error message.
    */
   getLabelDetailsOrThrow(message?: string | (() => string)): ts.CompletionEntryLabelDetails;
-  /** Gets whether this completion should be highlighted as recommended. */
-  isRecommended(): boolean;
-  /** Gets whether this completion was generated from traversing the name table of an unchecked JS file. */
-  isFromUncheckedFile(): boolean;
-  /** Gets whether this completion is an auto-import from a package.json dependency. */
-  isPackageJsonImport(): boolean;
-  /** Gets whether this completion is an import statement completion. */
-  isImportStatementCompletion(): boolean;
   /** Gets the symbol for this completion entry when `includeSymbol: true` was specified. */
   getSymbol(): Symbol | undefined;
   /**
@@ -11639,44 +11461,6 @@ export declare class CompletionEntry {
    * @param message - Optional error message.
    */
   getSymbolOrThrow(message?: string | (() => string)): Symbol;
-  /** Gets the opaque completion entry data to pass back to `getCompletionEntryDetails`, if present. */
-  getData(): ts.CompletionEntryData | undefined;
-  /**
-   * Gets the completion entry data or throws if it does not exist.
-   * @param message - Optional error message.
-   */
-  getDataOrThrow(message?: string | (() => string)): ts.CompletionEntryData;
-  /** Gets the commit characters for this completion entry, if present. */
-  getCommitCharacters(): string[] | undefined;
-  /**
-   * Gets the commit characters for this completion entry or throws if they do not exist.
-   * @param message - Optional error message.
-   */
-  getCommitCharactersOrThrow(message?: string | (() => string)): string[];
-}
-
-/** Extended details for a completion entry. */
-export declare class CompletionEntryDetails {
-  #private;
-  private constructor();
-  /** Gets the compiler completion entry details. */
-  get compilerObject(): ts.CompletionEntryDetails;
-  /** Gets the entry name. */
-  getName(): string;
-  /** Gets the script element kind. */
-  getKind(): ts.ScriptElementKind;
-  /** Gets the comma-separated kind modifiers (ex. `"export,declare"`). */
-  getKindModifiers(): string;
-  /** Gets the display parts. */
-  getDisplayParts(): SymbolDisplayPart[];
-  /** Gets the documentation display parts. */
-  getDocumentation(): SymbolDisplayPart[];
-  /** Gets the JSDoc tags. */
-  getTags(): JSDocTagInfo[];
-  /** Gets the code actions to apply when committing this completion entry. */
-  getCodeActions(): CodeAction[];
-  /** Gets the source display parts. */
-  getSourceDisplay(): SymbolDisplayPart[];
 }
 
 /** Completion info returned for a position in a source file. */
@@ -11684,33 +11468,11 @@ export declare class CompletionInfo {
   #private;
   private constructor();
   /** Gets the compiler completion info. */
-  get compilerObject(): ts.WithMetadata<ts.CompletionInfo>;
-  /** Gets the completion info flags. */
-  getFlags(): ts.CompletionInfoFlags;
-  /** Gets whether this is a global completion. */
-  isGlobalCompletion(): boolean;
-  /** Gets whether this is a member completion. */
-  isMemberCompletion(): boolean;
-  /** Gets whether the current location also allows for a new identifier. */
-  isNewIdentifierLocation(): boolean;
+  get compilerObject(): ts.CompletionInfo;
   /** Gets whether the completion list is incomplete. */
   isIncomplete(): boolean;
-  /** Gets the optional replacement span, if present. */
-  getOptionalReplacementSpan(): TextSpan | undefined;
-  /**
-   * Gets the optional replacement span or throws if it does not exist.
-   * @param message - Optional error message.
-   */
-  getOptionalReplacementSpanOrThrow(message?: string | (() => string)): TextSpan;
   /** Gets the completion entries. */
   getEntries(): CompletionEntry[];
-  /** Gets the default commit characters for the completion entries, if present. */
-  getDefaultCommitCharacters(): string[] | undefined;
-  /**
-   * Gets the default commit characters for the completion entries or throws if they do not exist.
-   * @param message - Optional error message.
-   */
-  getDefaultCommitCharactersOrThrow(message?: string | (() => string)): string[];
 }
 
 /** Definition info. */
@@ -11718,11 +11480,11 @@ export declare class DefinitionInfo<TCompilerObject extends ts.DefinitionInfo = 
   #private;
   protected constructor();
   /** Gets the kind. */
-  getKind(): ts.ScriptElementKind;
+  getKind(): string;
   /** Gets the name. */
   getName(): string;
   /** Gets the container kind. */
-  getContainerKind(): ts.ScriptElementKind;
+  getContainerKind(): string;
   /** Gets the container name. */
   getContainerName(): string;
   /** Gets the declaration node. */
@@ -11735,13 +11497,36 @@ export declare class Diagnostic<TCompilerObject extends ts.Diagnostic = ts.Diagn
   protected constructor();
   /** Gets the underlying compiler diagnostic. */
   get compilerObject(): TCompilerObject;
-  /** Gets the source file. */
+  /**
+   * Gets the source file.
+   *
+   * The compiler reports the file by name rather than handing back the parsed
+   * file, so this resolves the name against the files the project has wrapped.
+   * A diagnostic reported on a file the program pulled in but the project never
+   * added — a lib file, an implicit dependency — has no wrapper to return and
+   * yields undefined.
+   */
   getSourceFile(): SourceFile | undefined;
-  /** Gets the message text. */
-  getMessageText(): string | DiagnosticMessageChain;
+  /**
+   * Gets the message text.
+   *
+   * Always a string. The compiler puts the message on `text` and nests any
+   * chained messages under `messageChain`, so a chain never arrives in place of
+   * the text — see {@link getMessageChain}.
+   */
+  getMessageText(): string;
+  /** Gets the chained messages that elaborate on this diagnostic, if any. */
+  getMessageChain(): DiagnosticMessageChain[] | undefined;
   /** Gets the line number. */
   getLineNumber(): number | undefined;
-  /** Gets the start. */
+  /**
+   * Gets the start.
+   *
+   * tsgo reports a span rather than a start and a length, and gives `-1` for a
+   * diagnostic with no location (an option error, say) where the `typescript`
+   * package left both undefined. That is reported as `undefined` here, so
+   * `getStart()` stays a position into the file or nothing at all.
+   */
   getStart(): number | undefined;
   /** Gets the length. */
   getLength(): number | undefined;
@@ -11749,15 +11534,19 @@ export declare class Diagnostic<TCompilerObject extends ts.Diagnostic = ts.Diagn
   getCategory(): DiagnosticCategory;
   /** Gets the code of the diagnostic. */
   getCode(): number;
-  /** Gets the source. */
-  getSource(): string | undefined;
 }
 
-/** Diagnostic message chain. */
+/**
+ * A link in a diagnostic's message chain.
+ *
+ * There is no separate message chain type in the compiler: a chain element is
+ * itself a `Diagnostic`, nested under the parent's `messageChain`. So this wraps
+ * a `ts.Diagnostic`, and `getNext()` reads `messageChain`.
+ */
 export declare class DiagnosticMessageChain {
   private constructor();
   /** Gets the underlying compiler object. */
-  get compilerObject(): ts.DiagnosticMessageChain;
+  get compilerObject(): ts.Diagnostic;
   /** Gets the message text. */
   getMessageText(): string;
   /** Gets the next diagnostic message chains in the chain. */
@@ -11854,12 +11643,13 @@ export declare class FileTextChanges {
   isNewFile(): boolean;
 }
 
+/** Location of an implementation. */
 export declare class ImplementationLocation extends DocumentSpan<ts.ImplementationLocation> {
   #private;
   private constructor();
-  /** Gets the kind. */
+  /** Gets what kind of element the implementation is. */
   getKind(): ts.ScriptElementKind;
-  /** Gets the display parts. */
+  /** Gets the display parts describing the implementation. */
   getDisplayParts(): SymbolDisplayPart[];
 }
 
@@ -11894,90 +11684,17 @@ export declare class OutputFile {
   private constructor();
   /** TypeScript compiler output file. */
   get compilerObject(): ts.OutputFile;
-  /** Gets the file path. */
+  /**
+   * Gets the file path.
+   *
+   * tsgo keys emit output by path rather than storing the path on the file, so
+   * this comes from the map key the file was found under.
+   */
   getFilePath(): StandardizedFilePath;
-  /** Gets whether the byte order mark should be written. */
-  getWriteByteOrderMark(): boolean;
   /** Gets the file text. */
   getText(): string;
-}
-
-/** Quick info for a symbol at a position. */
-export declare class QuickInfo {
-  #private;
-  private constructor();
-  /** Gets the compiler quick info. */
-  get compilerObject(): ts.QuickInfo;
-  /** Gets the script element kind. */
-  getKind(): ts.ScriptElementKind;
-  /** Gets the comma-separated kind modifiers (ex. `"export,declare"`). */
-  getKindModifiers(): string;
-  /** Gets the text span. */
-  getTextSpan(): TextSpan;
-  /** Gets the display parts. */
-  getDisplayParts(): SymbolDisplayPart[];
-  /** Gets the documentation display parts. */
-  getDocumentation(): SymbolDisplayPart[];
-  /** Gets the JSDoc tags. */
-  getTags(): JSDocTagInfo[];
-  /** Gets whether quick info verbosity can be increased. */
-  canIncreaseVerbosityLevel(): boolean;
-}
-
-/** Represents a single refactoring action. */
-export declare class RefactorActionInfo {
-  #private;
-  private constructor();
-  /** Gets the compiler refactor action info. */
-  get compilerObject(): ts.RefactorActionInfo;
-  /** Gets the programmatic name of the refactoring action. */
-  getName(): string;
-  /** Gets the description of the refactoring action. */
-  getDescription(): string;
-  /** Gets the hierarchical dotted name of the refactor action, if present. */
-  getKind(): string | undefined;
-  /**
-   * Gets the hierarchical dotted name of the refactor action or throws if it does not exist.
-   * @param message - Optional error message.
-   */
-  getKindOrThrow(message?: string | (() => string)): string;
-  /** Gets a message explaining why the refactoring cannot be applied in the current context, if present. */
-  getNotApplicableReason(): string | undefined;
-  /**
-   * Gets the not-applicable reason or throws if it does not exist.
-   * @param message - Optional error message.
-   */
-  getNotApplicableReasonOrThrow(message?: string | (() => string)): string;
-  /** Gets whether the action requires additional arguments when calling `getEditsForRefactor`. */
-  isInteractive(): boolean;
-  /** Gets the range of code the refactoring will be applied to, if present. */
-  getRange(): ts.RefactorActionInfo["range"];
-  /**
-   * Gets the range of code the refactoring will be applied to or throws if it does not exist.
-   * @param message - Optional error message.
-   */
-  getRangeOrThrow(message?: string | (() => string)): NonNullable<ts.RefactorActionInfo["range"]>;
-}
-
-/** Set of edits to make in response to a refactor action, plus an optional location where renaming should be invoked from. */
-export declare class RefactorEditInfo {
-  #private;
-  private constructor();
-  /** Gets the compiler refactor edit info. */
-  get compilerObject(): ts.RefactorEditInfo;
-  /** Gets refactor file text changes */
-  getEdits(): FileTextChanges[];
-  /** Gets the file path for a rename refactor. */
-  getRenameFilePath(): string | undefined;
-  /** Location where renaming should be invoked from. */
-  getRenameLocation(): number | undefined;
-  /**
-   * Executes the combined code actions.
-   *
-   * WARNING: This will cause all nodes to be forgotten in the changed files.
-   * @options - Options used when applying the changes.
-   */
-  applyChanges(options?: ApplyFileTextChangesOptions): this;
+  /** Gets whether the byte order mark should be written. */
+  getWriteByteOrderMark(): boolean;
 }
 
 /** Referenced symbol. */
@@ -11995,7 +11712,11 @@ export declare class ReferencedSymbol {
 export declare class ReferencedSymbolDefinitionInfo extends DefinitionInfo<ts.ReferencedSymbolDefinitionInfo> {
   #private;
   private constructor();
-  /** Gets the display parts. */
+  /**
+   * Gets the display parts.
+   *
+   * A part's `getKind()` is an LSP classification name.
+   */
   getDisplayParts(): SymbolDisplayPart[];
 }
 
@@ -12008,7 +11729,7 @@ export declare class ReferenceEntry<T extends ts.ReferenceEntry = ts.ReferenceEn
 export declare class ReferencedSymbolEntry extends ReferenceEntry<ts.ReferencedSymbolEntry> {
   private constructor();
   /** If this is the definition reference. */
-  isDefinition(): boolean | undefined;
+  isDefinition(): boolean;
 }
 
 /** Rename location. */
@@ -12027,11 +11748,7 @@ export declare class SymbolDisplayPart {
   get compilerObject(): ts.SymbolDisplayPart;
   /** Gets the text. */
   getText(): string;
-  /**
-   * Gets the kind.
-   *
-   * Examples: "text", "lineBreak"
-   */
+  /** Gets the display part kind (for example `"keyword"`, `"className"`, or `"text"`). */
   getKind(): string;
 }
 
@@ -12093,26 +11810,10 @@ export declare class TypeChecker {
    */
   getApparentType(type: Type): Type<ts.Type>;
   /**
-   * Gets the awaited type of a type (ex. `Promise<string>` -> `string`).
-   * @param type - Type to get the awaited type of.
-   */
-  getAwaitedType(type: Type): Type<ts.Type> | undefined;
-  /**
-   * Gets the awaited type of a type or throws if it does not exist.
-   * @param type - Type to get the awaited type of.
-   * @param message - Optional error message.
-   */
-  getAwaitedTypeOrThrow(type: Type, message?: string | (() => string)): Type;
-  /**
    * Gets the constant value of a declaration.
    * @param node - Node to get the constant value from.
    */
   getConstantValue(node: EnumMember): string | number | undefined;
-  /**
-   * Gets the fully qualified name of a symbol.
-   * @param symbol - Symbol to get the fully qualified name of.
-   */
-  getFullyQualifiedName(symbol: Symbol): string;
   /**
    * Gets the type at the specified location.
    * @param node - Node to get the type for.
@@ -12157,16 +11858,49 @@ export declare class TypeChecker {
    */
   getImmediatelyAliasedSymbol(symbol: Symbol): Symbol | undefined;
   /**
-   * Gets the export symbol of a local symbol with a corresponding export symbol. Otherwise returns the input symbol.
+   * Gets the symbols in the scope of the provided node.
    *
-   * The following is from the compiler API documentation:
+   * Note: This will always return the local symbols. If you want the export symbol from a local
+   * symbol, then use the `#getExportSymbolOfSymbol(symbol)` method.
+   * @param node - Node to check the scope for.
+   * @param meaning - Meaning of symbol to filter by.
+   */
+  getSymbolsInScope(node: Node, meaning: SymbolFlags): Symbol[];
+  /**
+   * Gets the export symbol of a local symbol with a corresponding export symbol.
+   * Otherwise returns the passed in symbol.
    *
    * For example, at `export type T = number;`:
    *     - `getSymbolAtLocation` at the location `T` will return the exported symbol for `T`.
    *     - But the result of `getSymbolsInScope` will contain the *local* symbol for `T`, not the exported symbol.
    *     - Calling `getExportSymbolOfSymbol` on that local symbol will return the exported symbol.
+   *
+   * The checker has no such method in tsgo, so this goes through the symbol; it is
+   * the same call {@link Symbol#getExportSymbol} makes.
    */
   getExportSymbolOfSymbol(symbol: Symbol): Symbol;
+  /**
+   * Gets the symbols the binder placed in the node's own local scope, in declaration order.
+   * @param node - Node to get the locals of.
+   */
+  getLocals(node: Node): Symbol[];
+  /**
+   * Gets the type a value of the provided type resolves to when awaited, or undefined when
+   * the type cannot be awaited.
+   * @param type - Type to get the awaited type of.
+   */
+  getAwaitedType(type: Type): Type | undefined;
+  /**
+   * Gets the awaited type of a type or throws if it does not exist.
+   * @param type - Type to get the awaited type of.
+   * @param message - Optional error message.
+   */
+  getAwaitedTypeOrThrow(type: Type, message?: string | (() => string)): Type;
+  /**
+   * Gets the fully qualified name of a symbol, that is its name qualified by each of its parents.
+   * @param symbol - Symbol to get the fully qualified name of.
+   */
+  getFullyQualifiedName(symbol: Symbol): string;
   /**
    * Gets the root symbols of a symbol (for example, the underlying property symbols of a synthetic union, intersection, spread, or mapped property).
    * @param symbol - Symbol to get the root symbols of.
@@ -12336,15 +12070,6 @@ export declare class TypeChecker {
    */
   getWidenedType(type: Type): Type;
   /**
-   * Gets the symbols in the scope of the provided node.
-   *
-   * Note: This will always return the local symbols. If you want the export symbol from a local symbol, then
-   * use the `#getExportSymbolOfSymbol(symbol)` method.
-   * @param node - Node to check the scope for.
-   * @param meaning - Meaning of symbol to filter by.
-   */
-  getSymbolsInScope(node: Node, meaning: SymbolFlags): Symbol[];
-  /**
    * Gets the type arguments from a type reference.
    * @param typeReference - Type reference.
    */
@@ -12485,7 +12210,7 @@ export declare class Type<TType extends ts.Type = ts.Type> {
   getAliasTypeArguments(): Type[];
   /** Gets the apparent type. */
   getApparentType(): Type;
-  /** Gets the awaited type. */
+  /** Gets the type the type resolves to when awaited, or undefined when it cannot be awaited. */
   getAwaitedType(): Type | undefined;
   /**
    * Gets the awaited type or throws if it does not exist.
@@ -12497,7 +12222,7 @@ export declare class Type<TType extends ts.Type = ts.Type> {
   /** Gets the array element type or returns undefined if it doesn't exist (ex. for `T[]` it would be `T`). */
   getArrayElementType(): Type<ts.Type> | undefined;
   /** Gets the base types. */
-  getBaseTypes(): Type<ts.BaseType>[];
+  getBaseTypes(): Type<ts.Type>[];
   /**
    * Gets the base type of a literal type.
    *
@@ -12510,7 +12235,12 @@ export declare class Type<TType extends ts.Type = ts.Type> {
   getConstructSignatures(): Signature[];
   /** Gets the constraint or throws if it doesn't exist. */
   getConstraintOrThrow(message?: string | (() => string)): Type<ts.Type>;
-  /** Gets the constraint or returns undefined if it doesn't exist. */
+  /**
+   * Gets the constraint or returns undefined if it doesn't exist.
+   *
+   * A constraint is resolved only for type parameters and substitution types.
+   * An indexed access, index or conditional type has none and reads undefined.
+   */
   getConstraint(): Type<ts.Type> | undefined;
   /**
    * Gets the base constraint or throws if it doesn't exist.
@@ -12525,7 +12255,12 @@ export declare class Type<TType extends ts.Type = ts.Type> {
   getBaseConstraint(): Type | undefined;
   /** Gets the default type or throws if it doesn't exist. */
   getDefaultOrThrow(message?: string | (() => string)): Type<ts.Type>;
-  /** Gets the default type or returns undefined if it doesn't exist. */
+  /**
+   * Gets the default type or returns undefined if it doesn't exist.
+   *
+   * A default is resolved only for type parameters, which in practice is the
+   * only place one is ever declared.
+   */
   getDefault(): Type<ts.Type> | undefined;
   /** Gets the properties of the type. */
   getProperties(): Symbol[];
@@ -12622,7 +12357,7 @@ export declare class Type<TType extends ts.Type = ts.Type> {
    * - Given generic type `Promise<T>` returns the same `Promise<T>`.
    * - Given `string` returns `undefined`.
    */
-  getTargetType(): Type<ts.GenericType> | undefined;
+  getTargetType(): Type | undefined;
   /**
    * Returns the generic type when the type is a type reference, returns itself when it's
    * already a generic type, or otherwise throws an error.
@@ -12633,7 +12368,7 @@ export declare class Type<TType extends ts.Type = ts.Type> {
    * - Given generic type `Promise<T>` returns the same `Promise<T>`.
    * - Given `string` throws an error.
    */
-  getTargetTypeOrThrow(message?: string | (() => string)): Type<ts.GenericType>;
+  getTargetTypeOrThrow(message?: string | (() => string)): Type;
   /** Gets type arguments. */
   getTypeArguments(): Type[];
   /** Gets the individual element types of the tuple. */
@@ -12673,9 +12408,9 @@ export declare class Type<TType extends ts.Type = ts.Type> {
    */
   getTemplateLiteralTypes(): Type[];
   /** Gets the value of a literal or returns undefined if this is not a literal type. */
-  getLiteralValue(): string | number | ts.PseudoBigInt | undefined;
+  getLiteralValue(): string | number | bigint | boolean | undefined;
   /** Gets the value of the literal or throws if this is not a literal type. */
-  getLiteralValueOrThrow(message?: string | (() => string)): string | number | ts.PseudoBigInt;
+  getLiteralValueOrThrow(message?: string | (() => string)): string | number | bigint | boolean;
   /**
    * Gets the fresh type of the literal or returns undefined if this is not a literal type.
    *
@@ -12788,7 +12523,7 @@ export declare class Type<TType extends ts.Type = ts.Type> {
    * Gets the object flags.
    * @remarks Returns 0 for a non-object type.
    */
-  getObjectFlags(): 0 | ObjectFlags.Class | ObjectFlags.Interface | ObjectFlags.Reference | ObjectFlags.Tuple | ObjectFlags.Anonymous | ObjectFlags.Mapped | ObjectFlags.Instantiated | ObjectFlags.ObjectLiteral | ObjectFlags.EvolvingArray | ObjectFlags.ObjectLiteralPatternWithComputedProperties | ObjectFlags.ReverseMapped | ObjectFlags.JsxAttributes | ObjectFlags.JSLiteral | ObjectFlags.FreshLiteral | ObjectFlags.ArrayLiteral | ObjectFlags.SingleSignatureType | ObjectFlags.ClassOrInterface | ObjectFlags.ContainsSpread | ObjectFlags.ObjectRestType | ObjectFlags.InstantiationExpressionType;
+  getObjectFlags(): 0 | ObjectFlags.Class | ObjectFlags.Interface | ObjectFlags.Reference | ObjectFlags.Tuple | ObjectFlags.Anonymous | ObjectFlags.Mapped | ObjectFlags.Instantiated | ObjectFlags.ObjectLiteral | ObjectFlags.EvolvingArray | ObjectFlags.ObjectLiteralPatternWithComputedProperties | ObjectFlags.ReverseMapped | ObjectFlags.JsxAttributes | ObjectFlags.JSLiteral | ObjectFlags.FreshLiteral | ObjectFlags.ArrayLiteral | ObjectFlags.PrimitiveUnion | ObjectFlags.ContainsWideningType | ObjectFlags.ContainsObjectOrArrayLiteral | ObjectFlags.NonInferrableType | ObjectFlags.CouldContainTypeVariablesComputed | ObjectFlags.CouldContainTypeVariables | ObjectFlags.MembersResolved | ObjectFlags.ClassOrInterface | ObjectFlags.RequiresWidening | ObjectFlags.PropagatingFlags | ObjectFlags.InstantiatedMapped | ObjectFlags.InstantiationExpressionType | ObjectFlags.SingleSignatureType | ObjectFlags.ObjectTypeKindMask | ObjectFlags.ContainsSpread | ObjectFlags.ObjectRestType | ObjectFlags.IsClassInstanceClone | ObjectFlags.IdenticalBaseTypeCalculated | ObjectFlags.IdenticalBaseTypeExists | ObjectFlags.FromTypeNode | ObjectFlags.IsGenericType;
 }
 
 export declare class TypeParameter extends Type<ts.TypeParameter> {
@@ -12908,7 +12643,7 @@ export declare class ManipulationSettingsContainer extends SettingsContainer<Man
   /** Gets the new line kind. */
   getNewLineKind(): NewLineKind;
   /** Gets the new line kind as a string. */
-  getNewLineKindAsString(): "\r\n" | "\n";
+  getNewLineKindAsString(): "\n" | "\r\n";
   /** Gets the indentation text. */
   getIndentationText(): IndentationText;
   /** Gets whether to use prefix and suffix text when renaming. */
@@ -13726,8 +13461,8 @@ export declare function forEachStructureChild<TStructure>(structures: ReadonlyAr
  * @param callback - Callback to do on each child of the provided structure. Returning a truthy value will return that value in the main function call.
  */
 export declare function forEachStructureChild<TStructure>(structure: Structures, callback: (child: Structures) => TStructure | void): TStructure | undefined;
-import { CompilerOptions, DiagnosticCategory, EditorSettings, ElementFlags, EmitHint, ImportPhaseModifierSyntaxKind, IndexKind, LanguageVariant, ModuleKind, ModuleResolutionKind, NewLineKind, NodeFlags, ObjectFlags, ResolutionMode, ScriptKind, ScriptTarget, SymbolFlags, SyntaxKind, TypeFlags, TypeFormatFlags, TypePredicateKind } from "@ts-morph/common";
-export { ts, CompilerOptions, DiagnosticCategory, EditorSettings, ElementFlags, EmitHint, ImportPhaseModifierSyntaxKind, IndexKind, LanguageVariant, ModuleKind, ModuleResolutionKind, NewLineKind, NodeFlags, ObjectFlags, ResolutionMode, ScriptKind, ScriptTarget, SymbolFlags, SyntaxKind, TypeFlags, TypeFormatFlags, TypePredicateKind };
+import { CompilerOptions, DiagnosticCategory, EditorSettings, ElementFlags, EmitHint, IndexKind, LanguageVariant, ModuleKind, ModuleResolutionKind, NewLineKind, NodeFlags, ObjectFlags, ResolutionMode, ScriptKind, ScriptTarget, SymbolFlags, SyntaxKind, TypeFlags, TypeFormatFlags, TypePredicateKind } from "@ts-morph/common";
+export { ts, CompilerOptions, DiagnosticCategory, EditorSettings, ElementFlags, EmitHint, IndexKind, LanguageVariant, ModuleKind, ModuleResolutionKind, NewLineKind, NodeFlags, ObjectFlags, ResolutionMode, ScriptKind, ScriptTarget, SymbolFlags, SyntaxKind, TypeFlags, TypeFormatFlags, TypePredicateKind };
 
 /** Code writer that assists with formatting and visualizing blocks of JavaScript or TypeScript code. */
 export declare class CodeBlockWriter {

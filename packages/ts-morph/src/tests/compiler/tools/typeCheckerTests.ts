@@ -94,7 +94,7 @@ describe("TypeChecker", () => {
       const arrDecl = sourceFile.getVariableDeclarationOrThrow("arr");
 
       const tsClassSymbol = tsChecker.getSymbolAtLocation(classDecl.getNameNodeOrThrow().compilerNode)!;
-      const tsLibSymbol = tsChecker.getTypeAtLocation(arrDecl.compilerNode).symbol!;
+      const tsLibSymbol = tsChecker.getTypeAtLocation(arrDecl.compilerNode).getSymbol()!;
 
       const wrappedClassSymbol = typeChecker.getSymbolFromCompilerSymbol(tsClassSymbol);
       const wrappedLibSymbol = typeChecker.getSymbolFromCompilerSymbol(tsLibSymbol);
@@ -198,7 +198,7 @@ describe("TypeChecker", () => {
 
   describe(nameof<TypeChecker>("getAmbientModules"), () => {
     it("should get the ambient modules when they exist", () => {
-      const { project } = getInfoFromText("", { compilerOptions: { types: ["jquery"] } });
+      const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { types: ["jquery"] } });
       const fileSystem = project.getFileSystem();
 
       fileSystem.writeFileSync(
@@ -216,10 +216,30 @@ describe("TypeChecker", () => {
         "/node_modules/@types/jquery/package.json",
         `{ "name": "@types/jquery", "version": "1.0.0", "typeScriptVersion": "2.3" }`,
       );
+      project.createSourceFile("/main.ts", "");
 
       const ambientModules = project.getTypeChecker().getAmbientModules();
       expect(ambientModules.length).to.equal(1);
       expect(ambientModules[0].getName()).to.equal(`"jquery"`);
+    });
+
+    it("should discover @types added to the file system after the project is opened", () => {
+      const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { types: ["jquery"] } });
+      project.createSourceFile("/main.ts", "");
+      expect(project.getTypeChecker().getAmbientModules().length).to.equal(0);
+
+      const fileSystem = project.getFileSystem();
+      fileSystem.writeFileSync(
+        "/node_modules/@types/jquery/index.d.ts",
+        "declare module 'jquery' { export const version: string; }",
+      );
+      fileSystem.writeFileSync(
+        "/node_modules/@types/jquery/package.json",
+        `{ "name": "@types/jquery", "version": "1.0.0" }`,
+      );
+
+      const ambientModules = project.getTypeChecker().getAmbientModules();
+      expect(ambientModules.map(m => m.getName())).to.deep.equal([`"jquery"`]);
     });
 
     it("should not have any when they don't exist", () => {
@@ -448,7 +468,7 @@ fn8?.();
 
       const sig2 = typeChecker.getResolvedSignature(calls[1])!;
       expect(sig2).to.not.be.undefined;
-      expect(sig2.getReturnType().getText()).to.equal("Box<number> | number[]");
+      expect(sig2.getReturnType().getText()).to.equal("number[] | Box<number>");
       expect(sig2.getTypeArguments().map(t => t.getText())).to.deep.equal(["number"]);
 
       const sig3 = typeChecker.getResolvedSignature(calls[2])!;
@@ -511,7 +531,7 @@ const f = new MixinNever();
       expect(plainSig.getDeclarationIfExists()).to.be.undefined;
       expect(plainSig.getReturnType().getText()).to.equal("Plain");
       expect(plainSig.getParameters()).to.have.lengthOf(0);
-      expect(plainSig.getText()).to.equal("(): Plain");
+      expect(plainSig.getText()).to.equal("new (): Plain");
 
       const genericNew = sourceFile.getVariableDeclarationOrThrow("b").getInitializerIfKindOrThrow(SyntaxKind.NewExpression);
       const genericSig = typeChecker.getResolvedSignature(genericNew)!;
@@ -524,7 +544,7 @@ const f = new MixinNever();
       const unionSig = typeChecker.getResolvedSignature(unionNew)!;
       expect(unionSig).to.not.be.undefined;
       expect(unionSig.getDeclarationIfExists()).to.be.undefined;
-      expect(unionSig.getReturnType().getText()).to.equal("Plain | Other");
+      expect(unionSig.getReturnType().getText()).to.equal("Other | Plain");
 
       const superCall = sourceFile.getClassOrThrow("Sub").getFirstDescendantByKindOrThrow(SyntaxKind.CallExpression);
       const superSig = typeChecker.getResolvedSignature(superCall)!;
@@ -836,6 +856,49 @@ new Box<number>();
     });
   });
 
+  describe(nameof<TypeChecker>("getExportSymbolOfSymbol"), () => {
+    it("should get the export symbol of a local symbol", () => {
+      const { sourceFile, project } = getInfoFromText("export type T = number;");
+      const local = sourceFile.getTypeAliasOrThrow("T").getNameNode().getSymbolsInScope(SymbolFlags.TypeAlias)[0];
+      const exportSymbol = project.getTypeChecker().getExportSymbolOfSymbol(local);
+      expect(exportSymbol).to.not.equal(local);
+      expect(exportSymbol.getName()).to.equal("T");
+    });
+
+    it("should return the symbol when it is not a local symbol with an export symbol", () => {
+      const { sourceFile, project } = getInfoFromText("type T = number;");
+      const local = sourceFile.getTypeAliasOrThrow("T").getNameNode().getSymbolsInScope(SymbolFlags.TypeAlias)[0];
+      expect(project.getTypeChecker().getExportSymbolOfSymbol(local)).to.equal(local);
+    });
+  });
+
+  // an identifier or qualified name written in type position is not a TypeNode, but
+  // the checker treats one as a type expression and resolves it through its symbol
+  describe(nameof<TypeChecker>("getTypeAtLocation") + " on an entity name in type position", () => {
+    function doTest(text: string, kind: SyntaxKind, expected: string) {
+      const { sourceFile } = getInfoFromText(text);
+      const node = sourceFile.getFirstDescendantByKindOrThrow(kind);
+      const entityName = kind === SyntaxKind.TypeReference ? (node as any).getTypeName() : node;
+      expect(entityName.getType().getText()).to.equal(expected);
+    }
+
+    it("should get the type of an interface name", () => {
+      doTest("interface I { a: 1 }\nlet v: I;", SyntaxKind.TypeReference, "I");
+    });
+
+    it("should get the type of a qualified name", () => {
+      doTest("namespace N { export interface I { a: 1 } }\nlet v: N.I;", SyntaxKind.QualifiedName, "N.I");
+    });
+
+    it("should get the aliased type of a type alias name", () => {
+      doTest("type Al = string;\nlet v: Al;", SyntaxKind.TypeReference, "string");
+    });
+
+    it("should get the type of a type parameter name", () => {
+      doTest("interface Foo<T> { a: T }\nlet v: Foo<string>;", SyntaxKind.TypeReference, "T");
+    });
+  });
+
   describe(nameof<TypeChecker>("getWidenedType"), () => {
     it("should get the widened type of a union of object literal expressions", () => {
       const { sourceFile, project } = getInfoFromText("declare const cond: boolean; const x = cond ? { a: 1 } : { b: 2 };", {
@@ -843,7 +906,7 @@ new Box<number>();
       });
       const initType = sourceFile.getVariableDeclarationOrThrow("x").getInitializerOrThrow().getType();
       expect(initType.getText()).to.equal("{ a: number; } | { b: number; }");
-      expect(project.getTypeChecker().getWidenedType(initType).getText()).to.equal("{ a: number; b?: undefined; } | { b: number; a?: undefined; }");
+      expect(project.getTypeChecker().getWidenedType(initType).getText()).to.equal("{ a: number; b?: undefined; } | { a?: undefined; b: number; }");
     });
 
     it("should widen null properties when strictNullChecks is false", () => {
@@ -912,7 +975,10 @@ new Box<number>();
       expect(numberInfo.getType().getText()).to.equal("Date");
       expect(numberInfo.isReadonly()).to.be.false;
       expect(numberInfo.getDeclaration()).to.equal(interfaceDec.getIndexSignatures()[1]);
-      expect(stringInfo).to.equal(type.getIndexInfo(IndexKind.String));
+      const fromType = type.getIndexInfo(IndexKind.String)!;
+      expect(fromType.getType()).to.equal(stringInfo.getType());
+      expect(fromType.isReadonly()).to.equal(stringInfo.isReadonly());
+      expect(fromType.getDeclaration()).to.equal(stringInfo.getDeclaration());
     });
   });
 
@@ -1180,11 +1246,11 @@ new Box<number>();
 
       expect(positiveType.isBigIntLiteral()).to.be.true;
       expect(positiveType.getText()).to.equal("42n");
-      expect(positiveType.getLiteralValue()).to.deep.equal({ negative: false, base10Value: "42" });
-      expect(positiveType.compilerType.value).to.deep.equal({ negative: false, base10Value: "42" });
+      expect(positiveType.getLiteralValue()).to.equal(42n);
+      expect(positiveType.compilerType.value).to.equal(42n);
       expect(negativeType.isBigIntLiteral()).to.be.true;
       expect(negativeType.getText()).to.equal("-42n");
-      expect(negativeType.getLiteralValue()).to.deep.equal({ negative: true, base10Value: "42" });
+      expect(negativeType.getLiteralValue()).to.equal(-42n);
       expect(zeroType.getText()).to.equal("0n");
       expect(negZeroType).to.equal(zeroType);
       expect(largeType.getText()).to.equal("9007199254740993123456789n");

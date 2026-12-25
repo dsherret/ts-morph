@@ -1,49 +1,49 @@
-import { EmitHint, NewLineKind, ScriptKind, ScriptTarget, SyntaxKind, ts } from "@ts-morph/common";
+import { NewLineKind, ScriptKind, SyntaxKind, ts } from "@ts-morph/common";
 
 /**
  * Options for printing a node.
+ *
+ * There is no `emitHint`: the compiler's printer dispatches on the node's kind
+ * and has no hint parameter to pass one to.
  */
 export interface PrintNodeOptions {
-  /**
-   * Whether to remove comments or not.
-   */
+  /** Whether to remove comments or not. */
   removeComments?: boolean;
   /**
    * New line kind.
    *
-   * Defaults to line feed.
+   * Defaults to the manipulation settings' new line kind for `Node#print()`, and
+   * to line feed for the standalone `printNode`.
    */
   newLineKind?: NewLineKind;
   /**
-   * From the compiler api: "A value indicating the purpose of a node. This is primarily used to
-   * distinguish between an `Identifier` used in an expression position, versus an
-   * `Identifier` used as an `IdentifierName` as part of a declaration. For most nodes you
-   * should just pass `Unspecified`."
-   *
-   * Defaults to `Unspecified`.
-   */
-  emitHint?: EmitHint;
-  /**
    * The script kind.
    *
-   * @remarks This is only useful when passing in a compiler node that was constructed
-   * with the compiler API factory methods.
+   * @remarks This names the file the node's source text is read back under. tsgo
+   * prints by node kind, so it no longer decides whether, say, `<T>x` prints as a
+   * type assertion or as JSX.
+   *
+   * It has nothing to say when a source file is supplied, because that file names
+   * itself; without one it overrides the name of the file the node was parsed from.
    *
    * Defaults to TSX.
    */
   scriptKind?: ScriptKind;
-  /**
-   * Print handlers to pass to the compiler's printer.
-   */
-  handlers?: ts.PrintHandlers;
+  /** Whether to keep the line breaks the node's source text has. */
+  preserveSourceNewlines?: boolean;
+  /** Whether to leave non-ASCII characters unescaped. */
+  neverAsciiEscape?: boolean;
+  /** Whether to close a literal that the source leaves unterminated. */
+  terminateUnterminatedLiterals?: boolean;
 }
 
 /**
  * Prints the provided node using the compiler's printer.
  * @param node - Compiler node.
  * @param options - Options.
- * @remarks If the node was not constructed with the compiler API factory methods and the node
- * does not have parents set, then use the other overload that accepts a source file.
+ * @remarks A node that was parsed is printed against the file it came from, so it
+ * keeps its comments and original token text. A node built with the compiler API
+ * factory methods has no such file and is printed on its own.
  */
 export function printNode(node: ts.Node, options?: PrintNodeOptions): string;
 /**
@@ -56,37 +56,47 @@ export function printNode(node: ts.Node, sourceFile: ts.SourceFile, options?: Pr
 export function printNode(node: ts.Node, sourceFileOrOptions?: PrintNodeOptions | ts.SourceFile, secondOverloadOptions?: PrintNodeOptions) {
   const isFirstOverload = sourceFileOrOptions == null || (sourceFileOrOptions as ts.SourceFile).kind !== SyntaxKind.SourceFile;
   const options = isFirstOverload ? sourceFileOrOptions as PrintNodeOptions | undefined : secondOverloadOptions;
-  let sourceFile: ts.SourceFile | undefined;
-  if (isFirstOverload) {
-    if (node.kind !== SyntaxKind.SourceFile) {
-      const topParent = getNodeSourceFile(node);
-      if (topParent == null) {
-        // create a result file (see https://github.com/Microsoft/TypeScript/wiki/Using-the-Compiler-API)
-        const scriptKind = options?.scriptKind ?? ScriptKind.TSX;
-        const ext = scriptKind === ScriptKind.JSX || scriptKind === ScriptKind.TSX ? "tsx" : "ts";
-        sourceFile = ts.createSourceFile(`print.${ext}`, "", ScriptTarget.Latest, false, scriptKind);
-      } else {
-        sourceFile = topParent;
-      }
-    }
-  } else {
-    sourceFile = sourceFileOrOptions as ts.SourceFile;
-  }
+  const givenSourceFile = isFirstOverload ? undefined : sourceFileOrOptions as ts.SourceFile;
+  // a caller who names no file gets the one the node was parsed from, which is
+  // what supplies its comments and original token text
+  const sourceFile = givenSourceFile ?? getParsedSourceFile(node);
+  const fileName = givenSourceFile != null
+    ? givenSourceFile.fileName
+    : options?.scriptKind == null && sourceFile != null
+    ? sourceFile.fileName
+    : printFileName(options?.scriptKind);
 
-  const printer = ts.createPrinter({
-    newLine: options?.newLineKind ?? NewLineKind.LineFeed,
-    removeComments: options?.removeComments || false,
-  }, options?.handlers);
-
-  if (sourceFile == null)
-    return printer.printFile(node as ts.SourceFile);
-  else
-    return printer.printNode(options?.emitHint ?? EmitHint.Unspecified, node, sourceFile);
+  return ts.printNode(node, {
+    sourceText: sourceFile?.text,
+    fileName,
+    removeComments: options?.removeComments,
+    newLine: options?.newLineKind,
+    preserveSourceNewlines: options?.preserveSourceNewlines,
+    neverAsciiEscape: options?.neverAsciiEscape,
+    terminateUnterminatedLiterals: options?.terminateUnterminatedLiterals,
+  });
 }
 
-function getNodeSourceFile(node: ts.Node) {
-  let topNode: ts.Node | undefined = node.parent;
-  while (topNode != null && topNode.parent != null)
-    topNode = topNode.parent;
-  return topNode as ts.SourceFile | undefined;
+/** The file a node was parsed from, or `undefined` for one the factory built. */
+function getParsedSourceFile(node: ts.Node): ts.SourceFile | undefined {
+  // a factory node has no parent to walk up to, so this answers with the node
+  // itself — which is a source file only when the node is one
+  const sourceFile = node.getSourceFile() as ts.SourceFile | undefined;
+  return sourceFile?.kind === SyntaxKind.SourceFile ? sourceFile : undefined;
+}
+
+/** Names the file a supplied source text is read back under. */
+function printFileName(scriptKind: ScriptKind | undefined) {
+  switch (scriptKind) {
+    case ScriptKind.JS:
+      return "/print.js";
+    case ScriptKind.JSX:
+      return "/print.jsx";
+    case ScriptKind.TS:
+      return "/print.ts";
+    case ScriptKind.JSON:
+      return "/print.json";
+    default:
+      return "/print.tsx";
+  }
 }

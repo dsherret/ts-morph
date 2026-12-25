@@ -216,7 +216,7 @@ export default interface Test<T> extends Test2 {
           + `    set "#set"(value: string);\n`
           + `}\n`,
       );
-      expect(project.getLanguageService().compilerObject.getSyntacticDiagnostics(sourceFile.getFilePath())).to.deep.equal([]);
+      expect(project.getProgram().getSyntacticDiagnostics(sourceFile)).to.deep.equal([]);
     });
   });
 });

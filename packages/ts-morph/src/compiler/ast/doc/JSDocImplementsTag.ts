@@ -9,6 +9,6 @@ export class JSDocImplementsTag extends JSDocTag<ts.JSDocImplementsTag> {
    * Gets the class expression with type arguments of the JS doc implements tag.
    */
   getClass() {
-    return this._getNodeFromCompilerNode(this.compilerNode.class);
+    return this._getNodeFromCompilerNode(this.compilerNode.className);
   }
 }

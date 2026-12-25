@@ -1,6 +1,6 @@
 import { nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
-import { JSDocMemberName, JSDocNameReference, JSDocSeeTag, Node } from "../../../../compiler";
+import { JSDocNameReference, JSDocSeeTag, Node, QualifiedName } from "../../../../compiler";
 import { getInfoFromTextWithDescendant } from "../../testHelpers";
 
 describe("JSDocSeeTag", () => {
@@ -18,11 +18,11 @@ describe("JSDocSeeTag", () => {
       expect(descendant.getNameReferenceOrThrow()).to.equal(ref);
     });
 
-    it("should get name reference for braced member name with comment", () => {
-      const { descendant } = getInfo("/** @see {Foo#bar} desc */\nlet x;");
+    it("should get name reference for braced qualified name with comment", () => {
+      const { descendant } = getInfo("/** @see {Foo.bar} desc */\nlet x;");
       const ref = descendant.getNameReferenceOrThrow();
-      expect(ref.getName()).to.be.instanceOf(JSDocMemberName);
-      expect(ref.getName().getText()).to.equal("Foo#bar");
+      expect(ref.getName()).to.be.instanceOf(QualifiedName);
+      expect(ref.getName().getText()).to.equal("Foo.bar");
       expect(descendant.getCommentText()).to.equal("desc");
     });
 

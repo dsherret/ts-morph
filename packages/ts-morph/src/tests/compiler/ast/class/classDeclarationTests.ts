@@ -631,7 +631,7 @@ class Test {
       expect(structure.methods?.map(m => m.name)).to.deep.equal(["publicMethod"]);
 
       sourceFile.addInterface(structure);
-      expect(project.getLanguageService().compilerObject.getSyntacticDiagnostics(sourceFile.getFilePath())).to.deep.equal([]);
+      expect(project.getProgram().getSyntacticDiagnostics(sourceFile)).to.deep.equal([]);
     });
   });
 
@@ -990,7 +990,7 @@ class Test {
       expect(structure.methods?.map(m => m.name)).to.deep.equal(["publicMethod"]);
 
       sourceFile.addInterface(structure);
-      expect(project.getLanguageService().compilerObject.getSyntacticDiagnostics(sourceFile.getFilePath())).to.deep.equal([]);
+      expect(project.getProgram().getSyntacticDiagnostics(sourceFile)).to.deep.equal([]);
     });
   });
 
@@ -1022,7 +1022,7 @@ class Test {
           + `    set #val() {\n    }\n`
           + `}\n`,
       );
-      expect(project.getLanguageService().compilerObject.getSyntacticDiagnostics(sourceFile.getFilePath())).to.deep.equal([]);
+      expect(project.getProgram().getSyntacticDiagnostics(sourceFile)).to.deep.equal([]);
     });
   });
 });

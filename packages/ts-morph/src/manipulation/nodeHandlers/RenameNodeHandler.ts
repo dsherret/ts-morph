@@ -274,5 +274,5 @@ function handleImportOrExportSpecifier(
 }
 
 function getNameText(node: ts.ModuleExportName) {
-  return node.kind === SyntaxKind.Identifier ? node.escapedText : node.text;
+  return node.text;
 }

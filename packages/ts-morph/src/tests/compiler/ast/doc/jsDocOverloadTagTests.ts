@@ -1,6 +1,6 @@
 import { nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
-import { JSDocOverloadTag, JSDocSignature, Node } from "../../../../compiler";
+import { JSDocOverloadTag, JSDocParameterTag, JSDocSignature, Node } from "../../../../compiler";
 import { getInfoFromTextWithDescendant } from "../../testHelpers";
 
 describe("JSDocOverloadTag", () => {
@@ -13,7 +13,7 @@ describe("JSDocOverloadTag", () => {
       const { descendant } = getInfo("/**\n * @overload\n * @param {string} a\n * @returns {number}\n */\nfunction f(a: unknown) { return a; }");
       const signature = descendant.getTypeExpression();
       expect(signature).to.be.instanceOf(JSDocSignature);
-      expect(signature.getParameters().map(p => p.getName())).to.deep.equal(["a"]);
+      expect(signature.getParameters().map(p => (p as JSDocParameterTag).getName())).to.deep.equal(["a"]);
       expect(signature.getTypeNodeOrThrow().getTypeExpressionOrThrow().getTypeNode().getText()).to.equal("number");
       expect(Node.isJSDocTypeExpressionableTag(descendant)).to.be.false;
     });

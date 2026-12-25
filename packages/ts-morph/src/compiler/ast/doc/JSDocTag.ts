@@ -6,8 +6,10 @@ import { CharCodes } from "../../../utils";
 import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
+import { getCompilerJSDocPropertyTags } from "./JSDocTypeLiteral";
 import { getTextWithQueuedIndentation } from "../general/helpers/writerHelpers";
 import { Identifier } from "../name";
+import { getJSDocComment } from "./utils/getJSDocComment";
 import { getTextWithoutStars } from "./utils/getTextWithoutStars";
 
 export const JSDocTagBase = Node;
@@ -41,20 +43,17 @@ export class JSDocTag<NodeType extends ts.JSDocTag = ts.JSDocTag> extends JSDocT
 
   /** Gets the tag's comment property. Use `#getCommentText()` to get the text of the JS doc tag comment if necessary. */
   getComment() {
-    if (this.compilerNode.comment == null)
-      return undefined;
-    else if (typeof this.compilerNode.comment === "string")
-      return this.compilerNode.comment;
-    else
-      return this.compilerNode.comment.map(n => this._getNodeFromCompilerNode(n));
+    return getJSDocComment(this, n => this._getNodeFromCompilerNode(n));
   }
 
   /** Gets the text of the JS doc tag comment (ex. `"Some description."` for `&#64;param value Some description.`). */
   getCommentText() {
-    if (typeof this.compilerNode.comment === "string")
-      return this.compilerNode.comment;
-    else
-      return ts.getTextOfJSDocComment(this.compilerNode.comment);
+    const comment = this.compilerNode.comment;
+    if (comment == null || (typeof comment !== "string" && comment.length === 0))
+      return undefined;
+    if (typeof comment === "string")
+      return comment;
+    return ts.getTextOfJSDocComment(comment);
   }
 
   /** Removes the JS doc comment. */
@@ -204,9 +203,9 @@ function getNextDirectChildCompilerJsDocTag(parent: ts.Node, current: ts.Node): 
     return undefined;
   }
   if (ts.isJSDocTypeLiteral(parent)) {
-    const tags = parent.jsDocPropertyTags;
+    const tags = getCompilerJSDocPropertyTags(parent);
     if (tags != null) {
-      const idx = tags.indexOf(current as ts.JSDocPropertyLikeTag);
+      const idx = tags.indexOf(current as ts.JSDocPropertyTag | ts.JSDocParameterTag);
       if (idx !== -1 && idx + 1 < tags.length)
         return tags[idx + 1];
     }

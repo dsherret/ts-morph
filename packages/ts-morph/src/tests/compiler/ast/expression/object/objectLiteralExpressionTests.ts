@@ -1468,7 +1468,7 @@ describe("ObjectLiteralExpression", () => {
         "    last: 3,",
         "};",
       ].join("\n"));
-      expect(project.getLanguageService().compilerObject.getSyntacticDiagnostics(sourceFile.getFilePath())).to.deep.equal([]);
+      expect(project.getProgram().getSyntacticDiagnostics(sourceFile)).to.deep.equal([]);
     });
 
     it("should insert after a trailing comment when there is no trailing comma", () => {
@@ -1516,7 +1516,7 @@ describe("ObjectLiteralExpression", () => {
           + `    set "#set"() {\n    }\n`
           + `};`,
       );
-      expect(project.getLanguageService().compilerObject.getSyntacticDiagnostics(sourceFile.getFilePath())).to.deep.equal([]);
+      expect(project.getProgram().getSyntacticDiagnostics(sourceFile)).to.deep.equal([]);
 
       // round-trip structure of a quoted property assignment without double-quoting
       const firstProp = objectLiteralExpression.getProperties()[0] as PropertyAssignment;

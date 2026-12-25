@@ -671,7 +671,7 @@ export class ImportDeclaration extends ImportDeclarationBase<ts.ImportDeclaratio
       moduleSpecifier: this.getModuleSpecifierValue(),
       namedImports: this.getNamedImports().map(node => node.getStructure()),
       namespaceImport: namespaceImport?.text,
-      attributes: attributes ? attributes.elements.map(e => this._getNodeFromCompilerNode(e).getStructure()) : undefined,
+      attributes: attributes ? attributes.attributes.map(e => this._getNodeFromCompilerNode(e).getStructure()) : undefined,
     });
   }
 }

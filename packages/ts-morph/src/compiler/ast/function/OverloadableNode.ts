@@ -66,7 +66,7 @@ function getMatchingSiblings(node: OverloadableNodeExtensionType & OverloadableN
   const compilerParent = getCompilerParentOrThrow(node);
   const kind = node.compilerNode.kind;
   const sourceFile = node._sourceFile.compilerNode;
-  const compilerName = (node.compilerNode as ts.FunctionLikeDeclaration).name;
+  const compilerName = (node.compilerNode as { name?: ts.PropertyName }).name;
   const name = compilerName != null ? getCompilerNodeText(compilerName, sourceFile) : undefined;
   const checkStatic = kind === SyntaxKind.MethodDeclaration;
   const isStatic = checkStatic && hasCompilerModifier(node.compilerNode, SyntaxKind.StaticKeyword);
@@ -93,7 +93,7 @@ function findMatchingImplementation(node: OverloadableNodeExtensionType & Overlo
   const compilerParent = getCompilerParentOrThrow(node);
   const kind = node.compilerNode.kind;
   const sourceFile = node._sourceFile.compilerNode;
-  const compilerName = (node.compilerNode as ts.FunctionLikeDeclaration).name;
+  const compilerName = (node.compilerNode as { name?: ts.PropertyName }).name;
   const name = compilerName != null ? getCompilerNodeText(compilerName, sourceFile) : undefined;
   const checkStatic = kind === SyntaxKind.MethodDeclaration;
   const isStatic = checkStatic && hasCompilerModifier(node.compilerNode, SyntaxKind.StaticKeyword);
@@ -140,7 +140,7 @@ function isMatchingOverloadSibling(
 ): boolean {
   if (child.kind !== kind)
     return false;
-  const fn = child as ts.FunctionLikeDeclaration;
+  const fn = child as ts.FunctionLikeDeclaration & { name?: ts.PropertyName };
   if ((fn.body != null) !== wantImplementation)
     return false;
   if (checkStatic && hasCompilerModifier(fn, SyntaxKind.StaticKeyword) !== isStatic)
@@ -155,7 +155,7 @@ export function getOverloadsCount(node: OverloadableNode & Node): number {
   const compilerParent = getCompilerParentOrThrow(node);
   const kind = node.compilerNode.kind;
   const sourceFile = node._sourceFile.compilerNode;
-  const compilerName = (node.compilerNode as ts.FunctionLikeDeclaration).name;
+  const compilerName = (node.compilerNode as { name?: ts.PropertyName }).name;
   const name = compilerName != null ? getCompilerNodeText(compilerName, sourceFile) : undefined;
   const checkStatic = kind === SyntaxKind.MethodDeclaration;
   const isStatic = checkStatic && hasCompilerModifier(node.compilerNode, SyntaxKind.StaticKeyword);
@@ -297,7 +297,7 @@ function getOverloadsAndImplementation(node: OverloadableNode & Node) {
   const compilerParent = getCompilerParentOrThrow(node);
   const kind = node.compilerNode.kind;
   const sourceFile = node._sourceFile.compilerNode;
-  const compilerName = (node.compilerNode as ts.FunctionLikeDeclaration).name;
+  const compilerName = (node.compilerNode as { name?: ts.PropertyName }).name;
   const name = compilerName != null ? getCompilerNodeText(compilerName, sourceFile) : undefined;
   const checkStatic = kind === SyntaxKind.MethodDeclaration;
   const isStatic = checkStatic && hasCompilerModifier(node.compilerNode, SyntaxKind.StaticKeyword);
@@ -308,7 +308,7 @@ function getOverloadsAndImplementation(node: OverloadableNode & Node) {
   const visit = (child: ts.Node) => {
     if (child.kind !== kind)
       return;
-    const fn = child as ts.FunctionLikeDeclaration;
+    const fn = child as ts.FunctionLikeDeclaration & { name?: ts.PropertyName };
     if (checkStatic && hasCompilerModifier(fn, SyntaxKind.StaticKeyword) !== isStatic)
       return;
     if (name === undefined ? fn.name != null : (fn.name == null || !compilerNodeTextEquals(fn.name, name, sourceFile)))

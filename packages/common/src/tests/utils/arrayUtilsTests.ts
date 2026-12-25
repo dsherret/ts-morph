@@ -40,6 +40,10 @@ describe("ArrayUtils", () => {
       const many = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 1, 17, 5, Number.NaN, Number.NaN];
       expect(ArrayUtils.getUniqueItems(many)).to.eql([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, Number.NaN]);
     });
+
+    it("should keep one NaN", () => {
+      expect(ArrayUtils.getUniqueItems([NaN, 1, NaN])).to.eql([NaN, 1]);
+    });
   });
 
   describe(`#${nameof(ArrayUtils, "removeFirst")}()`, () => {

@@ -1,13 +1,18 @@
 import {
-  CompilerOptionsContainer,
+  createFileSystemAdapter,
   DocumentRegistry,
   errors,
   EventContainer,
   FileUtils,
+  getLibFolderPath,
+  getNormalizedCompilerOptions,
+  isCompilerOwnedPath,
+  RemoveSourceFileOptions,
   ScriptKind,
   StandardizedFilePath,
   StringUtils,
   SyntaxKind,
+  toModuleNameResolver,
   ts,
   TypeFlags,
 } from "@ts-morph/common";
@@ -33,14 +38,13 @@ import {
   Signature,
   SourceFile,
   Symbol,
-  SymbolDisplayPart,
   Type,
   TypeParameter,
   TypePredicate,
 } from "../compiler";
 import { CommentNodeParser, ExtendedParser } from "../compiler/ast/utils";
 import { Directory } from "../fileSystem";
-import { ForgetChangedNodeHandler, replaceSourceFileForCacheUpdate } from "../manipulation";
+import { replaceSourceFileForCacheUpdate } from "../manipulation";
 import { SourceFileCreateOptions } from "../Project";
 import { ProjectContext } from "../ProjectContext";
 import { OptionalKind, SourceFileStructure } from "../structures";
@@ -61,12 +65,11 @@ export class CompilerFactory {
   #diagnosticCache: WeakMap<ts.Diagnostic, Diagnostic> | undefined;
   #definitionInfoCache: WeakMap<ts.DefinitionInfo, DefinitionInfo> | undefined;
   #documentSpanCache: WeakMap<ts.DocumentSpan, DocumentSpan> | undefined;
-  #diagnosticMessageChainCache: WeakMap<ts.DiagnosticMessageChain, DiagnosticMessageChain> | undefined;
+  #diagnosticMessageChainCache: WeakMap<ts.Diagnostic, DiagnosticMessageChain> | undefined;
   #indexInfoCache: WeakMap<ts.IndexInfo, IndexInfo> | undefined;
   #jsDocTagInfoCache: WeakMap<ts.JSDocTagInfo, JSDocTagInfo> | undefined;
   #signatureCache: WeakMap<ts.Signature, Signature> | undefined;
   #symbolCache: WeakMap<ts.Symbol, Symbol> | undefined;
-  #symbolDisplayPartCache: WeakMap<ts.SymbolDisplayPart, SymbolDisplayPart> | undefined;
   #referencedSymbolEntryCache: WeakMap<ts.ReferencedSymbolEntry, ReferencedSymbolEntry> | undefined;
   #referencedSymbolCache: WeakMap<ts.ReferencedSymbol, ReferencedSymbol> | undefined;
   #referencedSymbolDefinitionInfoCache: WeakMap<ts.ReferencedSymbolDefinitionInfo, ReferencedSymbolDefinitionInfo> | undefined;
@@ -74,15 +77,18 @@ export class CompilerFactory {
   #typeParameterCache: WeakMap<ts.TypeParameter, TypeParameter> | undefined;
   #typePredicateCache: WeakMap<ts.TypePredicate, TypePredicate> | undefined;
   readonly #nodeCache = new ForgetfulNodeCache();
+  readonly #forgottenSourceFiles = new WeakSet<ts.SourceFile>();
   readonly #kindToWrapperArray: readonly NodeConstructor[];
   readonly #directoryCache: DirectoryCache;
   readonly #sourceFileAddedEventContainer = new EventContainer<SourceFile>();
   readonly #sourceFileRemovedEventContainer = new EventContainer<SourceFile>();
   readonly #sourceFileMovedEventContainer = new EventContainer<SourceFile>();
+  // set only while createSourceFiles is running — see there for why
+  #deferredSourceFilesAdded: SourceFile[] | undefined;
+  #isDisposed = false;
   readonly #onCompilerOptionsModified: () => void;
   #cachedCompilerOptions: ts.CompilerOptions;
   #rememberNodesFunc: ((...nodes: Node[]) => void) | undefined;
-  #isReplacingForMetadataUpdate = false;
 
   readonly documentRegistry: DocumentRegistry;
 
@@ -91,7 +97,23 @@ export class CompilerFactory {
    * @param context - Project context.
    */
   constructor(context: ProjectContext) {
-    this.documentRegistry = new DocumentRegistry(context.fileSystemWrapper);
+    // the registry owns the tsgo session: the wasm compiler, the snapshot, and
+    // the project every source file, the program and the checker come from
+    this.documentRegistry = new DocumentRegistry({
+      compilerOptions: getRegistryCompilerOptions(context),
+      // so module resolution, `/// <reference>`s and typeRoots see everything
+      // ts-morph's file system holds, not only the files pushed into the registry
+      fs: createFileSystemAdapter(context.fileSystemWrapper, { encoding: context.compilerOptions.getEncoding() }),
+      // the compiler asks this before resolving a specifier itself; absent when
+      // the project named no resolution host, which is when it costs nothing
+      resolveModuleName: toModuleNameResolver(context.resolutionHost),
+      projectReferences: context.projectReferences,
+      // undefined unless the project named a folder, which leaves the compiler
+      // reading the lib files it carries inside the wasm module
+      libFolderPath: getLibFolderPath(context),
+      useCaseSensitiveFileNames: context.fileSystemWrapper.getFileSystem().isCaseSensitive(),
+      initialHeapSize: context.initialHeapSize,
+    });
     this.#directoryCache = new DirectoryCache(context);
     this.#kindToWrapperArray = getKindToWrapperArray();
     this.#cachedCompilerOptions = context.compilerOptions.get();
@@ -99,9 +121,12 @@ export class CompilerFactory {
     // prevent memory leaks when the document registry key changes by just resetting it
     this.#onCompilerOptionsModified = () => {
       this.#cachedCompilerOptions = context.compilerOptions.get();
+      this.documentRegistry.setCompilerOptions(getRegistryCompilerOptions(context));
       // repopulate the cache
       const currentSourceFiles = Array.from(this.#sourceFileCacheByFilePath.values()); // store this to prevent modifying while iterating
       for (const sourceFile of currentSourceFiles) {
+        if (isCompilerOwnedPath(sourceFile.getFilePath()))
+          continue;
         // re-parse the source files in the new document registry, then populate the cache with the new nodes
         replaceSourceFileForCacheUpdate(sourceFile);
       }
@@ -213,6 +238,24 @@ export class CompilerFactory {
   }
 
   /**
+   * Adds many source files by structure or text, and returns them in the order they were given.
+   *
+   * Equivalent to calling {@link createSourceFile} for each, except that every file's
+   * text is written before any source file added event fires. A handler for that
+   * event that asks the compiler a question — an unresolved import re-resolving, say
+   * — is what forces the waiting writes open, and asking once for the whole batch is
+   * one reopen rather than one for each file.
+   * @param files - File paths and the structure or text for each.
+   * @param options - Options.
+   */
+  createSourceFiles(
+    files: readonly { filePath: StandardizedFilePath; sourceFileText: string | OptionalKind<SourceFileStructure> | WriterFunction }[],
+    options: SourceFileCreateOptions & { markInProject: boolean },
+  ): SourceFile[] {
+    return this.#withDeferredAddedEvents(() => files.map(file => this.createSourceFile(file.filePath, file.sourceFileText, options)));
+  }
+
+  /**
    * Creates a source file from a file path and text.
    * Adds it to the cache.
    * @param filePath - File path for the source file.
@@ -281,35 +324,227 @@ export class CompilerFactory {
    * Gets a source file from a file path. Will use the file path cache if the file exists.
    * @param filePath - File path to get the file from.
    */
-  addOrGetSourceFileFromFilePath(
-    filePath: StandardizedFilePath,
-    options: { markInProject: boolean; scriptKind: ScriptKind | undefined; sourceFileOptions?: ts.CreateSourceFileOptions | ts.ScriptTarget },
-  ):
+  addOrGetSourceFileFromFilePath(filePath: StandardizedFilePath, options: { markInProject: boolean; scriptKind: ScriptKind | undefined }):
     | SourceFile
     | undefined
   {
     filePath = this.#context.fileSystemWrapper.getStandardizedAbsolutePath(filePath);
-    const impliedNodeFormatOption = getImpliedNodeFormatOption(options.sourceFileOptions, this.#context.compilerOptions);
     let sourceFile = this.#sourceFileCacheByFilePath.get(filePath);
     if (sourceFile == null) {
+      if (!options.markInProject && options.scriptKind == null) {
+        const compilerSourceFile = this.documentRegistry.getExistingSourceFile(filePath);
+        if (compilerSourceFile != null) {
+          sourceFile = this.getSourceFile(compilerSourceFile, { markInProject: false });
+          sourceFile._setIsSaved(true);
+          const fileText = this.#context.fileSystemWrapper.readFileIfExistsSync(filePath, this.#context.getEncoding());
+          if (fileText != null && StringUtils.hasBom(fileText))
+            sourceFile._hasBom = true;
+          return sourceFile;
+        }
+      }
       const fileText = this.#context.fileSystemWrapper.readFileIfExistsSync(filePath, this.#context.getEncoding());
       if (fileText != null) {
         this.#context.logger.log(`Loaded file: ${filePath}`);
-        sourceFile = this.#createSourceFileFromTextInternal(filePath, fileText, {
-          markInProject: options.markInProject,
-          scriptKind: options.scriptKind,
-          sourceFileOptions: impliedNodeFormatOption,
+        sourceFile = options.markInProject
+          ? this.#createSourceFileFromTextInternal(filePath, fileText, {
+            markInProject: options.markInProject,
+            scriptKind: options.scriptKind,
+            queueMkdir: false,
+          })
+          : this.#createDetachedSourceFileFromDiskText(filePath, fileText, options.scriptKind);
+        sourceFile._setIsSaved(true); // source files loaded from the disk are saved to start with
+      }
+    }
+
+    if (sourceFile != null && options.markInProject) {
+      sourceFile._markAsInProject();
+      this.documentRegistry.addRootFile(filePath);
+    }
+
+    return sourceFile;
+  }
+
+  /**
+   * Gets a source file by the name the compiler reported it under.
+   *
+   * A lib file the compiler carries is named `bundled:///libs/lib.es5.d.ts`, which
+   * no file system can answer for, so it is asked of the compiler. Every other name
+   * is an ordinary path and is read as one.
+   */
+  getSourceFileFromCompilerFileName(fileName: string): SourceFile | undefined {
+    if (isCompilerOwnedPath(fileName)) {
+      const compilerSourceFile = this.documentRegistry.getSourceFile(fileName);
+      return compilerSourceFile == null ? undefined : this.getSourceFile(compilerSourceFile, { markInProject: false });
+    }
+    const filePath = this.#context.fileSystemWrapper.getStandardizedAbsolutePath(fileName);
+    const cached = this.#sourceFileCacheByFilePath.get(filePath);
+    if (cached != null)
+      return cached;
+    if (this.documentRegistry.snapshotsOpened > 0) {
+      const compilerSourceFile = this.documentRegistry.getSourceFile(fileName);
+      if (compilerSourceFile != null)
+        return this.getSourceFile(compilerSourceFile, { markInProject: false });
+    }
+    return this.addOrGetSourceFileFromFilePath(filePath, { markInProject: false, scriptKind: undefined });
+  }
+
+  /**
+   * Gets many source files from their file paths in one go, using the file path
+   * cache where it can, and returns them in the order the paths were given —
+   * `undefined` where the file system has no such file.
+   *
+   * Equivalent to calling {@link addOrGetSourceFileFromFilePath} for each path,
+   * except that everything read off the file system is parsed as a single batch —
+   * the document registry is told about the whole batch at once and hands back the
+   * parsed files, where one at a time each file is wrapped around a parse that has
+   * not happened yet. Both cost one reopen; this one does less bookkeeping to get
+   * there, and is the shape the callers that have all the paths already want.
+   */
+  addOrGetSourceFilesFromFilePaths(
+    filePaths: readonly StandardizedFilePath[],
+    options: { markInProject: boolean; scriptKind: ScriptKind | undefined },
+  ): (SourceFile | undefined)[] {
+    const standardizedFilePaths = filePaths.map(filePath => this.#context.fileSystemWrapper.getStandardizedAbsolutePath(filePath));
+    const toAdd: { filePath: StandardizedFilePath; text: string }[] = [];
+    const queued = new Set<StandardizedFilePath>();
+
+    // a path given twice is read once, the way the same path asked for twice one at a
+    // time would be — the second ask found the first in the cache, and nothing reaches
+    // the cache until the whole batch has been written
+    for (const filePath of standardizedFilePaths) {
+      if (this.#sourceFileCacheByFilePath.has(filePath) || queued.has(filePath))
+        continue;
+      queued.add(filePath);
+      const fileText = this.#context.fileSystemWrapper.readFileIfExistsSync(filePath, this.#context.getEncoding());
+      if (fileText == null)
+        continue;
+      this.#context.logger.log(`Loaded file: ${filePath}`);
+      toAdd.push({ filePath, text: fileText });
+    }
+
+    // each file's text is written now and its tree fetched when something wants it, the
+    // same as a create. Asking the program for all of them here instead is what a batch
+    // add used to do, and it dominated everything else: 307 ms for 300 files against
+    // 3 ms to write them, because a file is fetched and decoded one at a time.
+    const added = new Map<StandardizedFilePath, SourceFile>();
+    this.#withDeferredAddedEvents(() => {
+      for (const file of toAdd) {
+        const sourceFile = this.#createSourceFileFromTextInternal(file.filePath, file.text, {
+          ...options,
           queueMkdir: false,
         });
         sourceFile._setIsSaved(true); // source files loaded from the disk are saved to start with
+        added.set(file.filePath, sourceFile);
       }
-    } else if (impliedNodeFormatOption != null && sourceFile.compilerNode.impliedNodeFormat !== impliedNodeFormatOption.impliedNodeFormat) {
-      this.#refreshSourceFileImpliedNodeFormat(sourceFile, impliedNodeFormatOption.impliedNodeFormat, { resetProgram: false });
+    });
+
+    return standardizedFilePaths.map(filePath => {
+      const sourceFile = added.get(filePath) ?? this.#sourceFileCacheByFilePath.get(filePath);
+      if (sourceFile != null && options.markInProject)
+        sourceFile._markAsInProject();
+      return sourceFile;
+    });
+  }
+
+  /**
+   * Runs `action` with every source file added event held until it finishes.
+   *
+   * A handler for that event that asks the compiler a question — an unresolved import
+   * re-resolving, say — is what forces the waiting writes open, so asking once for a
+   * whole batch is one reopen rather than one for each file.
+   *
+   * A nested call joins the batch already collecting rather than starting one, which
+   * would take the outer batch's events with it when it finished.
+   */
+  #withDeferredAddedEvents<T>(action: () => T): T {
+    if (this.#deferredSourceFilesAdded != null)
+      return action();
+
+    this.#deferredSourceFilesAdded = [];
+    try {
+      return action();
+    } finally {
+      // fired even when the action threw part way through, because the files before
+      // that point were created and a loop would have reported them
+      const deferred = this.#deferredSourceFilesAdded;
+      this.#deferredSourceFilesAdded = undefined;
+      for (const sourceFile of deferred)
+        this.#sourceFileAddedEventContainer.fire(sourceFile);
     }
+  }
 
-    if (sourceFile != null && options.markInProject)
-      sourceFile._markAsInProject();
+  /**
+   * Adds a file the compiler resolved into the program but ts-morph was never told about.
+   *
+   * tsgo resolves modules, `/// <reference>`s and type directives inside the
+   * compiler and reports no callback for the files it loads, so a file can be in
+   * the program without having gone through the factory. Only files the program
+   * already holds are added — this must not turn a lookup into a file load.
+   *
+   * The file is wrapped straight off the program rather than pushed back into the
+   * document registry, because the registry names every file it holds in its
+   * tsconfig's `files` and that would make a resolved dependency or a lib file a
+   * root of the project. A root is a file the project asked for by name, so the
+   * compiler stops reporting it as found while searching node_modules or as a
+   * default library — which is what `isFromExternalLibrary` and
+   * `isSourceFileDefaultLibrary` answer from.
+   */
+  addSourceFileFromProgramFromFilePath(filePath: StandardizedFilePath): SourceFile | undefined {
+    filePath = this.#context.fileSystemWrapper.getStandardizedAbsolutePath(filePath);
+    const existingSourceFile = this.#sourceFileCacheByFilePath.get(filePath);
+    if (existingSourceFile != null)
+      return existingSourceFile;
+    const compilerSourceFile = this.documentRegistry.getSourceFile(filePath);
+    if (compilerSourceFile == null)
+      return undefined;
+    const sourceFile = this.getSourceFile(compilerSourceFile, { markInProject: false });
+    sourceFile._setIsSaved(true); // the compiler read it off the file system
+    // The compiler strips a byte order mark from the text it parses and does not
+    // report that it did, so the file system is asked instead. Without this the
+    // mark is lost the next time the file is saved.
+    const fileText = this.#context.fileSystemWrapper.readFileIfExistsSync(filePath, this.#context.getEncoding());
+    if (fileText != null && StringUtils.hasBom(fileText))
+      sourceFile._hasBom = true;
+    return sourceFile;
+  }
 
+  /**
+   * Wraps a file the program is known to hold, without fetching its tree.
+   *
+   * Only for a caller reading the program's own list of file names, where the file
+   * being there is already established and must not be established again by fetching
+   * it. That fetch is not free at this scale: a 300-file project pulls in 63 lib files,
+   * and `lib.es5.d.ts` and its siblings are the largest trees anywhere, so fetching
+   * every one of them cost 128 ms of a construction that never looks at one. The tree
+   * and the byte-order-mark check that needs the file off disk both wait until
+   * something reads the file.
+   *
+   * Wrapped straight off the program rather than pushed back into the document
+   * registry, for the reason {@link addSourceFileFromProgramFromFilePath} gives.
+   */
+  addKnownProgramSourceFile(filePath: StandardizedFilePath): SourceFile {
+    filePath = this.#context.fileSystemWrapper.getStandardizedAbsolutePath(filePath);
+    const existingSourceFile = this.#sourceFileCacheByFilePath.get(filePath);
+    if (existingSourceFile != null)
+      return existingSourceFile;
+
+    const sourceFile: SourceFile = new SourceFile(this.#context, () => {
+      const compilerSourceFile = this.documentRegistry.getSourceFileOrThrow(filePath);
+      this.#nodeCache.set(compilerSourceFile, sourceFile);
+      // The compiler strips a byte order mark from the text it parses and does not
+      // report that it did, so the file system is asked instead. Without this the mark
+      // is lost the next time the file is saved — and a save reads the text, which is
+      // what brings it here, so asking now is soon enough.
+      const fileText = this.#context.fileSystemWrapper.readFileIfExistsSync(filePath, this.#context.getEncoding());
+      if (fileText != null && StringUtils.hasBom(fileText))
+        sourceFile._hasBom = true;
+      return compilerSourceFile;
+    }, filePath);
+
+    this.#context.inProjectCoordinator.setSourceFileNotInProject(sourceFile);
+    this.#addSourceFileToCache(sourceFile, false);
+    sourceFile._setIsSaved(true); // the compiler read it off the file system
+    this.#fireSourceFileAdded(sourceFile);
     return sourceFile;
   }
 
@@ -380,6 +615,119 @@ export class CompilerFactory {
     return this.#getValidatedNodeFromCompilerNode(compilerNode, false);
   }
 
+  #getValidatedNodeFromCompilerNode<NodeType extends ts.Node>(
+    compilerNode: NodeType | undefined,
+    throwOnInvalid: boolean,
+  ): CompilerNodeToWrappedType<NodeType> | undefined {
+    if (this.#isDisposed) {
+      if (throwOnInvalid)
+        throw new errors.InvalidOperationError("Cannot perform this operation on a disposed Project.");
+      return undefined;
+    }
+    if (compilerNode == null) {
+      if (throwOnInvalid)
+        throw new errors.InvalidOperationError("The provided compiler node cannot be null or undefined.");
+      return undefined;
+    }
+
+    const cachedNode = this.#nodeCache.get(compilerNode);
+    if (cachedNode != null)
+      return cachedNode as CompilerNodeToWrappedType<NodeType>;
+
+    if (compilerNode.kind === SyntaxKind.SourceFile) {
+      const resolved = this.#resolveProgramSourceFile(compilerNode as unknown as ts.SourceFile);
+      if (resolved != null)
+        return resolved as unknown as CompilerNodeToWrappedType<NodeType>;
+      if (throwOnInvalid)
+        throw new errors.InvalidOperationError("The provided compiler node does not belong to a source file in this project or is out of date.");
+      return undefined;
+    }
+
+    const isSynthesized = (compilerNode.flags & ts.NodeFlags.Synthesized) !== 0;
+    const isReconstructedCandidate = isSynthesized
+      && (compilerNode.kind === SyntaxKind.SyntaxList || isPunctuationOrKeywordToken(compilerNode.kind))
+      && compilerNode.parent != null;
+    if ((isSynthesized && !isReconstructedCandidate) || !(compilerNode.pos >= 0) || !(compilerNode.end >= compilerNode.pos)) {
+      if (throwOnInvalid)
+        throw new errors.InvalidOperationError("Cannot get a wrapped node from a synthesized or invalid compiler node.");
+      return undefined;
+    }
+
+    let current: ts.Node | undefined = compilerNode.parent;
+    let wrappedSourceFile: SourceFile | undefined;
+    let rootSourceFile: ts.SourceFile | undefined;
+    while (current != null) {
+      const cachedAncestor = this.#nodeCache.get(current);
+      if (cachedAncestor != null) {
+        wrappedSourceFile = cachedAncestor._sourceFile;
+        break;
+      }
+      if (current.kind === SyntaxKind.SourceFile)
+        rootSourceFile = current as ts.SourceFile;
+      current = current.parent;
+    }
+
+    if (wrappedSourceFile == null && rootSourceFile != null)
+      wrappedSourceFile = this.#resolveProgramSourceFile(rootSourceFile);
+
+    if (wrappedSourceFile == null) {
+      if (throwOnInvalid)
+        throw new errors.InvalidOperationError("The provided compiler node does not belong to a source file in this project or is out of date.");
+      return undefined;
+    }
+
+    const owningSourceFile = rootSourceFile ?? wrappedSourceFile.compilerNode;
+    if (isSynthesized && !isReconstructedChild(compilerNode, owningSourceFile)) {
+      if (throwOnInvalid)
+        throw new errors.InvalidOperationError("Cannot get a wrapped node from a synthesized or invalid compiler node.");
+      return undefined;
+    }
+
+    let targetCompilerNode: ts.Node = compilerNode;
+    if (rootSourceFile != null && wrappedSourceFile.compilerNode !== rootSourceFile) {
+      const matched = findMatchingCompilerNode(wrappedSourceFile.compilerNode, compilerNode);
+      if (matched == null) {
+        if (throwOnInvalid)
+          throw new errors.InvalidOperationError("The provided compiler node does not belong to a source file in this project or is out of date.");
+        return undefined;
+      }
+      targetCompilerNode = matched;
+    }
+
+    // track parent tokens in ExtendedParser so wrapped tokens, syntax lists, and JSDoc nodes stay synced across manipulations and forget()
+    const tokenHost = getTokenTrackingHost(targetCompilerNode);
+    if (tokenHost != null && !ExtendedParser.hasParsedTokens(tokenHost))
+      ExtendedParser.getCompilerChildren(tokenHost, wrappedSourceFile.compilerNode);
+
+    return this.getNodeFromCompilerNode(targetCompilerNode, wrappedSourceFile) as CompilerNodeToWrappedType<NodeType>;
+  }
+
+  #resolveProgramSourceFile(sf: ts.SourceFile): SourceFile | undefined {
+    if (this.#forgottenSourceFiles.has(sf))
+      return undefined;
+    if (this.documentRegistry.getExistingSourceFile(sf.fileName) !== sf)
+      return undefined;
+    if (isCompilerOwnedPath(sf.fileName)) {
+      const existing = this.#sourceFileCacheByFilePath.get(sf.fileName as string as StandardizedFilePath);
+      if (existing != null)
+        return existing;
+      return this.getSourceFile(sf, { markInProject: false });
+    }
+    const filePath = this.#context.fileSystemWrapper.getStandardizedAbsolutePath(sf.fileName);
+    const existing = this.#sourceFileCacheByFilePath.get(filePath);
+    if (existing != null) {
+      // trigger lazy compilerNode initialization so it binds to `sf` when not yet parsed
+      existing.compilerNode;
+      return existing;
+    }
+    const wrapped = this.getSourceFile(sf, { markInProject: false });
+    wrapped._setIsSaved(true);
+    const fileText = this.#context.fileSystemWrapper.readFileIfExistsSync(filePath, this.#context.getEncoding());
+    if (fileText != null && StringUtils.hasBom(fileText))
+      wrapped._hasBom = true;
+    return wrapped;
+  }
+
   /**
    * Gets a wrapped compiler type based on the node's kind.
    * @param node - Node to get the wrapped object from.
@@ -401,38 +749,103 @@ export class CompilerFactory {
     return node as CompilerNodeToWrappedType<NodeType>;
   }
 
+  /**
+   * Wraps text as a source file, without parsing it.
+   *
+   * Parsing is what used to make the compiler reopen its project, and a reopen costs
+   * more the more files the project holds — so a loop that creates files one at a time
+   * would be quadratic in their number if each one parsed as it went. The text is
+   * handed to the document registry, which holds the change; the wrapper carries the
+   * path it was given and asks the registry for the parsed file only when something
+   * wants the tree, by which time a whole run of creates has been collected into one
+   * reopen.
+   *
+   * The tree it then asks for is a parse of the text the registry holds rather than the
+   * file the program holds, so a create followed by a manipulation — the commonest
+   * codegen loop there is — never opens the project at all until something semantic is
+   * asked. See DocumentRegistry#parseSourceFileAt.
+   */
   #createSourceFileFromTextInternal(
     filePath: StandardizedFilePath,
     text: string,
-    options: {
-      markInProject: boolean;
-      scriptKind: ScriptKind | undefined;
-      sourceFileOptions?: ts.CreateSourceFileOptions | ts.ScriptTarget;
-      queueMkdir: boolean;
-    },
+    options: { markInProject: boolean; scriptKind: ScriptKind | undefined; queueMkdir: boolean },
   ): SourceFile {
     const hasBom = StringUtils.hasBom(text);
     if (hasBom)
       text = StringUtils.stripBom(text);
-    const sourceFile = this.getSourceFile(this.createCompilerSourceFileFromText(filePath, text, options.scriptKind, options.sourceFileOptions), options);
+    this.documentRegistry.setSourceFileText(filePath, text, { isRoot: options.markInProject });
+
+    const sourceFile: SourceFile = new SourceFile(this.#context, () => {
+      const compilerSourceFile = (options.scriptKind == null ? this.documentRegistry.getExistingSourceFile(filePath) : undefined)
+        ?? this.documentRegistry.parseSourceFileAt(filePath, options.scriptKind);
+      // the node the wrapper is for is only known now, so this is where the node
+      // cache learns of it — every other path to it goes through the file path
+      // cache, which has had the wrapper since it was made
+      this.#nodeCache.set(compilerSourceFile, sourceFile);
+      return compilerSourceFile;
+    }, filePath);
+
+    if (!options.markInProject)
+      this.#context.inProjectCoordinator.setSourceFileNotInProject(sourceFile);
+    this.#addSourceFileToCache(sourceFile, options.queueMkdir);
     if (hasBom)
       sourceFile._hasBom = true;
+
+    if (options.markInProject) {
+      sourceFile._markAsInProject();
+      this.documentRegistry.addRootFile(sourceFile.getFilePath());
+    }
+    this.#fireSourceFileAdded(sourceFile);
+
     return sourceFile;
   }
 
-  createCompilerSourceFileFromText(
+  /**
+   * Wraps an unmodified disk file outside the project without writing into the
+   * document registry, so loading an external file never invalidates an open snapshot.
+   */
+  #createDetachedSourceFileFromDiskText(
     filePath: StandardizedFilePath,
     text: string,
     scriptKind: ScriptKind | undefined,
-    sourceFileOptions?: ts.CreateSourceFileOptions | ts.ScriptTarget,
-  ): ts.SourceFile {
-    return this.documentRegistry.createOrUpdateSourceFile(
-      filePath,
-      this.#cachedCompilerOptions,
-      ts.ScriptSnapshot.fromString(text),
-      scriptKind,
-      sourceFileOptions,
-    );
+  ): SourceFile {
+    const hasBom = StringUtils.hasBom(text);
+    if (hasBom)
+      text = StringUtils.stripBom(text);
+
+    const sourceFile: SourceFile = new SourceFile(this.#context, () => {
+      const compilerSourceFile = (scriptKind == null ? this.documentRegistry.getExistingSourceFile(filePath) : undefined)
+        ?? this.documentRegistry.parseDetachedSourceFile(filePath, text, scriptKind);
+      this.#nodeCache.set(compilerSourceFile, sourceFile);
+      return compilerSourceFile;
+    }, filePath);
+
+    this.#context.inProjectCoordinator.setSourceFileNotInProject(sourceFile);
+    this.#addSourceFileToCache(sourceFile, false);
+    if (hasBom)
+      sourceFile._hasBom = true;
+    this.#fireSourceFileAdded(sourceFile);
+
+    return sourceFile;
+  }
+
+  /**
+   * Writes text to a file and parses it as a source file.
+   *
+   * This is the tree a manipulation hands back, and nothing about it is semantic — the
+   * file's text changed and its tree is wanted again. It goes through the registry's
+   * parse-only path, so the compiler is not reopened: the change waits with the others
+   * until something asks a question that needs a program. The nodes are the compiler's
+   * own and their handles resolve into whatever program next holds this text, so a
+   * semantic question asked of one of them still answers about the edit.
+   *
+   * A script kind names what the text is to be parsed as; without one the compiler
+   * derives it from the file extension.
+   */
+  createCompilerSourceFileFromText(filePath: StandardizedFilePath, text: string, scriptKind?: ScriptKind): ts.SourceFile {
+    const existing = this.#sourceFileCacheByFilePath.get(filePath);
+    const isRoot = existing == null || existing._isInProject();
+    return this.documentRegistry.parseSourceFileText(filePath, text, scriptKind, { isRoot });
   }
 
   /**
@@ -442,7 +855,7 @@ export class CompilerFactory {
   getSourceFile(compilerSourceFile: ts.SourceFile, options: { markInProject: boolean; queueMkdir?: boolean }): SourceFile {
     let wasAdded = false;
     // check the file path cache first in case this source file object is for an old manipulation (see issue 1164)
-    let sourceFile = this.#sourceFileCacheByFilePath.get(compilerSourceFile.fileName as StandardizedFilePath)
+    let sourceFile = this.#sourceFileCacheByFilePath.get(compilerSourceFile.fileName as string as StandardizedFilePath)
       ?? this.#nodeCache.get(compilerSourceFile) as SourceFile | undefined;
     if (sourceFile == null) {
       sourceFile = new SourceFile(this.#context, compilerSourceFile);
@@ -455,21 +868,34 @@ export class CompilerFactory {
       wasAdded = true;
     }
 
-    if (options.markInProject)
+    if (options.markInProject) {
       sourceFile._markAsInProject();
+      this.documentRegistry.addRootFile(sourceFile.getFilePath());
+    }
 
     if (wasAdded)
-      this.#sourceFileAddedEventContainer.fire(sourceFile);
+      this.#fireSourceFileAdded(sourceFile);
 
     return sourceFile;
+  }
+
+  #fireSourceFileAdded(sourceFile: SourceFile) {
+    if (this.#deferredSourceFilesAdded != null)
+      this.#deferredSourceFilesAdded.push(sourceFile);
+    else
+      this.#sourceFileAddedEventContainer.fire(sourceFile);
   }
 
   #addSourceFileToCache(sourceFile: SourceFile, queueMkdir: boolean) {
     const filePath = sourceFile.getFilePath();
     this.#sourceFileCacheByFilePath.set(filePath, sourceFile);
+    // a lib file the compiler carries is on no file system: its path names no
+    // directory to create and no queued deletion to undo, and standardizing it
+    // would produce the nonsense relative path `./bundled:/libs/…`
+    if (isCompilerOwnedPath(filePath))
+      return;
     this.#context.fileSystemWrapper.removeFileDelete(filePath);
     this.#directoryCache.addSourceFile(sourceFile, queueMkdir);
-    this.refreshImpliedNodeFormatsIfPackageJson(filePath);
   }
 
   /**
@@ -530,19 +956,6 @@ export class CompilerFactory {
    */
   getOrphanDirectories() {
     return this.#directoryCache.getOrphans();
-  }
-
-  /**
-   * Gets a warpped symbol display part form a compiler symbol display part.
-   * @param compilerObject - Compiler symbol display part.
-   */
-  getSymbolDisplayPart(compilerObject: ts.SymbolDisplayPart) {
-    let item = this.#symbolDisplayPartCache?.get(compilerObject);
-    if (item == null) {
-      item = new SymbolDisplayPart(compilerObject);
-      (this.#symbolDisplayPartCache ??= new WeakMap()).set(compilerObject, item);
-    }
-    return item;
   }
 
   /**
@@ -697,7 +1110,9 @@ export class CompilerFactory {
   getDiagnostic(diagnostic: ts.Diagnostic): Diagnostic {
     let item = this.#diagnosticCache?.get(diagnostic);
     if (item == null) {
-      item = diagnostic.start != null && !this.#isUnaddedTsConfigSourceFile(diagnostic.file)
+      item = diagnostic.fileName != null
+          && diagnostic.pos >= 0
+          && this.containsSourceFileAtPath(this.#context.fileSystemWrapper.getStandardizedAbsolutePath(diagnostic.fileName))
         ? new DiagnosticWithLocation(this.#context, diagnostic as ts.DiagnosticWithLocation)
         : new Diagnostic(this.#context, diagnostic);
       (this.#diagnosticCache ??= new WeakMap()).set(diagnostic, item);
@@ -722,7 +1137,7 @@ export class CompilerFactory {
    * Gets a wrapped diagnostic message chain from a compiler diagnostic message chain.
    * @param diagnosticMessageChain - Compiler diagnostic message chain.
    */
-  getDiagnosticMessageChain(compilerObject: ts.DiagnosticMessageChain): DiagnosticMessageChain {
+  getDiagnosticMessageChain(compilerObject: ts.Diagnostic): DiagnosticMessageChain {
     let item = this.#diagnosticMessageChainCache?.get(compilerObject);
     if (item == null) {
       item = new DiagnosticMessageChain(compilerObject);
@@ -755,31 +1170,29 @@ export class CompilerFactory {
 
     if (nodeToReplace.kind === SyntaxKind.SourceFile && (nodeToReplace as ts.SourceFile).fileName !== (newNode as ts.SourceFile).fileName) {
       const sourceFile = node! as SourceFile;
-      this.#removeCompilerNodeFromCache(nodeToReplace, { isMove: true });
+      // the file is moving off this path, so the compiler drops what it holds for
+      // it rather than reading the copy still sitting on the file system
+      this.#removeCompilerNodeFromCache(nodeToReplace, { discardContents: true, isMove: true });
       // register newNode in #nodeCache before firing onModified so re-entrant edits can replaceKey(newNode, ...)
       this.#nodeCache.set(newNode, sourceFile);
-      sourceFile._replaceCompilerNodeFromFactory(newNode as ts.SourceFile);
+      sourceFile._replaceCompilerNodeFromFactory(newNode as ts.SourceFile, false);
       this.#addSourceFileToCache(sourceFile, true);
+      sourceFile._fireModified();
       this.#sourceFileMovedEventContainer.fire(sourceFile);
     } else {
       this.#nodeCache.replaceKey(nodeToReplace, newNode);
-      if (node != null) {
-        if (this.#isReplacingForMetadataUpdate && nodeToReplace.kind === SyntaxKind.SourceFile)
-          (node as SourceFile)._replaceCompilerNodeForMetadataUpdateFromFactory(newNode as ts.SourceFile);
-        else
-          node._replaceCompilerNodeFromFactory(newNode);
-      }
-      if (!this.#isReplacingForMetadataUpdate && nodeToReplace.kind === SyntaxKind.SourceFile)
-        this.refreshImpliedNodeFormatsIfPackageJson((newNode as ts.SourceFile).fileName as StandardizedFilePath);
+      if (node != null)
+        node._replaceCompilerNodeFromFactory(newNode);
     }
   }
 
   /**
    * Removes a node from the cache.
    * @param node - Node to remove.
+   * @param options - How a source file's removal is reported to the compiler.
    */
-  removeNodeFromCache(node: Node) {
-    this.#removeCompilerNodeFromCache(node.compilerNode);
+  removeNodeFromCache(node: Node, options?: RemoveSourceFileOptions) {
+    this.#removeCompilerNodeFromCache(node.compilerNode, options);
   }
 
   /**
@@ -792,18 +1205,29 @@ export class CompilerFactory {
   /**
    * Removes a compiler node from the cache.
    * @param compilerNode - Compiler node to remove.
+   * @param options - How a source file's removal is reported to the compiler.
    */
-  #removeCompilerNodeFromCache(compilerNode: ts.Node, options?: { isMove?: boolean }) {
+  #removeCompilerNodeFromCache(compilerNode: ts.Node, options?: RemoveSourceFileOptions & { isMove?: boolean }) {
     this.#nodeCache.removeByKey(compilerNode);
 
     if (compilerNode.kind === SyntaxKind.SourceFile) {
       const sourceFile = compilerNode as ts.SourceFile;
+      this.#forgottenSourceFiles.add(sourceFile);
+      // a lib file the compiler carries is cached under the name the compiler gave
+      // it, and standardizing that would look for a different file — see
+      // #addSourceFileToCache, which keeps it out of the file system's caches
+      if (isCompilerOwnedPath(sourceFile.fileName)) {
+        const wrappedLibFile = this.#sourceFileCacheByFilePath.get(sourceFile.fileName as string as StandardizedFilePath);
+        this.#sourceFileCacheByFilePath.delete(sourceFile.fileName as string as StandardizedFilePath);
+        if (wrappedLibFile != null)
+          this.#sourceFileRemovedEventContainer.fire(wrappedLibFile);
+        return;
+      }
       const standardizedFilePath = this.#context.fileSystemWrapper.getStandardizedAbsolutePath(sourceFile.fileName);
       this.#directoryCache.removeSourceFile(standardizedFilePath);
       const wrappedSourceFile = this.#sourceFileCacheByFilePath.get(standardizedFilePath);
       this.#sourceFileCacheByFilePath.delete(standardizedFilePath);
-      this.documentRegistry.removeSourceFile(standardizedFilePath);
-      this.refreshImpliedNodeFormatsIfPackageJson(standardizedFilePath);
+      this.documentRegistry.removeSourceFile(standardizedFilePath, options);
       if (wrappedSourceFile != null && !options?.isMove)
         this.#sourceFileRemovedEventContainer.fire(wrappedSourceFile);
     }
@@ -873,124 +1297,24 @@ export class CompilerFactory {
   }
 
   /**
-   * Refreshes cached source files under a package.json directory when their impliedNodeFormat changes.
-   */
-  refreshImpliedNodeFormatsIfPackageJson(filePath: StandardizedFilePath) {
-    const isCaseSensitive = this.#context.fileSystemWrapper.getFileSystem().isCaseSensitive?.() ?? true;
-    if (!isPackageJsonFilePath(filePath, isCaseSensitive))
-      return;
-
-    const dirPath = FileUtils.getDirPath(filePath);
-    const compilerOptions = this.#cachedCompilerOptions;
-    for (const [sfPath, sourceFile] of Array.from(this.#sourceFileCacheByFilePath.entries())) {
-      if (sfPath === filePath || !FileUtils.pathStartsWith(sfPath, dirPath))
-        continue;
-      const impliedNodeFormat = this.documentRegistry.getImpliedNodeFormat(sfPath, compilerOptions);
-      if (sourceFile.compilerNode.impliedNodeFormat !== impliedNodeFormat)
-        this.#refreshSourceFileImpliedNodeFormat(sourceFile, impliedNodeFormat, { resetProgram: true });
-    }
-  }
-
-  /**
    * Disposes all cached nodes, source files, directories, and event listeners.
    */
   dispose() {
+    this.#isDisposed = true;
     this.#context.compilerOptions.onModified(this.#onCompilerOptionsModified, false);
     this.#sourceFileAddedEventContainer.clear();
     this.#sourceFileRemovedEventContainer.clear();
     this.#sourceFileMovedEventContainer.clear();
     for (const node of this.#nodeCache.getValues())
       node._dispose();
+    for (const sourceFile of this.#sourceFileCacheByFilePath.values()) {
+      if (!sourceFile.wasForgotten())
+        sourceFile._dispose();
+    }
     this.#nodeCache.clear();
     this.#sourceFileCacheByFilePath.clear();
     this.#directoryCache.clear();
-    this.documentRegistry.clear();
-  }
-
-  #refreshSourceFileImpliedNodeFormat(sourceFile: SourceFile, impliedNodeFormat: ts.ResolutionMode, options: { resetProgram: boolean }) {
-    const replacementSourceFile = this.createCompilerSourceFileFromText(
-      sourceFile.getFilePath(),
-      sourceFile.getFullText(),
-      sourceFile.getScriptKind(),
-      {
-        languageVersion: sourceFile.compilerNode.languageVersion,
-        impliedNodeFormat,
-      },
-    );
-    const previousReplacing = this.#isReplacingForMetadataUpdate;
-    this.#isReplacingForMetadataUpdate = true;
-    try {
-      new ForgetChangedNodeHandler(this).handleNode(sourceFile, replacementSourceFile, replacementSourceFile);
-    } finally {
-      this.#isReplacingForMetadataUpdate = previousReplacing;
-    }
-
-    if (options.resetProgram)
-      this.#context.lazyReferenceCoordinator.addDirtySourceFile(sourceFile);
-
-    if (this.#context.hasLanguageService()) {
-      if (options.resetProgram)
-        this.#context.resetProgram();
-      else
-        this.#context.languageService._incrementProjectVersion();
-    }
-  }
-
-  #getValidatedNodeFromCompilerNode<NodeType extends ts.Node>(
-    compilerNode: NodeType | undefined,
-    throwOnInvalid: boolean,
-  ): CompilerNodeToWrappedType<NodeType> | undefined {
-    if (compilerNode == null) {
-      if (throwOnInvalid)
-        throw new errors.InvalidOperationError("The provided compiler node cannot be null or undefined.");
-      return undefined;
-    }
-
-    const cachedNode = this.#nodeCache.get(compilerNode);
-    if (cachedNode != null)
-      return cachedNode as CompilerNodeToWrappedType<NodeType>;
-
-    if (compilerNode.kind === SyntaxKind.SourceFile) {
-      if (throwOnInvalid)
-        throw new errors.InvalidOperationError("The provided compiler node does not belong to a source file in this project or is out of date.");
-      return undefined;
-    }
-
-    if ((compilerNode.flags & ts.NodeFlags.Synthesized) !== 0 || !(compilerNode.pos >= 0) || !(compilerNode.end >= compilerNode.pos)) {
-      if (throwOnInvalid)
-        throw new errors.InvalidOperationError("Cannot get a wrapped node from a synthesized or invalid compiler node.");
-      return undefined;
-    }
-
-    let current: ts.Node | undefined = compilerNode.parent;
-    let wrappedSourceFile: SourceFile | undefined;
-    while (current != null) {
-      const cachedAncestor = this.#nodeCache.get(current);
-      if (cachedAncestor != null) {
-        wrappedSourceFile = cachedAncestor._sourceFile;
-        break;
-      }
-      current = current.parent;
-    }
-
-    if (wrappedSourceFile == null) {
-      if (throwOnInvalid)
-        throw new errors.InvalidOperationError("The provided compiler node does not belong to a source file in this project or is out of date.");
-      return undefined;
-    }
-
-    // track parent tokens in ExtendedParser so wrapped tokens, syntax lists, and JSDoc nodes stay synced across manipulations and forget()
-    const tokenHost = getTokenTrackingHost(compilerNode);
-    if (tokenHost != null && !ExtendedParser.hasParsedTokens(tokenHost))
-      ExtendedParser.getCompilerChildren(tokenHost, wrappedSourceFile.compilerNode);
-
-    return this.getNodeFromCompilerNode(compilerNode, wrappedSourceFile);
-  }
-
-  #isUnaddedTsConfigSourceFile(file: ts.SourceFile | undefined) {
-    return file != null
-      && "configFileSpecs" in file
-      && !this.containsSourceFileAtPath(file.fileName as StandardizedFilePath);
+    this.documentRegistry.dispose();
   }
 
   #createNode<NodeType extends ts.Node>(compilerNode: NodeType, sourceFile: SourceFile | undefined): Node<NodeType> {
@@ -1025,6 +1349,22 @@ export class CompilerFactory {
       parentNode._wrappedChildCount++;
     }
   }
+}
+
+/**
+ * The compiler options the tsgo project is opened with.
+ *
+ * `skipLoadingLibFiles` used to work by leaving the lib files off the file system,
+ * which no longer says anything: the compiler's copies are embedded in the wasm
+ * module and are what it reads by default. `noLib` is the option that keeps them
+ * out of the program, so the translation happens here rather than being exposed on
+ * the project's own compiler options.
+ */
+function getRegistryCompilerOptions(context: ProjectContext): ts.CompilerOptions {
+  const compilerOptions = getNormalizedCompilerOptions(context.compilerOptions.get(), context.fileSystemWrapper);
+  if (context.skipLoadingLibFiles)
+    return { ...compilerOptions, noLib: true };
+  return compilerOptions;
 }
 
 type NodeConstructor = new(context: ProjectContext, compilerNode: any, sourceFile: SourceFile | undefined) => Node;
@@ -1067,30 +1407,42 @@ function isCommentNode(node: ts.Node): node is CompilerCommentNode {
   return (node as CompilerCommentNode)._commentKind != null;
 }
 
+function isReconstructedChild(node: ts.Node, sourceFile: ts.SourceFile): boolean {
+  const parent = node.parent;
+  if (parent == null)
+    return false;
+  // @code-fence-allow(getChildren): Ok, not searching for comments.
+  for (const child of parent.getChildren(sourceFile)) {
+    if (child === node)
+      return true;
+    // @code-fence-allow(getChildren): Ok, not searching for comments.
+    if (child.kind === SyntaxKind.SyntaxList && child.getChildren(sourceFile).includes(node))
+      return true;
+  }
+  return false;
+}
+
 function isPromise<TValue>(value: unknown): value is Promise<TValue> {
   return value != null && typeof (value as any).then === "function";
 }
 
-function getImpliedNodeFormatOption(
-  sourceFileOptions: ts.CreateSourceFileOptions | ts.ScriptTarget | undefined,
-  compilerOptionsContainer: CompilerOptionsContainer,
-): ts.CreateSourceFileOptions | undefined {
-  if (sourceFileOptions != null && typeof sourceFileOptions === "object" && "impliedNodeFormat" in sourceFileOptions) {
-    return {
-      languageVersion: compilerOptionsContainer.get().target ?? ts.ScriptTarget.Latest,
-      impliedNodeFormat: sourceFileOptions.impliedNodeFormat,
-    };
+function findMatchingCompilerNode(sourceFile: ts.SourceFile, target: ts.Node): ts.Node | undefined {
+  let current: ts.Node = sourceFile;
+  while (true) {
+    if (current.kind === target.kind && current.pos === target.pos && current.end === target.end)
+      return current;
+    let next: ts.Node | undefined;
+    // @code-fence-allow(getChildren): Ok, not searching for comments.
+    for (const child of current.getChildren(sourceFile)) {
+      if (child.pos <= target.pos && child.end >= target.end) {
+        if (child.kind === target.kind && child.pos === target.pos && child.end === target.end)
+          return child;
+        if (child.pos < child.end || (target.pos === target.end && child.pos === target.pos))
+          next = child;
+      }
+    }
+    if (next == null || next === current)
+      return undefined;
+    current = next;
   }
-  return undefined;
-}
-
-function isPackageJsonFilePath(filePath: StandardizedFilePath, isCaseSensitive: boolean) {
-  const len = filePath.length;
-  if (len < 12)
-    return false;
-  const lastChar = filePath.charCodeAt(len - 1);
-  if (lastChar !== 110 && lastChar !== 78) // 'n' or 'N'
-    return false;
-  const baseName = FileUtils.getBaseName(filePath);
-  return isCaseSensitive ? baseName === "package.json" : baseName.toLowerCase() === "package.json";
 }

@@ -330,7 +330,7 @@ const c = new C();
       expect(aSig.getThisParameter()).to.be.undefined;
       expect(aSig.getReturnType().getText()).to.equal("A");
       expect(aSig.getTypePredicate()).to.be.undefined;
-      expect(aSig.getText()).to.equal("(): A");
+      expect(aSig.getText()).to.equal("new (): A");
       expect(aSig.getDocumentationComments()).to.deep.equal([]);
       expect(aSig.getJsDocTags()).to.deep.equal([]);
 
@@ -374,6 +374,19 @@ const el = <div id="a" />;
         errors.InvalidOperationError,
         "Expected to find a declaration for the signature.",
       );
+    });
+  });
+
+  describe("using a signature after a manipulation", () => {
+    // a signature is a handle into the program it was taken from, so it goes
+    // stale for the same reason a type does and has to say so the same way
+    it("should throw an error that says the program has been replaced", () => {
+      const { sourceFile } = getInfoFromText("let t: () => void;");
+      const signature = sourceFile.getVariableDeclarations()[0].getType().getCallSignatures()[0];
+      sourceFile.addStatements("let other: number;");
+
+      expect(() => signature.getJsDocTags())
+        .to.throw(errors.InvalidOperationError, "This signature came from a program that a manipulation has since replaced.");
     });
   });
 });

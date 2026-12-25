@@ -78,7 +78,7 @@ describe("JSDocSignature", () => {
       const params = descendant.getParameters();
       for (const param of params)
         expect(param).to.be.instanceOf(JSDocParameterTag);
-      expect(params.map(p => p.getName())).to.deep.equal(expectedNames);
+      expect(params.map(p => (p as JSDocParameterTag).getName())).to.deep.equal(expectedNames);
     }
 
     it("should get parameters when they exist", () => {

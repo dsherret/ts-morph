@@ -2,6 +2,12 @@ import { RuntimeDirEntry, ts } from "@ts-morph/common";
 declare const DisposableBase: new () => (SymbolConstructor extends { readonly dispose: infer S extends symbol } ? { [K in S]: () => void } : {});
 
 /**
+ * A compiled `WebAssembly.Module`, ready to instantiate.
+ */
+export interface CompiledWasmModule {
+}
+
+/**
  * Holds the compiler options.
  */
 export declare class CompilerOptionsContainer extends SettingsContainer<ts.CompilerOptions> {
@@ -76,6 +82,37 @@ export interface FileSystemHost {
     globSync(patterns: ReadonlyArray<string>): string[];
 }
 
+/**
+ * Compiles the TypeScript compiler so that everything after it can be
+ * synchronous.
+ *
+ * Required in a browser (inside a Web Worker) and when loaded over HTTP/HTTPS
+ * (such as JSR in Deno) before creating a `Project`. Calling it on local Node
+ * or Deno (`file:` URL) is optional and front-loads the synchronous read.
+ * Calling it with an explicit `wasm` replaces whatever was compiled before.
+ */
+export declare function initializeWasm(options?: InitializeWasmOptions): Promise<void>;
+
+export interface InitializeWasmOptions {
+    /**
+     * Where the compiler comes from. Defaults to `typescript.wasm` beside this
+     * bundle, fetched from the same place the bundle was served from.
+     *
+     * A `Response` is accepted so a cached copy (e.g. from `caches.match(...)`)
+     * can be compiled off the stream. A compiled `WebAssembly.Module` is accepted
+     * so one thread can compile the reactor once and `postMessage` it to workers.
+     */
+    wasm?: (typeof globalThis extends {
+        Response: {
+            prototype: infer TResponse;
+        };
+    } ? TResponse | Promise<TResponse> : never) | (typeof globalThis extends {
+        URL: {
+            prototype: infer TUrl;
+        };
+    } ? TUrl : never) | Uint8Array | ArrayBuffer | CompiledWasmModule;
+}
+
 /** An implementation of a file system that exists in memory only. */
 export declare class InMemoryFileSystemHost implements FileSystemHost {
     #private;
@@ -129,22 +166,54 @@ export declare class InMemoryFileSystemHost implements FileSystemHost {
     globSync(patterns: ReadonlyArray<string>): string[];
 }
 
-/** Host for implementing custom module and/or type reference directive resolution. */
+/**
+ * How a host answers.
+ *
+ * Returning nothing declines the question and leaves the specifier to the
+ * compiler, so a host that only handles some specifiers says nothing about the
+ * rest.
+ */
+export type ModuleResolutionAnswer = 
+/** Resolve to this file. */
+{
+    resolvedFileName: string;
+}
+/** Resolve to nothing, and do not let the compiler try. */
+ | {
+    resolvedFileName: null;
+}
+/** Resolve this specifier instead, using the compiler's own rules. */
+ | {
+    moduleName: string;
+} | undefined;
+
+/** What a host is told about a specifier it is asked to resolve. */
+export interface ModuleResolutionRequest {
+    /** The specifier as written, e.g. `./mod.ts` or `lodash`. */
+    moduleName: string;
+    /** The file the specifier was written in. */
+    containingFile: string;
+    /**
+     * How the containing file imports, when the compiler has an opinion.
+     */
+    resolutionMode: ts.ModuleKind | undefined;
+}
+
+/** Resolves module specifiers in place of the compiler. */
 export interface ResolutionHost {
-    resolveModuleNames?: ts.LanguageServiceHost["resolveModuleNames"];
-    getResolvedModuleWithFailedLookupLocationsFromCache?: ts.LanguageServiceHost["getResolvedModuleWithFailedLookupLocationsFromCache"];
-    resolveTypeReferenceDirectives?: ts.LanguageServiceHost["resolveTypeReferenceDirectives"];
+    resolveModuleName?(request: ModuleResolutionRequest): ModuleResolutionAnswer;
 }
 
 /**
- * Factory used to create a resolution host.
- * @remarks The compiler options are retrieved via a function in order to get the project's current compiler options.
+ * Creates a resolution host for a project.
  */
-export type ResolutionHostFactory = (moduleResolutionHost: ts.ModuleResolutionHost, getCompilerOptions: () => ts.CompilerOptions) => ResolutionHost;
+export type ResolutionHostFactory = (getCompilerOptions: () => ts.CompilerOptions) => ResolutionHost;
 
-/** Collection of reusable resolution hosts. */
+/**
+ * Ready-made resolution hosts.
+ */
 export declare const ResolutionHosts: {
-    deno: ResolutionHostFactory;
+    deno: () => ResolutionHost;
 };
 
 export declare abstract class SettingsContainer<T extends object> {
@@ -188,6 +257,18 @@ export declare function createProject(options?: ProjectOptions): Promise<Project
  */
 export declare function createProjectSync(options?: ProjectOptions): Project;
 
+/**
+ * Options for adding or creating a source file.
+ *
+ * The compiler owns parsing and derives the script kind from the file
+ * extension, with no way to be told otherwise, so the one option here has no
+ * effect and is kept only so existing calls still compile.
+ */
+export interface SourceFileOptions {
+    /** @deprecated Has no effect — the script kind comes from the file extension. */
+    scriptKind?: ts.ScriptKind;
+}
+
 /** Options for creating a project. */
 export interface ProjectOptions {
     /** Compiler options */
@@ -199,14 +280,18 @@ export interface ProjectOptions {
     /** Skip resolving file dependencies when providing a ts config file path and adding the files from tsconfig. @default false */
     skipFileDependencyResolution?: boolean;
     /**
-     * Skip loading the lib files. Unlike the compiler API, ts-morph does not load these
-     * from the node_modules folder, but instead loads them from some other JS code
-     * and uses a fake path for their existence. If you want to use a custom lib files
-     * folder path, then provide one using the libFolderPath options.
+     * Leave the lib files out of the project, so that nothing is in scope that a
+     * file did not declare or import. The compiler reports the missing global types
+     * as diagnostics, which is the point of the option rather than a side effect.
      * @default false
      */
     skipLoadingLibFiles?: boolean;
-    /** The folder to use for loading lib files. */
+    /**
+     * Folder to read the lib files from, through this project's file system.
+     *
+     * Defaults to the compiler's own copies, which are embedded in the wasm module
+     * and so have no path on any file system.
+     */
     libFolderPath?: string;
     /** Whether to use an in-memory file system. */
     useInMemoryFileSystem?: boolean;
@@ -215,14 +300,22 @@ export interface ProjectOptions {
      * @remarks Consider using `useInMemoryFileSystem` instead.
      */
     fileSystem?: FileSystemHost;
-    /** Creates a resolution host for specifying custom module and/or type reference directive resolution. */
+    /**
+     * Resolves module specifiers in place of the compiler.
+     *
+     * The compiler asks the host before resolving anything itself, so a project
+     * can resolve by rules the compiler does not implement. See
+     * `ResolutionHosts.deno` for the ready-made one.
+     *
+     * Type reference directives are not covered — they resolve down a separate
+     * path in the compiler that has no hook.
+     */
     resolutionHost?: ResolutionHostFactory;
     /**
-     * Unstable and will probably be removed in the future.
-     * I believe this option should be internal to the library and if you know how to achieve
-     * that then please consider submitting a PR.
+     * Bytes of linear memory reserved for the compiler's heap before it starts.
+     * Defaults to 512 MiB; pass `0` to skip pre-allocation.
      */
-    isKnownTypesPackageName?: ts.LanguageServiceHost["isKnownTypesPackageName"];
+    initialHeapSize?: number;
 }
 
 /** Project that holds source files. */
@@ -241,9 +334,7 @@ export declare class Project extends DisposableBase {
      * @param options - Options for adding the file.
      * @throws FileNotFoundError when the file is not found.
      */
-    addSourceFileAtPath(filePath: string, options?: {
-        scriptKind?: ts.ScriptKind;
-    }): Promise<ts.SourceFile>;
+    addSourceFileAtPath(filePath: string, options?: SourceFileOptions): Promise<ts.SourceFile>;
     /**
      * Synchronously adds an existing source file from a file path or throws if it doesn't exist.
      *
@@ -252,9 +343,7 @@ export declare class Project extends DisposableBase {
      * @param options - Options for adding the file.
      * @throws FileNotFoundError when the file is not found.
      */
-    addSourceFileAtPathSync(filePath: string, options?: {
-        scriptKind?: ts.ScriptKind;
-    }): ts.SourceFile;
+    addSourceFileAtPathSync(filePath: string, options?: SourceFileOptions): ts.SourceFile;
     /**
      * Asynchronously adds a source file from a file path if it exists or returns undefined.
      *
@@ -263,9 +352,7 @@ export declare class Project extends DisposableBase {
      * @param options - Options for adding the file.
      * @skipOrThrowCheck
      */
-    addSourceFileAtPathIfExists(filePath: string, options?: {
-        scriptKind?: ts.ScriptKind;
-    }): Promise<ts.SourceFile | undefined>;
+    addSourceFileAtPathIfExists(filePath: string, options?: SourceFileOptions): Promise<ts.SourceFile | undefined>;
     /**
      * Synchronously adds a source file from a file path if it exists or returns undefined.
      *
@@ -274,9 +361,7 @@ export declare class Project extends DisposableBase {
      * @param options - Options for adding the file.
      * @skipOrThrowCheck
      */
-    addSourceFileAtPathIfExistsSync(filePath: string, options?: {
-        scriptKind?: ts.ScriptKind;
-    }): ts.SourceFile | undefined;
+    addSourceFileAtPathIfExistsSync(filePath: string, options?: SourceFileOptions): ts.SourceFile | undefined;
     /**
      * Asynchronously adds source files based on file globs.
      * @param fileGlobs - File glob or globs to add files based on.
@@ -315,20 +400,20 @@ export declare class Project extends DisposableBase {
      * @param options - Options.
      * @throws - InvalidOperationError if a source file already exists at the provided file path.
      */
-    createSourceFile(filePath: string, sourceFileText?: string, options?: {
-        scriptKind?: ts.ScriptKind;
-    }): ts.SourceFile;
+    createSourceFile(filePath: string, sourceFileText?: string, options?: SourceFileOptions): ts.SourceFile;
     /**
      * Updates the source file stored in the project at the specified path.
      * @param filePath - File path of the source file.
      * @param sourceFileText - Text of the source file.
      * @param options - Options for updating the source file.
      */
-    updateSourceFile(filePath: string, sourceFileText: string, options?: {
-        scriptKind?: ts.ScriptKind;
-    }): ts.SourceFile;
+    updateSourceFile(filePath: string, sourceFileText: string, options?: SourceFileOptions): ts.SourceFile;
     /**
      * Updates the source file stored in the project. The `fileName` of the source file object is used to tell which file to update.
+     *
+     * The file is re-created from the provided file's text rather than stored
+     * as-is, so the returned file is a new object: the compiler owns parsing, and
+     * a tree it did not produce cannot be put into a project.
      * @param newSourceFile - The new source file.
      */
     updateSourceFile(newSourceFile: ts.SourceFile): ts.SourceFile;
@@ -350,14 +435,30 @@ export declare class Project extends DisposableBase {
      * * This is done by default when creating a Project and providing a tsconfig.json and
      * not specifying to not add the source files.
      */
-    resolveSourceFileDependencies(): void;
+    resolveSourceFileDependencies(): ts.SourceFile[];
     /**
-     * Creates a new program.
-     * Note: You should get a new program any time source files are added, removed, or changed.
+     * Gets the program.
+     *
+     * Despite the name this does not create one. The compiler keeps a single
+     * program per project and updates it as files change, so this returns that
+     * program for the project's current state, and there is nothing to override
+     * it with.
      */
-    createProgram(options?: ts.CreateProgramOptions): ts.Program;
+    createProgram(): ts.Program;
+    /** Gets the diagnostics from parsing the project's tsconfig, if it had one. */
+    getConfigFileParsingDiagnostics(): readonly ts.Diagnostic[];
+    /**
+     * Gets the type checker.
+     *
+     * The returned object proxies the current snapshot's type checker on each
+     * call so the same reference remains valid across file edits.
+     */
+    getTypeChecker(): ts.TypeChecker;
     /**
      * Gets the language service.
+     *
+     * The returned object proxies the current snapshot's language service on each
+     * call so the same reference remains valid across file edits.
      */
     getLanguageService(): ts.LanguageService;
     /**

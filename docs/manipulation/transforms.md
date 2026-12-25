@@ -169,18 +169,17 @@ sourceFile.transform([incrementNumbers]);
 console.log(sourceFile.getFullText());
 ```
 
-For type-aware compiler plugins that accept a `ts.Program`, pass `project.getProgram().compilerObject` when creating the transformer factory:
+For type-aware compiler plugins, pass `project.getTypeChecker().compilerObject` when creating the transformer factory:
 
 ```ts
 import { Project, ts } from "ts-morph";
 
 const project = new Project();
 const sourceFile = project.createSourceFile("Example.ts", "export class Dto { name!: string; }\n");
-const program = project.getProgram().compilerObject;
+const typeChecker = project.getTypeChecker().compilerObject;
 
-// pass the compiler program to your transformer factory (ex. a `customTransformers.before` plugin)
+// pass the type checker to your transformer factory (ex. a `customTransformers.before` plugin)
 const myPluginTransformer: ts.TransformerFactory<ts.SourceFile> = context => sf => {
-  const typeChecker = program.getTypeChecker();
   const visitor: ts.Visitor = node => {
     if (ts.isPropertyDeclaration(node)) {
       const typeName = typeChecker.typeToString(typeChecker.getTypeAtLocation(node));

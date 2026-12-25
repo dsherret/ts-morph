@@ -691,8 +691,10 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
         return undefined;
       for (let i = 0; i < heritageClauses.length; i++) {
         const clause = heritageClauses[i];
-        if (clause.token === SyntaxKind.ExtendsKeyword)
-          return clause.types.length === 0 ? undefined : this._getNodeFromCompilerNode(clause.types[0]);
+        if (clause.token === SyntaxKind.ExtendsKeyword) {
+          // a class's `extends` names an expression, so the compiler parses it as one
+          return clause.types.length === 0 ? undefined : this._getNodeFromCompilerNode(clause.types[0]) as ExpressionWithTypeArguments;
+        }
       }
       return undefined;
     }
@@ -1365,7 +1367,7 @@ export function ClassLikeDeclarationBaseSpecific<T extends Constructor<ClassLike
             continue;
           if (isExcludedMethod(m) && !(isAmbient ??= isNodeAmbientOrInAmbientContext(this)))
             continue;
-          if (compilerNodeTextEquals((m as ts.NamedDeclaration).name!, nameOrFindFunction, sourceFile))
+          if (compilerNodeTextEquals((m as { name?: ts.PropertyName }).name!, nameOrFindFunction, sourceFile))
             return this._getNodeFromCompilerNode(m) as ClassMemberTypes;
         } else {
           if (m.kind === SyntaxKind.Constructor && (m as ts.ConstructorDeclaration).body == null && !(isAmbient ??= isNodeAmbientOrInAmbientContext(this)))
@@ -1621,7 +1623,7 @@ function findInstanceMember(
     if (isExcludedMethod(m) && !(isAmbient ??= isNodeAmbientOrInAmbientContext(classDec)))
       continue;
     if (isString) {
-      if (compilerNodeTextEquals((m as ts.NamedDeclaration).name!, nameOrFindFunction, sourceFile))
+      if (compilerNodeTextEquals((m as { name?: ts.PropertyName }).name!, nameOrFindFunction, sourceFile))
         return classDec._getNodeFromCompilerNode(m) as ClassInstanceMemberTypes;
     } else {
       const node = classDec._getNodeFromCompilerNode(m) as ClassInstanceMemberTypes;
@@ -1665,7 +1667,7 @@ function findStaticMember(
     if (isExcludedMethod(m) && !(isAmbient ??= isNodeAmbientOrInAmbientContext(classDec)))
       continue;
     if (isString) {
-      if (compilerNodeTextEquals((m as ts.NamedDeclaration).name!, nameOrFindFunction, sourceFile))
+      if (compilerNodeTextEquals((m as { name?: ts.PropertyName }).name!, nameOrFindFunction, sourceFile))
         return classDec._getNodeFromCompilerNode(m) as ClassStaticMemberTypes;
     } else {
       const node = classDec._getNodeFromCompilerNode(m) as ClassStaticMemberTypes;

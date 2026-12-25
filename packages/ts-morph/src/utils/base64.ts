@@ -1,5 +1,5 @@
-let textDecoder: TextDecoder | undefined;
-let textEncoder: TextEncoder | undefined;
+let textDecoder: InstanceType<typeof TextDecoder> | undefined;
+let textEncoder: InstanceType<typeof TextEncoder> | undefined;
 
 export function decodeBase64Utf8(base64: string): string {
   const binary = atob(base64);

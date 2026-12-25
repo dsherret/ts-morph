@@ -1,7 +1,9 @@
 import { errors, ts, TypeFormatFlags } from "@ts-morph/common";
 import { ProjectContext } from "../../ProjectContext";
+import { toSymbolDisplayParts } from "../../utils";
+import { wrapStaleHandleErrors } from "../../utils/compiler/wrapStaleHandleErrors";
 import { JSDocTagInfo, Node } from "../ast";
-import { SymbolDisplayPart } from "../tools";
+import { SymbolDisplayPart } from "../tools/results";
 import { Type, TypeParameter, TypePredicate } from "../types";
 import { Symbol } from "./Symbol";
 
@@ -35,8 +37,8 @@ export class Signature {
    * Gets the type parameters.
    */
   getTypeParameters() {
-    const typeParameters = this.compilerSignature.typeParameters;
-    if (typeParameters == null || typeParameters.length === 0)
+    const typeParameters = this.compilerSignature.getTypeParameters();
+    if (typeParameters.length === 0)
       return [];
     const { compilerFactory } = this.#context;
     const result = new Array<TypeParameter>(typeParameters.length);
@@ -56,7 +58,7 @@ export class Signature {
    * Gets the parameters.
    */
   getParameters(): Symbol[] {
-    const parameters = this.compilerSignature.parameters;
+    const parameters = this.compilerSignature.getParameters();
     if (parameters.length === 0)
       return [];
     const { compilerFactory } = this.#context;
@@ -70,7 +72,7 @@ export class Signature {
    * Gets the `this` parameter if it exists.
    */
   getThisParameter(): Symbol | undefined {
-    const thisParameter = this.compilerSignature.thisParameter;
+    const thisParameter = this.compilerSignature.getThisParameter();
     return thisParameter == null ? undefined : this.#context.compilerFactory.getSymbol(thisParameter);
   }
 
@@ -114,16 +116,15 @@ export class Signature {
   }
 
   /**
-   * Get the documentation comments.
+   * Gets the documentation comments.
    */
   getDocumentationComments(): SymbolDisplayPart[] {
-    const docs = this.compilerSignature.getDocumentationComment(this.#context.typeChecker.compilerObject);
+    const docs = toSymbolDisplayParts(this.compilerSignature.getDocumentationComment(this.#context.typeChecker.compilerObject));
     if (docs.length === 0)
       return [];
-    const { compilerFactory } = this.#context;
     const result = new Array<SymbolDisplayPart>(docs.length);
     for (let i = 0; i < docs.length; i++)
-      result[i] = compilerFactory.getSymbolDisplayPart(docs[i]);
+      result[i] = new SymbolDisplayPart(docs[i]);
     return result;
   }
 
@@ -131,13 +132,12 @@ export class Signature {
    * Gets the JS doc tags.
    */
   getJsDocTags(): JSDocTagInfo[] {
-    const tags = this.compilerSignature.getJsDocTags();
+    const tags = this.compilerSignature.getJsDocTags(this.#context.typeChecker.compilerObject);
     if (tags.length === 0)
       return [];
-    const { compilerFactory } = this.#context;
     const result = new Array<JSDocTagInfo>(tags.length);
     for (let i = 0; i < tags.length; i++)
-      result[i] = compilerFactory.getJSDocTagInfo(tags[i]);
+      result[i] = new JSDocTagInfo(tags[i]);
     return result;
   }
 
@@ -155,8 +155,7 @@ export class Signature {
    */
   getDeclarationIfExists() {
     const { compilerFactory } = this.#context;
-    // the compiler types getDeclaration() as non-nullable, and synthesized declarations have no source file
-    const compilerSignatureDeclaration = this.compilerSignature.getDeclaration() as ts.SignatureDeclaration | undefined;
+    const compilerSignatureDeclaration = this.compilerSignature.declaration?.resolve() as ts.SignatureDeclaration | undefined;
     if (compilerSignatureDeclaration == null || (compilerSignatureDeclaration.flags & NODE_FLAG_SYNTHESIZED) !== 0)
       return undefined;
     const existing = compilerFactory.getExistingNodeFromCompilerNode(compilerSignatureDeclaration);
@@ -168,3 +167,6 @@ export class Signature {
     return compilerFactory.getNodeFromCompilerNode(compilerSignatureDeclaration, sourceFile);
   }
 }
+
+// a signature is a handle into the program that produced it, and any method here can be the one that finds it stale
+wrapStaleHandleErrors(Signature.prototype);

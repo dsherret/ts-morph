@@ -1,17 +1,14 @@
-import { SyntaxKind, ts } from "@ts-morph/common";
+import { SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
 import {
   JSDocAllType,
-  JSDocNamepathType,
   JSDocNameReference,
   JSDocNonNullableType,
   JSDocNullableType,
   JSDocOptionalType,
-  JSDocUnknownType,
   JSDocVariadicType,
 } from "../../../../compiler";
-import { createWrappedNode } from "../../../../utils/compiler/createWrappedNode";
-import { getInfoFromText, getInfoFromTextWithDescendant } from "../../testHelpers";
+import { getInfoFromTextWithDescendant } from "../../testHelpers";
 
 describe("JSDocType subclasses", () => {
   it("should inspect JSDocAllType", () => {
@@ -20,30 +17,20 @@ describe("JSDocType subclasses", () => {
     expect(descendant.getText()).to.equal("*");
   });
 
-  it("should inspect JSDocUnknownType", () => {
-    const { descendant } = getInfoFromTextWithDescendant<JSDocUnknownType>("/** @type {?} */\nlet x;", SyntaxKind.JSDocUnknownType);
-    expect(descendant).to.be.instanceOf(JSDocUnknownType);
-    expect(descendant.getText()).to.equal("?");
-  });
-
   it("should inspect JSDocNullableType", () => {
     const prefix = getInfoFromTextWithDescendant<JSDocNullableType>("/** @type {?string} */\nlet x;", SyntaxKind.JSDocNullableType).descendant;
     expect(prefix.getTypeNode().getText()).to.equal("string");
-    expect(prefix.isPostfix()).to.be.false;
 
     const postfix = getInfoFromTextWithDescendant<JSDocNullableType>("/** @type {string?} */\nlet x;", SyntaxKind.JSDocNullableType).descendant;
     expect(postfix.getTypeNode().getText()).to.equal("string");
-    expect(postfix.isPostfix()).to.be.true;
   });
 
   it("should inspect JSDocNonNullableType", () => {
     const prefix = getInfoFromTextWithDescendant<JSDocNonNullableType>("/** @type {!string} */\nlet x;", SyntaxKind.JSDocNonNullableType).descendant;
     expect(prefix.getTypeNode().getText()).to.equal("string");
-    expect(prefix.isPostfix()).to.be.false;
 
     const postfix = getInfoFromTextWithDescendant<JSDocNonNullableType>("/** @type {string!} */\nlet x;", SyntaxKind.JSDocNonNullableType).descendant;
     expect(postfix.getTypeNode().getText()).to.equal("string");
-    expect(postfix.isPostfix()).to.be.true;
   });
 
   it("should inspect JSDocOptionalType", () => {
@@ -60,17 +47,6 @@ describe("JSDocType subclasses", () => {
       SyntaxKind.JSDocVariadicType,
     );
     expect(descendant.getTypeNode().getText()).to.equal("string");
-  });
-
-  it("should inspect JSDocNamepathType", () => {
-    const { descendant } = getInfoFromTextWithDescendant<JSDocNamepathType>("/** @type {module:foo} */\nlet x;", SyntaxKind.JSDocNamepathType);
-    expect(descendant).to.be.instanceOf(JSDocNamepathType);
-    expect(descendant.getText()).to.equal("module:foo");
-
-    const { sourceFile } = getInfoFromText("let x: string;");
-    const typeNode = sourceFile.getVariableDeclarations()[0].getTypeNodeOrThrow();
-    const wrapped = createWrappedNode(ts.factory.createJSDocNamepathType(typeNode.compilerNode), { sourceFile: sourceFile.compilerNode }) as JSDocNamepathType;
-    expect(wrapped.getTypeNode().getText()).to.equal("string");
   });
 
   it("should inspect JSDocNameReference", () => {

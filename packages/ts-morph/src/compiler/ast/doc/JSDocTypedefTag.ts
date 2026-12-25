@@ -10,8 +10,12 @@ export class JSDocTypedefTag extends JSDocTag<ts.JSDocTypedefTag> {
    * Gets the name of the JS doc typedef tag if it exists.
    */
   getName() {
-    const name = this.compilerNode.name;
-    return name != null ? getCompilerNodeText(name, this._sourceFile.compilerNode) : undefined;
+    const fullName = this.compilerNode.name;
+    const leaf = fullName == null ? undefined : getLeafIdentifier(fullName);
+    if (leaf == null)
+      return undefined;
+    const text = getCompilerNodeText(leaf, this._sourceFile.compilerNode);
+    return text.length === 0 ? undefined : text;
   }
 
   /**
@@ -25,7 +29,12 @@ export class JSDocTypedefTag extends JSDocTag<ts.JSDocTypedefTag> {
    * Gets the name node of the JS doc typedef tag if it exists.
    */
   getNameNode() {
-    return this._getNodeFromCompilerNodeIfExists(this.compilerNode.name);
+    const fullName = this.compilerNode.name;
+    const leaf = this._getNodeFromCompilerNodeIfExists(fullName == null ? undefined : getLeafIdentifier(fullName));
+    // tsgo emits a zero-width synthetic identifier when no name is given
+    if (leaf != null && leaf.getWidth() === 0)
+      return undefined;
+    return leaf;
   }
 
   /**
@@ -39,8 +48,11 @@ export class JSDocTypedefTag extends JSDocTag<ts.JSDocTypedefTag> {
    * Gets the full name of the JS doc typedef tag if it exists.
    */
   getFullName() {
-    const fullName = this.compilerNode.fullName;
-    return fullName != null ? getCompilerNodeText(fullName, this._sourceFile.compilerNode) : undefined;
+    const fullName = this.compilerNode.name;
+    if (fullName == null)
+      return undefined;
+    const text = getCompilerNodeText(fullName, this._sourceFile.compilerNode);
+    return text.length === 0 ? undefined : text;
   }
 
   /**
@@ -54,7 +66,11 @@ export class JSDocTypedefTag extends JSDocTag<ts.JSDocTypedefTag> {
    * Gets the full name node of the JS doc typedef tag if it exists.
    */
   getFullNameNode() {
-    return this._getNodeFromCompilerNodeIfExists(this.compilerNode.fullName);
+    const result = this._getNodeFromCompilerNodeIfExists(this.compilerNode.name);
+    // tsgo emits a zero-width synthetic identifier when no name is given
+    if (result != null && result.getWidth() === 0)
+      return undefined;
+    return result;
   }
 
   /**
@@ -77,4 +93,11 @@ export class JSDocTypedefTag extends JSDocTag<ts.JSDocTypedefTag> {
   getTypeExpressionOrThrow(message?: string | (() => string)) {
     return errors.throwIfNullOrUndefined(this.getTypeExpression(), message ?? "Expected to find the JS doc tag's type expression.", this);
   }
+}
+
+function getLeafIdentifier(node: ts.JSDocFullName): ts.Identifier | undefined {
+  let current: ts.Node | undefined = node;
+  while (current != null && ts.isModuleDeclaration(current))
+    current = current.body ?? current.name;
+  return current != null && ts.isIdentifier(current) ? current : undefined;
 }

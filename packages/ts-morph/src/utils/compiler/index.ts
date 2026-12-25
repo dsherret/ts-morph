@@ -7,3 +7,4 @@ export * from "./isStringKind";
 export * from "./ModuleUtils";
 export * from "./PathsModuleSpecifierUpdater";
 export * from "./printNode";
+export * from "./toSymbolDisplayParts";

@@ -4,8 +4,6 @@ import { Node, SourceFile } from "../../ast";
 import { findDocumentSpanNode, PreModificationSpanCache } from "./PreModificationSpanCache";
 import { TextSpan } from "./TextSpan";
 
-const NO_MARK_IN_PROJECT_OPTIONS = { markInProject: false, scriptKind: undefined } as const;
-
 /**
  * Document span.
  */
@@ -30,8 +28,7 @@ export class DocumentSpan<TCompilerObject extends ts.DocumentSpan = ts.DocumentS
 
     // track this span on the source file's pre-modification cache so getNode() resolves the right node
     // if the source file is manipulated before getNode() is called, without retaining this span
-    this._sourceFile = this._context.compilerFactory
-      .addOrGetSourceFileFromFilePath(context.fileSystemWrapper.getStandardizedAbsolutePath(this.compilerObject.fileName), NO_MARK_IN_PROJECT_OPTIONS)!;
+    this._sourceFile = this._context.compilerFactory.getSourceFileFromCompilerFileName(this.compilerObject.fileName)!;
     const preModificationSpanCache = this._sourceFile._getPreModificationSpanCache();
     preModificationSpanCache.trackNodeSpan(compilerObject.textSpan.start, compilerObject.textSpan.length);
     this.#preModificationSpanCache = preModificationSpanCache;

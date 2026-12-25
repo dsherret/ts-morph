@@ -1,6 +1,7 @@
 import { ElementFlags, errors, IndexKind, ObjectFlags, SymbolFlags, SyntaxKind, ts, TypeFlags, TypeFormatFlags } from "@ts-morph/common";
 import { ProjectContext } from "../../ProjectContext";
 import { getNotFoundErrorMessageForNameOrFindFunction } from "../../utils";
+import { wrapStaleHandleErrors } from "../../utils/compiler/wrapStaleHandleErrors";
 import { NamedTupleMember, Node, ParameterDeclaration } from "../ast";
 import { Signature, Symbol } from "../symbols";
 import { IndexInfo } from "./IndexInfo";
@@ -95,7 +96,8 @@ export class Type<TType extends ts.Type = ts.Type> {
    * Gets the alias symbol if it exists.
    */
   getAliasSymbol(): Symbol | undefined {
-    return this.compilerType.aliasSymbol == null ? undefined : this._context.compilerFactory.getSymbol(this.compilerType.aliasSymbol);
+    const aliasSymbol = this.compilerType.getAliasSymbol();
+    return aliasSymbol == null ? undefined : this._context.compilerFactory.getSymbol(aliasSymbol);
   }
 
   /**
@@ -109,8 +111,8 @@ export class Type<TType extends ts.Type = ts.Type> {
    * Gets the alias type arguments.
    */
   getAliasTypeArguments(): Type[] {
-    const aliasTypeArgs = this.compilerType.aliasTypeArguments;
-    if (aliasTypeArgs == null || aliasTypeArgs.length === 0)
+    const aliasTypeArgs = this.compilerType.getAliasTypeArguments();
+    if (aliasTypeArgs.length === 0)
       return [];
     const { compilerFactory } = this._context;
     const result = new Array<Type>(aliasTypeArgs.length);
@@ -127,7 +129,7 @@ export class Type<TType extends ts.Type = ts.Type> {
   }
 
   /**
-   * Gets the awaited type.
+   * Gets the type the type resolves to when awaited, or undefined when it cannot be awaited.
    */
   getAwaitedType(): Type | undefined {
     return this._context.typeChecker.getAwaitedType(this);
@@ -170,7 +172,7 @@ export class Type<TType extends ts.Type = ts.Type> {
     if (baseTypes == null || baseTypes.length === 0)
       return [];
     const { compilerFactory } = this._context;
-    const result = new Array<Type<ts.BaseType>>(baseTypes.length);
+    const result = new Array<Type>(baseTypes.length);
     for (let i = 0; i < baseTypes.length; i++)
       result[i] = compilerFactory.getType(baseTypes[i]);
     return result;
@@ -222,9 +224,15 @@ export class Type<TType extends ts.Type = ts.Type> {
 
   /**
    * Gets the constraint or returns undefined if it doesn't exist.
+   *
+   * A constraint is resolved only for type parameters and substitution types.
+   * An indexed access, index or conditional type has none and reads undefined.
    */
   getConstraint() {
-    const constraint = this.compilerType.getConstraint();
+    const compilerType = this.compilerType;
+    const constraint = compilerType.isTypeParameter() || compilerType.isSubstitutionType()
+      ? compilerType.getConstraint()
+      : undefined;
     return constraint == null ? undefined : this._context.compilerFactory.getType(constraint);
   }
 
@@ -254,9 +262,13 @@ export class Type<TType extends ts.Type = ts.Type> {
 
   /**
    * Gets the default type or returns undefined if it doesn't exist.
+   *
+   * A default is resolved only for type parameters, which in practice is the
+   * only place one is ever declared.
    */
   getDefault() {
-    const defaultType = this.compilerType.getDefault();
+    const compilerType = this.compilerType;
+    const defaultType = compilerType.isTypeParameter() ? compilerType.getDefault() : undefined;
     return defaultType == null ? undefined : this._context.compilerFactory.getType(defaultType);
   }
 
@@ -382,19 +394,17 @@ export class Type<TType extends ts.Type = ts.Type> {
     if (constituents.length < 2)
       return [];
 
-    const unionProperties = compilerType.getProperties();
-    if (unionProperties.length === 0)
+    const internalPropCache: InternalPropertyLookupCache = {};
+    const candidateProperties = getCandidateUnionProperties(checker, compilerType as ts.UnionType, constituents, internalPropCache);
+    if (candidateProperties.length === 0)
       return [];
 
-    let internalPropCache: InternalPropertyLookupCache | undefined;
     const { compilerFactory } = this._context;
     const result: Symbol[] = [];
-    for (let i = 0; i < unionProperties.length; i++) {
-      const unionProp = unionProperties[i];
-      if (!isNormalPropertyName(unionProp.escapedName) && internalPropCache == null)
-        internalPropCache = {};
-      if (isDiscriminantProperty(checker, unionProp, constituents, internalPropCache))
-        result.push(compilerFactory.getSymbol(unionProp));
+    for (let i = 0; i < candidateProperties.length; i++) {
+      const candidate = candidateProperties[i];
+      if (isDiscriminantProperty(checker, candidate.symbol, candidate.isUnionSymbol, constituents, internalPropCache))
+        result.push(compilerFactory.getSymbol(candidate.symbol));
     }
 
     return result;
@@ -407,7 +417,7 @@ export class Type<TType extends ts.Type = ts.Type> {
     const compilerType: ts.Type = this.#compilerType;
     if ((compilerType.flags & TYPE_FLAG_UNION) === 0)
       return false;
-    const types = (compilerType as ts.UnionType).types;
+    const types = (compilerType as ts.UnionType).getTypes();
     for (let i = 0; i < types.length; i++) {
       if ((types[i].flags & TYPE_FLAG_NULL_OR_UNDEFINED) !== 0)
         return true;
@@ -445,7 +455,7 @@ export class Type<TType extends ts.Type = ts.Type> {
     const indexInfos = this._context.typeChecker.compilerObject.getIndexInfosOfType(this.compilerType);
     for (let i = 0; i < indexInfos.length; i++) {
       if ((indexInfos[i].keyType.flags & TYPE_FLAG_ES_SYMBOL) !== 0)
-        return this._context.compilerFactory.getType(indexInfos[i].type);
+        return this._context.compilerFactory.getType(indexInfos[i].valueType);
     }
     return undefined;
   }
@@ -501,8 +511,9 @@ export class Type<TType extends ts.Type = ts.Type> {
    * - Given generic type `Promise<T>` returns the same `Promise<T>`.
    * - Given `string` returns `undefined`.
    */
-  getTargetType(): Type<ts.GenericType> | undefined {
-    const targetType = (this.compilerType as any as ts.TypeReference).target || undefined;
+  getTargetType(): Type | undefined {
+    const compilerType = this.compilerType;
+    const targetType = compilerType.isTypeReference() ? compilerType.getTarget() : undefined;
     return targetType == null ? undefined : this._context.compilerFactory.getType(targetType);
   }
 
@@ -517,7 +528,7 @@ export class Type<TType extends ts.Type = ts.Type> {
    * - Given `string` throws an error.
    */
 
-  getTargetTypeOrThrow(message?: string | (() => string)): Type<ts.GenericType> {
+  getTargetTypeOrThrow(message?: string | (() => string)): Type {
     return errors.throwIfNullOrUndefined(this.getTargetType(), message ?? "Expected to find the target type.");
   }
 
@@ -559,8 +570,8 @@ export class Type<TType extends ts.Type = ts.Type> {
     const count = tupleTarget.elementFlags.length;
     const result = new Array<string | undefined>(count);
     for (let i = 0; i < count; i++) {
-      const decl = declarations?.[i];
-      result[i] = decl != null && ts.isIdentifier(decl.name) ? ts.idText(decl.name) : undefined;
+      const decl = declarations?.[i]?.resolve();
+      result[i] = decl != null && ts.isIdentifier(decl.name) ? decl.name.text : undefined;
     }
     return result;
   }
@@ -580,7 +591,7 @@ export class Type<TType extends ts.Type = ts.Type> {
     const { compilerFactory } = this._context;
     const result = new Array<NamedTupleMember | ParameterDeclaration | undefined>(count);
     for (let i = 0; i < count; i++) {
-      const decl = declarations?.[i];
+      const decl = declarations?.[i]?.resolve();
       if (decl == null || !ts.isIdentifier(decl.name) || (decl.flags & NODE_FLAG_SYNTHESIZED) !== 0) {
         result[i] = undefined;
         continue;
@@ -603,7 +614,7 @@ export class Type<TType extends ts.Type = ts.Type> {
     if (!this.isUnion())
       return [];
 
-    const types = this.compilerType.types;
+    const types = this.compilerType.getTypes();
     if (types.length === 0)
       return [];
     const { compilerFactory } = this._context;
@@ -620,7 +631,7 @@ export class Type<TType extends ts.Type = ts.Type> {
     if (!this.isIntersection())
       return [];
 
-    const types = (this.compilerType as any as ts.IntersectionType).types;
+    const types = this.compilerType.getTypes();
     if (types.length === 0)
       return [];
     const { compilerFactory } = this._context;
@@ -651,7 +662,7 @@ export class Type<TType extends ts.Type = ts.Type> {
     if (!this.isTemplateLiteral())
       return [];
 
-    const types = this.compilerType.types;
+    const types = this.compilerType.getTypes();
     if (types.length === 0)
       return [];
     const { compilerFactory } = this._context;
@@ -681,7 +692,7 @@ export class Type<TType extends ts.Type = ts.Type> {
    * Note: I have no idea what this means. Please help contribute to these js docs if you know.
    */
   getLiteralFreshType() {
-    const type = (this.compilerType as any as ts.LiteralType | undefined)?.freshType;
+    const type = this.compilerType.isLiteralType() ? this.compilerType.getFreshType() : undefined;
     return type == null ? undefined : this._context.compilerFactory.getType(type);
   }
 
@@ -700,7 +711,7 @@ export class Type<TType extends ts.Type = ts.Type> {
    * Note: I have no idea what this means. Please help contribute to these js docs if you know.
    */
   getLiteralRegularType() {
-    const type = (this.compilerType as any as ts.LiteralType | undefined)?.regularType;
+    const type = this.compilerType.isLiteralType() ? this.compilerType.getRegularType() : undefined;
     return type == null ? undefined : this._context.compilerFactory.getType(type);
   }
 
@@ -780,7 +791,7 @@ export class Type<TType extends ts.Type = ts.Type> {
     const compilerType: ts.Type = this.#compilerType;
     if ((compilerType.flags & TYPE_FLAG_OBJECT) === 0 || ((compilerType as ts.ObjectType).objectFlags & OBJECT_FLAG_REFERENCE) === 0)
       return false;
-    return compilerType.symbol?.escapedName === "ReadonlyArray"
+    return compilerType.getSymbol()?.escapedName === "ReadonlyArray"
       && this._context.typeChecker.compilerObject.isArrayType(compilerType);
   }
 
@@ -846,7 +857,7 @@ export class Type<TType extends ts.Type = ts.Type> {
   isLiteral() {
     // todo: remove this when https://github.com/Microsoft/TypeScript/issues/26075 is fixed
     const isBooleanLiteralForTs3_0 = this.isBooleanLiteral();
-    return this.#compilerType.isLiteral() || isBooleanLiteralForTs3_0;
+    return this.#compilerType.isLiteralType() || isBooleanLiteralForTs3_0;
   }
 
   /**
@@ -908,7 +919,7 @@ export class Type<TType extends ts.Type = ts.Type> {
    * Gets if this is a class type.
    */
   isClass(): this is Type<ts.InterfaceType> {
-    return this.#compilerType.isClass();
+    return this.#hasObjectFlag(ObjectFlags.Class);
   }
 
   /**
@@ -932,7 +943,7 @@ export class Type<TType extends ts.Type = ts.Type> {
       return this._context.typeChecker.compilerObject.getBaseTypeOfLiteralType(compilerType) === compilerType;
     }
 
-    const symbol = compilerType.symbol;
+    const symbol = compilerType.getSymbol();
     if (symbol == null)
       return false;
 
@@ -991,7 +1002,7 @@ export class Type<TType extends ts.Type = ts.Type> {
    */
   hasTupleRestElement(): boolean {
     const tupleTarget = this.#getTupleTargetType();
-    return tupleTarget != null && (tupleTarget.combinedFlags & ELEMENT_FLAG_VARIABLE) !== 0;
+    return tupleTarget != null && tupleTarget.elementFlags.some(f => (f & ELEMENT_FLAG_VARIABLE) !== 0);
   }
 
   /**
@@ -1066,7 +1077,7 @@ export class Type<TType extends ts.Type = ts.Type> {
     if (!isSpecialInternalPropertyName(name)) {
       const prop = this.#compilerType.getProperty(name);
       if (prop == null) {
-        const symbol = this.#compilerType.symbol;
+        const symbol = this.#compilerType.getSymbol();
         if (symbol == null || (symbol.flags & SYMBOL_FLAG_VALUE_MODULE) === 0)
           return undefined;
       } else {
@@ -1088,7 +1099,7 @@ export class Type<TType extends ts.Type = ts.Type> {
       const apparentType = isDirectApparentObjectType(compilerType) ? compilerType : checker.getApparentType(compilerType);
       const prop = checker.getPropertyOfType(apparentType, name);
       if (prop == null) {
-        const symbol = apparentType.symbol;
+        const symbol = apparentType.getSymbol();
         if (symbol == null || (symbol.flags & SYMBOL_FLAG_VALUE_MODULE) === 0)
           return undefined;
       } else {
@@ -1102,16 +1113,24 @@ export class Type<TType extends ts.Type = ts.Type> {
   }
 
   /** @internal */
-  #findPropertyByName(properties: ts.Symbol[], name: string): Symbol | undefined {
+  #findPropertyByName(properties: readonly ts.Symbol[], name: string): Symbol | undefined {
+    const { compilerFactory } = this._context;
+    const isPrivateName = name.charCodeAt(0) === 35; // '#'
     for (let i = 0; i < properties.length; i++) {
-      if (properties[i].getName() === name)
-        return this._context.compilerFactory.getSymbol(properties[i]);
+      const prop = properties[i];
+      if (prop.name === name)
+        return compilerFactory.getSymbol(prop);
+      if (isPrivateName) {
+        const symbol = compilerFactory.getSymbol(prop);
+        if (symbol.getName() === name)
+          return symbol;
+      }
     }
     return undefined;
   }
 
   /** @internal */
-  #findPropertyByFunction(properties: ts.Symbol[], findFunction: (declaration: Symbol) => boolean): Symbol | undefined {
+  #findPropertyByFunction(properties: readonly ts.Symbol[], findFunction: (declaration: Symbol) => boolean): Symbol | undefined {
     const { compilerFactory } = this._context;
     for (let i = 0; i < properties.length; i++) {
       const symbol = compilerFactory.getSymbol(properties[i]);
@@ -1141,7 +1160,7 @@ export class Type<TType extends ts.Type = ts.Type> {
     ) {
       return undefined;
     }
-    return (compilerType as ts.TupleTypeReference).target;
+    return (compilerType as unknown as ts.TupleTypeReference).getTarget();
   }
 
   /** @internal */
@@ -1156,14 +1175,15 @@ export class Type<TType extends ts.Type = ts.Type> {
       return false;
     }
 
-    const globalFunctionSymbol = checker.resolveName("Function", undefined, SYMBOL_FLAG_TYPE, false);
+    const globalFunctionSymbol = checker.resolveName("Function", SYMBOL_FLAG_TYPE, undefined, false);
     if (globalFunctionSymbol == null)
       return false;
 
     const globalFunctionType = checker.getDeclaredTypeOfSymbol(globalFunctionSymbol);
     if (
       (globalFunctionType.flags & TYPE_FLAG_OBJECT) === 0
-      || ((globalFunctionType as ts.InterfaceType).typeParameters?.length ?? 0) !== 0
+      || (((globalFunctionType as ts.ObjectType).objectFlags & ObjectFlags.ClassOrInterface) !== 0
+        && (globalFunctionType as ts.InterfaceType).getTypeParameters().length !== 0)
     ) {
       return false;
     }
@@ -1171,6 +1191,9 @@ export class Type<TType extends ts.Type = ts.Type> {
     return checker.isTypeAssignableTo(this.#compilerType, globalFunctionType);
   }
 }
+
+// a type is a handle into the program that produced it, and any method here can be the one that finds it stale
+wrapStaleHandleErrors(Type.prototype);
 
 function isDirectApparentObjectType(type: ts.Type): boolean {
   return (type.flags & TYPE_FLAG_OBJECT) !== 0 && ((type as ts.ObjectType).objectFlags & OBJECT_FLAG_MAPPED) === 0;
@@ -1194,8 +1217,8 @@ interface InternalPropertyLookupCache {
 
 function getActiveUnionConstituents(checker: ts.TypeChecker, unionType: ts.UnionType): ts.Type[] {
   let neverType: ts.Type | undefined;
-  const types = unionType.types;
-  const seen = types.length > 8 ? new Set<ts.Type>() : undefined;
+  const types = unionType.getTypes();
+  const seen = new Set<number>();
   const constituents: ts.Type[] = [];
 
   for (let i = 0; i < types.length; i++) {
@@ -1205,12 +1228,8 @@ function getActiveUnionConstituents(checker: ts.TypeChecker, unionType: ts.Union
       continue;
     if ((apparent.flags & TYPE_FLAG_INTERSECTION) !== 0 && checker.isTypeAssignableTo(apparent, neverType ??= checker.getNeverType()))
       continue;
-    if (seen != null) {
-      if (!seen.has(apparent)) {
-        seen.add(apparent);
-        constituents.push(apparent);
-      }
-    } else if (!constituents.includes(apparent)) {
+    if (!seen.has(apparent.id)) {
+      seen.add(apparent.id);
       constituents.push(apparent);
     }
   }
@@ -1218,9 +1237,50 @@ function getActiveUnionConstituents(checker: ts.TypeChecker, unionType: ts.Union
   return constituents;
 }
 
+function getCandidateUnionProperties(
+  checker: ts.TypeChecker,
+  unionType: ts.UnionType,
+  constituents: readonly ts.Type[],
+  internalPropCache: InternalPropertyLookupCache,
+): { symbol: ts.Symbol; isUnionSymbol: boolean }[] {
+  const unionProperties = unionType.getProperties();
+  const result: { symbol: ts.Symbol; isUnionSymbol: boolean }[] = unionProperties.map(symbol => ({ symbol, isUnionSymbol: true }));
+  const seen = new Set<ts.__String>(unionProperties.map(p => p.escapedName));
+
+  // tsgo's getProperties() on a union only inspects the smallest constituent's own properties,
+  // skipping properties overridden on one constituent and inherited from Object/Function on others
+  for (let i = 0; i < constituents.length; i++) {
+    for (const prop of constituents[i].getApparentProperties()) {
+      if (seen.has(prop.escapedName))
+        continue;
+      seen.add(prop.escapedName);
+
+      const canLookupByName = ts.escapeLeadingUnderscores(prop.name) === prop.escapedName;
+      const presentOnAll = constituents.every((c, cIndex) => {
+        if (canLookupByName)
+          return checker.getPropertyOfType(c, prop.name) != null;
+        return getInternalConstituentProperty(checker, c, cIndex, constituents.length, prop.escapedName, internalPropCache) != null;
+      });
+      if (!presentOnAll)
+        continue;
+
+      if (canLookupByName) {
+        const unionProp = checker.getPropertyOfType(unionType, prop.name);
+        if (unionProp != null)
+          result.push({ symbol: unionProp, isUnionSymbol: true });
+      } else {
+        result.push({ symbol: prop, isUnionSymbol: false });
+      }
+    }
+  }
+
+  return result;
+}
+
 function isDiscriminantProperty(
   checker: ts.TypeChecker,
   unionProp: ts.Symbol,
+  isUnionSymbol: boolean,
   constituents: readonly ts.Type[],
   internalPropCache: InternalPropertyLookupCache | undefined,
 ): boolean {
@@ -1231,7 +1291,7 @@ function isDiscriminantProperty(
     unescapedName = escapedName as string;
     canLookupByName = true;
   } else {
-    unescapedName = unionProp.getName();
+    unescapedName = unionProp.name;
     // checker.getPropertyOfType escapes leading underscores, so internal names (ex. unique symbols) need augmented property lookup
     canLookupByName = ts.escapeLeadingUnderscores(unescapedName) === escapedName;
   }
@@ -1240,6 +1300,7 @@ function isDiscriminantProperty(
   let hasNonUniformType = false;
   let hasLiteralType = false;
   let hasNonMethodProp = false;
+  const constituentTypes: ts.Type[] = [];
 
   for (let i = 0; i < constituents.length; i++) {
     const prop = canLookupByName
@@ -1252,6 +1313,8 @@ function isDiscriminantProperty(
       hasNonMethodProp = true;
 
     const propType = checker.getTypeOfSymbol(prop);
+    if (!isUnionSymbol)
+      constituentTypes.push(propType);
     if (firstType === undefined)
       firstType = propType;
     else if (!hasNonUniformType && !areSamePropertyType(propType, firstType))
@@ -1260,14 +1323,16 @@ function isDiscriminantProperty(
     if (!hasLiteralType && (isLiteralType(propType) || isPatternLiteralType(propType)))
       hasLiteralType = true;
 
-    if (hasNonMethodProp && hasNonUniformType && hasLiteralType)
+    if (isUnionSymbol && hasNonMethodProp && hasNonUniformType && hasLiteralType)
       break;
   }
 
   if (!hasNonMethodProp || !hasNonUniformType || !hasLiteralType)
     return false;
 
-  return !isGenericType(checker, checker.getTypeOfSymbol(unionProp));
+  if (isUnionSymbol)
+    return !isGenericType(checker, checker.getTypeOfSymbol(unionProp));
+  return !constituentTypes.some(t => isGenericType(checker, t));
 }
 
 function getInternalConstituentProperty(
@@ -1301,21 +1366,21 @@ function getInternalConstituentProperty(
   return cache.globalObjectMap.get(escapedName);
 }
 
-function canInheritGlobalObjectProperty(checker: ts.TypeChecker, type: ts.Type, visited?: Set<ts.Type>): boolean {
+function canInheritGlobalObjectProperty(checker: ts.TypeChecker, type: ts.Type, visited?: Set<number>): boolean {
   const apparent = checker.getApparentType(type);
   if ((apparent.flags & TYPE_FLAG_OBJECT) !== 0)
     return true;
   if ((apparent.flags & TYPE_FLAG_UNION_OR_INTERSECTION) !== 0) {
     if (visited != null) {
-      if (visited.has(apparent))
+      if (visited.has(apparent.id))
         return false;
-      visited.add(apparent);
+      visited.add(apparent.id);
     } else {
-      visited = new Set([apparent]);
+      visited = new Set([apparent.id]);
     }
 
     try {
-      const subTypes = (apparent as ts.UnionOrIntersectionType).types;
+      const subTypes = (apparent as ts.UnionOrIntersectionType).getTypes();
       if ((apparent.flags & TYPE_FLAG_INTERSECTION) !== 0) {
         for (let i = 0; i < subTypes.length; i++) {
           if (canInheritGlobalObjectProperty(checker, subTypes[i], visited))
@@ -1329,7 +1394,7 @@ function canInheritGlobalObjectProperty(checker: ts.TypeChecker, type: ts.Type, 
       }
       return true;
     } finally {
-      visited.delete(apparent);
+      visited.delete(apparent.id);
     }
   }
   return false;
@@ -1337,14 +1402,15 @@ function canInheritGlobalObjectProperty(checker: ts.TypeChecker, type: ts.Type, 
 
 function getGlobalObjectPropertyMap(checker: ts.TypeChecker): Map<ts.__String, ts.Symbol> {
   const map = new Map<ts.__String, ts.Symbol>();
-  const globalObjectSymbol = checker.resolveName("Object", undefined, SYMBOL_FLAG_TYPE, false);
+  const globalObjectSymbol = checker.resolveName("Object", SYMBOL_FLAG_TYPE, undefined, false);
   if (globalObjectSymbol == null)
     return map;
 
   const globalObjectType = checker.getDeclaredTypeOfSymbol(globalObjectSymbol);
   if (
     (globalObjectType.flags & TYPE_FLAG_OBJECT) === 0
-    || ((globalObjectType as ts.InterfaceType).typeParameters?.length ?? 0) !== 0
+    || ((((globalObjectType as ts.ObjectType).objectFlags & ObjectFlags.ClassOrInterface) !== 0)
+      && (globalObjectType as ts.InterfaceType).getTypeParameters().length !== 0)
   ) {
     return map;
   }
@@ -1359,19 +1425,19 @@ function areSamePropertyType(a: ts.Type, b: ts.Type): boolean {
     return true;
   const regA = getRegularType(a);
   const regB = getRegularType(b);
-  if (regA === regB)
+  if (regA.id === regB.id)
     return true;
 
   // unions containing fresh literals do not pointer-equal unions of the corresponding regular literals
   if ((regA.flags & TYPE_FLAG_UNION) !== 0 && (regB.flags & TYPE_FLAG_UNION) !== 0) {
-    const typesA = (regA as ts.UnionType).types;
-    const typesB = (regB as ts.UnionType).types;
+    const typesA = (regA as ts.UnionType).getTypes();
+    const typesB = (regB as ts.UnionType).getTypes();
     if (typesA.length !== typesB.length)
       return false;
 
     let allMatchInOrder = true;
     for (let i = 0; i < typesA.length; i++) {
-      if (getRegularType(typesA[i]) !== getRegularType(typesB[i])) {
+      if (getRegularType(typesA[i]).id !== getRegularType(typesB[i]).id) {
         allMatchInOrder = false;
         break;
       }
@@ -1379,16 +1445,16 @@ function areSamePropertyType(a: ts.Type, b: ts.Type): boolean {
     if (allMatchInOrder)
       return true;
 
-    const regularTypesA = new Set<ts.Type>();
+    const regularTypesA = new Set<number>();
     for (const type of typesA)
-      regularTypesA.add(getRegularType(type));
+      regularTypesA.add(getRegularType(type).id);
 
-    const regularTypesB = new Set<ts.Type>();
+    const regularTypesB = new Set<number>();
     for (const type of typesB) {
-      const regularType = getRegularType(type);
-      if (!regularTypesA.has(regularType))
+      const regularTypeId = getRegularType(type).id;
+      if (!regularTypesA.has(regularTypeId))
         return false;
-      regularTypesB.add(regularType);
+      regularTypesB.add(regularTypeId);
     }
 
     return regularTypesA.size === regularTypesB.size;
@@ -1398,7 +1464,9 @@ function areSamePropertyType(a: ts.Type, b: ts.Type): boolean {
 }
 
 function getRegularType(type: ts.Type): ts.Type {
-  return (type as ts.FreshableType).regularType ?? type;
+  return (type.flags & TypeFlags.Freshable) !== 0
+    ? ((type as ts.FreshableType).getRegularType() ?? type)
+    : type;
 }
 
 function isLiteralType(type: ts.Type): boolean {
@@ -1408,7 +1476,7 @@ function isLiteralType(type: ts.Type): boolean {
   if ((flags & TYPE_FLAG_UNION) !== 0) {
     if ((flags & TYPE_FLAG_ENUM_LITERAL) !== 0)
       return true;
-    const types = (type as ts.UnionType).types;
+    const types = (type as ts.UnionType).getTypes();
     for (let i = 0; i < types.length; i++) {
       if ((types[i].flags & TYPE_FLAG_UNIT) === 0)
         return false;
@@ -1421,7 +1489,7 @@ function isLiteralType(type: ts.Type): boolean {
 function isPatternLiteralType(type: ts.Type): boolean {
   const flags = type.flags;
   if ((flags & TYPE_FLAG_TEMPLATE_LITERAL) !== 0) {
-    const types = (type as ts.TemplateLiteralType).types;
+    const types = (type as ts.TemplateLiteralType).getTypes();
     for (let i = 0; i < types.length; i++) {
       if (!isPatternLiteralPlaceholderType(types[i]))
         return false;
@@ -1429,7 +1497,7 @@ function isPatternLiteralType(type: ts.Type): boolean {
     return true;
   }
   if ((flags & TYPE_FLAG_STRING_MAPPING) !== 0)
-    return isPatternLiteralPlaceholderType((type as ts.StringMappingType).type);
+    return isPatternLiteralPlaceholderType((type as ts.StringMappingType).getTarget());
   return false;
 }
 
@@ -1437,7 +1505,7 @@ function isPatternLiteralPlaceholderType(type: ts.Type): boolean {
   const flags = type.flags;
   if ((flags & TYPE_FLAG_INTERSECTION) !== 0) {
     let seenPlaceholder = false;
-    const types = (type as ts.IntersectionType).types;
+    const types = (type as ts.IntersectionType).getTypes();
     for (let i = 0; i < types.length; i++) {
       const t = types[i];
       if ((t.flags & TYPE_FLAG_PATTERN_LITERAL_PART) !== 0 || isPatternLiteralPlaceholderType(t))
@@ -1451,21 +1519,21 @@ function isPatternLiteralPlaceholderType(type: ts.Type): boolean {
     || isPatternLiteralType(type);
 }
 
-function isGenericType(checker: ts.TypeChecker, type: ts.Type, visited?: Set<ts.Type>): boolean {
+function isGenericType(checker: ts.TypeChecker, type: ts.Type, visited?: Set<number>): boolean {
   const flags = type.flags;
   if ((flags & TYPE_FLAG_COMPOSITE) !== 0) {
     if ((flags & TYPE_FLAG_UNION_OR_INTERSECTION) !== 0) {
-      const subTypes = (type as ts.UnionOrIntersectionType).types;
+      const subTypes = (type as ts.UnionOrIntersectionType).getTypes();
       if (visited != null) {
-        if (visited.has(type))
+        if (visited.has(type.id))
           return false;
-        visited.add(type);
+        visited.add(type.id);
       }
       for (let i = 0; i < subTypes.length; i++) {
         const subType = subTypes[i];
         if ((subType.flags & TYPE_FLAG_COMPOSITE) !== 0) {
           if (visited == null)
-            visited = new Set([type]);
+            visited = new Set([type.id]);
           if (isGenericType(checker, subType, visited))
             return true;
         } else if (isGenericNonCompositeType(checker, subType)) {
@@ -1476,15 +1544,15 @@ function isGenericType(checker: ts.TypeChecker, type: ts.Type, visited?: Set<ts.
     }
 
     if (visited != null) {
-      if (visited.has(type))
+      if (visited.has(type.id))
         return false;
-      visited.add(type);
+      visited.add(type.id);
     } else {
-      visited = new Set([type]);
+      visited = new Set([type.id]);
     }
     const substitutionType = type as ts.SubstitutionType;
-    return isGenericType(checker, substitutionType.baseType, visited)
-      || isGenericType(checker, substitutionType.constraint, visited);
+    return isGenericType(checker, substitutionType.getBaseType(), visited)
+      || isGenericType(checker, substitutionType.getConstraint(), visited);
   }
   return isGenericNonCompositeType(checker, type);
 }
@@ -1498,7 +1566,7 @@ function isGenericNonCompositeType(checker: ts.TypeChecker, type: ts.Type): bool
   if ((flags & TYPE_FLAG_OBJECT) !== 0) {
     const objectFlags = (type as ts.ObjectType).objectFlags;
     if ((objectFlags & OBJECT_FLAG_REFERENCE) !== 0 && checker.isTupleType(type))
-      return (((type as ts.TupleTypeReference).target.combinedFlags & ELEMENT_FLAG_VARIADIC) !== 0);
+      return (type as ts.TupleTypeReference).getTarget().elementFlags.some(f => (f & ELEMENT_FLAG_VARIADIC) !== 0);
     if ((objectFlags & OBJECT_FLAG_MAPPED) !== 0) {
       // resolved mapped types expand to type literals under InTypeAlias, preserving MappedTypeNode only for generic ones
       const typeNode = checker.typeToTypeNode(

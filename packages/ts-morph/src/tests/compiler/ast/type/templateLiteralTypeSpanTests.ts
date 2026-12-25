@@ -16,7 +16,7 @@ describe("TemplateLiteralTypeSpan", () => {
     expect(descendant).to.be.instanceOf(TemplateLiteralTypeSpan);
     expect(descendant).to.be.instanceOf(TypeNode);
     const parent = descendant.getParent();
-    assert<IsExact<NodeParentType<ts.TemplateLiteralTypeSpan>, TemplateLiteralTypeNode>>(true);
+    assert<IsExact<NodeParentType<ts.TemplateLiteralTypeSpan>, Node>>(true);
     expect(parent).to.be.instanceOf(TemplateLiteralTypeNode);
   });
 

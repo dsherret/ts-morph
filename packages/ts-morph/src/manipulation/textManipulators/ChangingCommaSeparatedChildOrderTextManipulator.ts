@@ -40,7 +40,7 @@ export class ChangingCommaSeparatedChildOrderTextManipulator implements TextMani
         node: child,
         comma: undefined,
         isComment: isComment(child),
-        isOmitted: child.kind === SyntaxKind.OmittedExpression,
+        isOmitted: child.kind === SyntaxKind.OmittedExpression || (ts.isBindingElement(child) && child.name == null),
       });
     }
 

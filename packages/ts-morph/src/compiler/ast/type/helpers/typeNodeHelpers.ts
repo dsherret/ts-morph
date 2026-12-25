@@ -170,12 +170,12 @@ function hasAncestorDisallowingLineBreakAfter(node: ts.Node): boolean {
       return true;
     if (ts.isConditionalTypeNode(parent) && parent.checkType === current)
       return true;
-    if ((ts.isJSDocNullableType(parent) || ts.isJSDocNonNullableType(parent)) && parent.postfix && parent.type === current)
+    if ((ts.isJSDocNullableType(parent) || ts.isJSDocNonNullableType(parent)) && isPostfixJSDocType(parent) && parent.type === current)
       return true;
 
     if (
       (ts.isTypeOperatorNode(parent) && parent.type === current)
-      || ((ts.isJSDocNullableType(parent) || ts.isJSDocNonNullableType(parent)) && !parent.postfix && parent.type === current)
+      || ((ts.isJSDocNullableType(parent) || ts.isJSDocNonNullableType(parent)) && !isPostfixJSDocType(parent) && parent.type === current)
       || ((ts.isUnionTypeNode(parent) || ts.isIntersectionTypeNode(parent)) && parent.types[parent.types.length - 1] === current)
     ) {
       current = parent;
@@ -324,7 +324,7 @@ function typeNodeNeedsParens(typeNode: ts.TypeNode, precedence: TypeNodePreceden
         || hasOpenEndedRightmostType(typeNode);
     case "conditionalExtends":
       return ts.isConditionalTypeNode(typeNode)
-        || (ts.isJSDocNullableType(typeNode) && typeNode.postfix);
+        || (ts.isJSDocNullableType(typeNode) && isPostfixJSDocType(typeNode));
     default:
       return errors.throwNotImplementedForNeverValueError(precedence);
   }
@@ -332,7 +332,7 @@ function typeNodeNeedsParens(typeNode: ts.TypeNode, precedence: TypeNodePreceden
 
 function formatWrappedBody(typeNode: ts.TypeNode, sourceFile: ts.SourceFile, text: string, start: number, end: number) {
   const body = text.slice(start, end);
-  if (!ts.isJSDocNullableType(typeNode) || !typeNode.postfix)
+  if (!ts.isJSDocNullableType(typeNode) || !isPostfixJSDocType(typeNode))
     return body;
   const checkFile = ts.createSourceFile("", `type _ = (${body});`, ts.ScriptTarget.Latest, false);
   const checkStmt = checkFile.statements[0];
@@ -350,11 +350,9 @@ function hasOpenEndedRightmostType(typeNode: ts.TypeNode): boolean {
       return current.typeParameter.constraint != null;
     if (ts.isTypePredicateNode(current))
       return current.type != null;
-    if (ts.isJSDocNullableType(current) && !current.postfix)
+    if (ts.isJSDocNullableType(current) && !isPostfixJSDocType(current))
       return true;
-    if (ts.isJSDocFunctionType(current))
-      return current.type != null;
-    if (ts.isTypeOperatorNode(current) || (ts.isJSDocNonNullableType(current) && !current.postfix)) {
+    if (ts.isTypeOperatorNode(current) || (ts.isJSDocNonNullableType(current) && !isPostfixJSDocType(current))) {
       current = current.type;
       continue;
     }
@@ -366,6 +364,10 @@ function hasOpenEndedRightmostType(typeNode: ts.TypeNode): boolean {
     }
     return false;
   }
+}
+
+function isPostfixJSDocType(node: ts.JSDocNullableType | ts.JSDocNonNullableType): boolean {
+  return node.type != null && node.type.end < node.end;
 }
 
 const THIS_KEYWORD_FOLLOWED_REGEX = /\bthis\b[\s/*]/;

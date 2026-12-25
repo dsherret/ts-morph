@@ -1,10 +1,12 @@
 import { ts } from "@ts-morph/common";
 import { WriterFunction } from "../../../types";
 import { EntityName } from "../aliases";
+import { ChildOrderableNode } from "../base";
 import { replaceEntityNameChild } from "./helpers/typeNodeHelpers";
 import { NodeWithTypeArguments } from "./TypeNode";
 
-export class TypeReferenceNode extends NodeWithTypeArguments<ts.TypeReferenceNode> {
+export const TypeReferenceNodeBase = ChildOrderableNode(NodeWithTypeArguments);
+export class TypeReferenceNode extends TypeReferenceNodeBase<ts.TypeReferenceNode> {
   /**
    * Gets the type name.
    */

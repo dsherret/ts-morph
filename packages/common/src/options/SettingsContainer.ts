@@ -1,5 +1,4 @@
 import { EventContainer, ObjectUtils } from "../utils";
-import { incrementSettingsVersion } from "./settingsVersion";
 
 export abstract class SettingsContainer<T extends object> {
   /** @internal */
@@ -22,7 +21,6 @@ export abstract class SettingsContainer<T extends object> {
    */
   reset() {
     this._settings = cloneSettings(this.#defaultSettings);
-    incrementSettingsVersion(this);
     this.#fireModified();
   }
 
@@ -39,7 +37,6 @@ export abstract class SettingsContainer<T extends object> {
    */
   set(settings: Partial<T>) {
     Object.assign(this._settings, settings);
-    incrementSettingsVersion(this);
     this.#fireModified();
   }
 

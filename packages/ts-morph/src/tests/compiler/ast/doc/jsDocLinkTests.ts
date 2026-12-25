@@ -1,6 +1,6 @@
 import { nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
-import { Identifier, JSDocLink, JSDocLinkCode, JSDocLinkPlain, JSDocMemberName, QualifiedName } from "../../../../compiler";
+import { Identifier, JSDocLink, JSDocLinkCode, JSDocLinkPlain, QualifiedName } from "../../../../compiler";
 import { getInfoFromTextWithDescendant } from "../../testHelpers";
 
 describe("JSDocLink", () => {
@@ -21,12 +21,6 @@ describe("JSDocLink", () => {
       const { descendant } = getInfo("/** {@link A.B.C} */\nlet x;");
       expect(descendant.getName()).to.equal("A.B.C");
       expect(descendant.getNameNode()).to.be.instanceOf(QualifiedName);
-    });
-
-    it("should get member name", () => {
-      const { descendant } = getInfo("/** {@link Foo#bar baz} */\nlet x;");
-      expect(descendant.getName()).to.equal("Foo#bar");
-      expect(descendant.getNameNode()).to.be.instanceOf(JSDocMemberName);
     });
 
     it("should return undefined when link has no target name", () => {
@@ -59,11 +53,11 @@ describe("JSDocLinkCode", () => {
 
   describe(nameof<JSDocLinkCode>("getName"), () => {
     it("should get name and name node", () => {
-      const { descendant } = getInfo("/** {@linkcode Foo#bar display} */\nlet x;");
-      expect(descendant.getName()).to.equal("Foo#bar");
-      expect(descendant.getNameOrThrow()).to.equal("Foo#bar");
-      expect(descendant.getNameNode()).to.be.instanceOf(JSDocMemberName);
-      expect(descendant.getNameNodeOrThrow().getText()).to.equal("Foo#bar");
+      const { descendant } = getInfo("/** {@linkcode A.B display} */\nlet x;");
+      expect(descendant.getName()).to.equal("A.B");
+      expect(descendant.getNameOrThrow()).to.equal("A.B");
+      expect(descendant.getNameNode()).to.be.instanceOf(QualifiedName);
+      expect(descendant.getNameNodeOrThrow().getText()).to.equal("A.B");
     });
 
     it("should return undefined when no target name exists", () => {

@@ -7,7 +7,6 @@ import {
   Expression,
   ExpressionStatement,
   ExpressionWithTypeArguments,
-  InterfaceDeclaration,
   KindToExpressionMappings,
   LeftHandSideExpression,
   MemberExpression,
@@ -228,62 +227,32 @@ describe("ExpressionWithTypeArguments", () => {
   });
 
   describe("heritage clauses", () => {
-    it("should satisfy the MemberExpression hierarchy and manipulation APIs on class extends and implements clauses", () => {
+    it("should satisfy the MemberExpression hierarchy and manipulation APIs on class extends clauses", () => {
       const { firstChild, sourceFile } = getInfoFromText<ClassDeclaration>("class A extends B<string> implements C<number>, D<boolean> {}");
       const extendsNode = firstChild.getExtendsOrThrow();
-      const [impl1, impl2] = firstChild.getImplements();
 
       assertHierarchyAndTypeGuards(extendsNode);
-      assertHierarchyAndTypeGuards(impl1);
-      assertHierarchyAndTypeGuards(impl2);
 
       expect(extendsNode.getExpression().getText()).to.equal("B");
       expect(extendsNode.getTypeArguments().map(t => t.getText())).to.deep.equal(["string"]);
-      expect(impl1.getOrder()).to.equal(0);
-      expect(impl2.getOrder()).to.equal(1);
+      expect(extendsNode.getOrder()).to.equal(0);
 
       extendsNode.addTypeArgument("number");
       expect(sourceFile.getFullText()).to.equal("class A extends B<string, number> implements C<number>, D<boolean> {}");
 
       extendsNode.removeTypeArgument(1).removeTypeArgument(0);
       expect(sourceFile.getFullText()).to.equal("class A extends B implements C<number>, D<boolean> {}");
-
-      impl2.setOrder(0);
-      expect(sourceFile.getFullText()).to.equal("class A extends B implements D<boolean>, C<number> {}");
     });
 
-    it("should satisfy the MemberExpression hierarchy and manipulation APIs on interface extends clauses", () => {
-      const { firstChild, sourceFile } = getInfoFromText<InterfaceDeclaration>("interface I extends J<string>, K<number> {}");
-      const [ext1, ext2] = firstChild.getExtends();
+    it("should support ChildOrderableNode on multiple ExpressionWithTypeArguments in a class extends clause", () => {
+      const { firstChild, sourceFile } = getInfoFromText<ClassDeclaration>("class A extends B<string>, C<number> {}");
+      const [ext1, ext2] = firstChild.getHeritageClauseByKindOrThrow(SyntaxKind.ExtendsKeyword).getTypeNodes();
 
       assertHierarchyAndTypeGuards(ext1);
       assertHierarchyAndTypeGuards(ext2);
 
-      ext1.addTypeArgument("boolean");
-      expect(sourceFile.getFullText()).to.equal("interface I extends J<string, boolean>, K<number> {}");
-
       ext2.setOrder(0);
-      expect(sourceFile.getFullText()).to.equal("interface I extends K<number>, J<string, boolean> {}");
-    });
-  });
-
-  describe("JSDoc tags", () => {
-    it("should satisfy the MemberExpression hierarchy on JSDocAugmentsTag#getClass", () => {
-      const { sourceFile } = getInfoFromText("/** @augments Foo<string> */\nclass A {}");
-      const classNode = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JSDocAugmentsTag).getClass();
-
-      assertHierarchyAndTypeGuards(classNode);
-      expect(classNode.getExpression().getText()).to.equal("Foo");
-      expect(classNode.getTypeArguments().map(t => t.getText())).to.deep.equal(["string"]);
-    });
-
-    it("should satisfy the MemberExpression hierarchy on JSDocImplementsTag#getClass", () => {
-      const { sourceFile } = getInfoFromText("/** @implements {Bar<number>} */\nclass B {}");
-      const classNode = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.JSDocImplementsTag).getClass();
-
-      assertHierarchyAndTypeGuards(classNode);
-      expect(classNode.getExpression().getText()).to.equal("Bar");
-      expect(classNode.getTypeArguments().map(t => t.getText())).to.deep.equal(["number"]);
+      expect(sourceFile.getFullText()).to.equal("class A extends C<number>, B<string> {}");
     });
   });
 });

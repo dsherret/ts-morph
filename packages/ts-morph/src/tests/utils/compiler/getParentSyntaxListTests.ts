@@ -6,7 +6,7 @@ import { getInfoFromText } from "../../compiler/testHelpers";
 describe("getParentSyntaxList", () => {
   it("should return undefined for EndOfFileToken and SyntaxList nodes", () => {
     const { sourceFile } = getInfoFromText("const a = 1;");
-    const eof = sourceFile.getFirstChildByKindOrThrow(SyntaxKind.EndOfFileToken);
+    const eof = sourceFile.getFirstChildByKindOrThrow(SyntaxKind.EndOfFile);
     const syntaxList = sourceFile.getChildSyntaxListOrThrow();
 
     expect(getParentSyntaxList(eof.compilerNode, sourceFile.compilerNode)).to.be.undefined;

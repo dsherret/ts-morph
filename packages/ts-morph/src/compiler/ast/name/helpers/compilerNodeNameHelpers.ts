@@ -19,7 +19,9 @@ export function compilerNodeTextEquals(node: ts.Node, text: string, sourceFile: 
 }
 
 /** @internal */
-export function bindingNameMatches(name: ts.BindingName, targetName: string): boolean {
+export function bindingNameMatches(name: ts.BindingName | undefined, targetName: string): boolean {
+  if (name == null)
+    return false;
   if (name.kind === SyntaxKind.Identifier)
     return name.text === targetName;
   if (name.kind === SyntaxKind.ArrayBindingPattern || name.kind === SyntaxKind.ObjectBindingPattern) {
@@ -35,7 +37,7 @@ export function bindingNameMatches(name: ts.BindingName, targetName: string): bo
 
 /** @internal */
 export function hasCompilerModifier(node: ts.Node, kind: SyntaxKind): boolean {
-  const modifiers = (node as ts.HasModifiers).modifiers;
+  const modifiers = (node as { modifiers?: ts.NodeArray<ts.ModifierLike> }).modifiers;
   if (modifiers == null)
     return false;
   for (let i = 0; i < modifiers.length; i++) {

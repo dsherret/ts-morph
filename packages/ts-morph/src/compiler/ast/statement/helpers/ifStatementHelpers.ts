@@ -428,7 +428,7 @@ function parseAndValidateSingleStatement(text: string, contextNode: Node): Parse
     throw new errors.InvalidOperationError("Expected a single statement.");
   if (statements.length > 1)
     throw new errors.InvalidOperationError("Expected a single statement. Wrap multiple statements in a block.");
-  if (getParseDiagnosticCount(sourceFile) > 0)
+  if (hasParseError(sourceFile))
     throw new errors.InvalidOperationError("Expected a valid single statement.");
 
   const statement = statements[0];
@@ -445,7 +445,7 @@ function validateConditionExpression(exprText: string, contextNode: Node) {
   const statements = getProbeStatements(sourceFile, kind);
 
   if (
-    getParseDiagnosticCount(sourceFile) > 0
+    hasParseError(sourceFile)
     || statements.length !== 1
     || !ts.isIfStatement(statements[0])
     || statements[0].elseStatement != null
@@ -698,9 +698,8 @@ function getProbeStatements(sourceFile: ts.SourceFile, kind: ProbeWrapperKind): 
   return fn.body.statements;
 }
 
-function getParseDiagnosticCount(sourceFile: ts.SourceFile): number {
-  const parseDiagnostics = (sourceFile as { parseDiagnostics?: ReadonlyArray<ts.Diagnostic> }).parseDiagnostics;
-  return parseDiagnostics?.length ?? 0;
+function hasParseError(sourceFile: ts.SourceFile): boolean {
+  return (sourceFile.flags & (ts.NodeFlags.ThisNodeHasError | ts.NodeFlags.ThisNodeOrAnySubNodesHasError)) !== 0;
 }
 
 function printWithQueuedIndent(node: Node, textOrWriterFunction: string | WriterFunction, indent: string): string {

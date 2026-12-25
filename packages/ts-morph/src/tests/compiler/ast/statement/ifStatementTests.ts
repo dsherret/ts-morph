@@ -323,7 +323,7 @@ describe("IfStatement", () => {
       {
         const { sourceFile, ifStatements } = getIfStatements("if (a) { x(); } /** doc */\n/** eofDoc */\n");
         sourceFile.getDescendants();
-        const eofToken = sourceFile.getLastChildByKindOrThrow(SyntaxKind.EndOfFileToken);
+        const eofToken = sourceFile.getLastChildByKindOrThrow(SyntaxKind.EndOfFile);
         const eofDoc = eofToken.getChildrenOfKind(SyntaxKind.JSDoc)[0];
         ifStatements[0].setThenStatement("doSomething(); // done");
         expect(sourceFile.getFullText()).to.equal("if (a) doSomething(); // done\n/** doc */\n/** eofDoc */\n");

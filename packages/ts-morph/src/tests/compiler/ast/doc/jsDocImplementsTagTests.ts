@@ -1,6 +1,6 @@
 import { nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
-import { ExpressionWithTypeArguments, JSDocImplementsTag } from "../../../../compiler";
+import { JSDocImplementsTag, TypeReferenceNode } from "../../../../compiler";
 import { getInfoFromTextWithDescendant } from "../../testHelpers";
 
 describe("JSDocImplementsTag", () => {
@@ -12,9 +12,9 @@ describe("JSDocImplementsTag", () => {
     function doTest(text: string, expectedClassText: string, expectedExpressionText: string, expectedTypeArgs: string[]) {
       const { descendant } = getInfo(text);
       const classNode = descendant.getClass();
-      expect(classNode).to.be.instanceOf(ExpressionWithTypeArguments);
+      expect(classNode).to.be.instanceOf(TypeReferenceNode);
       expect(classNode.getText()).to.equal(expectedClassText);
-      expect(classNode.getExpression().getText()).to.equal(expectedExpressionText);
+      expect(classNode.getTypeName().getText()).to.equal(expectedExpressionText);
       expect(classNode.getTypeArguments().map(t => t.getText())).to.deep.equal(expectedTypeArgs);
     }
 

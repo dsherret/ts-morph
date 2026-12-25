@@ -631,26 +631,46 @@ export function ModuledNode<T extends Constructor<ModuledNodeExtensionType>>(Bas
 
     getExportedDeclarations(): ReadonlyMap<string, ExportedDeclarations[]> {
       const result = new Map<string, ExportedDeclarations[]>();
-      const exportSymbols = this.getExportSymbols();
 
-      for (let s = 0; s < exportSymbols.length; s++) {
-        const symbol = exportSymbols[s];
-        const symbolDeclarations = symbol.getDeclarations();
-        if (symbolDeclarations.length === 0)
+      const exports = getExports(this);
+      for (let s = 0; s < exports.length; s++) {
+        const { name, declarations: exportedDeclarations } = exports[s];
+        if (exportedDeclarations.length === 0)
           continue;
 
-        const name = symbol.getName();
         let targetArray = result.get(name);
         if (targetArray == null) {
           targetArray = [];
           result.set(name, targetArray);
         }
 
-        for (let i = 0; i < symbolDeclarations.length; i++)
-          collectDeclarationHandlingImportsAndExports(symbolDeclarations[i], targetArray);
+        for (let i = 0; i < exportedDeclarations.length; i++)
+          collectDeclarationHandlingImportsAndExports(exportedDeclarations[i], targetArray);
       }
 
       return result;
+
+      /**
+       * The exported names and where each one's symbol is declared.
+       *
+       * A file gets both in one request, because that is the shape a codemod sweeps a
+       * project in and asking per symbol costs a crossing each. Anything else — a
+       * namespace, an ambient module declaration — has no file to name, so it asks
+       * for the symbols and reads their declarations, which is the same answer by a
+       * longer route.
+       */
+      function getExports(node: ModuledNodeExtensionType & ModuledNode): { name: string; declarations: Node[] }[] {
+        if (Node.isSourceFile(node))
+          return node._context.typeChecker._getExportedSymbolsOfFiles([node.getFilePath()])[0];
+
+        const exportSymbols = node.getExportSymbols();
+        const items = new Array<{ name: string; declarations: Node[] }>(exportSymbols.length);
+        for (let i = 0; i < exportSymbols.length; i++) {
+          const symbol = exportSymbols[i];
+          items[i] = { name: symbol.getName(), declarations: symbol.getDeclarations() };
+        }
+        return items;
+      }
     }
 
     removeDefaultExport(defaultExportSymbol?: Symbol | undefined): this {

@@ -748,14 +748,14 @@ export class Directory {
       newDirPath: directory === this ? newPath : fileSystem.getStandardizedAbsolutePath(this.getRelativePathTo(directory), newPath),
     }));
     const movingSourceFiles = this.getDescendantSourceFiles().map(sourceFile => {
+      const oldImpliedNodeFormat = sourceFile._getImpliedNodeFormat();
       const references = this.#getReferencesForMove(sourceFile);
       return {
         sourceFile,
         oldFilePath: sourceFile.getFilePath(),
         oldDirPath: sourceFile.getDirectoryPath(),
         oldExt: ModuleUtils.getModuleFileExtension(sourceFile.getFilePath()),
-        oldImpliedNodeFormat: sourceFile.compilerNode.impliedNodeFormat,
-        oldPackageJsonScope: (sourceFile.compilerNode as { packageJsonScope?: unknown }).packageJsonScope,
+        oldImpliedNodeFormat,
         newFilePath: fileSystem.getStandardizedAbsolutePath(this.getRelativePathTo(sourceFile), newPath),
         references,
       };
@@ -897,7 +897,7 @@ export class Directory {
   async deleteImmediately() {
     const { fileSystemWrapper } = this._context;
     const path = this.getPath();
-    this.forget();
+    this._forgetDiscardingContents();
     await fileSystemWrapper.deleteDirectoryImmediately(path);
   }
 
@@ -907,7 +907,7 @@ export class Directory {
   deleteImmediatelySync() {
     const { fileSystemWrapper } = this._context;
     const path = this.getPath();
-    this.forget();
+    this._forgetDiscardingContents();
     fileSystemWrapper.deleteDirectoryImmediatelySync(path);
   }
 
@@ -917,14 +917,36 @@ export class Directory {
    * Note: Does not delete the directory from the file system.
    */
   forget() {
+    this.#forget(false);
+  }
+
+  /**
+   * Forgets the directory and lets the compiler drop what it holds for its files,
+   * rather than leaving the file system's copies to speak for their paths. For a
+   * caller that is deleting them — see `SourceFile#_forgetDiscardingContents`.
+   * @internal
+   */
+  _forgetDiscardingContents() {
+    this.#forget(true);
+  }
+
+  #forget(discardContents: boolean) {
     if (this.wasForgotten())
       return;
 
-    for (const sourceFile of this.getSourceFiles())
-      sourceFile.forget();
+    for (const sourceFile of this.getSourceFiles()) {
+      if (discardContents)
+        sourceFile._forgetDiscardingContents();
+      else
+        sourceFile.forget();
+    }
 
-    for (const dir of this.getDirectories())
-      dir.forget();
+    for (const dir of this.getDirectories()) {
+      if (discardContents)
+        dir._forgetDiscardingContents();
+      else
+        dir.forget();
+    }
 
     this._forgetOnlyThis();
   }
@@ -1009,17 +1031,17 @@ export class Directory {
   /** @internal */
   getRelativePathAsModuleSpecifierTo(sourceFileOrDir: SourceFile | Directory | string): string;
   getRelativePathAsModuleSpecifierTo(sourceFileDirOrFilePath: SourceFile | Directory | string) {
-    const moduleResolution = this._context.program.getEmitModuleResolutionKind();
+    // The index is spelled out, and no longer depends on the module resolution
+    // mode. `node10` was the one mode that wanted `../dir` where every other mode
+    // wrote `../dir/index`, and TypeScript 7 removed both `node10` and `classic`
+    // (the "Removed in TS7" block in internal/compiler/program.go). Bundler,
+    // node16 and nodenext are what is left, and all three took this branch.
     const thisDirPath = this.getPath();
     const targetPath = sourceFileDirOrFilePath instanceof SourceFile
-      ? getModuleSpecifierFilePath(thisDirPath, sourceFileDirOrFilePath.getFilePath(), moduleResolution)
+      ? sourceFileDirOrFilePath.getFilePath()
       : sourceFileDirOrFilePath instanceof Directory
-      ? getModuleSpecifierDirectoryPath(this, sourceFileDirOrFilePath, moduleResolution)
-      : getModuleSpecifierFilePath(
-        thisDirPath,
-        this._context.fileSystemWrapper.getStandardizedAbsolutePath(sourceFileDirOrFilePath, thisDirPath),
-        moduleResolution,
-      );
+      ? FileUtils.pathJoin(sourceFileDirOrFilePath.getPath(), "index.ts")
+      : this._context.fileSystemWrapper.getStandardizedAbsolutePath(sourceFileDirOrFilePath, thisDirPath);
     const moduleSpecifier = ModuleUtils.removeFileExtension(FileUtils.getRelativePathTo(thisDirPath, targetPath));
     return moduleSpecifier.startsWith("../") ? moduleSpecifier : "./" + moduleSpecifier;
   }
@@ -1162,40 +1184,6 @@ function resolveDirectoryGlob(dirPath: StandardizedFilePath, glob: string) {
     ? pattern
     : FileUtils.pathJoin(dirPath, pattern);
   return isNegated ? `!${resolved}` : resolved;
-}
-
-const node10IndexSuffixRegex = /\/index?(\.d\.ts|\.ts|\.js)$/i;
-
-function getModuleSpecifierDirectoryPath(thisDirectory: Directory, dir: Directory, moduleResolution: ModuleResolutionKind) {
-  switch (moduleResolution) {
-    case ModuleResolutionKind.Node10:
-      if (dir === thisDirectory)
-        return FileUtils.pathJoin(dir.getPath(), "index.ts");
-      return dir.getPath();
-    case ModuleResolutionKind.Classic:
-    case ModuleResolutionKind.Node16:
-    case ModuleResolutionKind.NodeNext:
-    case ModuleResolutionKind.Bundler:
-      return FileUtils.pathJoin(dir.getPath(), "index.ts");
-    default:
-      return errors.throwNotImplementedForNeverValueError(moduleResolution);
-  }
-}
-
-function getModuleSpecifierFilePath(thisDirPath: StandardizedFilePath, filePath: StandardizedFilePath, moduleResolution: ModuleResolutionKind) {
-  switch (moduleResolution) {
-    case ModuleResolutionKind.Node10:
-      if (FileUtils.getDirPath(filePath) === thisDirPath)
-        return filePath;
-      return filePath.replace(node10IndexSuffixRegex, "") as StandardizedFilePath;
-    case ModuleResolutionKind.Classic:
-    case ModuleResolutionKind.Node16:
-    case ModuleResolutionKind.NodeNext:
-    case ModuleResolutionKind.Bundler:
-      return filePath;
-    default:
-      return errors.throwNotImplementedForNeverValueError(moduleResolution);
-  }
 }
 
 function getDirectoryCopyOptions(options: DirectoryCopyOptions | undefined): DirectoryCopyOptions {

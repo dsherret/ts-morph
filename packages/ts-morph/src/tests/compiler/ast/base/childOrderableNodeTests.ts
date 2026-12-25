@@ -108,7 +108,7 @@ describe("ChildOrderableNode", () => {
       expect(objBinding.getElements().map(e => e.getOrder())).to.deep.equal([0, 1]);
       const arrBinding = sourceFile.getFirstDescendantByKindOrThrow(SyntaxKind.ArrayBindingPattern);
       expect(arrBinding.getElements().map(e => e.getOrder())).to.deep.equal([0, 1, 2]);
-      const bindingElements = arrBinding.getElements().filter(Node.isBindingElement);
+      const bindingElements = arrBinding.getElements().filter(e => Node.isBindingElement(e) && !e.isElision());
       expect(bindingElements.map(e => e.getOrder())).to.deep.equal([1, 2]);
     });
 
@@ -1078,7 +1078,7 @@ describe("ChildOrderableNode", () => {
         // moving trailing JSDoc ahead of a statement after wrapping all descendants (including EOF JSDoc)
         const { sourceFile: sf1 } = getInfoFromText("const a = 1;\n/** trailing */");
         sf1.getDescendants();
-        const eof1 = sf1.getFirstChildByKindOrThrow(SyntaxKind.EndOfFileToken);
+        const eof1 = sf1.getFirstChildByKindOrThrow(SyntaxKind.EndOfFile);
         const eofJsDoc1 = sf1.getDescendantsOfKind(SyntaxKind.JSDoc)[0];
         const stmt1 = sf1.getVariableStatements()[0];
         const comment1 = sf1.getStatementsWithComments()[1];
@@ -1094,7 +1094,7 @@ describe("ChildOrderableNode", () => {
         // moving the first of two EOF JSDocs ahead of a statement preserves the remaining EOF JSDoc
         const { sourceFile: sf2 } = getInfoFromText("const a = 1;\n/** first */\n/** second */");
         const [eofDocFirst, eofDocSecond] = sf2.getDescendantsOfKind(SyntaxKind.JSDoc);
-        const eof2 = sf2.getFirstChildByKindOrThrow(SyntaxKind.EndOfFileToken);
+        const eof2 = sf2.getFirstChildByKindOrThrow(SyntaxKind.EndOfFile);
         const stmt2 = sf2.getVariableStatements()[0];
         const [, commentFirst, commentSecond] = sf2.getStatementsWithComments();
         commentFirst.setOrder(0);
@@ -1111,7 +1111,7 @@ describe("ChildOrderableNode", () => {
         // swapping two EOF JSDocs with different tag children after wrapping all descendants
         const { sourceFile: sf3 } = getInfoFromText("const a = 1;\n/** @param x */\n/** plain */");
         sf3.getDescendants();
-        const eof3 = sf3.getFirstChildByKindOrThrow(SyntaxKind.EndOfFileToken);
+        const eof3 = sf3.getFirstChildByKindOrThrow(SyntaxKind.EndOfFile);
         const [paramDoc, plainDoc] = eof3.getChildren();
         const [, cParam, cPlain] = sf3.getStatementsWithComments();
         cParam.setOrder(2);
@@ -1124,7 +1124,7 @@ describe("ChildOrderableNode", () => {
 
         // moving the statement past a trailing JSDoc comment with wrapped EndOfFileToken children
         const { sourceFile: sf4 } = getInfoFromText("const a = 1;\n/** trailing */");
-        const eof4 = sf4.getFirstChildByKindOrThrow(SyntaxKind.EndOfFileToken);
+        const eof4 = sf4.getFirstChildByKindOrThrow(SyntaxKind.EndOfFile);
         eof4.getChildren();
         const stmt4 = sf4.getVariableStatements()[0];
         const comment4 = sf4.getStatementsWithComments()[1];

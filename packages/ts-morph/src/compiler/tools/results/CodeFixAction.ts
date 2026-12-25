@@ -6,15 +6,8 @@ import { CodeAction } from "./CodeAction";
  */
 export class CodeFixAction extends CodeAction<ts.CodeFixAction> {
   /**
-   * Short name to identify the fix, for use by telemetry.
-   */
-  getFixName() {
-    return this.compilerObject.fixName;
-  }
-
-  /**
-   * If present, one may call 'getCombinedCodeFix' with this fixId.
-   * This may be omitted to indicate that the code fix can't be applied in a group.
+   * If present, one may call `getCombinedCodeFix` with this fix id.
+   * Omitted when the code fix cannot be applied as a fix-all.
    */
   getFixId() {
     return this.compilerObject.fixId;

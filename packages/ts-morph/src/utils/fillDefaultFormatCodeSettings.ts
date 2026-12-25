@@ -3,6 +3,9 @@ import { ManipulationSettingsContainer } from "../options";
 import { fillDefaultEditorSettings } from "./fillDefaultEditorSettings";
 import { setValueIfUndefined } from "./setValueIfUndefined";
 
+/**
+ * Fills default format code settings from manipulation settings and standard TypeScript defaults.
+ */
 export function fillDefaultFormatCodeSettings(settings: FormatCodeSettings, manipulationSettings: ManipulationSettingsContainer) {
   fillDefaultEditorSettings(settings, manipulationSettings);
   setValueIfUndefined(settings, "insertSpaceAfterCommaDelimiter", true);

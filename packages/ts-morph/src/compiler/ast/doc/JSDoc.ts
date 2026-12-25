@@ -8,6 +8,7 @@ import { callBaseGetStructure } from "../callBaseGetStructure";
 import { callBaseSet } from "../callBaseSet";
 import { Node } from "../common";
 import { JSDocTag } from "./JSDocTag";
+import { getJSDocComment } from "./utils/getJSDocComment";
 import { getTextWithoutStars } from "./utils/getTextWithoutStars";
 
 export const JSDocBase = Node;
@@ -96,20 +97,17 @@ export class JSDoc extends JSDocBase<ts.JSDoc> {
 
   /** Gets the comment property. Use `#getCommentText()` to get the text of the JS doc comment if necessary. */
   getComment() {
-    if (this.compilerNode.comment == null)
-      return undefined;
-    else if (typeof this.compilerNode.comment === "string")
-      return this.compilerNode.comment;
-    else
-      return this.compilerNode.comment.map(n => this._getNodeFromCompilerNode(n));
+    return getJSDocComment(this, n => this._getNodeFromCompilerNode(n));
   }
 
   /** Gets the text of the JS doc comment. */
   getCommentText() {
-    if (typeof this.compilerNode.comment === "string")
-      return this.compilerNode.comment;
-    else
-      return ts.getTextOfJSDocComment(this.compilerNode.comment);
+    const comment = this.compilerNode.comment;
+    if (comment == null || (typeof comment !== "string" && comment.length === 0))
+      return undefined;
+    if (typeof comment === "string")
+      return comment;
+    return ts.getTextOfJSDocComment(comment);
   }
 
   /**

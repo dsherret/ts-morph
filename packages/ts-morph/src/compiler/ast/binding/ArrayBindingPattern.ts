@@ -11,16 +11,16 @@ import {
 } from "../../../manipulation";
 import { BindingElementStructure, OptionalKind } from "../../../structures";
 import { WriterFunction } from "../../../types";
-import { ArrayBindingElement } from "../aliases";
 import { Node } from "../common";
 import { hasNewLineInRange } from "../general/helpers/whitespaceHelpers";
 import { getWriterWithIndentationLevel, getWriterWithQueuedIndentationLevel } from "../general/helpers/writerHelpers";
+import { BindingElement } from "./BindingElement";
 
 export class ArrayBindingPattern extends Node<ts.ArrayBindingPattern> {
   /**
    * Gets the array binding pattern's elements.
    */
-  getElements(): ArrayBindingElement[] {
+  getElements(): BindingElement[] {
     return this.compilerNode.elements.map(e => this._getNodeFromCompilerNode(e));
   }
 
@@ -34,7 +34,7 @@ export class ArrayBindingPattern extends Node<ts.ArrayBindingPattern> {
   addElement(
     structureOrText: OptionalKind<BindingElementStructure> | string | WriterFunction,
     options?: { useNewLines?: boolean },
-  ): ArrayBindingElement {
+  ): BindingElement {
     return this.addElements([structureOrText], options)[0];
   }
 
@@ -46,7 +46,7 @@ export class ArrayBindingPattern extends Node<ts.ArrayBindingPattern> {
   addElements(
     structuresOrTexts: ReadonlyArray<OptionalKind<BindingElementStructure> | string | WriterFunction> | WriterFunction,
     options?: { useNewLines?: boolean },
-  ): ArrayBindingElement[] {
+  ): BindingElement[] {
     return this.insertElements(this.compilerNode.elements.length, structuresOrTexts, options);
   }
 
@@ -62,7 +62,7 @@ export class ArrayBindingPattern extends Node<ts.ArrayBindingPattern> {
     index: number,
     structureOrText: OptionalKind<BindingElementStructure> | string | WriterFunction,
     options?: { useNewLines?: boolean },
-  ): ArrayBindingElement {
+  ): BindingElement {
     return this.insertElements(index, [structureOrText], options)[0];
   }
 
@@ -76,7 +76,7 @@ export class ArrayBindingPattern extends Node<ts.ArrayBindingPattern> {
     index: number,
     structuresOrTexts: ReadonlyArray<OptionalKind<BindingElementStructure> | string | WriterFunction> | WriterFunction,
     options: { useNewLines?: boolean } = {},
-  ): ArrayBindingElement[] {
+  ): BindingElement[] {
     if (!(structuresOrTexts instanceof Function) && ArrayUtils.isNullOrEmpty(structuresOrTexts))
       return [];
 
@@ -97,10 +97,10 @@ export class ArrayBindingPattern extends Node<ts.ArrayBindingPattern> {
       && !endsWithRestElement(newText);
 
     const syntaxList = this.getFirstChildByKindOrThrow(SyntaxKind.SyntaxList);
-    const previousNode = elements[index - 1] as ArrayBindingElement | undefined;
-    const nextNode = elements[index] as ArrayBindingElement | undefined;
+    const previousNode = elements[index - 1] as BindingElement | undefined;
+    const nextNode = elements[index] as BindingElement | undefined;
 
-    if ((previousNode != null && Node.isOmittedExpression(previousNode)) || (nextNode != null && Node.isOmittedExpression(nextNode))) {
+    if ((previousNode != null && previousNode.isElision()) || (nextNode != null && nextNode.isElision())) {
       insertAroundOmittedElement({
         pattern: this,
         syntaxList,
@@ -134,15 +134,15 @@ export class ArrayBindingPattern extends Node<ts.ArrayBindingPattern> {
    * Removes an element from the array binding pattern.
    * @param element - Element to remove.
    */
-  removeElement(element: ArrayBindingElement): this;
+  removeElement(element: BindingElement): this;
   /** @internal */
-  removeElement(elementOrIndex: ArrayBindingElement | number): this;
-  removeElement(elementOrIndex: ArrayBindingElement | number): this {
+  removeElement(elementOrIndex: BindingElement | number): this;
+  removeElement(elementOrIndex: BindingElement | number): this {
     const compilerElements = this.compilerNode.elements;
     if (compilerElements.length === 0)
       throw new errors.InvalidOperationError("Cannot remove an element when none exist.");
 
-    let elementToRemove: ArrayBindingElement;
+    let elementToRemove: BindingElement;
     if (typeof elementOrIndex === "number")
       elementToRemove = this._getNodeFromCompilerNode(compilerElements[verifyAndGetRemovalIndex(elementOrIndex, compilerElements.length)]);
     else {
@@ -253,8 +253,8 @@ function needsQueuedIndentationForBindingItem(item: OptionalKind<BindingElementS
 function insertAroundOmittedElement(opts: {
   pattern: ArrayBindingPattern;
   syntaxList: Node;
-  previousNode: ArrayBindingElement | undefined;
-  nextNode: ArrayBindingElement | undefined;
+  previousNode: BindingElement | undefined;
+  nextNode: BindingElement | undefined;
   newText: string;
   useNewLines: boolean;
   useTrailingCommas: boolean;
@@ -288,7 +288,7 @@ function insertAroundOmittedElement(opts: {
 
   let replaceEnd: number;
   if (nextNode != null) {
-    const nextAnchor = Node.isOmittedExpression(nextNode)
+    const nextAnchor = nextNode.isElision()
       ? nextNode.getNextSiblingIfKindOrThrow(SyntaxKind.CommaToken)
       : nextNode;
     const firstNextLeadingComment = findFirstCommentAtOrAfter(nextAnchor.getLeadingCommentRanges(), insertPos);
@@ -334,7 +334,7 @@ function findFirstCommentAtOrAfter<T extends { getPos(): number }>(comments: Rea
   return undefined;
 }
 
-function getUseNewLines(node: ArrayBindingPattern, elements: ArrayBindingElement[], options: { useNewLines?: boolean }) {
+function getUseNewLines(node: ArrayBindingPattern, elements: BindingElement[], options: { useNewLines?: boolean }) {
   if (options.useNewLines != null)
     return options.useNewLines;
   const fullText = node._sourceFile.getFullText();
@@ -353,8 +353,8 @@ function getUseNewLines(node: ArrayBindingPattern, elements: ArrayBindingElement
   return true;
 }
 
-function getElementVisualNode(element: ArrayBindingElement) {
-  return Node.isOmittedExpression(element)
+function getElementVisualNode(element: BindingElement) {
+  return element.isElision()
     ? element.getNextSiblingIfKindOrThrow(SyntaxKind.CommaToken)
     : element;
 }

@@ -38,6 +38,8 @@ export class TypePredicate {
    * Gets the parameter name if this is an identifier type predicate.
    */
   getParameterName(): string | undefined {
+    if (this.isThisTypePredicate() || this.isAssertsThisTypePredicate())
+      return undefined;
     return this.compilerObject.parameterName;
   }
 
@@ -53,6 +55,8 @@ export class TypePredicate {
    * Gets the parameter index if this is an identifier type predicate.
    */
   getParameterIndex(): number | undefined {
+    if (this.isThisTypePredicate() || this.isAssertsThisTypePredicate())
+      return undefined;
     return this.compilerObject.parameterIndex;
   }
 

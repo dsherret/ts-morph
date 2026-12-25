@@ -3,14 +3,14 @@ import {
   createModuleResolutionHost,
   errors,
   FileUtils,
+  getEmitModuleResolutionKind,
   getNormalizedCompilerOptions,
-  Memoize,
-  ResolutionHost,
-  ResolutionHostFactory,
+  ModuleResolutionKind,
+  type ResolutionHost,
+  type ResolutionHostFactory,
   StandardizedFilePath,
   TransactionalFileSystem,
   ts,
-  TsSourceFileContainer,
 } from "@ts-morph/common";
 import { CodeBlockWriter } from "./codeBlockWriter";
 import { Diagnostic, LanguageService, QuoteKind, ResolveModuleSpecifierOptions, SourceFile, TreeOrder, TypeChecker } from "./compiler";
@@ -29,10 +29,11 @@ export interface ProjectContextCreationParams {
   configFileParsingDiagnostics: ts.Diagnostic[];
   projectReferences?: ReadonlyArray<ts.ProjectReference>;
   createLanguageService: boolean;
-  resolutionHost?: ResolutionHostFactory;
   typeChecker?: ts.TypeChecker;
   skipLoadingLibFiles: boolean | undefined;
   libFolderPath: string | undefined;
+  resolutionHost?: ResolutionHostFactory;
+  initialHeapSize?: number;
 }
 
 /**
@@ -44,9 +45,9 @@ export class ProjectContext {
   readonly #compilerOptions: CompilerOptionsContainer;
   readonly #customTypeChecker: TypeChecker | undefined;
   readonly #project: Project | undefined;
+  #moduleResolutionHost: ts.ModuleResolutionHost | undefined;
   readonly #hasCustomResolutionHost: boolean;
   readonly #hasProjectReferences: boolean;
-  #resolutionHost: ResolutionHost | undefined;
   #isDisposed = false;
   readonly #traversalOrderStack: TreeOrder[] = [];
 
@@ -64,6 +65,20 @@ export class ProjectContext {
   readonly structurePrinterFactory: StructurePrinterFactory;
   readonly compilerFactory: CompilerFactory;
   readonly inProjectCoordinator: InProjectCoordinator;
+  /** Whether the project was asked not to make the lib files available. */
+  readonly skipLoadingLibFiles: boolean | undefined;
+  /** Folder the lib files are read from, when the project named one. */
+  readonly libFolderPath: string | undefined;
+  /** Bytes of linear memory reserved for the compiler's heap before it starts. */
+  readonly initialHeapSize: number | undefined;
+  /** Project references from the project's tsconfig.json. */
+  readonly projectReferences: ReadonlyArray<ts.ProjectReference> | undefined;
+  /**
+   * Resolves module specifiers in place of the compiler, or undefined when the
+   * project did not ask to. Built here rather than per call so a host that
+   * keeps state keeps it for the life of the project.
+   */
+  readonly resolutionHost: ResolutionHost | undefined;
 
   constructor(params: ProjectContextCreationParams) {
     this.#project = params.project;
@@ -71,22 +86,20 @@ export class ProjectContext {
     this.#hasProjectReferences = params.projectReferences != null && params.projectReferences.length > 0;
     this.fileSystemWrapper = params.fileSystemWrapper;
     this.#compilerOptions = params.compilerOptionsContainer;
+    this.skipLoadingLibFiles = params.skipLoadingLibFiles;
+    this.libFolderPath = params.libFolderPath;
+    this.initialHeapSize = params.initialHeapSize;
+    this.projectReferences = params.projectReferences;
+    this.resolutionHost = params.resolutionHost?.(() => getNormalizedCompilerOptions(this.#compilerOptions.get(), this.fileSystemWrapper));
     this.compilerFactory = new CompilerFactory(this);
     this.inProjectCoordinator = new InProjectCoordinator(this.compilerFactory);
     this.structurePrinterFactory = new StructurePrinterFactory(() => this.manipulationSettings.getFormatCodeSettings());
     this.lazyReferenceCoordinator = new LazyReferenceCoordinator(this);
     this.directoryCoordinator = new DirectoryCoordinator(this.compilerFactory, params.fileSystemWrapper);
-    this.#resolutionHost = params.createLanguageService && params.resolutionHost != null
-      ? params.resolutionHost(this.getModuleResolutionHost(), () => getNormalizedCompilerOptions(this.compilerOptions.get(), this.fileSystemWrapper))
-      : undefined;
     this.#languageService = params.createLanguageService
       ? new LanguageService({
         context: this,
         configFileParsingDiagnostics: params.configFileParsingDiagnostics,
-        projectReferences: params.projectReferences,
-        resolutionHost: this.#resolutionHost,
-        skipLoadingLibFiles: params.skipLoadingLibFiles,
-        libFolderPath: params.libFolderPath,
       })
       : undefined;
 
@@ -175,13 +188,6 @@ export class ProjectContext {
   }
 
   /**
-   * Helper for getting the user preferences.
-   */
-  getUserPreferences() {
-    return this.manipulationSettings.getUserPreferences();
-  }
-
-  /**
    * Resets the program.
    */
   resetProgram() {
@@ -207,45 +213,32 @@ export class ProjectContext {
    * @param cancellationToken - Optional cancellation token.
    */
   getPreEmitDiagnostics(sourceFile?: SourceFile, cancellationToken?: ts.CancellationToken): Diagnostic[] {
+    // tsgo has no `getPreEmitDiagnostics`; the adapter assembles it out of every
+    // category the compiler reports before an emit. The compiler is only ever
+    // opened on the document registry's own config, so a complaint about the one
+    // the caller wrote is not among those categories and has to be added back —
+    // it is what the `typescript` package reported first.
     const compilerDiagnostics = ts.getPreEmitDiagnostics(this.program.compilerObject, sourceFile?.compilerNode, cancellationToken);
-    return compilerDiagnostics.map(d => this.compilerFactory.getDiagnostic(d));
+    return [
+      ...this.program.getConfigFileParsingDiagnostics(),
+      ...compilerDiagnostics.map(d => this.compilerFactory.getDiagnostic(d)),
+    ];
   }
 
   /**
-   * Gets a source file container that is used to interact with the @ts-morph/common library.
+   * Gets a module resolution host that answers out of the project first and the file
+   * system second.
    */
-  @Memoize
-  getSourceFileContainer(): TsSourceFileContainer {
-    return {
-      addOrGetSourceFileFromFilePath: (filePath, opts) => {
-        return Promise.resolve(this.compilerFactory.addOrGetSourceFileFromFilePath(filePath, opts)?.compilerNode);
-      },
-      addOrGetSourceFileFromFilePathSync: (filePath, opts) => {
-        return this.compilerFactory.addOrGetSourceFileFromFilePath(filePath, opts)?.compilerNode;
-      },
-      containsDirectoryAtPath: dirPath => this.compilerFactory.containsDirectoryAtPath(dirPath),
-      containsSourceFileAtPath: filePath => this.compilerFactory.containsSourceFileAtPath(filePath),
-      getSourceFileFromCacheFromFilePath: filePath => {
-        const sourceFile = this.compilerFactory.getSourceFileFromCacheFromFilePath(filePath);
-        return sourceFile?.compilerNode;
-      },
-      getSourceFilePaths: () => this.compilerFactory.getSourceFilePaths(),
-      getSourceFileVersion: sourceFile => this.compilerFactory.documentRegistry.getSourceFileVersion(sourceFile),
-      getChildDirectoriesOfDirectory: dirPath => {
-        const result: StandardizedFilePath[] = [];
-        for (const dir of this.compilerFactory.getChildDirectoriesOfDirectory(dirPath))
-          result.push(dir.getPath());
-        return result;
-      },
-    };
-  }
-
-  @Memoize
   getModuleResolutionHost(): ts.ModuleResolutionHost {
-    return createModuleResolutionHost({
+    return this.#moduleResolutionHost ??= createModuleResolutionHost({
       transactionalFileSystem: this.fileSystemWrapper,
       getEncoding: () => this.getEncoding(),
-      sourceFileContainer: this.getSourceFileContainer(),
+      sourceFileContainer: {
+        containsDirectoryAtPath: dirPath => this.compilerFactory.containsDirectoryAtPath(dirPath),
+        containsSourceFileAtPath: filePath => this.compilerFactory.containsSourceFileAtPath(filePath),
+        getSourceFileFromCacheFromFilePath: filePath => this.compilerFactory.getSourceFileFromCacheFromFilePath(filePath),
+        getChildDirectoriesOfDirectory: dirPath => Array.from(this.compilerFactory.getChildDirectoriesOfDirectory(dirPath), d => d.getPath()),
+      },
     });
   }
 
@@ -316,7 +309,6 @@ export class ProjectContext {
       return;
 
     this.#isDisposed = true;
-    this.#resolutionHost = undefined;
     try {
       this.#languageService?.dispose();
     } finally {
@@ -409,25 +401,33 @@ export class ProjectContext {
     compilerOptions: ts.CompilerOptions,
     resolutionMode: ts.ResolutionMode,
   ): ts.ResolvedModule | undefined {
-    if (this.#resolutionHost?.resolveModuleNames != null) {
-      const resolvedModules = this.#resolutionHost.resolveModuleNames(
-        [moduleSpecifier],
-        containingFilePath,
-        undefined,
-        undefined,
-        compilerOptions,
-        containingSourceFile?.compilerNode,
-      );
-      return resolvedModules?.[0];
-    }
-
     const moduleResolutionHost = this.getModuleResolutionHost();
     const effectiveResolutionMode = resolutionMode
-      ?? ts.getImpliedNodeFormatForFile(containingFilePath, undefined, moduleResolutionHost, compilerOptions)
-      ?? containingSourceFile?.compilerNode.impliedNodeFormat;
+      ?? getImpliedNodeFormatForModuleResolution(containingFilePath, moduleResolutionHost, compilerOptions)
+      ?? containingSourceFile?._getImpliedNodeFormat();
+
+    let effectiveSpecifier = moduleSpecifier;
+    if (this.resolutionHost?.resolveModuleName != null) {
+      const answer = this.resolutionHost.resolveModuleName({
+        moduleName: moduleSpecifier,
+        containingFile: containingFilePath,
+        resolutionMode: effectiveResolutionMode ?? ts.ModuleKind.None,
+      });
+      if (answer != null) {
+        if ("resolvedFileName" in answer) {
+          if (answer.resolvedFileName == null)
+            return undefined;
+          return {
+            resolvedFileName: answer.resolvedFileName,
+            extension: "",
+          };
+        }
+        effectiveSpecifier = answer.moduleName;
+      }
+    }
 
     return ts.resolveModuleName(
-      moduleSpecifier,
+      effectiveSpecifier,
       containingFilePath,
       compilerOptions,
       moduleResolutionHost,
@@ -454,4 +454,47 @@ function getDefaultContainingDirectory(
   if (typeof compilerOptions.configFilePath === "string" && compilerOptions.configFilePath.length > 0)
     return FileUtils.getDirPath(fileSystemWrapper.getStandardizedAbsolutePath(FileUtils.standardizeSlashes(compilerOptions.configFilePath)));
   return fileSystemWrapper.getCurrentDirectory();
+}
+
+function getImpliedNodeFormatForModuleResolution(
+  filePath: StandardizedFilePath,
+  host: ts.ModuleResolutionHost,
+  compilerOptions: ts.CompilerOptions,
+): ts.ResolutionMode {
+  const moduleResolution = getEmitModuleResolutionKind(compilerOptions);
+  if (moduleResolution !== ModuleResolutionKind.Node16 && moduleResolution !== ModuleResolutionKind.NodeNext) {
+    const moduleKind = compilerOptions.module;
+    if (moduleKind == null || moduleKind < ts.ModuleKind.Node16 || moduleKind > ts.ModuleKind.NodeNext)
+      return undefined;
+  }
+  const lower = filePath.toLowerCase();
+  if (lower.endsWith(".d.mts") || lower.endsWith(".mts") || lower.endsWith(".mjs"))
+    return ts.ModuleKind.ESNext;
+  if (lower.endsWith(".d.cts") || lower.endsWith(".cts") || lower.endsWith(".cjs"))
+    return ts.ModuleKind.CommonJS;
+  if (lower.endsWith(".d.ts") || lower.endsWith(".ts") || lower.endsWith(".tsx") || lower.endsWith(".js") || lower.endsWith(".jsx")) {
+    let dir = FileUtils.getDirPath(filePath);
+    while (true) {
+      if (FileUtils.getBaseName(dir) === "node_modules")
+        return ts.ModuleKind.CommonJS;
+      const pkgPath = FileUtils.pathJoin(dir, "package.json");
+      if (host.fileExists(pkgPath)) {
+        const content = host.readFile(pkgPath);
+        if (content != null) {
+          try {
+            const parsed = JSON.parse(content);
+            return parsed?.type === "module" ? ts.ModuleKind.ESNext : ts.ModuleKind.CommonJS;
+          } catch {
+            return ts.ModuleKind.CommonJS;
+          }
+        }
+        return ts.ModuleKind.CommonJS;
+      }
+      const parent = FileUtils.getDirPath(dir);
+      if (parent === dir)
+        return ts.ModuleKind.CommonJS;
+      dir = parent;
+    }
+  }
+  return undefined;
 }

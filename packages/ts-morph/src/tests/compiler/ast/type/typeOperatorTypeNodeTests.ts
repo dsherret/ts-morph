@@ -99,7 +99,6 @@ describe("TypeOperatorTypeNode", () => {
       doTest("type T = keyof Foo | B;", "infer R extends string", "type T = keyof (infer R extends string) | B;", "(infer R extends string)");
       doTest("type T = keyof Foo | B;", "?string", "type T = keyof (?string) | B;", "(?string)");
       doTest("type T = keyof Foo | B;", "!?string", "type T = keyof (!?string) | B;", "(!?string)");
-      doTest("type T = keyof Foo | B;", "function(number): string", "type T = keyof (function(number): string) | B;", "(function(number): string)");
       doTest("type T = keyof Foo;", "(A | B)", "type T = keyof (A | B);", "(A | B)");
     });
 

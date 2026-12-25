@@ -49,7 +49,7 @@ export class ImportAttributes extends ImportAttributesBase<ts.ImportAttributes> 
   /** @internal */
   getElement(nameOrFindFunction: string | ((element: ImportAttribute) => boolean)): ImportAttribute | undefined;
   getElement(nameOrFindFunction: string | ((element: ImportAttribute) => boolean)): ImportAttribute | undefined {
-    const elements = this.compilerNode.elements;
+    const elements = this.compilerNode.attributes;
     if (typeof nameOrFindFunction === "string") {
       const sourceFile = this._sourceFile.compilerNode;
       for (let i = 0; i < elements.length; i++) {
@@ -92,7 +92,7 @@ export class ImportAttributes extends ImportAttributesBase<ts.ImportAttributes> 
 
   /** Gets the elements of the import attributes. */
   getElements(): ImportAttribute[] {
-    return this.compilerNode.elements.map(e => this._getNodeFromCompilerNode(e));
+    return this.compilerNode.attributes.map(e => this._getNodeFromCompilerNode(e));
   }
 
   /**
@@ -110,7 +110,7 @@ export class ImportAttributes extends ImportAttributesBase<ts.ImportAttributes> 
    * @param options - Options.
    */
   addElements(structures: ReadonlyArray<OptionalKind<ImportAttributeStructure>>, options?: { useNewLines?: boolean }): ImportAttribute[] {
-    return this.insertElements(this.compilerNode.elements.length, structures, options);
+    return this.insertElements(this.compilerNode.attributes.length, structures, options);
   }
 
   /**

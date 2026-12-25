@@ -9,7 +9,7 @@ export class JSDocSeeTag extends JSDocTag<ts.JSDocSeeTag> {
    * Gets the name reference of the JS doc "see" tag if it exists.
    */
   getNameReference() {
-    const result = this._getNodeFromCompilerNodeIfExists(this.compilerNode.name);
+    const result = this._getNodeFromCompilerNodeIfExists(this.compilerNode.nameExpression as ts.JSDocNameReference | undefined);
     // the compiler returns a zero-width name reference node when an empty @see tag is parsed
     if (result != null && result.getWidth() === 0)
       return undefined;

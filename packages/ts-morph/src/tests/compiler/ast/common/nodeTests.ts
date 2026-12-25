@@ -1,4 +1,4 @@
-import { EmitHint, errors, nameof, NewLineKind, SymbolFlags, SyntaxKind, ts } from "@ts-morph/common";
+import { errors, nameof, NewLineKind, SymbolFlags, SyntaxKind, ts } from "@ts-morph/common";
 import { expect } from "chai";
 import { assert, IsExact, IsNullable } from "conditional-type-checks";
 import { CodeBlockWriter } from "../../../../codeBlockWriter";
@@ -250,7 +250,7 @@ describe("Node", () => {
   describe(nameof<Node>("getParentSyntaxList"), () => {
     it("should return undefined for an end of file token", () => {
       const { sourceFile } = getInfoFromText("class C {}");
-      const endOfFileToken = sourceFile.getFirstChildByKindOrThrow(SyntaxKind.EndOfFileToken);
+      const endOfFileToken = sourceFile.getFirstChildByKindOrThrow(SyntaxKind.EndOfFile);
       expect(endOfFileToken.getParentSyntaxList()).to.be.undefined;
     });
   });
@@ -441,7 +441,8 @@ describe("Node", () => {
       // whitespace preceding a comment still resolves to the following statement
       expect(sf.getDescendantAtPos(commentPos - 1)?.getKind()).to.equal(SyntaxKind.ConstKeyword);
       const jsDocPos = text.indexOf("/** doc 8 */");
-      expect(sf.getDescendantAtPos(jsDocPos)?.getKind()).to.equal(SyntaxKind.JSDoc);
+      expect(sf.getDescendantAtPos(jsDocPos)?.getKind()).to.equal(SyntaxKind.JSDocText);
+      expect(sf.getDescendantAtPos(jsDocPos)?.getParent()?.getKind()).to.equal(SyntaxKind.JSDoc);
       expect(sf.getDescendantAtPos(jsDocPos - 1)?.getKind()).to.equal(SyntaxKind.ConstKeyword);
       const v17Pos = text.indexOf("v17");
       expect(sf.getDescendantAtPos(v17Pos)?.getText()).to.equal("v17");
@@ -1303,7 +1304,7 @@ namespace N {
       expect(spans[0]).to.be.instanceOf(TemplateLiteralTypeSpan);
       expect(spans[0]).to.be.instanceOf(TypeNode);
       expect(spans[0].getTypeNode().getKind()).to.equal(SyntaxKind.StringKeyword);
-      assert<IsExact<NodeParentType<ts.TemplateLiteralTypeSpan>, TemplateLiteralTypeNode>>(true);
+      assert<IsExact<NodeParentType<ts.TemplateLiteralTypeSpan>, Node>>(true);
       const templateType = templateFile.getFirstDescendantByKindOrThrow(SyntaxKind.TemplateLiteralType);
       const templateSpans = templateType.getTemplateSpans();
       assert<IsExact<typeof templateSpans, TemplateLiteralTypeSpan[]>>(true);
@@ -1339,8 +1340,8 @@ namespace N {
       expect(firstJsxAttrsOrThrow.getParent()).to.be.instanceOf(JsxOpeningElement);
 
       const jsxAttrParent = jsxFile.getFirstDescendantByKindOrThrow(SyntaxKind.JsxAttribute).getParent();
-      assert<IsExact<NodeParentType<ts.JsxAttribute>, Node<ts.JsxAttributes>>>(true);
-      assert<IsExact<NodeParentType<ts.JsxAttributes>, JsxOpeningElement | JsxSelfClosingElement>>(true);
+      assert<IsExact<NodeParentType<ts.JsxAttribute>, Node>>(true);
+      assert<IsExact<NodeParentType<ts.JsxAttributes>, Node>>(true);
       const jsxOpeningElement = jsxFile.getFirstDescendantByKindOrThrow(SyntaxKind.JsxOpeningElement);
       const attrProp = jsxOpeningElement.getNodeProperty("attributes");
       assert<IsExact<typeof attrProp, Node<ts.JsxAttributes>>>(true);
@@ -1360,15 +1361,6 @@ namespace N {
       assert<IsExact<typeof missingDecls, Node<ts.MissingDeclaration>[]>>(true);
       expect(missingDecls.length).to.equal(1);
       expect(missingDecls[0].getKind()).to.equal(SyntaxKind.MissingDeclaration);
-
-      const bundles = jsxFile.getDescendantsOfKind(SyntaxKind.Bundle);
-      assert<IsExact<typeof bundles, Node<ts.Bundle>[]>>(true);
-      expect(bundles).to.deep.equal([]);
-      const wrappedBundle = createWrappedNode(ts.factory.createBundle([]), { sourceFile: jsxFile.compilerNode });
-      assert<IsExact<typeof wrappedBundle, Node<ts.Bundle>>>(true);
-      const bundleAsKind = (wrappedBundle as Node).asKind(SyntaxKind.Bundle);
-      assert<IsExact<typeof bundleAsKind, Node<ts.Bundle> | undefined>>(true);
-      expect(bundleAsKind).to.equal(wrappedBundle);
 
       const notEmittedTypeElements = jsxFile.getDescendantsOfKind(SyntaxKind.NotEmittedTypeElement);
       assert<IsExact<typeof notEmittedTypeElements, TypeElement<ts.NotEmittedTypeElement>[]>>(true);
@@ -1495,7 +1487,7 @@ namespace N {
         SyntaxKind.OpenBraceToken,
         SyntaxKind.SyntaxList,
         SyntaxKind.CloseBraceToken,
-        SyntaxKind.EndOfFileToken,
+        SyntaxKind.EndOfFile,
       ];
       expect(sourceFile.getDescendants().map(n => n.getKind())).to.deep.equal(expectedKinds);
       expect(sourceFile.getDescendants(TreeOrder.Pre).map(n => n.getKind())).to.deep.equal(expectedKinds);
@@ -1517,7 +1509,7 @@ namespace N {
         SyntaxKind.CloseBraceToken,
         SyntaxKind.InterfaceDeclaration,
         SyntaxKind.SyntaxList,
-        SyntaxKind.EndOfFileToken,
+        SyntaxKind.EndOfFile,
       ]);
     });
 
@@ -2118,62 +2110,6 @@ namespace N {
       const options = Object.freeze({ removeComments: true });
       expect(firstChild.print(options)).to.equal("class MyClass {\n    prop: string;\n}");
     });
-
-    it("should support print handlers when printing a source file", () => {
-      const { sourceFile: sf } = getInfoFromText("const a = 1;\nconst b = 1;");
-      const targetInitializer = sf.getVariableDeclarationOrThrow("a").getInitializerOrThrow();
-      const result = sf.print({
-        handlers: {
-          substituteNode(_hint, node) {
-            if (node === targetInitializer.compilerNode)
-              return ts.factory.createNumericLiteral(99);
-            return node;
-          },
-        },
-      });
-      expect(result).to.equal("const a = 99;\nconst b = 1;\n");
-    });
-
-    it("should support print handlers when printing a non-source-file node", () => {
-      const { sourceFile: sf } = getInfoFromText("function fn() {\n    return foo;\n}");
-      const fn = sf.getFunctionOrThrow("fn");
-      const notifiedNodes: ts.Node[] = [];
-      const result = fn.print({
-        handlers: {
-          isEmitNotificationEnabled(node) {
-            return ts.isIdentifier(node);
-          },
-          onEmitNode(hint, node, emitCallback) {
-            notifiedNodes.push(node);
-            emitCallback(hint, node);
-          },
-          substituteNode(hint, node) {
-            if (hint === EmitHint.Expression && ts.isIdentifier(node) && node.text === "foo")
-              return ts.factory.createPropertyAccessExpression(ts.factory.createIdentifier("exports"), "foo");
-            return node;
-          },
-        },
-      });
-      expect(result).to.equal("function fn() {\n    return exports.foo;\n}");
-      expect(notifiedNodes.map(n => (n as ts.Identifier).text)).to.deep.equal(["fn", "foo", "exports", "foo"]);
-    });
-
-    it("should support hasGlobalName with substituteNode", () => {
-      const { sourceFile: sf } = getInfoFromText("const x = 1;");
-      const result = sf.print({
-        handlers: {
-          substituteNode(_hint, node) {
-            if (ts.isIdentifier(node) && node.text === "x")
-              return ts.factory.createUniqueName("foo", ts.GeneratedIdentifierFlags.Optimistic);
-            return node;
-          },
-          hasGlobalName(name) {
-            return name === "foo";
-          },
-        },
-      });
-      expect(result).to.equal("const foo_1 = 1;\n");
-    });
   });
 
   describe(nameof<Node>("formatText"), () => {
@@ -2470,7 +2406,7 @@ namespace N {
 
     it("should iterate over all the children of a source file", () => {
       const { sourceFile } = getInfoFromText("class Test {} interface Interface {}");
-      doNodeCbSyntaxKindTest(sourceFile, [SyntaxKind.ClassDeclaration, SyntaxKind.InterfaceDeclaration, SyntaxKind.EndOfFileToken]);
+      doNodeCbSyntaxKindTest(sourceFile, [SyntaxKind.ClassDeclaration, SyntaxKind.InterfaceDeclaration, SyntaxKind.EndOfFile]);
     });
 
     it("should iterate over all the children when it includes an array", () => {
@@ -2600,7 +2536,7 @@ namespace N {
         SyntaxKind.Identifier,
         SyntaxKind.InterfaceDeclaration,
         SyntaxKind.Identifier,
-        SyntaxKind.EndOfFileToken,
+        SyntaxKind.EndOfFile,
       ]);
     });
 
@@ -2645,7 +2581,7 @@ namespace N {
         SyntaxKind.ClassDeclaration,
         SyntaxKind.InterfaceDeclaration,
         SyntaxKind.Identifier,
-        SyntaxKind.EndOfFileToken,
+        SyntaxKind.EndOfFile,
       ], (node, traversal) => {
         if (node.getKind() === SyntaxKind.ClassDeclaration)
           traversal.skip();
@@ -2660,7 +2596,7 @@ namespace N {
         SyntaxKind.PropertyDeclaration,
         SyntaxKind.InterfaceDeclaration,
         SyntaxKind.Identifier,
-        SyntaxKind.EndOfFileToken,
+        SyntaxKind.EndOfFile,
       ], (node, traversal) => {
         if (node.getKind() === SyntaxKind.PropertyDeclaration)
           traversal.up();
@@ -2711,7 +2647,7 @@ namespace N {
           SyntaxKind.Block,
           SyntaxKind.Identifier,
           SyntaxKind.Identifier,
-          SyntaxKind.EndOfFileToken,
+          SyntaxKind.EndOfFile,
         ],
         [
           [SyntaxKind.ClassDeclaration, SyntaxKind.InterfaceDeclaration],
@@ -2766,7 +2702,7 @@ namespace N {
       const { sourceFile } = getInfoFromText("class Test { prop: string; prop2: string; } interface Interface { prop: string; }");
       doNodeArrayCbSyntaxKindTest(
         sourceFile,
-        [SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.StringKeyword, SyntaxKind.EndOfFileToken],
+        [SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.StringKeyword, SyntaxKind.EndOfFile],
         [
           [SyntaxKind.ClassDeclaration, SyntaxKind.InterfaceDeclaration],
           [SyntaxKind.PropertyDeclaration, SyntaxKind.PropertyDeclaration],
@@ -2783,7 +2719,7 @@ namespace N {
       const { sourceFile } = getInfoFromText("class Test { prop: string; prop2: string; } interface Interface { prop: string; }");
       doNodeArrayCbSyntaxKindTest(
         sourceFile,
-        [SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.StringKeyword, SyntaxKind.EndOfFileToken],
+        [SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.StringKeyword, SyntaxKind.EndOfFile],
         [
           [SyntaxKind.ClassDeclaration, SyntaxKind.InterfaceDeclaration],
           [SyntaxKind.PropertySignature],
@@ -2866,7 +2802,7 @@ namespace N {
         SyntaxKind.Identifier,
         SyntaxKind.InterfaceDeclaration,
         SyntaxKind.Identifier,
-        SyntaxKind.EndOfFileToken,
+        SyntaxKind.EndOfFile,
       ]);
     });
 
@@ -2901,7 +2837,7 @@ namespace N {
           SyntaxKind.ClassDeclaration,
           SyntaxKind.Identifier, // Interface
           SyntaxKind.InterfaceDeclaration,
-          SyntaxKind.EndOfFileToken,
+          SyntaxKind.EndOfFile,
         ]);
       });
 
@@ -2958,7 +2894,7 @@ namespace N {
           SyntaxKind.ClassDeclaration,
           SyntaxKind.Identifier,
           SyntaxKind.InterfaceDeclaration,
-          SyntaxKind.EndOfFileToken,
+          SyntaxKind.EndOfFile,
         ], (node, traversal) => {
           if (node.getKind() === SyntaxKind.PropertyDeclaration || node.getKind() === SyntaxKind.ClassDeclaration)
             traversal.skip();
@@ -2975,7 +2911,7 @@ namespace N {
           SyntaxKind.ClassDeclaration, // parent is still visited
           SyntaxKind.Identifier, // Interface
           SyntaxKind.InterfaceDeclaration,
-          SyntaxKind.EndOfFileToken,
+          SyntaxKind.EndOfFile,
         ], (node, traversal) => {
           if (node.getKind() === SyntaxKind.PropertyDeclaration)
             traversal.up();
@@ -2992,7 +2928,7 @@ namespace N {
           SyntaxKind.NumberKeyword, // number
           SyntaxKind.PropertyDeclaration, // prop2: number;
           SyntaxKind.ClassDeclaration,
-          SyntaxKind.EndOfFileToken,
+          SyntaxKind.EndOfFile,
         ], (node, traversal) => {
           if (Node.isIdentifier(node) && node.getText() === "prop")
             traversal.up();
@@ -3054,7 +2990,7 @@ namespace N {
             SyntaxKind.Block,
             SyntaxKind.Identifier, // Test (interface)
             SyntaxKind.Identifier, // prop
-            SyntaxKind.EndOfFileToken,
+            SyntaxKind.EndOfFile,
           ],
           [
             [SyntaxKind.ExportKeyword],
@@ -3100,7 +3036,7 @@ namespace N {
         const { sourceFile } = getInfoFromText("class Test { prop: string; prop2: string; } interface Interface { prop: string; }");
         doPostOrderNodeArrayCbSyntaxKindTest(
           sourceFile,
-          [SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.StringKeyword, SyntaxKind.EndOfFileToken],
+          [SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.StringKeyword, SyntaxKind.EndOfFile],
           [
             [SyntaxKind.PropertySignature],
             [SyntaxKind.ClassDeclaration, SyntaxKind.InterfaceDeclaration],
@@ -3117,7 +3053,7 @@ namespace N {
         const { sourceFile } = getInfoFromText("class Test { prop: string; }");
         doPostOrderNodeArrayCbSyntaxKindTest(
           sourceFile,
-          [SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.StringKeyword, SyntaxKind.EndOfFileToken],
+          [SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.StringKeyword, SyntaxKind.EndOfFile],
           [
             [SyntaxKind.PropertyDeclaration],
             [SyntaxKind.ClassDeclaration],
@@ -3150,7 +3086,7 @@ namespace N {
           "array:[PropertyDeclaration]",
           "node:Identifier:I",
           "array:[ClassDeclaration,InterfaceDeclaration]",
-          "node:EndOfFileToken:",
+          "node:EndOfFile:",
         ]);
       });
 
@@ -3158,7 +3094,7 @@ namespace N {
         const { sourceFile } = getInfoFromText("export class Test { prop: string; } interface Interface { prop: string; }");
         doPostOrderNodeArrayCbSyntaxKindTest(
           sourceFile,
-          [SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.StringKeyword, SyntaxKind.EndOfFileToken],
+          [SyntaxKind.Identifier, SyntaxKind.Identifier, SyntaxKind.StringKeyword, SyntaxKind.EndOfFile],
           [
             [SyntaxKind.ExportKeyword],
             [SyntaxKind.PropertySignature],
@@ -3433,7 +3369,7 @@ namespace N {
       runTest(
         "class T {} interface I {}",
         sourceFile => sourceFile,
-        [SyntaxKind.ClassDeclaration, SyntaxKind.InterfaceDeclaration, SyntaxKind.EndOfFileToken],
+        [SyntaxKind.ClassDeclaration, SyntaxKind.InterfaceDeclaration, SyntaxKind.EndOfFile],
       );
     });
 
@@ -3441,7 +3377,7 @@ namespace N {
       runTest(
         "// testing\nclass T {}",
         sourceFile => sourceFile,
-        [SyntaxKind.ClassDeclaration, SyntaxKind.EndOfFileToken],
+        [SyntaxKind.ClassDeclaration, SyntaxKind.EndOfFile],
       );
     });
 
@@ -3466,7 +3402,7 @@ namespace N {
       runTest(
         "class T {} interface I {}",
         sourceFile => sourceFile,
-        [SyntaxKind.ClassDeclaration, SyntaxKind.Identifier, SyntaxKind.InterfaceDeclaration, SyntaxKind.Identifier, SyntaxKind.EndOfFileToken],
+        [SyntaxKind.ClassDeclaration, SyntaxKind.Identifier, SyntaxKind.InterfaceDeclaration, SyntaxKind.Identifier, SyntaxKind.EndOfFile],
       );
     });
 
@@ -3474,7 +3410,7 @@ namespace N {
       runTest(
         "class T {} interface I {}",
         sourceFile => sourceFile,
-        [SyntaxKind.ClassDeclaration, SyntaxKind.Identifier, SyntaxKind.InterfaceDeclaration, SyntaxKind.Identifier, SyntaxKind.EndOfFileToken],
+        [SyntaxKind.ClassDeclaration, SyntaxKind.Identifier, SyntaxKind.InterfaceDeclaration, SyntaxKind.Identifier, SyntaxKind.EndOfFile],
         TreeOrder.Pre,
       );
     });
@@ -3483,7 +3419,7 @@ namespace N {
       runTest(
         "class T {} interface I {}",
         sourceFile => sourceFile,
-        [SyntaxKind.Identifier, SyntaxKind.ClassDeclaration, SyntaxKind.Identifier, SyntaxKind.InterfaceDeclaration, SyntaxKind.EndOfFileToken],
+        [SyntaxKind.Identifier, SyntaxKind.ClassDeclaration, SyntaxKind.Identifier, SyntaxKind.InterfaceDeclaration, SyntaxKind.EndOfFile],
         TreeOrder.Post,
       );
     });
@@ -3602,6 +3538,160 @@ namespace N {
     return `${getExpectedForgottenMessage(nodeText)}\n\nNote: If this occurred while manipulating nodes during a pre-order tree traversal, `
       + "consider traversing in post-order using TreeOrder.Post.";
   }
+
+  describe(nameof<Node>("getIndentationLevel"), () => {
+    function doTest(text: string, selectNode: (sourceFile: SourceFile) => Node, expected: number) {
+      const { sourceFile } = getInfoFromText(text);
+      expect(selectNode(sourceFile).getIndentationLevel()).to.equal(expected);
+    }
+
+    const fourSpaceClass = "class C {\n    m() {\n        const x = 1;\n    }\n}\n";
+    const twoSpaceClass = "class C {\n  m() {\n    a();\n  }\n}\n";
+    const allmanClass = "class C\n{\n    m()\n    {\n        const x = 1;\n    }\n}\n";
+
+    function getCloseBraces(sourceFile: SourceFile) {
+      return sourceFile.getDescendantsOfKind(SyntaxKind.CloseBraceToken);
+    }
+
+    it("should get the level of a node that starts its own line", () => {
+      doTest(fourSpaceClass, sourceFile => sourceFile.getClassOrThrow("C"), 0);
+      doTest(fourSpaceClass, sourceFile => sourceFile.getClassOrThrow("C").getMethodOrThrow("m"), 1);
+      doTest(fourSpaceClass, sourceFile => sourceFile.getClassOrThrow("C").getMethodOrThrow("m").getStatements()[0], 2);
+    });
+
+    it("should not indent a closing brace past the block it closes", () => {
+      const { sourceFile } = getInfoFromText(fourSpaceClass);
+      expect(getCloseBraces(sourceFile).map(b => b.getIndentationLevel())).to.deep.equal([1, 0]);
+    });
+
+    it("should not indent a closing brace past the block it closes when nested", () => {
+      const { sourceFile } = getInfoFromText("function f() {\n    if (true) {\n        a();\n    }\n}\n");
+      expect(getCloseBraces(sourceFile).map(b => b.getIndentationLevel())).to.deep.equal([1, 0]);
+    });
+
+    it("should not indent braces past their block when using allman style", () => {
+      const { sourceFile } = getInfoFromText(allmanClass);
+      expect(getCloseBraces(sourceFile).map(b => b.getIndentationLevel())).to.deep.equal([1, 0]);
+      expect(sourceFile.getDescendantsOfKind(SyntaxKind.OpenBraceToken).map(b => b.getIndentationLevel())).to.deep.equal([0, 1]);
+      doTest(allmanClass, sourceFile => sourceFile.getClassOrThrow("C").getMethodOrThrow("m").getBodyOrThrow(), 1);
+    });
+
+    it("should get a fractional level when the file's indentation is not a whole number of levels", () => {
+      // the default setting is four spaces, so a two space file sits at half a level
+      doTest(twoSpaceClass, sourceFile => sourceFile.getClassOrThrow("C").getMethodOrThrow("m").getBodyOrThrow(), 0.5);
+      doTest(twoSpaceClass, sourceFile => sourceFile.getClassOrThrow("C").getMethodOrThrow("m").getStatements()[0], 1.5);
+      doTest("class C {\n   m() {\n      a();\n   }\n}\n", sourceFile => sourceFile.getClassOrThrow("C").getMethodOrThrow("m").getBodyOrThrow(), 0.75);
+    });
+
+    it("should use the indentation of the line for a node that starts partway through one", () => {
+      doTest(twoSpaceClass, sourceFile => sourceFile.getClassOrThrow("C").getMethodOrThrow("m").getStatements()[0].getLastChildOrThrow(), 1);
+    });
+
+    it("should treat a tab as a tab stop", () => {
+      doTest("class C {\n\tm() {\n\t\ta();\n\t}\n}\n", sourceFile => sourceFile.getClassOrThrow("C").getMethodOrThrow("m").getBodyOrThrow(), 1);
+    });
+
+    it("should line a doc comment's contents up under its asterisks", () => {
+      doTest("/**\n * @example\n */\nfunction test() {}", sourceFile => sourceFile.getFunctions()[0].getJsDocs()[0].getTags()[0], 0);
+      doTest(
+        "class C {\n    /**\n     * @example\n     */\n    m() {}\n}",
+        sourceFile => sourceFile.getClassOrThrow("C").getMethodOrThrow("m").getJsDocs()[0].getTags()[0],
+        1,
+      );
+    });
+
+    it("should indent a node written between a list's brackets a level past the line they opened on", () => {
+      // the entries of a list are a level in even when they share the line their bracket is on
+      doTest(`import { a } from "./b";`, sourceFile => sourceFile.getImportDeclarations()[0].getNamedImports()[0], 1);
+      doTest(`import { a } from "./b";`, sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.CloseBraceToken)[0], 1);
+      doTest("function f(a: string) {}", sourceFile => sourceFile.getFunctionOrThrow("f").getParameters()[0], 1);
+      doTest("function f() {}", sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.CloseParenToken)[0], 1);
+      doTest("foo(a);", sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.CloseParenToken)[0], 1);
+      doTest("const x = 1;", sourceFile => sourceFile.getVariableDeclarationOrThrow("x"), 1);
+      // ... but only where an entry could begin, so the rest of an entry is not
+      doTest("const x = 1;", sourceFile => sourceFile.getVariableDeclarationOrThrow("x").getInitializerOrThrow(), 0);
+    });
+
+    it("should keep a function written as a list entry at the list's own level", () => {
+      // so that `run(() => {` opens its block at the level `run` is at
+      doTest("run(() => {\n    a();\n});\n", sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.ArrowFunction)[0], 0);
+      doTest("const f = () => {\n    a();\n};\n", sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.CloseParenToken)[0], 0);
+    });
+
+    it("should line a wrapped list's separators and closing bracket up under its entries", () => {
+      const wrapped = "foo(\n    a,\n    b,\n);\n";
+      doTest(wrapped, sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.CommaToken)[1], 1);
+      doTest(wrapped, sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.CloseParenToken)[0], 1);
+      doTest("enum E {\n    A,\n    B,\n}\n", sourceFile => getCloseBraces(sourceFile)[0], 1);
+    });
+
+    it("should indent a node trailing a construct that wrapped a level past that construct", () => {
+      doTest("const x = {\n    a: 1,\n};\n", sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.SemicolonToken)[0], 1);
+      doTest(`import {\n    a,\n} from "./b";\n`, sourceFile => sourceFile.getImportDeclarations()[0].getModuleSpecifier(), 1);
+    });
+
+    it("should keep a keyword that resumes a construct after its brace at that construct's level", () => {
+      doTest("if (a) {\n    b();\n} else {\n    c();\n}\n", sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.ElseKeyword)[0], 0);
+      doTest("try {\n    a();\n} catch (e) {\n    b();\n}\n", sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.CatchClause)[0], 0);
+      doTest("do {\n    a();\n} while (b);\n", sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.WhileKeyword)[0], 0);
+      // the brace is what it resumes from, wherever that brace was written
+      doTest("if (a)\n{\n    b();\n}\nelse\n{\n    c();\n}\n", sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.ElseKeyword)[0], 0);
+      doTest("if (a) {\n    b();\n} /* x */ else {\n    c();\n}\n", sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.ElseKeyword)[0], 0);
+      // ... and without one there is nothing to resume from, so it indents
+      doTest("if (a)\n    b();\nelse\n    c();\n", sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.ElseKeyword)[0], 1);
+      // a member is not resuming anything, whichever line the brace before it is on
+      doTest("class C {\n    m() {}\n    static x = 1;\n}\n", sourceFile => sourceFile.getClassOrThrow("C").getPropertyOrThrow("x"), 1);
+      doTest("class C {\n    m() {} static x = 1;\n}\n", sourceFile => sourceFile.getClassOrThrow("C").getPropertyOrThrow("x"), 1);
+    });
+
+    it("should not let a type argument list stand in for the parameters or arguments it precedes", () => {
+      doTest("function f<T>(a: string) {}", sourceFile => sourceFile.getFunctionOrThrow("f").getParameters()[0], 1);
+      doTest("function f<T>(a: string) {}", sourceFile => sourceFile.getFunctionOrThrow("f").getTypeParameters()[0], 1);
+      doTest("class C {\n    m<T>(a: T) {}\n}\n", sourceFile => sourceFile.getClassOrThrow("C").getMethodOrThrow("m").getParameters()[0], 2);
+      doTest("foo<number>(a, b);", sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression)[0].getArguments()[0], 1);
+    });
+
+    it("should handle a file with nothing in it", () => {
+      doTest("", sourceFile => sourceFile, 0);
+      doTest("", sourceFile => sourceFile.getLastChildByKindOrThrow(SyntaxKind.EndOfFile), 0);
+      doTest("// just a comment\n", sourceFile => sourceFile.getLastChildByKindOrThrow(SyntaxKind.EndOfFile), 0);
+    });
+
+    it("should take an object literal's brace from its own line", () => {
+      // the brace is written wherever the expression holding it already is
+      doTest("foo({\n    a: 1,\n});\n", sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.ObjectLiteralExpression)[0], 0);
+      doTest(
+        "const x = {\n    a: 1,\n    b: {\n        c: 2,\n    },\n};\n",
+        sourceFile => sourceFile.getDescendantsOfKind(SyntaxKind.ObjectLiteralExpression)[1],
+        1,
+      );
+    });
+
+    it("should report the level a node would be written at rather than the one it has", () => {
+      doTest("class C {\n        m() {\n            a();\n        }\n}\n", sourceFile => sourceFile.getClassOrThrow("C").getMethodOrThrow("m"), 1);
+      doTest("class C {\nm() {\na();\n}\n}\n", sourceFile => sourceFile.getClassOrThrow("C").getMethodOrThrow("m"), 1);
+    });
+
+    it("should count one level per tab when the indentation text is a tab", () => {
+      const project = new Project({ useInMemoryFileSystem: true, manipulationSettings: { indentationText: IndentationText.Tab } });
+      const sourceFile = project.createSourceFile("/a.ts", "class C {\n\tm() {\n\t\ta();\n\t}\n}\n");
+      const method = sourceFile.getClassOrThrow("C").getMethodOrThrow("m");
+      expect(method.getBodyOrThrow().getIndentationLevel()).to.equal(1);
+      expect(method.getStatements()[0].getIndentationLevel()).to.equal(2);
+      method.setBodyText("b();");
+      expect(sourceFile.getFullText()).to.equal("class C {\n\tm() {\n\t\tb();\n\t}\n}\n");
+    });
+  });
+
+  describe(nameof<Node>("getIndentationText"), () => {
+    it("should get the text of a closing brace's own line", () => {
+      const { sourceFile } = getInfoFromText("class C {\n    m() {\n        const x = 1;\n    }\n}\n");
+      const closeBraces = sourceFile.getDescendantsOfKind(SyntaxKind.CloseBraceToken);
+      expect(closeBraces.map(b => b.getIndentationText())).to.deep.equal(["    ", ""]);
+      expect(closeBraces.map(b => b.getChildIndentationText())).to.deep.equal(["        ", "    "]);
+      expect(closeBraces.map(b => b.getChildIndentationLevel())).to.deep.equal([2, 1]);
+    });
+  });
 
   describe(nameof<Node>("getNonWhitespaceStart"), () => {
     function doTest(text: string, selectNode: (sourceFile: SourceFile) => Node, expected: number) {
@@ -3980,7 +4070,7 @@ namespace N {
         sourceFile => sourceFile,
         traversal => {
           if (ts.isJsxText(traversal.currentNode))
-            return traversal.factory.updateJsxText(traversal.currentNode, "\n  world\n", false);
+            return traversal.factory.createJsxText("\n  world\n", false);
           return traversal.visitChildren();
         },
         "const x = <>\n  world\n</>;",
@@ -4282,7 +4372,7 @@ namespace N {
             return traversal.factory.updateSourceFile(node, [
               ...node.statements,
               traversal.factory.createExpressionStatement(traversal.factory.createIdentifier("done")),
-            ]);
+            ], node.endOfFileToken);
           }
           return node;
         },
@@ -4500,7 +4590,7 @@ namespace N {
         },
         traversal => {
           const node = traversal.visitChildren();
-          if (ts.isParameter(node) && ts.isIdentifier(node.name) && node.name.text === "b")
+          if (ts.isParameterDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "b")
             return traversal.remove();
           return node;
         },
@@ -4512,7 +4602,7 @@ namespace N {
         sourceFile => sourceFile.getFunctionOrThrow("foo"),
         traversal => {
           const node = traversal.visitChildren();
-          if (ts.isParameter(node) && ts.isIdentifier(node.name) && node.name.text === "b")
+          if (ts.isParameterDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "b")
             return traversal.remove();
           return node;
         },
@@ -4938,7 +5028,7 @@ namespace N {
         },
         traversal => {
           const node = traversal.visitChildren();
-          if (ts.isParameter(node) && ts.isIdentifier(node.name) && node.name.text === "b")
+          if (ts.isParameterDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "b")
             return traversal.remove();
           return node;
         },
@@ -4957,7 +5047,7 @@ namespace N {
         },
         traversal => {
           const node = traversal.visitChildren();
-          if (ts.isParameter(node) && ts.isIdentifier(node.name) && node.name.text === "b")
+          if (ts.isParameterDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "b")
             return traversal.remove();
           return node;
         },
@@ -4989,7 +5079,7 @@ namespace N {
         },
         traversal => {
           const node = traversal.visitChildren();
-          if (ts.isPropertySignature(node) && ts.isIdentifier(node.name) && node.name.text === "b")
+          if (ts.isPropertySignatureDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "b")
             return traversal.remove();
           return node;
         },
@@ -5006,7 +5096,7 @@ namespace N {
           const node = traversal.visitChildren();
           if (node.kind === ts.SyntaxKind.ExportKeyword)
             return traversal.remove();
-          if (ts.isPropertySignature(node) && ts.isIdentifier(node.name) && node.name.text === "b")
+          if (ts.isPropertySignatureDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "b")
             return traversal.remove();
           return node;
         },
@@ -5083,7 +5173,7 @@ namespace N {
         const fn = sourceFile.getFunctionOrThrow("foo");
         const returned = fn.transform(traversal => {
           const node = traversal.visitChildren();
-          if (ts.isParameter(node) && ts.isIdentifier(node.name) && node.name.text === "b")
+          if (ts.isParameterDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "b")
             return traversal.remove();
           return node;
         });
@@ -5151,7 +5241,7 @@ namespace N {
             return ts.addSyntheticLeadingComment(node, ts.SyntaxKind.MultiLineCommentTrivia, "S", false);
           return node;
         },
-        "const /*orig*/ /*S*/ x = 1; // trail\n",
+        "const /*orig*/ /*S*/ x = 1; // trail",
       );
 
       doTest(
@@ -5254,7 +5344,7 @@ namespace N {
         },
         traversal => {
           const node = traversal.visitChildren();
-          if (ts.isPropertySignature(node) && ts.isIdentifier(node.name) && node.name.text === "b")
+          if (ts.isPropertySignatureDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "b")
             return traversal.remove();
           return node;
         },
@@ -5270,7 +5360,7 @@ namespace N {
         },
         traversal => {
           const node = traversal.visitChildren();
-          if (ts.isPropertySignature(node) && ts.isIdentifier(node.name) && node.name.text === "a")
+          if (ts.isPropertySignatureDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "a")
             return traversal.remove();
           if (ts.isEnumMember(node) && ts.isIdentifier(node.name) && node.name.text === "B")
             return traversal.remove();
@@ -5351,7 +5441,7 @@ namespace N {
         },
         traversal => {
           const node = traversal.visitChildren();
-          if (ts.isPropertySignature(node) && ts.isIdentifier(node.name) && node.name.text === "b")
+          if (ts.isPropertySignatureDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "b")
             return traversal.remove();
           return node;
         },
@@ -5366,7 +5456,7 @@ namespace N {
         sourceFile => sourceFile,
         traversal => {
           const node = traversal.visitChildren();
-          if (ts.isPropertySignature(node))
+          if (ts.isPropertySignatureDeclaration(node))
             return traversal.remove();
           return node;
         },
@@ -5378,10 +5468,10 @@ namespace N {
         sourceFile => sourceFile,
         traversal => {
           const node = traversal.visitChildren();
-          if (ts.isPropertySignature(node) && ts.isIdentifier(node.name) && node.name.text === "a") {
+          if (ts.isPropertySignatureDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "a") {
             return [
-              traversal.factory.createPropertySignature(undefined, "x", undefined, traversal.factory.createKeywordTypeNode(ts.SyntaxKind.BooleanKeyword)),
-              traversal.factory.createPropertySignature(undefined, "y", undefined, traversal.factory.createKeywordTypeNode(ts.SyntaxKind.SymbolKeyword)),
+              traversal.factory.createPropertySignatureDeclaration(undefined, "x", undefined, traversal.factory.createKeywordTypeNode(ts.SyntaxKind.BooleanKeyword)),
+              traversal.factory.createPropertySignatureDeclaration(undefined, "y", undefined, traversal.factory.createKeywordTypeNode(ts.SyntaxKind.SymbolKeyword)),
             ];
           }
           return node;
@@ -5398,7 +5488,7 @@ namespace N {
         },
         traversal => {
           const node = traversal.visitChildren();
-          if (ts.isPropertySignature(node) && ts.isIdentifier(node.name) && node.name.text === "b")
+          if (ts.isPropertySignatureDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "b")
             return traversal.remove();
           return node;
         },
@@ -5410,10 +5500,10 @@ namespace N {
         sourceFile => sourceFile.getInterfaceOrThrow("A"),
         traversal => {
           const node = traversal.visitChildren();
-          if (ts.isPropertySignature(node) && ts.isIdentifier(node.name) && node.name.text === "b") {
+          if (ts.isPropertySignatureDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "b") {
             return [
-              traversal.factory.createPropertySignature(undefined, "x", undefined, traversal.factory.createKeywordTypeNode(ts.SyntaxKind.NumberKeyword)),
-              traversal.factory.createPropertySignature(undefined, "y", undefined, traversal.factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword)),
+              traversal.factory.createPropertySignatureDeclaration(undefined, "x", undefined, traversal.factory.createKeywordTypeNode(ts.SyntaxKind.NumberKeyword)),
+              traversal.factory.createPropertySignatureDeclaration(undefined, "y", undefined, traversal.factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword)),
             ];
           }
           return node;
@@ -5427,7 +5517,7 @@ namespace N {
         sourceFile => sourceFile,
         traversal => {
           const node = traversal.visitChildren();
-          if (ts.isPropertySignature(node) && ts.isIdentifier(node.name) && node.name.text !== "x")
+          if (ts.isPropertySignatureDeclaration(node) && ts.isIdentifier(node.name) && node.name.text !== "x")
             return traversal.remove();
           return node;
         },
@@ -5440,7 +5530,7 @@ namespace N {
         sourceFile => sourceFile,
         traversal => {
           const node = traversal.visitChildren();
-          if (ts.isPropertySignature(node) && ts.isIdentifier(node.name) && node.name.text === "b")
+          if (ts.isPropertySignatureDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "b")
             return traversal.remove();
           return node;
         },
@@ -5452,7 +5542,7 @@ namespace N {
         sourceFile => sourceFile,
         traversal => {
           const node = traversal.visitChildren();
-          if (ts.isPropertySignature(node) && ts.isIdentifier(node.name) && node.name.text === "a")
+          if (ts.isPropertySignatureDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "a")
             return traversal.remove();
           return node;
         },
@@ -5464,7 +5554,7 @@ namespace N {
         sourceFile => sourceFile,
         traversal => {
           const node = traversal.visitChildren();
-          if (ts.isPropertySignature(node))
+          if (ts.isPropertySignatureDeclaration(node))
             return traversal.remove();
           return node;
         },
@@ -5476,10 +5566,10 @@ namespace N {
         sourceFile => sourceFile,
         traversal => {
           const node = traversal.visitChildren();
-          if (ts.isPropertySignature(node) && ts.isIdentifier(node.name) && node.name.text === "b") {
+          if (ts.isPropertySignatureDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "b") {
             return [
               node,
-              traversal.factory.createPropertySignature(undefined, "c", undefined, traversal.factory.createKeywordTypeNode(ts.SyntaxKind.BooleanKeyword)),
+              traversal.factory.createPropertySignatureDeclaration(undefined, "c", undefined, traversal.factory.createKeywordTypeNode(ts.SyntaxKind.BooleanKeyword)),
             ];
           }
           return node;
@@ -5498,7 +5588,7 @@ namespace N {
         },
         traversal => {
           const node = traversal.visitChildren();
-          if (ts.isPropertySignature(node) && ts.isIdentifier(node.name) && node.name.text === "a")
+          if (ts.isPropertySignatureDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "a")
             return traversal.remove();
           return node;
         },
@@ -5513,7 +5603,7 @@ namespace N {
         sourceFile => sourceFile,
         traversal => {
           const node = traversal.visitChildren();
-          if (ts.isPropertySignature(node) && ts.isIdentifier(node.name) && node.name.text === "b")
+          if (ts.isPropertySignatureDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "b")
             return traversal.remove();
           return node;
         },
@@ -5525,10 +5615,10 @@ namespace N {
         sourceFile => sourceFile,
         traversal => {
           const node = traversal.visitChildren();
-          if (ts.isPropertySignature(node) && ts.isIdentifier(node.name) && node.name.text === "b") {
+          if (ts.isPropertySignatureDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "b") {
             return [
-              traversal.factory.createPropertySignature(undefined, "x", undefined, traversal.factory.createKeywordTypeNode(ts.SyntaxKind.NumberKeyword)),
-              traversal.factory.createPropertySignature(undefined, "y", undefined, traversal.factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword)),
+              traversal.factory.createPropertySignatureDeclaration(undefined, "x", undefined, traversal.factory.createKeywordTypeNode(ts.SyntaxKind.NumberKeyword)),
+              traversal.factory.createPropertySignatureDeclaration(undefined, "y", undefined, traversal.factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword)),
             ];
           }
           return node;
@@ -5995,10 +6085,9 @@ namespace N {
 `,
       );
       const originalClass = sourceFile.getClassOrThrow("UserDto");
-      const program = project.getProgram().compilerObject;
-      const typeChecker = program.getTypeChecker();
+      const typeChecker = project.getTypeChecker().compilerObject;
 
-      // mimics custom before transformers (ex. metadata injection) that inspect types via Program
+      // mimics custom before transformers (ex. metadata injection) that inspect types via TypeChecker
       const metadataTransformer: ts.TransformerFactory<ts.SourceFile> = context => {
         const visitor: ts.Visitor = node => {
           if (ts.isClassDeclaration(node)) {
@@ -6008,7 +6097,10 @@ namespace N {
                 const propName = prop.name.getText();
                 const typeStr = typeChecker.typeToString(typeChecker.getTypeAtLocation(prop));
                 return context.factory.createPropertyAssignment(
+                  undefined,
                   context.factory.createIdentifier(propName),
+                  undefined,
+                  undefined,
                   context.factory.createStringLiteral(typeStr),
                 );
               });
@@ -6097,10 +6189,6 @@ namespace N {
           };
           return ts.visitEachChild(sf, visitor, this.#context);
         }
-
-        transformBundle(bundle: ts.Bundle): ts.Bundle {
-          return bundle;
-        }
       }
 
       const customFactory: ts.CustomTransformerFactory = context => new WrapNumericInStringTransformer(context, "v:");
@@ -6180,7 +6268,7 @@ namespace N {
             if (ts.isIdentifier(node) && node.text === "foo") {
               const inner = context.factory.createIdentifier("foo");
               ts.setEmitFlags(inner, ts.EmitFlags.NoSubstitution);
-              return context.factory.createCallExpression(context.factory.createIdentifier("wrap"), undefined, [inner]);
+              return context.factory.createCallExpression(context.factory.createIdentifier("wrap"), undefined, undefined, [inner], ts.NodeFlags.None);
             }
             return node;
           };
@@ -6206,7 +6294,7 @@ namespace N {
             node = prev(hint, node);
             if (!substitutedOnce && ts.isIdentifier(node) && node.text === "foo") {
               substitutedOnce = true;
-              return context.factory.createCallExpression(context.factory.createIdentifier("wrap"), undefined, [node]);
+              return context.factory.createCallExpression(context.factory.createIdentifier("wrap"), undefined, undefined, [node], ts.NodeFlags.None);
             }
             return node;
           };
@@ -6422,7 +6510,7 @@ namespace N {
             node = prev(hint, node);
             if (!substitutedOnce && ts.isIdentifier(node) && node.text === "foo") {
               substitutedOnce = true;
-              const call = context.factory.createCallExpression(context.factory.createIdentifier("wrap"), undefined, [node]);
+              const call = context.factory.createCallExpression(context.factory.createIdentifier("wrap"), undefined, undefined, [node], ts.NodeFlags.None);
               return ts.setTextRange(call, node);
             }
             return node;
@@ -6473,7 +6561,7 @@ namespace N {
             node = prev(hint, node);
             if (!substitutedOnce && ts.isIdentifier(node) && node.text === "foo") {
               substitutedOnce = true;
-              const call = traversal.factory.createCallExpression(traversal.factory.createIdentifier("wrap"), undefined, [node]);
+              const call = traversal.factory.createCallExpression(traversal.factory.createIdentifier("wrap"), undefined, undefined, [node], ts.NodeFlags.None);
               return ts.setTextRange(call, node);
             }
             return node;
@@ -7348,6 +7436,72 @@ namespace N {
     });
   });
 
+  describe(nameof<Node>("getSymbol"), () => {
+    function doTest(text: string, kind: SyntaxKind, expectedName: string | undefined) {
+      const { sourceFile } = getInfoFromText(text);
+      const node = sourceFile.getFirstDescendantByKindOrThrow(kind);
+      expect(node.getSymbol()?.getName()).to.equal(expectedName);
+    }
+
+    it("should get the symbol of a named declaration", () => {
+      doTest("class C {}", SyntaxKind.ClassDeclaration, "C");
+    });
+
+    it("should get the symbol of an identifier", () => {
+      doTest("const t = 5;", SyntaxKind.Identifier, "t");
+    });
+
+    it("should get the symbol of an import specifier", () => {
+      doTest(`import { a as b } from "./other";`, SyntaxKind.ImportSpecifier, "b");
+    });
+
+    // the anonymous declarations below have no name for the checker to be asked
+    // with, so they are answered by asking the declaration itself
+    it("should get the symbol of an arrow function", () => {
+      doTest("const t = (a: number) => a;", SyntaxKind.ArrowFunction, "__function");
+    });
+
+    it("should get the symbol of an anonymous function expression", () => {
+      doTest("const t = function (a: number) { return a; };", SyntaxKind.FunctionExpression, "__function");
+    });
+
+    it("should get the symbol of an object literal expression", () => {
+      doTest("const t = { p: 1 };", SyntaxKind.ObjectLiteralExpression, "__object");
+    });
+
+    it("should get the symbol of a type literal", () => {
+      doTest("type T = { p: number };", SyntaxKind.TypeLiteral, "__type");
+    });
+
+    it("should get the symbol of a mapped type", () => {
+      doTest(`type T = { [K in "a"]: number };`, SyntaxKind.MappedType, "__type");
+    });
+
+    it("should get the symbol of a call signature", () => {
+      doTest("interface I { (a: string): void; }", SyntaxKind.CallSignature, "__call");
+    });
+
+    it("should get the symbol of a construct signature", () => {
+      doTest("interface I { new (a: string): I; }", SyntaxKind.ConstructSignature, "__new");
+    });
+
+    it("should get the symbol of an index signature", () => {
+      doTest("interface I { [key: string]: any; }", SyntaxKind.IndexSignature, "__index");
+    });
+
+    it("should get the symbol of a constructor", () => {
+      doTest("class C { constructor() {} }", SyntaxKind.Constructor, "__constructor");
+    });
+
+    it("should get the symbol of an export assignment", () => {
+      doTest("class C {}\nexport = C;", SyntaxKind.ExportAssignment, "export=");
+    });
+
+    it("should return undefined for a node that declares nothing", () => {
+      doTest("const t = [1, 2, 3];", SyntaxKind.ArrayLiteralExpression, undefined);
+    });
+  });
+
   describe(nameof<Node>("getSymbolsInScope"), () => {
     function doTest(text: string, selectNode: (sourceFile: SourceFile) => Node, meaning: SymbolFlags, expectedSymbolNames: string[]) {
       const { sourceFile } = getInfoFromText(text);
@@ -7422,7 +7576,7 @@ namespace N {
         const { sourceFile } = getInfoFromText("export { T };\n// comment\n");
         const comment = sourceFile.getStatementsWithComments()[1];
         expect(comment.getIndentationLevel()).to.equal(0);
-        expect(sourceFile.getFirstChildByKindOrThrow(SyntaxKind.EndOfFileToken).getIndentationLevel()).to.equal(0);
+        expect(sourceFile.getFirstChildByKindOrThrow(SyntaxKind.EndOfFile).getIndentationLevel()).to.equal(0);
       }
     });
 

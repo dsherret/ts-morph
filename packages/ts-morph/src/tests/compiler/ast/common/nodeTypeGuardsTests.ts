@@ -572,7 +572,7 @@ describe("Node", () => {
   });
 
   describe("unwrapped AST node guards", () => {
-    it("should narrow JsxAttributes, SemicolonClassElement, MissingDeclaration, Bundle, NotEmittedTypeElement, and SyntheticExpression", () => {
+    it("should narrow JsxAttributes, SemicolonClassElement, MissingDeclaration, NotEmittedTypeElement, and SyntheticExpression", () => {
       const { sourceFile: jsxFile } = getInfoFromText(`<div a="1" />`, { isJsx: true });
       const jsxAttrs: Node | undefined = jsxFile.getFirstDescendantByKind(SyntaxKind.JsxAttributes);
       expect(Node.isJsxAttributes(jsxAttrs)).to.be.true;
@@ -597,13 +597,6 @@ describe("Node", () => {
       expect(Node.isMissingDeclaration(missingFile)).to.be.false;
       if (Node.isMissingDeclaration(missingDecl))
         assert<IsExact<typeof missingDecl, Node<ts.MissingDeclaration>>>(true);
-
-      const bundle: Node | undefined = createWrappedNode(ts.factory.createBundle([]), { sourceFile: jsxFile.compilerNode });
-      expect(Node.isBundle(bundle)).to.be.true;
-      expect(Node.isBundle(undefined)).to.be.false;
-      expect(Node.isBundle(jsxFile)).to.be.false;
-      if (Node.isBundle(bundle))
-        assert<IsExact<typeof bundle, Node<ts.Bundle>>>(true);
 
       const notEmitted: Node | undefined = createWrappedNode(ts.factory.createNotEmittedTypeElement(), { sourceFile: jsxFile.compilerNode });
       expect(Node.isNotEmittedTypeElement(notEmitted)).to.be.true;

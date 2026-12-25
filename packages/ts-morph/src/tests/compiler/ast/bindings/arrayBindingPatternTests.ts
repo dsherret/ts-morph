@@ -1,6 +1,6 @@
 import { errors, nameof, SyntaxKind } from "@ts-morph/common";
 import { expect } from "chai";
-import { ArrayBindingPattern, Node, OmittedExpression } from "../../../../compiler";
+import { ArrayBindingPattern, Node } from "../../../../compiler";
 import { IndentationText } from "../../../../options";
 import { BindingElementStructure, OptionalKind, StructureKind } from "../../../../structures";
 import { WriterFunction } from "../../../../types";
@@ -48,7 +48,7 @@ describe("ArrayBindingPattern", () => {
       const { sourceFile, project, bindingPattern } = getInfoFromTextWithBindingPattern(text);
       if (options.useTrailingCommas != null)
         project.manipulationSettings.set({ useTrailingCommas: options.useTrailingCommas });
-      const existingBindingElements = bindingPattern.getElements().filter(e => !Node.isOmittedExpression(e));
+      const existingBindingElements = bindingPattern.getElements().filter(e => !e.isElision());
       const added = bindingPattern.addElement(structureOrText, options.useNewLines == null ? undefined : { useNewLines: options.useNewLines });
       expect(sourceFile.getFullText()).to.equal(expectedText);
       expect(added.getText()).to.equal(expectedElementText);
@@ -122,7 +122,7 @@ describe("ArrayBindingPattern", () => {
       {
         const { sourceFile, bindingPattern } = getInfoFromTextWithBindingPattern("const [] = arr;");
         const added = bindingPattern.addElement("");
-        expect(Node.isOmittedExpression(added)).to.be.true;
+        expect(added.isElision()).to.be.true;
         expect(sourceFile.getFullText()).to.equal("const [,] = arr;");
         expect(bindingPattern.getElements().length).to.equal(1);
       }
@@ -284,7 +284,7 @@ describe("ArrayBindingPattern", () => {
       ]);
       expect(sourceFile.getFullText()).to.equal("const [a, , b = 1, ...rest] = arr;");
       expect(added.map(e => e.getText())).to.deep.equal(["a", "", "b = 1", "...rest"]);
-      expect(Node.isOmittedExpression(added[1])).to.be.true;
+      expect(added[1].isElision()).to.be.true;
     });
 
     it("should handle leading, trailing, and consecutive omitted slots", () => {
@@ -349,7 +349,7 @@ describe("ArrayBindingPattern", () => {
       options?: { useNewLines?: boolean },
     ) {
       const { sourceFile, bindingPattern } = getInfoFromTextWithBindingPattern(text);
-      const existingBindingElements = bindingPattern.getElements().filter(e => !Node.isOmittedExpression(e));
+      const existingBindingElements = bindingPattern.getElements().filter(e => !e.isElision());
       const inserted = bindingPattern.insertElement(index, structureOrText, options);
       expect(sourceFile.getFullText()).to.equal(expectedText);
       expect(inserted.getText()).to.equal(expectedElementText);
@@ -563,9 +563,10 @@ describe("ArrayBindingPattern", () => {
         expect(b.wasForgotten()).to.be.true;
       });
 
-      it("should support calling remove() directly on an OmittedExpression", () => {
+      it("should support calling remove() directly on an omitted element", () => {
         const { sourceFile, bindingPattern } = getInfoFromTextWithBindingPattern("const [a, , b] = arr;");
-        const omitted = bindingPattern.getElements()[1] as OmittedExpression;
+        const omitted = bindingPattern.getElements()[1];
+        expect(omitted.isElision()).to.be.true;
         omitted.remove();
         expect(sourceFile.getFullText()).to.equal("const [a, b] = arr;");
         expect(omitted.wasForgotten()).to.be.true;
