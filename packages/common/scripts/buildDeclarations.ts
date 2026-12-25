@@ -11,7 +11,7 @@ const strippedCache = new Map<string, string>();
 const declarationProject = createDeclarationProject({
   tsConfigFilePath: path.join(folders.common, "tsconfig.json"),
 });
-const emitMainFile = declarationProject.getSourceFileOrThrow("./dist/index.d.ts");
+const emitMainFile = declarationProject.getSourceFileOrThrow("./dist-declarations/index.d.ts");
 const writeProject = new tsMorph.Project({
   compilerOptions: {
     target: tsMorph.ts.ScriptTarget.ES2023,

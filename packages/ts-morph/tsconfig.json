@@ -21,6 +21,7 @@
     // tsgo client as a declared dependency is what would fix that.
     "declaration": false,
     "strict": true,
+    "types": ["mocha", "node"],
     "noEmit": true
   },
   // the quarantined tests name API that no longer exists — that is what they

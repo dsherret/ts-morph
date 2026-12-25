@@ -1,4 +1,4 @@
-import { tsMorph } from "./deps.ts";
+import { path, tsMorph } from "./deps.ts";
 import { printDiagnostics } from "./utils/mod.ts";
 const { IndentationText, NewLineKind, Project } = tsMorph;
 
@@ -7,6 +7,8 @@ export interface CreateDeclarationProjectOptions {
 }
 
 export function createDeclarationProject(opts: CreateDeclarationProjectOptions) {
+  // emit into a dedicated in-memory directory so bundled .js files in dist/ do not shadow emitted .d.ts files
+  const outDir = path.join(path.dirname(opts.tsConfigFilePath), "dist-declarations");
   const project = new Project({
     tsConfigFilePath: opts.tsConfigFilePath,
     manipulationSettings: {
@@ -15,6 +17,7 @@ export function createDeclarationProject(opts: CreateDeclarationProjectOptions) 
     },
     compilerOptions: {
       declaration: true,
+      outDir,
     },
   });
 
@@ -30,6 +33,9 @@ export function createDeclarationProject(opts: CreateDeclarationProjectOptions) 
     manipulationSettings: {
       indentationText: IndentationText.TwoSpaces,
       newLineKind: NewLineKind.LineFeed,
+    },
+    compilerOptions: {
+      outDir,
     },
     skipAddingFilesFromTsConfig: true,
   });
