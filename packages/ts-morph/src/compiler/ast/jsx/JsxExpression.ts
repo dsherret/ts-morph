@@ -8,7 +8,8 @@ import { Expression, ExpressionableNode } from "../expression";
 import { isWhitespaceInRange } from "../general/helpers/whitespaceHelpers";
 import { getTextWithQueuedChildIndentation } from "../general/helpers/writerHelpers";
 
-export const JsxExpressionBase = ExpressionableNode(DotDotDotTokenableNode(Expression));
+const createBase = <T extends typeof Expression>(ctor: T) => ExpressionableNode(DotDotDotTokenableNode(ctor));
+export const JsxExpressionBase = createBase(Expression);
 export class JsxExpression extends JsxExpressionBase<ts.JsxExpression> {
   /**
    * Gets if this JSX expression is a spread expression (e.g. `{...items}`).

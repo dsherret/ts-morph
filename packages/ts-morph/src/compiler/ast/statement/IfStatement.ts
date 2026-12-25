@@ -5,7 +5,8 @@ import { ExpressionedNode } from "../expression";
 import { addElseIfStatement, removeIfStatementBlock, setIfElseStatement, setIfThenStatement } from "./helpers/ifStatementHelpers";
 import { Statement } from "./Statement";
 
-export const IfStatementBase = ExpressionedNode(JSDocableNode(Statement));
+const createBase = <T extends typeof Statement>(ctor: T) => ExpressionedNode(JSDocableNode(ctor));
+export const IfStatementBase = createBase(Statement);
 export class IfStatement extends IfStatementBase<ts.IfStatement> {
   /**
    * Gets this if statement's then statement.

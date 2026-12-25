@@ -25,8 +25,10 @@ export function createDeclarationProject(opts: CreateDeclarationProjectOptions) 
     Deno.exit(1);
   }
 
+  const outDir = project.getCompilerOptions().outDir;
   const declarationProject = new Project({
     tsConfigFilePath: opts.tsConfigFilePath,
+    fileSystem: outDir != null ? createOutDirIgnoringFileSystem(project.getFileSystem(), outDir) : undefined,
     manipulationSettings: {
       indentationText: IndentationText.TwoSpaces,
       newLineKind: NewLineKind.LineFeed,
@@ -44,4 +46,22 @@ export function createDeclarationProject(opts: CreateDeclarationProjectOptions) 
   }
 
   return declarationProject;
+}
+
+// hides pre-existing files in outDir on disk (e.g. dist/typescript.js) so emitted .d.ts files resolve against each other
+function createOutDirIgnoringFileSystem(baseFs: tsMorph.FileSystemHost, outDir: string): tsMorph.FileSystemHost {
+  const normalized = outDir.replace(/\\/g, "/");
+  const outDirPrefix = normalized.endsWith("/") ? normalized : `${normalized}/`;
+  const isInOutDir = (filePath: string) => filePath.replace(/\\/g, "/").startsWith(outDirPrefix);
+
+  return new Proxy(baseFs, {
+    get(target, prop, receiver) {
+      if (prop === "fileExistsSync")
+        return (filePath: string) => !isInOutDir(filePath) && target.fileExistsSync(filePath);
+      if (prop === "fileExists")
+        return (filePath: string) => isInOutDir(filePath) ? Promise.resolve(false) : target.fileExists(filePath);
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
 }

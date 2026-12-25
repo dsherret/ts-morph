@@ -9,8 +9,8 @@
     "jsr:@std/internal@^1.0.6": "1.0.10",
     "jsr:@std/path@1": "1.0.8",
     "jsr:@std/path@^1.0.8": "1.0.8",
-    "jsr:@ts-morph/common@~0.26.1": "0.26.1",
-    "jsr:@ts-morph/ts-morph@*": "25.0.1",
+    "jsr:@ts-morph/common@0.30": "0.30.0",
+    "jsr:@ts-morph/ts-morph@^29.1.1": "29.1.1",
     "npm:@rollup/plugin-typescript@^12.1.2": "12.1.4_rollup@4.40.0_tslib@2.8.1_typescript@6.0.3",
     "npm:@types/chai@^5.2.1": "5.2.2",
     "npm:@types/diff@^7.0.2": "7.0.2",
@@ -63,18 +63,18 @@
     "@std/path@1.0.8": {
       "integrity": "548fa456bb6a04d3c1a1e7477986b6cffbce95102d0bb447c67c4ee70e0364be"
     },
-    "@ts-morph/common@0.26.1": {
-      "integrity": "8deffc275026525ecd84beac30a3ae33e4e522a043ebdf7ea7b9c5f7ea952803",
+    "@ts-morph/common@0.30.0": {
+      "integrity": "31f683095431ed1e99fa265dd138c7aff71c56fd0b8f7eaa758e909b93ef006e",
       "dependencies": [
         "jsr:@std/fs",
         "jsr:@std/path@1"
       ]
     },
-    "@ts-morph/ts-morph@25.0.1": {
-      "integrity": "0f73cf2fe833eab7d491560eb59c89125d7bc8bf0380c37a88f529b2a8cf6f87",
+    "@ts-morph/ts-morph@29.1.1": {
+      "integrity": "7cb28c1eb77c53f398bd35969e0d47fc4605c4bf94d3618a6e5896f9195e2390",
       "dependencies": [
         "jsr:@david/code-block-writer",
-        "jsr:@ts-morph/common"
+        "jsr:@ts-morph/common@0.30"
       ]
     }
   },
