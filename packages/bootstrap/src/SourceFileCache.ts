@@ -107,7 +107,7 @@ export class SourceFileCache {
     if (sourceFile == null) {
       const fileText = await this.#fileSystemWrapper.readFileIfExists(filePath, this.#compilerOptions.getEncoding());
       if (fileText != null)
-        sourceFile = this.createSourceFileFromText(filePath, fileText);
+        sourceFile = this.#createSourceFileFromTextInternal(filePath, fileText, false);
     }
 
     return sourceFile;
@@ -118,28 +118,14 @@ export class SourceFileCache {
     if (sourceFile == null) {
       const fileText = this.#fileSystemWrapper.readFileIfExistsSync(filePath, this.#compilerOptions.getEncoding());
       if (fileText != null)
-        sourceFile = this.createSourceFileFromText(filePath, fileText);
+        sourceFile = this.#createSourceFileFromTextInternal(filePath, fileText, false);
     }
 
     return sourceFile;
   }
 
   createSourceFileFromText(filePath: StandardizedFilePath, text: string): ts.SourceFile {
-    filePath = this.#fileSystemWrapper.getStandardizedAbsolutePath(filePath);
-    if (StringUtils.hasBom(text))
-      text = StringUtils.stripBom(text);
-
-    const sourceFile = this.documentRegistry.createOrUpdateSourceFile(filePath, text);
-
-    const dirPath = FileUtils.getDirPath(filePath);
-    if (!this.#fileSystemWrapper.directoryExistsSync(dirPath))
-      this.#fileSystemWrapper.queueMkdir(dirPath);
-
-    // the files the change did not touch keep the nodes they already had: the
-    // registry's project carries their parsed trees across the new snapshot
-    this.#sourceFilesByFilePath.set(filePath, sourceFile);
-    this.#projectVersion++;
-    return sourceFile;
+    return this.#createSourceFileFromTextInternal(filePath, text, true);
   }
 
   removeSourceFile(filePath: StandardizedFilePath) {
@@ -167,6 +153,25 @@ export class SourceFileCache {
         return [];
       throw err;
     }
+  }
+  #createSourceFileFromTextInternal(filePath: StandardizedFilePath, text: string, queueMkdir: boolean): ts.SourceFile {
+    filePath = this.#fileSystemWrapper.getStandardizedAbsolutePath(filePath);
+    if (StringUtils.hasBom(text))
+      text = StringUtils.stripBom(text);
+
+    const sourceFile = this.documentRegistry.createOrUpdateSourceFile(filePath, text);
+
+    if (queueMkdir) {
+      const dirPath = FileUtils.getDirPath(filePath);
+      if (!this.#fileSystemWrapper.directoryExistsSync(dirPath))
+        this.#fileSystemWrapper.queueMkdir(dirPath);
+    }
+
+    // the files the change did not touch keep the nodes they already had: the
+    // registry's project carries their parsed trees across the new snapshot
+    this.#sourceFilesByFilePath.set(filePath, sourceFile);
+    this.#projectVersion++;
+    return sourceFile;
   }
 }
 

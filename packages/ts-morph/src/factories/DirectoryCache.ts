@@ -13,6 +13,7 @@ export class DirectoryCache {
   readonly #sourceFilesByDirPath = new Map<StandardizedFilePath, SortedKeyValueArray<string, SourceFile>>();
   readonly #directoriesByDirPath = new Map<StandardizedFilePath, SortedKeyValueArray<string, Directory>>();
   readonly #orphanDirs = new Map<StandardizedFilePath, Directory>();
+  #skippedMkdirDirs: Set<StandardizedFilePath> | undefined;
 
   constructor(context: ProjectContext) {
     this.#context = context;
@@ -29,7 +30,7 @@ export class DirectoryCache {
 
     for (const orphanDir of this.#orphanDirs.values()) {
       if (FileUtils.pathStartsWith(orphanDir.getPath(), dirPath))
-        return this.createOrAddIfExists(dirPath);
+        return this.createOrAddIfExists(dirPath, false);
     }
     return undefined;
   }
@@ -97,6 +98,7 @@ export class DirectoryCache {
     this.#removeFromDirectoriesByDirPath(dirPath);
     this.#directoriesByPath.delete(dirPath);
     this.#orphanDirs.delete(dirPath);
+    this.#skippedMkdirDirs?.delete(dirPath);
   }
 
   getChildDirectoriesOfDirectory(dirPath: StandardizedFilePath): Generator<Directory, void, unknown> {
@@ -109,9 +111,9 @@ export class DirectoryCache {
     return sourceFiles != null ? sourceFiles.entries() : emptyGenerator();
   }
 
-  addSourceFile(sourceFile: SourceFile) {
+  addSourceFile(sourceFile: SourceFile, queueMkdir = true) {
     const dirPath = sourceFile.getDirectoryPath();
-    this.createOrAddIfExists(dirPath);
+    this.createOrAddIfExists(dirPath, queueMkdir);
     let sourceFiles = this.#sourceFilesByDirPath.get(dirPath);
     if (sourceFiles == null) {
       sourceFiles = new SortedKeyValueArray<string, SourceFile>(getSourceFileBaseName, LocaleStringComparer.instance);
@@ -132,22 +134,25 @@ export class DirectoryCache {
       this.#sourceFilesByDirPath.delete(dirPath);
   }
 
-  createOrAddIfExists(dirPath: StandardizedFilePath): Directory {
+  createOrAddIfExists(dirPath: StandardizedFilePath, queueMkdir = true): Directory {
     const existing = this.#directoriesByPath.get(dirPath);
-    if (existing != null)
+    if (existing != null) {
+      if (queueMkdir && this.#skippedMkdirDirs?.delete(dirPath) && !this.#context.fileSystemWrapper.directoryExistsSync(dirPath))
+        this.#context.fileSystemWrapper.queueMkdir(dirPath);
       return existing;
+    }
 
-    this.#fillParentsOfDirPath(dirPath);
-    return this.#createDirectory(dirPath);
+    this.#fillParentsOfDirPath(dirPath, queueMkdir);
+    return this.#createDirectory(dirPath, queueMkdir);
   }
 
-  #createDirectory(path: StandardizedFilePath) {
+  #createDirectory(path: StandardizedFilePath, queueMkdir: boolean) {
     const newDirectory = new Directory(this.#context, path);
-    this.addDirectory(newDirectory);
+    this.addDirectory(newDirectory, queueMkdir);
     return newDirectory;
   }
 
-  addDirectory(directory: Directory) {
+  addDirectory(directory: Directory, queueMkdir = true) {
     const path = directory.getPath();
     const parentDirPath = FileUtils.getDirPath(path);
     const isRootDir = parentDirPath === path;
@@ -170,12 +175,17 @@ export class DirectoryCache {
       this.#orphanDirs.set(path, directory);
 
     this.#directoriesByPath.set(path, directory);
-    if (!this.#context.fileSystemWrapper.directoryExistsSync(path))
-      this.#context.fileSystemWrapper.queueMkdir(path);
+    if (queueMkdir) {
+      this.#skippedMkdirDirs?.delete(path);
+      if (!this.#context.fileSystemWrapper.directoryExistsSync(path))
+        this.#context.fileSystemWrapper.queueMkdir(path);
+    } else {
+      (this.#skippedMkdirDirs ??= new Set()).add(path);
+    }
 
     for (const orphanDir of this.#orphanDirs.values()) {
       if (orphanDir !== directory && directory.isAncestorOf(orphanDir))
-        this.#fillParentsOfDirPath(orphanDir.getPath());
+        this.#fillParentsOfDirPath(orphanDir.getPath(), false);
     }
   }
 
@@ -184,6 +194,7 @@ export class DirectoryCache {
     this.#sourceFilesByDirPath.clear();
     this.#directoriesByDirPath.clear();
     this.#orphanDirs.clear();
+    this.#skippedMkdirDirs?.clear();
   }
 
   #addToDirectoriesByDirPath(directory: Directory) {
@@ -213,7 +224,7 @@ export class DirectoryCache {
       this.#directoriesByDirPath.delete(parentDirPath);
   }
 
-  #fillParentsOfDirPath(dirPath: StandardizedFilePath) {
+  #fillParentsOfDirPath(dirPath: StandardizedFilePath, queueMkdir: boolean) {
     const passedDirPaths: StandardizedFilePath[] = [];
     let parentDir = FileUtils.getDirPath(dirPath);
     while (dirPath !== parentDir) {
@@ -221,7 +232,7 @@ export class DirectoryCache {
       parentDir = FileUtils.getDirPath(dirPath);
       if (this.#directoriesByPath.has(dirPath)) {
         for (let i = passedDirPaths.length - 1; i >= 0; i--)
-          this.#createDirectory(passedDirPaths[i]);
+          this.#createDirectory(passedDirPaths[i], queueMkdir);
         break;
       }
 

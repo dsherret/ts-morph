@@ -857,6 +857,15 @@ const test = new Test();`,
       expect(moduleResolutionHost.getDirectories!("/does-not-exist")).to.deep.equal([]);
     });
 
+    it("should not track the in-memory lib folder when loading default lib files", () => {
+      const { moduleResolutionHost, project } = setup();
+      project.createSourceFile("/a.ts", "const value: String = '';");
+      project.createProgram();
+      expect(moduleResolutionHost.getDirectories!("/")).to.deep.equal([]);
+      expect(moduleResolutionHost.directoryExists!("/node_modules")).to.be.false;
+      expect(moduleResolutionHost.directoryExists!("/node_modules/typescript/lib")).to.be.false;
+    });
+
     it("should get the real path", () => {
       const { moduleResolutionHost, fileSystem } = setup();
       fileSystem.realpathSync = p => p + "_RealPath";
